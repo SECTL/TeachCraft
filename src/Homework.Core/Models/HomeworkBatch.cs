@@ -1,4 +1,5 @@
 using Homework.Core;
+using Homework.Core.Grading;
 using Homework.Core.Recognition;
 
 namespace Homework.Core.Models;
@@ -68,6 +69,7 @@ public sealed class HomeworkBatch
         {
             page.StudentId = null;
             page.Recognition = null;
+            page.Grading = null;
         }
 
         _warnings.Clear();
@@ -112,6 +114,7 @@ public sealed class HomeworkBatch
             _removedPages.Remove(resurrected.Id);
             resurrected.StudentId = null;
             resurrected.Recognition = null;
+            resurrected.Grading = null;
             resurrected.FillInRegionOverride = null;
             resurrected.Index = _pages.Count;
             _pages.Add(resurrected);
@@ -227,6 +230,13 @@ public sealed class HomeworkBatch
         foreach (var page in _pages) page.Recognition = null;
     }
 
+    /// <summary>清空全部页的批改结果。</summary>
+    public void ClearGradings()
+    {
+        EnsureEditing();
+        foreach (var page in _pages) page.Grading = null;
+    }
+
     /// <summary>设置批次级填涂区域；传 null 表示清除。</summary>
     public void SetFillInRegion(NormalizedRect? region)
     {
@@ -261,23 +271,28 @@ public sealed class HomeworkBatch
         return Math.Clamp(longest, FillInOptions.MinColumns, FillInOptions.MaxColumns);
     }
 
-    /// <summary>拍下当前页顺序、匹配与识别结果，供撤销栈使用。</summary>
+    /// <summary>
+    /// 拍下当前页顺序、匹配、识别与批改结果，供撤销栈使用。
+    /// 外层字典每次新建；内层批改字典复用同一引用——快照按引用比较内层，深拷会产生假撤销步。
+    /// </summary>
     public BatchEditSnapshot Capture()
     {
         var order = _pages.Select(p => p.Id).ToList();
         var matches = new Dictionary<Guid, Guid?>();
         var recognitions = new Dictionary<Guid, PageRecognition?>();
+        var gradings = new Dictionary<Guid, IReadOnlyDictionary<string, GradingResult>?>();
         foreach (var page in _pages)
         {
             matches[page.Id] = page.StudentId;
             recognitions[page.Id] = page.Recognition;
+            gradings[page.Id] = page.Grading;
         }
-        return new BatchEditSnapshot(order, matches, recognitions);
+        return new BatchEditSnapshot(order, matches, recognitions, gradings);
     }
 
     /// <summary>
-    /// 恢复页顺序、匹配与识别结果。快照里的页 / 学生 Id 必须都还存在于本批次，否则拒绝；
-    /// 已删除的页仍保留在批次内，因此删除也可以撤销。识别结果按页写回（含 null）。
+    /// 恢复页顺序、匹配、识别与批改结果。快照里的页 / 学生 Id 必须都还存在于本批次，否则拒绝；
+    /// 已删除的页仍保留在批次内，因此删除也可以撤销。识别与批改结果按页写回（含 null）。
     /// </summary>
     public void Restore(BatchEditSnapshot snapshot)
     {
@@ -291,6 +306,9 @@ public sealed class HomeworkBatch
             if (!pagesById.ContainsKey(pageId))
                 throw new HomeworkException("快照包含已不存在的页，无法恢复。");
         foreach (var pageId in snapshot.Recognitions.Keys)
+            if (!pagesById.ContainsKey(pageId))
+                throw new HomeworkException("快照包含已不存在的页，无法恢复。");
+        foreach (var pageId in snapshot.Gradings.Keys)
             if (!pagesById.ContainsKey(pageId))
                 throw new HomeworkException("快照包含已不存在的页，无法恢复。");
 
@@ -311,6 +329,7 @@ public sealed class HomeworkBatch
             _pages.Add(page);
             page.StudentId = snapshot.Matches.TryGetValue(page.Id, out var studentId) ? studentId : null;
             page.Recognition = snapshot.Recognitions.TryGetValue(page.Id, out var recognition) ? recognition : null;
+            page.Grading = snapshot.Gradings.TryGetValue(page.Id, out var grading) ? grading : null;
         }
         Compact();
     }
