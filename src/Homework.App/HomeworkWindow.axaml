@@ -318,6 +318,14 @@
                                                         AutomationProperties.Name="生成填涂模板" />
                                                 <Button Classes="mode" Content="清除区域" Click="OnClearRegion"
                                                         AutomationProperties.Name="清除填涂区域" />
+                                                <ComboBox Width="148" Classes="field"
+                                                          ItemsSource="{Binding GradingTemplates}"
+                                                          SelectedItem="{Binding SelectedGradingTemplate, Mode=TwoWay}"
+                                                          DisplayMemberBinding="{Binding Name}"
+                                                          AutomationProperties.Name="批改模板" />
+                                                <Button Classes="mode" Content="AI 批改" Click="OnRunGrading" AutomationProperties.Name="AI 批改"
+                                                        IsEnabled="{Binding CanRunGrading}" ToolTip.Tip="{Binding GradingButtonTip}"
+                                                        ToolTip.ShowOnDisabled="True" />
                                             </WrapPanel>
                                             <TextBlock Text="{Binding FillInRegionSummary}" Classes="helper"
                                                        Foreground="{StaticResource InkSoftBrush}" />
