@@ -36,6 +36,7 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
             new ExportModeOption(HomeworkExportMode.ArchiveWithIndex, "归档并生成索引", "逐页重命名并额外生成索引工作簿"),
             new ExportModeOption(HomeworkExportMode.CopyToFolders, "复制到文件夹", "按班级与学生分文件夹复制原文件"),
             new ExportModeOption(HomeworkExportMode.GradedArchive, "批改版导出", "每页导出 PNG，已批改的页画上批改标记"),
+            new ExportModeOption(HomeworkExportMode.MarksOnly, "透明批改层（仅结果）", "每页导出透明底 PNG，只画批改标记，便于叠加到原页上"),
         ];
     }
 
