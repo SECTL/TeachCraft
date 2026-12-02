@@ -25,7 +25,7 @@ public sealed class ZeroCloudRequestCounter : ICloudRequestCounter
 /// </summary>
 public sealed class CloudArchiveViewModel : ObservableObject
 {
-    private readonly ICloudArchiveSettingsStore _settingsStore;
+    private readonly IHomeworkGradingSettingsStore _settingsStore;
     private readonly ICloudArchiveExporter _exporter;
     private readonly ICloudRequestCounter _requestCounter;
     private readonly Func<IReadOnlyList<CloudArchivePaper>> _papersProvider;
@@ -38,7 +38,7 @@ public sealed class CloudArchiveViewModel : ObservableObject
     private string _statusText = CloudArchiveText.UnsupportedNotice;
 
     public CloudArchiveViewModel(
-        ICloudArchiveSettingsStore settingsStore,
+        IHomeworkGradingSettingsStore settingsStore,
         ICloudArchiveExporter exporter,
         ICloudRequestCounter requestCounter,
         Func<IReadOnlyList<CloudArchivePaper>> papersProvider,
@@ -77,7 +77,7 @@ public sealed class CloudArchiveViewModel : ObservableObject
     /// <summary>打开窗口 / 批次变化时重读设置与页清单；不触发任何网络请求。</summary>
     public void Refresh()
     {
-        _settings = _settingsStore.Load().Normalize();
+        _settings = CloudArchivePolicy.Normalize(_settingsStore.Load());
         _papers = _papersProvider() ?? Array.Empty<CloudArchivePaper>();
         StatusText = !_settings.CloudArchiveEnabled
             ? CloudArchiveText.DisabledHint

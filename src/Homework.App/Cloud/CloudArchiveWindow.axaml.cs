@@ -30,7 +30,7 @@ public partial class CloudArchiveWindow : Window
     public CloudArchiveViewModel ViewModel => _viewModel;
 
     private static CloudArchiveViewModel CreateStandaloneViewModel() =>
-        new(new NoopCloudArchiveSettingsStore(),
+        new(new NoopHomeworkGradingSettingsStore(),
             new FileCloudArchiveExporter(),
             new ZeroCloudRequestCounter(),
             () => Array.Empty<CloudArchivePaper>(),
@@ -39,7 +39,7 @@ public partial class CloudArchiveWindow : Window
 
     /// <summary>生产接线：真实确认弹窗 + 真实目录选择器；测试直接构造 ViewModel 注入假件。</summary>
     public static CloudArchiveWindow Create(
-        ICloudArchiveSettingsStore settingsStore,
+        IHomeworkGradingSettingsStore settingsStore,
         ICloudArchiveExporter exporter,
         Func<IReadOnlyList<CloudArchivePaper>> papersProvider)
     {

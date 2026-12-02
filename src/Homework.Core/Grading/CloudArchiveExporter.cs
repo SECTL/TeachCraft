@@ -48,8 +48,8 @@ public sealed class FileCloudArchiveExporter : ICloudArchiveExporter
             .Select(p => Path.GetDirectoryName(Path.GetFullPath(p.SourcePath)))
             .Where(d => !string.IsNullOrEmpty(d))
             .Select(d => d!)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        if (sourceDirs.Contains(targetFull))
+            .ToList();
+        if (sourceDirs.Any(dir => IsSameOrDescendant(targetFull, dir)))
             throw new HomeworkException(CloudArchiveText.SourceOverlap);
 
         var stamp = _time.GetUtcNow().ToString("yyyyMMdd_HHmmss_fff");
@@ -114,6 +114,27 @@ public sealed class FileCloudArchiveExporter : ICloudArchiveExporter
             TryDelete(staging);
             throw;
         }
+    }
+
+    /// <summary>Windows 路径不区分大小写，其它平台按序数比较。</summary>
+    private static StringComparison PathComparison =>
+        OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+    /// <summary>
+    /// 目标目录等于源目录或位于其下即算重叠。先归一化末尾分隔符，
+    /// 再按「源目录 + 分隔符」做边界比较，避免把 C:\a\bc 当成 C:\a\b 的子目录。
+    /// </summary>
+    private static bool IsSameOrDescendant(string candidate, string directory)
+    {
+        var candidateFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(candidate));
+        var directoryFull = Path.TrimEndingDirectorySeparator(Path.GetFullPath(directory));
+        if (string.Equals(candidateFull, directoryFull, PathComparison))
+            return true;
+
+        var prefix = directoryFull.EndsWith(Path.DirectorySeparatorChar)
+            ? directoryFull
+            : directoryFull + Path.DirectorySeparatorChar;
+        return candidateFull.StartsWith(prefix, PathComparison);
     }
 
     private static string BuildSidecar(IReadOnlyList<(string Paper, string Json)> gradings)

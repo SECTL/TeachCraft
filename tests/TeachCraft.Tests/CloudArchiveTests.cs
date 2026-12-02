@@ -26,13 +26,14 @@ public sealed class CloudArchiveTests
         }
     }
 
-    private sealed class FakeSettingsStore : ICloudArchiveSettingsStore
+    private sealed class FakeSettingsStore : IHomeworkGradingSettingsStore
     {
         public HomeworkGradingSettings Settings { get; set; } = HomeworkGradingSettings.Default;
         public int SaveCount { get; private set; }
         public string? LastError => null;
         public string Path => "fake-settings";
         public HomeworkGradingSettings Load() => Settings;
+        public void Save(HomeworkGradingSettings settings) => TrySave(settings);
         public bool TrySave(HomeworkGradingSettings settings)
         {
             Settings = settings;
@@ -123,7 +124,7 @@ public sealed class CloudArchiveTests
 
         Assert.False(settings.CloudArchiveEnabled);
         Assert.Equal(14, settings.CloudArchiveRetentionDays);
-        Assert.Equal(14, HomeworkGradingSettings.DefaultRetentionDays);
+        Assert.Equal(14, CloudArchivePolicy.DefaultRetentionDays);
     }
 
     [Theory]
@@ -133,14 +134,14 @@ public sealed class CloudArchiveTests
     [InlineData(true, 1, 1, false)]
     public void Policy_CanExport_RequiresEnabledPapersAndIdle(bool enabled, int papers, int busy, bool expected)
     {
-        var settings = new HomeworkGradingSettings(enabled, 14);
+        var settings = new HomeworkGradingSettings(CloudArchiveEnabled: enabled, CloudArchiveRetentionDays: 14);
         Assert.Equal(expected, CloudArchivePolicy.CanExport(settings, papers > 0, busy > 0));
     }
 
     [Fact]
     public async Task Disabled_ActionDisabled_AndZeroRequests()
     {
-        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(false, 14) };
+        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(CloudArchiveEnabled: false, CloudArchiveRetentionDays: 14) };
         var exporter = new FakeExporter();
         var counter = new FakeRequestCounter();
         var confirmCalls = 0;
@@ -202,7 +203,7 @@ public sealed class CloudArchiveTests
     {
         using var target = new TempFolder();
         string? captured = null;
-        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(true, 14) };
+        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(CloudArchiveEnabled: true, CloudArchiveRetentionDays: 14) };
         var exporter = new FakeExporter();
         var vm = CreateVm(store, exporter, new FakeRequestCounter(),
             [new CloudArchivePaper("p.png", "p")],
@@ -229,7 +230,7 @@ public sealed class CloudArchiveTests
         var page = WritePage(source.Path, "page.png", Bytes(7, 7, 7));
         var handler = new CountingHandler();
         var counter = new FakeRequestCounter();
-        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(true, 14) };
+        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(CloudArchiveEnabled: true, CloudArchiveRetentionDays: 14) };
         var vm = CreateVm(store, new FileCloudArchiveExporter(), counter,
             [new CloudArchivePaper(page, "p")],
             pick: () => Task.FromResult<string?>(target.Path));
@@ -280,6 +281,43 @@ public sealed class CloudArchiveTests
         Assert.Equal(bytes, File.ReadAllBytes(p1));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Export_RefusesSourceSubdirectory_AndLeavesSourceIntact(bool trailingSeparator)
+    {
+        using var source = new TempFolder();
+        var bytes = Bytes(4, 5, 6);
+        var p1 = WritePage(source.Path, "page.png", bytes);
+        var papers = new[] { new CloudArchivePaper(p1, "页") };
+        var target = trailingSeparator
+            ? source.Path + System.IO.Path.DirectorySeparatorChar
+            : System.IO.Path.Combine(source.Path, "sub");
+
+        var error = await Assert.ThrowsAsync<HomeworkException>(() =>
+            new FileCloudArchiveExporter().ExportToTeacherFolderAsync(papers, target, CancellationToken.None));
+
+        Assert.Contains(CloudArchiveText.SourceOverlap, error.Message);
+        Assert.Equal(bytes, File.ReadAllBytes(p1));
+    }
+
+    [Fact]
+    public async Task Export_AllowsSiblingDirectorySharingNamePrefix()
+    {
+        using var root = new TempFolder();
+        var sourceDir = System.IO.Path.Combine(root.Path, "a", "b");
+        var siblingDir = System.IO.Path.Combine(root.Path, "a", "bc");
+        Directory.CreateDirectory(sourceDir);
+        Directory.CreateDirectory(siblingDir);
+        var page = WritePage(sourceDir, "page.png", Bytes(6, 5, 4));
+
+        var result = await new FileCloudArchiveExporter()
+            .ExportToTeacherFolderAsync([new CloudArchivePaper(page, "页")], siblingDir, CancellationToken.None);
+
+        Assert.Equal(siblingDir, System.IO.Path.GetDirectoryName(result.TargetDirectory));
+        Assert.True(File.Exists(result.WrittenPaths[0]));
+    }
+
     // ------------------------------- 取消 / 半成品 -------------------------------
 
     [Fact]
@@ -302,7 +340,7 @@ public sealed class CloudArchiveTests
     public async Task CancelByUser_LeavesNoFiles_AndNoExporterCall()
     {
         using var target = new TempFolder();
-        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(true, 14) };
+        var store = new FakeSettingsStore { Settings = new HomeworkGradingSettings(CloudArchiveEnabled: true, CloudArchiveRetentionDays: 14) };
         var exporter = new FakeExporter();
         var vm = CreateVm(store, exporter, new FakeRequestCounter(),
             [new CloudArchivePaper("p.png", "p")],
