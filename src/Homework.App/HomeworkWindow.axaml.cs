@@ -234,6 +234,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnDeletePage(object? sender, RoutedEventArgs e) => Workspace?.DeleteSelectedPage();
 
+    private void OnClearPageGrading(object? sender, RoutedEventArgs e) =>
+        Workspace?.ClearSelectedPageGrading();
+
     private void OnUnmatchPage(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: PageItemViewModel page }) Workspace?.UnmatchPage(page);

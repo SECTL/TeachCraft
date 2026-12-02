@@ -1,4 +1,6 @@
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Homework.Core.Grading;
 using Homework.Core.Models;
 
 namespace Homework.App;
@@ -65,10 +67,174 @@ public sealed partial class PageItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>本页是否已有批改结果——空字典与 null 都按「未批改」处理。</summary>
+    public bool HasGrading => Page.Grading is { Count: > 0 };
+
+    public int GradingQuestionCount => Page.Grading?.Count ?? 0;
+
+    /// <summary>非「全对」的题数；待人工审查的题也算问题，但徽标会优先显示待审查数。</summary>
+    public int GradingProblemCount =>
+        Page.Grading?.Values.Count(r => r.Verdict != GradingVerdict.Correct) ?? 0;
+
+    public int ManualReviewQuestionCount =>
+        Page.Grading?.Values.Count(r => r.NeedsManualReview) ?? 0;
+
+    public bool GradingNeedsManualReview => HasGrading && ManualReviewQuestionCount > 0;
+
+    /// <summary>页行批改徽标：全对 / N 处问题 / N 题待人工审查 / 未批改。</summary>
+    public string GradingBadge => !HasGrading
+        ? "未批改"
+        : GradingNeedsManualReview
+            ? $"{ManualReviewQuestionCount} 题待人工审查"
+            : GradingProblemCount > 0
+                ? $"{GradingProblemCount} 处问题"
+                : "全对";
+
+    public string GradingBadgeReason
+    {
+        get
+        {
+            if (!HasGrading) return "本页还没有批改结果。";
+            if (GradingNeedsManualReview)
+                return $"共 {GradingQuestionCount} 题：{GradingProblemCount} 处问题，{ManualReviewQuestionCount} 题待人工审查。";
+            return GradingProblemCount > 0
+                ? $"共 {GradingQuestionCount} 题：{GradingProblemCount} 处问题。"
+                : $"共 {GradingQuestionCount} 题：全部正确。";
+        }
+    }
+
     public string PageNumberText => Page.Kind == HomeworkPageKind.PdfPage
         ? $"第{Page.SourcePageNumber}页"
         : "图片";
 
     [ObservableProperty] private string _thumbnailPath = string.Empty;
     [ObservableProperty] private bool _isSelected;
+}
+
+/// <summary>改判下拉的一项；界面直接显示中文标签，值仍用 Core 的枚举。</summary>
+public sealed record GradingVerdictOption(GradingVerdict Value, string Label)
+{
+    public static readonly IReadOnlyList<GradingVerdictOption> All =
+    [
+        new(GradingVerdict.Correct, "全对"),
+        new(GradingVerdict.Incorrect, "有错"),
+        new(GradingVerdict.Partial, "部分对"),
+        new(GradingVerdict.Blank, "空白"),
+        new(GradingVerdict.Unreadable, "看不清"),
+    ];
+
+    public static GradingVerdictOption From(GradingVerdict verdict) =>
+        All.FirstOrDefault(o => o.Value == verdict) ?? All[0];
+
+    public static string LabelFor(GradingVerdict verdict) => From(verdict).Label;
+
+    public override string ToString() => Label;
+}
+
+/// <summary>逐题高亮类型：普通、需要留意（黄）、待人工审查（橙）。</summary>
+public enum GradingHighlightKind
+{
+    None,
+    Warning,
+    ManualReview,
+}
+
+/// <summary>
+/// 右侧逐题复核的一行。只读展示模型结果，改动判定时经回调交给批次视图模型，
+/// 由它复制字典、替换该题并走 RecordChange，绝不在这里原地改 page.Grading。
+/// </summary>
+public sealed class GradingQuestionRowViewModel : ObservableObject
+{
+    private static readonly IBrush PaperBrush = new SolidColorBrush(Color.Parse("#FAF9F5"));
+    private static readonly IBrush WarningBrush = new SolidColorBrush(Color.Parse("#FFF2CC"));
+    private static readonly IBrush ManualReviewBrush = new SolidColorBrush(Color.Parse("#F8CBAD"));
+
+    private readonly Action<GradingVerdict> _overrideVerdict;
+    private GradingVerdictOption _selectedVerdict;
+
+    public GradingQuestionRowViewModel(
+        string questionId, GradingResult result, Action<GradingVerdict> overrideVerdict)
+    {
+        QuestionId = questionId;
+        Result = result;
+        _overrideVerdict = overrideVerdict;
+        _selectedVerdict = GradingVerdictOption.From(result.Verdict);
+    }
+
+    public string QuestionId { get; }
+    public GradingResult Result { get; }
+    public GradingVerdict Verdict => Result.Verdict;
+    public string Label => $"第 {QuestionId} 题";
+
+    public IReadOnlyList<GradingVerdictOption> VerdictOptions => GradingVerdictOption.All;
+
+    /// <summary>下拉当前项；用户改选即回调，真正的写入由 BatchWorkspaceViewModel 负责。</summary>
+    public GradingVerdictOption SelectedVerdict
+    {
+        get => _selectedVerdict;
+        set
+        {
+            if (value is null || _selectedVerdict.Value == value.Value) return;
+            _selectedVerdict = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(VerdictLabel));
+            _overrideVerdict(value.Value);
+        }
+    }
+
+    public string VerdictLabel => _selectedVerdict.Label;
+
+    public string? StudentAnswer => Result.StudentAnswer;
+    public string? CorrectAnswer => Result.CorrectAnswer;
+    public string? ModelSolvedAnswer => Result.ModelSolvedAnswer;
+    public string? Reason => Result.Reason;
+    public string? ReviewReason => Result.ReviewReason;
+    public string? TeacherNote => Result.TeacherNote;
+
+    public string StudentAnswerText => Display(StudentAnswer);
+    public string CorrectAnswerText => Display(CorrectAnswer);
+    public string ModelSolvedAnswerText => Display(ModelSolvedAnswer);
+    public string ReasonText => Display(Reason);
+    public string ReviewReasonText => Display(ReviewReason);
+    public string TeacherNoteText => Display(TeacherNote);
+
+    public string ConfidenceText => Result.Confidence is double confidence
+        ? $"置信度 {confidence * 100d:0}%"
+        : "置信度未知";
+
+    public string ScoreText => Result.ShowScore ? $"分值 {Result.Score:0.##}" : string.Empty;
+
+    /// <summary>低置信度：与 GradingResult.FromJson 的 0.6 阈值保持一致。</summary>
+    public bool IsLowConfidence => Result.Confidence is < 0.6d;
+
+    /// <summary>模型自解答案与老师给出的标准答案不一致；任一侧为空时不误报。</summary>
+    public bool ModelAnswerDiffers => AnswersDiffer(Result.ModelSolvedAnswer, Result.CorrectAnswer);
+
+    public bool IsUnstable => Result.Unstable;
+    public bool NeedsManualReview => Result.NeedsManualReview;
+
+    /// <summary>黄底条件：低置信度、模型自解与老师答案不一致、Unstable。</summary>
+    public bool HasWarningHighlight => IsLowConfidence || ModelAnswerDiffers || IsUnstable;
+
+    /// <summary>待人工审查用橙底覆盖黄底，便于和普通警告区分。</summary>
+    public GradingHighlightKind HighlightKind => NeedsManualReview
+        ? GradingHighlightKind.ManualReview
+        : HasWarningHighlight
+            ? GradingHighlightKind.Warning
+            : GradingHighlightKind.None;
+
+    public IBrush HighlightBrush => HighlightKind switch
+    {
+        GradingHighlightKind.ManualReview => ManualReviewBrush,
+        GradingHighlightKind.Warning => WarningBrush,
+        _ => PaperBrush,
+    };
+
+    private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
+
+    private static bool AnswersDiffer(string? left, string? right)
+    {
+        if (string.IsNullOrWhiteSpace(left) || string.IsNullOrWhiteSpace(right)) return false;
+        return !string.Equals(left.Trim(), right.Trim(), StringComparison.Ordinal);
+    }
 }
