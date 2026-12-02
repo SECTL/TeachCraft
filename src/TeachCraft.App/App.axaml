@@ -869,6 +869,16 @@
             <Setter Property="BorderThickness" Value="0,1,0,0" />
             <Setter Property="Padding" Value="20,12" />
         </Style>
+        <!-- 1.46.x：Border.notice 由云存档窗口的局部样式提升为全局——批改 / 云存档界面
+             禁止新增局部 <Style>（守护⑩），视觉规格与既局部定义逐字一致，ScanTaskWindow
+             的同名局部样式保留（局部优先，外观不变）。 -->
+        <Style Selector="Border.notice">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentWashBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="13,11" />
+        </Style>
         <Style Selector="Border.busy-overlay">
             <Setter Property="Background" Value="#B8FAF9F5" />
         </Style>
