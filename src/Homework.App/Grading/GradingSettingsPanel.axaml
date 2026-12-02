@@ -1,0 +1,45 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:grading="using:Homework.App.Grading"
+             x:Class="Homework.App.Grading.GradingSettingsPanel"
+             x:DataType="grading:GradingSettingsViewModel">
+    <Border Classes="panel" Padding="12" Margin="0,2,0,0">
+        <StackPanel Spacing="8">
+            <Grid ColumnDefinitions="*,Auto">
+                <TextBlock Text="批改设置" Classes="section-title" />
+                <TextBlock Grid.Column="1" Text="GRADING" Classes="eyebrow" />
+            </Grid>
+            <CheckBox Content="启用 AI 批改（默认关闭；只在显式发起批改时连接模型）"
+                      IsChecked="{Binding Enabled, Mode=TwoWay}"
+                      AutomationProperties.Name="批改开关" />
+            <CheckBox Content="云存档（导出到老师选定的本机文件夹，不经过网络）"
+                      IsChecked="{Binding CloudArchiveEnabled, Mode=TwoWay}"
+                      AutomationProperties.Name="云存档开关" />
+            <StackPanel Spacing="4">
+                <TextBlock Text="接口地址" Classes="field-label" />
+                <TextBox Classes="field" PlaceholderText="OpenAI 兼容接口地址，如 api.example.com/v1"
+                         Text="{Binding BaseUrl, Mode=TwoWay}"
+                         AutomationProperties.Name="接口地址" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+                <TextBlock Text="模型" Classes="field-label" />
+                <TextBox Classes="field" PlaceholderText="用于批改的视觉模型名称"
+                         Text="{Binding Model, Mode=TwoWay}"
+                         AutomationProperties.Name="模型" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+                <TextBlock Text="API key（掩码显示，只保存在这台电脑）" Classes="field-label" />
+                <TextBox Classes="field" PasswordChar="•" PlaceholderText="粘贴 API key"
+                         Text="{Binding ApiKey, Mode=TwoWay}"
+                         AutomationProperties.Name="API 密钥" />
+            </StackPanel>
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button Classes="primary" Content="保存" Click="OnSave"
+                        AutomationProperties.Name="保存批改设置" />
+                <Button Classes="ghost" Content="收起" Click="OnClose"
+                        AutomationProperties.Name="收起批改设置" />
+            </StackPanel>
+            <TextBlock Text="{Binding StatusText}" Classes="helper" TextWrapping="Wrap" />
+        </StackPanel>
+    </Border>
+</UserControl>

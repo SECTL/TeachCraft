@@ -2131,6 +2131,117 @@ public partial class App : Application
                     while (gradingViewModel.IsBusy && DateTime.UtcNow < deadline) await Task.Delay(20);
                     var busyAfterFinish = gradingViewModel.IsBusy;
 
+                    // —— todo 31：三条入口（批改模板 / 批改设置 / 云存档）——
+                    var entryButtons = gradingWindow.GetVisualDescendants().OfType<Button>().ToList();
+                    var templateEntryButton = entryButtons.FirstOrDefault(b => string.Equals(
+                            AutomationProperties.GetName(b), "批改模板", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到「批改模板…」入口按钮。");
+                    var settingsEntryButton = entryButtons.FirstOrDefault(b => string.Equals(
+                            AutomationProperties.GetName(b), "批改设置", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到「批改设置」入口按钮。");
+                    var archiveEntryButton = entryButtons.FirstOrDefault(b => string.Equals(
+                            AutomationProperties.GetName(b), "云存档", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到「云存档…」入口按钮。");
+                    var manualButton = entryButtons.FirstOrDefault(b => string.Equals(
+                            AutomationProperties.GetName(b), "人工批改", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到「人工批改」按钮。");
+
+                    // 批改设置：展开面板 → 数出必填四字段 + 云存档开关 → 改地址保存 →
+                    // 走查存储确实收到（走 TrySave 路径）→ AI 批改按钮保持可用。
+                    settingsEntryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Task.Delay(200);
+                    var settingsPanel = gradingWindow.GetVisualDescendants()
+                        .OfType<Homework.App.Grading.GradingSettingsPanel>().FirstOrDefault()
+                        ?? throw new InvalidOperationException("走查找不到批改设置面板。");
+                    string[] requiredSettingsFields = ["批改开关", "接口地址", "模型", "API 密钥"];
+                    var settingsFields = settingsPanel.GetVisualDescendants()
+                        .Select(AutomationProperties.GetName)
+                        .Count(n => n is not null && requiredSettingsFields.Contains(n, StringComparer.Ordinal));
+                    var archiveSwitchPresent = settingsPanel.GetVisualDescendants()
+                        .Any(c => string.Equals(AutomationProperties.GetName(c), "云存档开关", StringComparison.Ordinal));
+                    var keyBox = settingsPanel.GetVisualDescendants().OfType<TextBox>()
+                        .FirstOrDefault(t => string.Equals(AutomationProperties.GetName(t), "API 密钥", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到 API 密钥输入框。");
+                    var keyMasked = keyBox.PasswordChar != '\0';
+                    var urlBox = settingsPanel.GetVisualDescendants().OfType<TextBox>()
+                        .FirstOrDefault(t => string.Equals(AutomationProperties.GetName(t), "接口地址", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到接口地址输入框。");
+                    urlBox.Text = "https://grader.example.test/v2";
+                    var saveSettingsButton = settingsPanel.GetVisualDescendants().OfType<Button>()
+                        .FirstOrDefault(b => string.Equals(AutomationProperties.GetName(b), "保存批改设置", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到「保存批改设置」按钮。");
+                    saveSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Task.Delay(250);
+                    var settingsAfterSave = settingsStore.Settings;
+                    var settingsSaved = string.Equals(settingsAfterSave.BaseUrl, "https://grader.example.test/v2", StringComparison.Ordinal);
+                    var canRunAfterSave = gradingButton.IsEnabled;
+                    settingsEntryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Task.Delay(150);
+
+                    // 批改模板：清空模板让「人工批改」置灰 → 入口打开编辑器（导入回调必须已被宿主注入）→
+                    // 框选并保存 → 回主窗口后下拉出现模板、人工批改 / 按题批解锁。
+                    templateStore.Templates = [];
+                    gradingWindow.ReloadGradingOptions();
+                    await Task.Delay(150);
+                    var manualBeforeTemplate = manualButton.IsEnabled;
+                    templateEntryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    deadline = DateTime.UtcNow.AddSeconds(5);
+                    Homework.App.Grading.GradingTemplateWindow? editorWindow = null;
+                    while (editorWindow is null && DateTime.UtcNow < deadline)
+                    {
+                        editorWindow = desktop.Windows
+                            .OfType<Homework.App.Grading.GradingTemplateWindow>()
+                            .FirstOrDefault();
+                        if (editorWindow is null) await Task.Delay(20);
+                    }
+
+                    if (editorWindow is null)
+                        throw new InvalidOperationException("批改模板入口没有打开编辑器。");
+                    var editorVm = editorWindow.ViewModel;
+                    var importCallbackAssigned = editorVm.ImportAnswerSheetAsync is not null;
+                    editorVm.AddRegion(new Homework.Core.Recognition.NormalizedRect(0.12, 0.12, 0.6, 0.2));
+                    editorVm.Questions[0].Answer = "3";
+                    var templateSaved = editorVm.SaveTemplate();
+                    editorWindow.Close();
+                    deadline = DateTime.UtcNow.AddSeconds(5);
+                    while (manualButton.IsEnabled == manualBeforeTemplate && DateTime.UtcNow < deadline) await Task.Delay(20);
+                    await Task.Delay(250);
+                    var templateCombo = gradingWindow.GetVisualDescendants().OfType<ComboBox>()
+                        .FirstOrDefault(c => string.Equals(AutomationProperties.GetName(c), "批改模板", StringComparison.Ordinal));
+                    var templateCount = templateCombo?.ItemsSource?
+                        .OfType<Homework.Core.Grading.GradingTemplate>().Count() ?? 0;
+                    // 这里必须先拍下解锁结果：后面的 noTemplate 探针会清空模板，把人工批改重新置灰。
+                    var manualUnlockedAfterTemplate = manualButton.IsEnabled;
+                    var questionMajorUnlocked = entryButtons.First(b => string.Equals(
+                            AutomationProperties.GetName(b), "按题批", StringComparison.Ordinal)).IsEnabled;
+
+                    // 云存档：开关关 → 入口置灰；开关开 → 可点且窗口打开并看到本批页数（零请求）。
+                    settingsStore.Settings = settingsAfterSave with { CloudArchiveEnabled = false };
+                    gradingWindow.ReloadGradingOptions();
+                    await Task.Delay(150);
+                    var archiveDisabledWhenOff = archiveEntryButton.IsEnabled;
+                    settingsStore.Settings = settingsAfterSave with { CloudArchiveEnabled = true };
+                    gradingWindow.ReloadGradingOptions();
+                    await Task.Delay(150);
+                    var archiveEnabledWhenOn = archiveEntryButton.IsEnabled;
+                    archiveEntryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    deadline = DateTime.UtcNow.AddSeconds(5);
+                    Homework.App.Cloud.CloudArchiveWindow? archiveWindow = null;
+                    while (archiveWindow is null && DateTime.UtcNow < deadline)
+                    {
+                        archiveWindow = desktop.Windows
+                            .OfType<Homework.App.Cloud.CloudArchiveWindow>()
+                            .FirstOrDefault();
+                        if (archiveWindow is null) await Task.Delay(20);
+                    }
+
+                    if (archiveWindow is null)
+                        throw new InvalidOperationException("云存档入口没有打开云存档窗口。");
+                    var archivePapers = archiveWindow.ViewModel.PaperCount;
+                    var archiveRequests = archiveWindow.ViewModel.RequestCount;
+                    archiveWindow.Close();
+                    await Task.Delay(200);
+
                     // 关闭开关：按钮置灰且提示含「未启用」；即使事件被强行触发也不得调用引擎。
                     settingsStore.Settings = settingsStore.Settings with { Enabled = false };
                     gradingWindow.ReloadGradingOptions();
@@ -2153,9 +2264,19 @@ public partial class App : Application
                         $"button=AI 批改; enabled={enabledWhileBusy}; busy=True; template={busyTemplate}; " +
                         $"clicks=2; engineCalls={callsAfterSecondClick}; busyAfterFinish={busyAfterFinish}; " +
                         $"window={gradingWindow.Bounds.Size}\n" +
+                        $"entries: templateEntry=True; settingsEntry=True; settingsFields={settingsFields}; " +
+                        $"archiveSwitch={archiveSwitchPresent}; keyMasked={keyMasked}; " +
+                        $"settingsSaved={settingsSaved}; canRunAfterSave={canRunAfterSave}; " +
+                        $"importCallback={importCallbackAssigned}; templateSaved={templateSaved}; " +
+                        $"manualUnlocked={manualUnlockedAfterTemplate}; questionMajorUnlocked={questionMajorUnlocked}; templates={templateCount}; " +
+                        $"archiveEntry=True; archiveDisabledWhenOff={archiveDisabledWhenOff}; " +
+                        $"archiveEnabledWhenOn={archiveEnabledWhenOn}; archivePapers={archivePapers}; " +
+                        $"archiveRequests={archiveRequests}\n" +
                         $"disabled: enabled={disabledEnabled}; tooltip={disabledTip}; " +
                         $"engineCallsAfterClick={callsAfterDisabledClick}\n" +
                         $"noTemplate: enabled={noTemplateEnabled}; template=None; tooltip={noTemplateTip}";
+                    if (state.Contains("sk-walkthrough", StringComparison.Ordinal))
+                        throw new InvalidOperationException("走查状态串泄露了 API key。");
                     File.WriteAllText(gradingTarget + ".state.txt", state);
                     Console.WriteLine(state);
                     gradingWindow.Close();
@@ -2928,13 +3049,18 @@ public partial class App : Application
         public Homework.Core.Grading.GradingTemplate? Load(Guid id) =>
             Templates.FirstOrDefault(t => t.Id == id);
 
+        // 走查要验证「编辑器里新建 / 保存 → 主窗口下拉出现该模板」这条真实链路，
+        // 所以 Save 必须落到内存列表（按 Id 覆盖或追加），不能像以前那样丢弃。
         public void Save(Homework.Core.Grading.GradingTemplate t)
         {
+            var list = Templates.ToList();
+            var index = list.FindIndex(x => x.Id == t.Id);
+            if (index >= 0) list[index] = t;
+            else list.Add(t);
+            Templates = list;
         }
 
-        public void Delete(Guid id)
-        {
-        }
+        public void Delete(Guid id) => Templates = Templates.Where(t => t.Id != id).ToList();
 
         public string? LastError => null;
     }

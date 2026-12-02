@@ -1391,6 +1391,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ManualGradedCount));
         OnPropertyChanged(nameof(ManualTotalCount));
         OnPropertyChanged(nameof(ManualGradingProgress));
+        OnPropertyChanged(nameof(CanOpenCloudArchive));
+        OnPropertyChanged(nameof(CloudArchiveEntryTip));
     }
 
     private void RaiseUndoRedo()
@@ -1476,6 +1478,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private IReadOnlyList<GradingTemplate> _gradingTemplates = Array.Empty<GradingTemplate>();
     private GradingTemplate? _selectedGradingTemplate;
     private bool _gradingEnabled;
+    private HomeworkGradingSettings _gradingSettings = HomeworkGradingSettings.Default;
+    private bool _isGradingSettingsOpen;
+    private bool _isGradingWindowBusy;
 
     /// <summary>本机模板列表，来自 <see cref="IGradingTemplateStore.List"/>；由窗口在打开批次时注入。</summary>
     public IReadOnlyList<GradingTemplate> GradingTemplates
@@ -1516,9 +1521,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     /// <summary>按钮悬浮提示：先说清为什么不能点，再说明将用哪份模板。</summary>
     public string GradingButtonTip => !_gradingEnabled
-        ? "未启用批改。请先在批改设置中打开开关。"
+        ? "未启用批改。请先在「批改设置」里打开开关。"
         : _selectedGradingTemplate is null
-            ? "还没有批改模板，请先在「模板…」里新建一个。"
+            ? "还没有批改模板，请先在「批改模板…」里新建一个。"
             : $"用模板「{_selectedGradingTemplate.Name}」批改已匹配的页。";
 
     /// <summary>注入本机批改设置与模板列表；按 Id 保留当前选择，模板被删时退回第一项。</summary>
@@ -1527,6 +1532,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(settings);
         ArgumentNullException.ThrowIfNull(templates);
 
+        _gradingSettings = settings;
         _gradingEnabled = settings.Enabled;
         GradingTemplates = templates;
 
@@ -1547,7 +1553,44 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ManualGradedCount));
         OnPropertyChanged(nameof(ManualTotalCount));
         OnPropertyChanged(nameof(ManualGradingProgress));
+        OnPropertyChanged(nameof(CanOpenCloudArchive));
+        OnPropertyChanged(nameof(CloudArchiveEntryTip));
     }
+
+    /// <summary>批改设置编辑面板是否展开（识别工具区「批改设置」按钮切换；与批改状态无关，切换不丢状态）。</summary>
+    public bool IsGradingSettingsOpen
+    {
+        get => _isGradingSettingsOpen;
+        set => SetProperty(ref _isGradingSettingsOpen, value);
+    }
+
+    /// <summary>
+    /// 宿主把窗口级忙碌推给工作区：忙碌中云存档入口按 <see cref="CloudArchivePolicy"/> 置灰。
+    /// 只影响入口门控，不改任何批改状态。
+    /// </summary>
+    public bool IsGradingWindowBusy
+    {
+        get => _isGradingWindowBusy;
+        set
+        {
+            if (!SetProperty(ref _isGradingWindowBusy, value)) return;
+            OnPropertyChanged(nameof(CanOpenCloudArchive));
+            OnPropertyChanged(nameof(CloudArchiveEntryTip));
+        }
+    }
+
+    /// <summary>云存档入口门控：与云存档窗口内的 ViewModel 共用 <see cref="CloudArchivePolicy.CanExport"/> 一份口径。</summary>
+    public bool CanOpenCloudArchive =>
+        CloudArchivePolicy.CanExport(_gradingSettings, HasPages, _isGradingWindowBusy);
+
+    /// <summary>入口悬浮提示：先说清为什么置灰，再说明导出动作本身。</summary>
+    public string CloudArchiveEntryTip => !_gradingSettings.CloudArchiveEnabled
+        ? "云存档未开启。请先在「批改设置」里打开云存档开关。"
+        : !HasPages
+            ? "还没有试卷页，导入作业页后才能存档。"
+            : _isGradingWindowBusy
+                ? "正在处理，结束后再打开云存档。"
+                : "把当前批次的试卷页与批改结果导出到老师选定的文件夹；当前服务不支持云端存储，不经过网络。";
 
     /// <summary>批改服务拒绝（401/403）的固定文案，与 HttpGradingEngine 一致；命中即整批中止。</summary>
     private const string GradingAuthRejectedText = "批改服务拒绝";
@@ -1748,7 +1791,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public string ManualGradingTip =>
         _selectedGradingTemplate is null
-            ? "还没有批改模板，请先在「模板…」里新建一个。人工批改不需要打开 AI 开关。"
+            ? "还没有批改模板，请先在「批改模板…」里新建一个。人工批改不需要打开 AI 开关。"
             : $"用模板「{_selectedGradingTemplate.Name}」在预览上点选题目区域逐题判定，全程不联网。";
 
     /// <summary>人工批改模式：开启后在预览上叠加模板题目区域，点选即弹出判定。</summary>
@@ -1945,7 +1988,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var template = _selectedGradingTemplate;
         if (template is null)
         {
-            SetStatus("还没有批改模板，请先在「模板…」里新建一个。");
+            SetStatus("还没有批改模板，请先在「批改模板…」里新建一个。");
             return false;
         }
 
@@ -2104,7 +2147,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public string QuestionMajorTip =>
         _selectedGradingTemplate is null
-            ? "还没有批改模板，请先在「模板…」里新建一个。按题批不需要打开 AI 开关。"
+            ? "还没有批改模板，请先在「批改模板…」里新建一个。按题批不需要打开 AI 开关。"
             : $"用模板「{_selectedGradingTemplate.Name}」把同一道题的全班答卷放在一起批。";
 
     /// <summary>按题批模式；与人工批改互斥——两套界面都吃同一个预览与状态，同时开会互相遮挡。</summary>
