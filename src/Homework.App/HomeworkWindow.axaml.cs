@@ -607,6 +607,58 @@ public partial class HomeworkWindow : Window, IScanImportSink
             Workspace?.JumpToManualReview(item);
     }
 
+    // ----------------------------- 按题批（同一题、全班一起批） -----------------------------
+
+    private void OnToggleQuestionMajor(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        if (Workspace is not { } ws) return;
+        ws.IsQuestionMajor = !ws.IsQuestionMajor;
+    }
+
+    private void OnSelectQuestionMajorQuestion(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: QuestionMajorQuestionRowViewModel row })
+            Workspace?.SelectQuestionMajorQuestion(row);
+    }
+
+    private void OnQuestionMajorCardVerdict(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button
+            {
+                DataContext: QuestionMajorCardViewModel card,
+                CommandParameter: GradingVerdict verdict,
+            })
+            Workspace?.QuestionMajorCardVerdict(card.PageId, verdict);
+    }
+
+    private void OnQuestionMajorCurrentCorrect(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorCurrentVerdict(GradingVerdict.Correct);
+
+    private void OnQuestionMajorCurrentPartial(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorCurrentVerdict(GradingVerdict.Partial);
+
+    private void OnQuestionMajorCurrentIncorrect(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorCurrentVerdict(GradingVerdict.Incorrect);
+
+    private void OnQuestionMajorSaveNote(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorSaveNote();
+
+    private void OnQuestionMajorAllCorrect(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorBatchRemaining(GradingVerdict.Correct);
+
+    private void OnQuestionMajorAllIncorrect(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorBatchRemaining(GradingVerdict.Incorrect);
+
+    private void OnQuestionMajorClearAi(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorBatchClearAi();
+
+    private void OnQuestionMajorPrevPage(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorPrevPage();
+
+    private void OnQuestionMajorNextPage(object? sender, RoutedEventArgs e) =>
+        Workspace?.QuestionMajorNextPage();
+
     /// <summary>
     /// 人工批改模式下点击预览：命中模板题目区域就选中该题并弹出判定，没有命中就照常平移。
     /// 坐标按预览面板尺寸归一化，与模板区域的归一化矩形同一坐标系。

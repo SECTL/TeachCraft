@@ -1191,6 +1191,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         Students.Clear();
         StudentPages.Clear();
         ClassFilters.Clear();
+        QuestionMajorQuestions.Clear();
+        QuestionMajorCards.Clear();
+        _questionMajorAllCards.Clear();
+        _selectedQuestionMajorQuestionId = null;
+        _selectedQuestionMajorCard = null;
+        _questionMajorPage = 1;
         _selectedPage = null;
         _selectedStudent = null;
         _selectedClassFilter = null;
@@ -1293,6 +1299,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSelectedStudent));
         OnPropertyChanged(nameof(SelectedStudentPagesTitle));
         RefreshStudentPages();
+
+        // 按题批的题目进度与卡片流都来自批次状态；任何一侧的改动经 Refresh 立刻反映到这里。
+        RebuildQuestionMajorQuestions();
+        RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: false);
 
         RaiseDerived();
     }
@@ -1469,10 +1479,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             if (!SetProperty(ref _selectedGradingTemplate, value)) return;
             RebuildManualQuestionRegions();
+            RebuildQuestionMajorQuestions();
+            RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: true);
             OnPropertyChanged(nameof(CanRunGrading));
             OnPropertyChanged(nameof(GradingButtonTip));
             OnPropertyChanged(nameof(CanEnterManualGrading));
             OnPropertyChanged(nameof(ManualGradingTip));
+            OnPropertyChanged(nameof(CanEnterQuestionMajor));
+            OnPropertyChanged(nameof(QuestionMajorTip));
             OnPropertyChanged(nameof(ManualGradedCount));
             OnPropertyChanged(nameof(ManualTotalCount));
             OnPropertyChanged(nameof(ManualGradingProgress));
@@ -1503,10 +1517,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         if (!keep) SelectedGradingTemplate = templates.FirstOrDefault();
 
         RebuildManualQuestionRegions();
+        RebuildQuestionMajorQuestions();
+        RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: true);
         OnPropertyChanged(nameof(CanRunGrading));
         OnPropertyChanged(nameof(GradingButtonTip));
         OnPropertyChanged(nameof(CanEnterManualGrading));
         OnPropertyChanged(nameof(ManualGradingTip));
+        OnPropertyChanged(nameof(CanEnterQuestionMajor));
+        OnPropertyChanged(nameof(QuestionMajorTip));
         OnPropertyChanged(nameof(ManualGradedCount));
         OnPropertyChanged(nameof(ManualTotalCount));
         OnPropertyChanged(nameof(ManualGradingProgress));
@@ -1721,6 +1739,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _isManualGrading, value)) return;
+            if (value && _isQuestionMajor)
+            {
+                // 两个批改界面互斥：进人工批改就退出按题批，避免两套叠加层同时生效。
+                _isQuestionMajor = false;
+                OnPropertyChanged(nameof(IsQuestionMajor));
+            }
             _manualCoalescePageId = null;
             CancelManualVerdict();
             RebuildManualQuestionRegions();
@@ -1881,9 +1905,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     /// 人工批改写入路径，与 todo 16 的改判同构：复制整份字典 → 只替换该题 → SetGrading → RecordChange，
     /// 绝不原地改 page.Grading。未批过的题用 GradingResult.Manual 构造（ShowScore 按模板 ScoreMode），
     /// 已批过的题在 old 上 with 覆盖判定并清 Unstable / NeedsManualReview / ReviewReason。
-    /// 逐项相等则不写、不记撤销步。返回是否视为完成（含「已是这个判定」的无写确认）。
+    /// <paramref name="note"/> 非空时随判定写进 TeacherNote（作答评价，与模型 Reason 分开），
+    /// 为 null 时保留原评价不动。逐项相等则不写、不记撤销步。返回是否视为完成（含「已是这个判定」的无写确认）。
     /// </summary>
-    public bool ApplyManualVerdict(Guid pageId, string questionId, GradingVerdict verdict, double? score)
+    public bool ApplyManualVerdict(
+        Guid pageId, string questionId, GradingVerdict verdict, double? score, string? note = null)
     {
         if (Batch.State != HomeworkBatchState.Editing)
         {
@@ -1930,12 +1956,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 NeedsManualReview = false,
                 ReviewReason = null,
                 IsManual = true,
+                TeacherNote = note ?? current.TeacherNote,
             };
         }
         else
         {
             next[questionId] = GradingResult.Manual(
-                verdict, score ?? question.Score, question.Rect, null,
+                verdict, score ?? question.Score, question.Rect, note,
                 showScore: template.ScoreMode == GradingScoreMode.Points);
         }
 
@@ -2029,5 +2056,454 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             }
         }
         OnPropertyChanged(nameof(HasManualReviewQueue));
+    }
+
+    // ----------------------------- 按题批（同一题、全班一起批） -----------------------------
+
+    private bool _isQuestionMajor;
+    private string? _selectedQuestionMajorQuestionId;
+    private QuestionMajorCardViewModel? _selectedQuestionMajorCard;
+    private readonly List<QuestionMajorCardViewModel> _questionMajorAllCards = [];
+    private int _questionMajorPageSize = 20;
+    private int _questionMajorPage = 1;
+    private bool _questionMajorAutoJump = true;
+    private string _questionMajorNote = string.Empty;
+
+    public ObservableCollection<QuestionMajorQuestionRowViewModel> QuestionMajorQuestions { get; } = [];
+    public ObservableCollection<QuestionMajorCardViewModel> QuestionMajorCards { get; } = [];
+
+    public IReadOnlyList<int> QuestionMajorPageSizeOptions { get; } = [20, 40];
+
+    /// <summary>按题批只需要模板（出题号与判分方式），与人工批改一样不依赖 AI 开关。</summary>
+    public bool CanEnterQuestionMajor => _selectedGradingTemplate is not null;
+
+    public string QuestionMajorTip =>
+        _selectedGradingTemplate is null
+            ? "还没有批改模板，请先在「模板…」里新建一个。按题批不需要打开 AI 开关。"
+            : $"用模板「{_selectedGradingTemplate.Name}」把同一道题的全班答卷放在一起批。";
+
+    /// <summary>按题批模式；与人工批改互斥——两套界面都吃同一个预览与状态，同时开会互相遮挡。</summary>
+    public bool IsQuestionMajor
+    {
+        get => _isQuestionMajor;
+        set
+        {
+            if (!SetProperty(ref _isQuestionMajor, value)) return;
+            if (value && _isManualGrading)
+            {
+                _isManualGrading = false;
+                CancelManualVerdict();
+                RebuildManualQuestionRegions();
+                OnPropertyChanged(nameof(IsManualGrading));
+            }
+            _manualCoalescePageId = null;
+            RebuildQuestionMajorQuestions();
+            RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: value);
+            SetStatus(value
+                ? "按题批已开启：左侧选一道题，全班答卷放在一起批。"
+                : "已退出按题批。");
+        }
+    }
+
+    public bool HasQuestionMajorQuestions => QuestionMajorQuestions.Count > 0;
+
+    public bool ShowQuestionMajorQuestionEmptyState =>
+        _selectedGradingTemplate is null || QuestionMajorQuestions.Count == 0;
+
+    public string QuestionMajorQuestionEmptyText =>
+        _selectedGradingTemplate is null
+            ? "还没有批改模板，无法按题批。"
+            : "模板里还没有题目，请先在「模板…」里框选题目区域。";
+
+    public bool ShowQuestionMajorCardEmptyState => QuestionMajorCards.Count == 0;
+
+    public string QuestionMajorCardEmptyText => _selectedQuestionMajorQuestionId is null
+        ? "请先选择一道题。"
+        : "这道题还没有已匹配的答卷页。";
+
+    private void RebuildQuestionMajorQuestions()
+    {
+        QuestionMajorQuestions.Clear();
+        var template = _selectedGradingTemplate;
+        if (template is null)
+        {
+            _selectedQuestionMajorQuestionId = null;
+            OnPropertyChanged(nameof(HasQuestionMajorQuestions));
+            OnPropertyChanged(nameof(ShowQuestionMajorQuestionEmptyState));
+            OnPropertyChanged(nameof(QuestionMajorQuestionEmptyText));
+            return;
+        }
+
+        var ordered = template.Questions.OrderBy(q => q.Id, QuestionIdOrder).ToList();
+        if (_selectedQuestionMajorQuestionId is not { } keepId || ordered.All(q => q.Id != keepId))
+            _selectedQuestionMajorQuestionId = ordered.FirstOrDefault()?.Id;
+
+        foreach (var question in ordered)
+        {
+            var (graded, total) = QuestionMajorIndex.Progress(Batch, question.Id);
+            QuestionMajorQuestions.Add(new QuestionMajorQuestionRowViewModel(
+                question.Id, graded, total, question.Id == _selectedQuestionMajorQuestionId));
+        }
+
+        OnPropertyChanged(nameof(HasQuestionMajorQuestions));
+        OnPropertyChanged(nameof(ShowQuestionMajorQuestionEmptyState));
+        OnPropertyChanged(nameof(QuestionMajorQuestionEmptyText));
+    }
+
+    /// <summary>选中一道题：卡片流重建为该题的全班答卷，分页回到第一页。</summary>
+    public void SelectQuestionMajorQuestion(QuestionMajorQuestionRowViewModel row)
+    {
+        if (row is null || row.QuestionId == _selectedQuestionMajorQuestionId)
+        {
+            if (row is not null)
+                foreach (var item in QuestionMajorQuestions)
+                    item.IsSelected = item.QuestionId == row.QuestionId;
+            return;
+        }
+
+        _selectedQuestionMajorQuestionId = row.QuestionId;
+        foreach (var item in QuestionMajorQuestions) item.IsSelected = item.QuestionId == row.QuestionId;
+        _questionMajorPage = 1;
+        RebuildQuestionMajorCards(null, resetSelection: true);
+    }
+
+    private void RebuildQuestionMajorCards(Guid? preferredPageId, bool resetSelection)
+    {
+        QuestionMajorCards.Clear();
+        _questionMajorAllCards.Clear();
+
+        var template = _selectedGradingTemplate;
+        if (template is not null && _selectedQuestionMajorQuestionId is { } questionId)
+            foreach (var card in QuestionMajorIndex.Build(Batch, template, questionId))
+                _questionMajorAllCards.Add(new QuestionMajorCardViewModel(card));
+
+        var pageCount = Math.Max(1,
+            (int)Math.Ceiling(_questionMajorAllCards.Count / (double)_questionMajorPageSize));
+        if (_questionMajorPage > pageCount) _questionMajorPage = pageCount;
+        if (_questionMajorPage < 1) _questionMajorPage = 1;
+
+        var start = (_questionMajorPage - 1) * _questionMajorPageSize;
+        foreach (var card in _questionMajorAllCards.Skip(start).Take(_questionMajorPageSize))
+            QuestionMajorCards.Add(card);
+
+        QuestionMajorCardViewModel? target = null;
+        if (!resetSelection && preferredPageId.HasValue)
+            target = QuestionMajorCards.FirstOrDefault(c => c.PageId == preferredPageId.Value);
+        target ??= QuestionMajorCards.FirstOrDefault();
+        SetSelectedQuestionMajorCard(target);
+
+        RaiseQuestionMajorDerived();
+    }
+
+    public int QuestionMajorCardCount => _questionMajorAllCards.Count;
+
+    public int QuestionMajorPageCount => Math.Max(1,
+        (int)Math.Ceiling(_questionMajorAllCards.Count / (double)_questionMajorPageSize));
+
+    public int QuestionMajorPage => _questionMajorPage;
+
+    public string QuestionMajorPageText =>
+        $"第 {_questionMajorPage} / {QuestionMajorPageCount} 页 · 共 {_questionMajorAllCards.Count} 份";
+
+    public bool CanQuestionMajorPrevPage => _questionMajorPage > 1;
+
+    public bool CanQuestionMajorNextPage => _questionMajorPage < QuestionMajorPageCount;
+
+    /// <summary>每页 20 或 40 份答卷；其余取值忽略。改每页数量回到第一页。</summary>
+    public int QuestionMajorPageSize
+    {
+        get => _questionMajorPageSize;
+        set
+        {
+            if (value != 20 && value != 40) return;
+            if (!SetProperty(ref _questionMajorPageSize, value)) return;
+            _questionMajorPage = 1;
+            RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: false);
+        }
+    }
+
+    public void QuestionMajorPrevPage()
+    {
+        if (!CanQuestionMajorPrevPage) return;
+        _questionMajorPage--;
+        RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: false);
+    }
+
+    public void QuestionMajorNextPage()
+    {
+        if (!CanQuestionMajorNextPage) return;
+        _questionMajorPage++;
+        RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: false);
+    }
+
+    private void RaiseQuestionMajorDerived()
+    {
+        OnPropertyChanged(nameof(QuestionMajorPage));
+        OnPropertyChanged(nameof(QuestionMajorPageCount));
+        OnPropertyChanged(nameof(QuestionMajorPageText));
+        OnPropertyChanged(nameof(QuestionMajorCardCount));
+        OnPropertyChanged(nameof(CanQuestionMajorPrevPage));
+        OnPropertyChanged(nameof(CanQuestionMajorNextPage));
+        OnPropertyChanged(nameof(ShowQuestionMajorCardEmptyState));
+        OnPropertyChanged(nameof(QuestionMajorCardEmptyText));
+    }
+
+    // ----------------------------- 按题批：当前学生判定面板 -----------------------------
+
+    public QuestionMajorCardViewModel? SelectedQuestionMajorCard
+    {
+        get => _selectedQuestionMajorCard;
+        set => SelectQuestionMajorCard(value);
+    }
+
+    public bool QuestionMajorHasCurrentCard => _selectedQuestionMajorCard is not null;
+
+    public string QuestionMajorCurrentTitle => _selectedQuestionMajorCard is not { } card
+        ? string.Empty
+        : string.IsNullOrEmpty(card.PageHint) ? card.StudentName : $"{card.StudentName} · {card.PageHint}";
+
+    public string QuestionMajorCurrentVerdictText => _selectedQuestionMajorCard is not { } card
+        ? string.Empty
+        : !card.HasResult
+            ? "这道题还没有批改结果。"
+            : card.IsManual
+                ? $"当前判定：{card.VerdictText}（老师已确认）"
+                : $"当前判定：{card.VerdictText}（AI 结论）";
+
+    /// <summary>作答评价草稿：随选中卡片的 TeacherNote 同步，写回经 QuestionMajorSaveNote / 判定按钮落库。</summary>
+    public string QuestionMajorNote
+    {
+        get => _questionMajorNote;
+        set => SetProperty(ref _questionMajorNote, value);
+    }
+
+    /// <summary>批改后自动跳转下一位学生（默认开）：判定落库后选中卡片流的下一份答卷。</summary>
+    public bool QuestionMajorAutoJump
+    {
+        get => _questionMajorAutoJump;
+        set => SetProperty(ref _questionMajorAutoJump, value);
+    }
+
+    public void SelectQuestionMajorCard(QuestionMajorCardViewModel? card)
+    {
+        var resolved = card is null ? null
+            : QuestionMajorCards.FirstOrDefault(c => c.PageId == card.PageId) ?? card;
+        SetSelectedQuestionMajorCard(resolved);
+    }
+
+    private void SetSelectedQuestionMajorCard(QuestionMajorCardViewModel? card)
+    {
+        if (!ReferenceEquals(_selectedQuestionMajorCard, card))
+        {
+            foreach (var item in QuestionMajorCards) item.IsSelected = false;
+            _selectedQuestionMajorCard = card;
+            if (card is not null) card.IsSelected = true;
+        }
+
+        _questionMajorNote = card?.Result?.TeacherNote ?? string.Empty;
+        OnPropertyChanged(nameof(SelectedQuestionMajorCard));
+        OnPropertyChanged(nameof(QuestionMajorHasCurrentCard));
+        OnPropertyChanged(nameof(QuestionMajorCurrentTitle));
+        OnPropertyChanged(nameof(QuestionMajorCurrentVerdictText));
+        OnPropertyChanged(nameof(QuestionMajorNote));
+    }
+
+    /// <summary>批改后自动跳转下一位学生：必要时跨分页翻页再选中下一份答卷。</summary>
+    private void JumpToNextQuestionMajorCard()
+    {
+        if (_selectedQuestionMajorCard is not { } current || _questionMajorAllCards.Count == 0) return;
+        var index = _questionMajorAllCards.FindIndex(c => c.PageId == current.PageId);
+        if (index < 0 || index + 1 >= _questionMajorAllCards.Count) return;
+
+        var next = _questionMajorAllCards[index + 1];
+        _questionMajorPage = (index + 1) / _questionMajorPageSize + 1;
+        RebuildQuestionMajorCards(next.PageId, resetSelection: false);
+    }
+
+    /// <summary>卡片上的勾 / 叉 / 半对：直接按人工判定写入，不动任何评价草稿。</summary>
+    public void QuestionMajorCardVerdict(Guid pageId, GradingVerdict verdict)
+    {
+        if (_selectedQuestionMajorQuestionId is not { } questionId)
+        {
+            SetStatus("请先在左侧选择一道题。");
+            return;
+        }
+        if (ApplyManualVerdict(pageId, questionId, verdict, null) && _questionMajorAutoJump)
+            JumpToNextQuestionMajorCard();
+    }
+
+    /// <summary>
+    /// 右侧面板的三键：判定 + 评价草稿一起落库。草稿为空白时保留原有评价，
+    /// 不因顺手点判定把老师写过的评价清掉。
+    /// </summary>
+    public void QuestionMajorCurrentVerdict(GradingVerdict verdict)
+    {
+        if (_selectedQuestionMajorCard is not { } card)
+        {
+            SetStatus("请先在中间选择一份答卷。");
+            return;
+        }
+        if (_selectedQuestionMajorQuestionId is not { } questionId)
+        {
+            SetStatus("请先在左侧选择一道题。");
+            return;
+        }
+
+        var note = string.IsNullOrWhiteSpace(_questionMajorNote) ? null : _questionMajorNote.Trim();
+        if (ApplyManualVerdict(card.PageId, questionId, verdict, null, note) && _questionMajorAutoJump)
+            JumpToNextQuestionMajorCard();
+    }
+
+    /// <summary>
+    /// 只保存作答评价：判定与分值不变，但沿用改判语义（复制整份字典 → 替换该题 → SetGrading →
+    /// RecordChange；清 Unstable / NeedsManualReview / ReviewReason；IsManual=true；逐项相等不写）。
+    /// 评价依附于一条判定存在：本题还没批改结果时提示先选判定，绝不凭空造一条结论。
+    /// </summary>
+    public void QuestionMajorSaveNote()
+    {
+        if (_selectedQuestionMajorCard is not { } card)
+        {
+            SetStatus("请先在中间选择一份答卷。");
+            return;
+        }
+        if (_selectedQuestionMajorQuestionId is not { } questionId)
+        {
+            SetStatus("请先在左侧选择一道题。");
+            return;
+        }
+
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return;
+        }
+
+        IReadOnlyDictionary<string, GradingResult>? old;
+        try
+        {
+            old = Batch.GradingsOf(card.PageId);
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "保存评价"));
+            return;
+        }
+
+        if (old is null || !old.TryGetValue(questionId, out var current))
+        {
+            SetStatus("本题还没有批改结果，请先选择判定，再保存评价。");
+            return;
+        }
+
+        var note = string.IsNullOrWhiteSpace(_questionMajorNote) ? null : _questionMajorNote.Trim();
+        var next = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+        foreach (var (key, value) in old) next[key] = value;
+        next[questionId] = current with
+        {
+            TeacherNote = note,
+            Unstable = false,
+            NeedsManualReview = false,
+            ReviewReason = null,
+            IsManual = true,
+        };
+
+        if (GradingsEqual(old, next))
+        {
+            SetStatus("评价没有变化，未改动。");
+            return;
+        }
+
+        RecordManualChange(card.PageId, () => Batch.SetGrading(card.PageId, next));
+        SetStatus($"已保存第 {questionId} 题的作答评价。");
+    }
+
+    // ----------------------------- 按题批：批量操作 -----------------------------
+
+    /// <summary>
+    /// 「剩余全对 / 剩余全错」：把当前题里所有 IsManual == false 的条目改成该判定。
+    /// 老师改判过的（IsManual == true）绝不被覆盖，还没有批改结果的页也不动——
+    /// 「剩余」指剩余未确认的条目。批量结论保持 IsManual = false，仍属可被批量触碰的 AI 条目。
+    /// 整批一次 RecordChange，一步撤销。
+    /// </summary>
+    public void QuestionMajorBatchRemaining(GradingVerdict verdict)
+    {
+        if (_selectedQuestionMajorQuestionId is not { } questionId)
+        {
+            SetStatus("请先在左侧选择一道题。");
+            return;
+        }
+
+        var writes = new List<(Guid PageId, IReadOnlyDictionary<string, GradingResult> Next)>();
+        foreach (var page in Batch.Pages)
+        {
+            if (page.StudentId is null) continue;
+            if (page.Grading is not { } grading || !grading.TryGetValue(questionId, out var current)) continue;
+            if (current.IsManual) continue;
+            if (current.Verdict == verdict && !current.Unstable &&
+                !current.NeedsManualReview && current.ReviewReason is null) continue;
+
+            var next = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+            foreach (var (key, value) in grading) next[key] = value;
+            next[questionId] = current with
+            {
+                Verdict = verdict,
+                Unstable = false,
+                NeedsManualReview = false,
+                ReviewReason = null,
+                IsManual = false,
+            };
+            writes.Add((page.Id, next));
+        }
+
+        if (writes.Count == 0)
+        {
+            SetStatus("本题没有需要批量改判的 AI 结果。");
+            return;
+        }
+
+        var label = verdict == GradingVerdict.Correct ? "剩余全对" : "剩余全错";
+        RecordChange($"{label}第 {questionId} 题", () =>
+        {
+            foreach (var (pageId, next) in writes) Batch.SetGrading(pageId, next);
+        });
+        SetStatus($"已把本题 {writes.Count} 份 AI 结论改为「{GradingVerdictOption.LabelFor(verdict)}」，老师改判的未动。");
+    }
+
+    /// <summary>
+    /// 「清空 AI 结果」：删掉当前题里 IsManual == false 的条目，保留老师改判的；
+    /// 整页删空时置空字典（等同未批改）。整批一次 RecordChange，一步撤销。
+    /// </summary>
+    public void QuestionMajorBatchClearAi()
+    {
+        if (_selectedQuestionMajorQuestionId is not { } questionId)
+        {
+            SetStatus("请先在左侧选择一道题。");
+            return;
+        }
+
+        var writes = new List<(Guid PageId, IReadOnlyDictionary<string, GradingResult> Next)>();
+        foreach (var page in Batch.Pages)
+        {
+            if (page.StudentId is null) continue;
+            if (page.Grading is not { } grading || !grading.ContainsKey(questionId)) continue;
+            if (grading[questionId].IsManual) continue;
+
+            var next = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+            foreach (var (key, value) in grading)
+                if (key != questionId) next[key] = value;
+            writes.Add((page.Id, next));
+        }
+
+        if (writes.Count == 0)
+        {
+            SetStatus("本题没有可清空的 AI 结果。");
+            return;
+        }
+
+        RecordChange($"清空第 {questionId} 题的 AI 结果", () =>
+        {
+            foreach (var (pageId, next) in writes) Batch.SetGrading(pageId, next);
+        });
+        SetStatus($"已清空本题 {writes.Count} 份 AI 结果，老师改判的保留。");
     }
 }
