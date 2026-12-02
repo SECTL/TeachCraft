@@ -659,6 +659,21 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void OnQuestionMajorNextPage(object? sender, RoutedEventArgs e) =>
         Workspace?.QuestionMajorNextPage();
 
+    // ----------------------------- 班级进度表（按学生看全班进度） -----------------------------
+
+    private void OnToggleProgressView(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        if (Workspace is not { } ws) return;
+        ws.IsProgressView = !ws.IsProgressView;
+    }
+
+    private void OnProgressGoGrade(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: ClassProgressRowViewModel row })
+            Workspace?.GoGradeStudent(row);
+    }
+
     /// <summary>
     /// 人工批改模式下点击预览：命中模板题目区域就选中该题并弹出判定，没有命中就照常平移。
     /// 坐标按预览面板尺寸归一化，与模板区域的归一化矩形同一坐标系。
