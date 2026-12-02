@@ -37,7 +37,9 @@ public sealed partial class GradingTemplateWindow : Window
 
     private void OnStartSelection(object? sender, RoutedEventArgs e) => ViewModel.StartRegionSelection();
     private void OnApplyRegion(object? sender, RoutedEventArgs e) => ViewModel.ApplyDraftRegion();
+    private void OnFinishSelection(object? sender, RoutedEventArgs e) => ViewModel.FinishRegionSelection();
     private void OnCancelSelection(object? sender, RoutedEventArgs e) => ViewModel.CancelRegionSelection();
+    private void OnAddSubQuestion(object? sender, RoutedEventArgs e) => ViewModel.AddSubQuestion();
 
     private void OnCorrectnessMode(object? sender, RoutedEventArgs e) =>
         ViewModel.ScoreMode = GradingScoreMode.Correctness;

@@ -1,4 +1,7 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Text.RegularExpressions;
+using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Homework.Core;
 using Homework.Core.Grading;
@@ -38,7 +41,15 @@ public sealed partial class GradingQuestionRow : ObservableObject
     public string Id
     {
         get => _id;
-        set => SetProperty(ref _id, value);
+        set
+        {
+            if (SetProperty(ref _id, value))
+            {
+                // 题号带不带点决定列表缩进，改号要同步刷新，缩进才跟着分组走。
+                OnPropertyChanged(nameof(IsSubQuestion));
+                OnPropertyChanged(nameof(ListIndent));
+            }
+        }
     }
 
     public string Label
@@ -71,6 +82,12 @@ public sealed partial class GradingQuestionRow : ObservableObject
         get => _isSelected;
         set => SetProperty(ref _isSelected, value);
     }
+
+    /// <summary>题号带点即小问；题目列表用它缩进并归到大题之下。</summary>
+    public bool IsSubQuestion => Id.Contains('.');
+
+    /// <summary>小问在题目列表里缩进一格，视觉上落在大题之下。</summary>
+    public Thickness ListIndent => IsSubQuestion ? new Thickness(14, 0, 0, 0) : default;
 
     public GradingQuestion ToQuestion() =>
         new(Id.Trim(), Label, Rect, string.IsNullOrWhiteSpace(Answer) ? null : Answer, Score);
@@ -127,6 +144,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private GradingQuestionRow? _selectedQuestion;
     private NormalizedRect? _draftRect;
     private bool _isSelectingRegion;
+    private string _pendingRegionId = string.Empty;
     private IReadOnlyList<GradingTemplate> _templates = Array.Empty<GradingTemplate>();
     private GradingTemplate? _selectedTemplate;
     private int _currentStep = 1;
@@ -142,6 +160,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _answerSource = GradingTemplate.DefaultAnswerSource;
         _answerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
         _scoreMode = GradingTemplate.DefaultScoreMode;
+        PendingRegionId = NextId();
     }
 
     public Guid Id => _id;
@@ -212,20 +231,27 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             foreach (var question in Questions)
                 question.IsSelected = ReferenceEquals(question, value);
             OnPropertyChanged(nameof(HasSelectedQuestion));
-            OnPropertyChanged(nameof(SelectedRect));
+            OnPropertyChanged(nameof(CanAddSubQuestion));
         }
     }
 
     public bool HasSelectedQuestion => SelectedQuestion is not null;
-
-    /// <summary>画布上高亮当前选中题目的区域；框选草稿另走 <see cref="DraftRect"/>。</summary>
-    public NormalizedRect? SelectedRect => SelectedQuestion?.Rect;
 
     /// <summary>画布上正在拖拽 / 微调的草稿区域；松开后由 <see cref="ApplyDraftRegion"/> 提交。</summary>
     public NormalizedRect? DraftRect
     {
         get => _draftRect;
         set => SetProperty(ref _draftRect, value);
+    }
+
+    /// <summary>
+    /// 「添加区域」使用的题号输入。开始框选时预填智能续号，添加成功后自动顺延；
+    /// 空白、格式错误或与现有题号重复都会被拒绝（草稿保留，改完可直接再点）。
+    /// </summary>
+    public string PendingRegionId
+    {
+        get => _pendingRegionId;
+        set => SetProperty(ref _pendingRegionId, value);
     }
 
     public bool IsSelectingRegion
@@ -353,6 +379,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         SelectedQuestion = null;
         DraftRect = null;
         IsSelectingRegion = false;
+        PendingRegionId = NextId();
         CurrentStep = 1;
         RaiseAllProperties();
         OnPropertyChanged(nameof(Id));
@@ -525,9 +552,11 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         foreach (var question in template.Questions)
             Questions.Add(GradingQuestionRow.FromQuestion(question));
 
+        SortQuestionsById();
         SelectedQuestion = null;
         DraftRect = null;
         IsSelectingRegion = false;
+        PendingRegionId = NextId();
         CurrentStep = 1;
         RaiseAllProperties();
         OnPropertyChanged(nameof(Id));
@@ -538,8 +567,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     public void StartRegionSelection()
     {
         DraftRect = null;
-        IsSelectingRegion = true;
-        StatusText = "在样例页上拖动框选题目区域，完成后点「添加区域」。";
+        if (!IsSelectingRegion)
+        {
+            // 连续框选的入口只在切换进选择模式时预填一次，不覆盖老师正改着的题号。
+            PendingRegionId = NextId();
+            IsSelectingRegion = true;
+        }
+        StatusText = "在样例页上拖动框选题目区域，确认题号后点「添加区域」，可连续添加多个。";
+    }
+
+    /// <summary>退出连续框选模式；草稿一并清掉，之后的拖拽不会再新建区域。</summary>
+    public void FinishRegionSelection()
+    {
+        DraftRect = null;
+        IsSelectingRegion = false;
+        StatusText = "已完成框选，可继续填写答案，或随时点「开始框选」补充题目。";
     }
 
     public void CancelRegionSelection()
@@ -557,19 +599,62 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             return;
         }
 
-        AddRegion(DraftRect.Clamp());
+        if (!TryTakePendingId(out var questionId, out var error))
+        {
+            StatusText = error!;
+            return;
+        }
+
+        AddRegion(DraftRect.Clamp(), questionId);
         DraftRect = null;
-        IsSelectingRegion = false;
-        StatusText = "已添加题目区域，请填写题号、题面与答案。";
+        // 连续框选：保持选择模式，紧跟着画下一题；题号顺延到下一个智能编号。
+        PendingRegionId = NextId();
+        StatusText = $"已添加题目 {questionId}，可继续框选下一题；完成后点「完成框选」。";
     }
 
-    /// <summary>新增区域并选中它；未给题号时按现有整数题号自动顺延。</summary>
+    /// <summary>
+    /// 「添加区域」的题号闸门：格式与 Core 保存校验的题号正则同源（Core 内私有，此处镜像），
+    /// 重复性在添加时就拦下，给出比保存时更可操作的中文提示。通过时返回修剪后的题号。
+    /// </summary>
+    private bool TryTakePendingId([NotNullWhen(true)] out string? questionId, out string? error)
+    {
+        var candidate = PendingRegionId.Trim();
+        if (candidate.Length == 0)
+        {
+            questionId = null;
+            error = "请先填写题号，再点「添加区域」。";
+            return false;
+        }
+
+        if (!QuestionIdPattern.IsMatch(candidate))
+        {
+            questionId = null;
+            error = $"题号“{candidate}”格式不正确：只能用数字和单个点号（如 1、1.1、2.3）。";
+            return false;
+        }
+
+        if (Questions.Any(q => q.Id == candidate))
+        {
+            questionId = null;
+            error = $"题号“{candidate}”已存在，题号必须全局唯一。";
+            return false;
+        }
+
+        questionId = candidate;
+        error = null;
+        return true;
+    }
+
+    private static readonly Regex QuestionIdPattern = new(@"^\d+(\.\d+)?$", RegexOptions.Compiled);
+
+    /// <summary>新增区域并选中它；未给题号时按智能续号顺延（1.3→1.4、2→3）。</summary>
     public GradingQuestionRow AddRegion(
         NormalizedRect rect, string? id = null, string? label = null, double score = 0, string? answer = null)
     {
         var questionId = id ?? NextId();
         var row = new GradingQuestionRow(questionId, label ?? "题" + questionId, rect.Clamp(), answer, score);
         Questions.Add(row);
+        SortQuestionsById();
         SelectRegion(row);
         OnPropertyChanged(nameof(CanSave));
         return row;
@@ -580,6 +665,19 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         foreach (var question in Questions)
             question.IsSelected = ReferenceEquals(question, row);
         SelectedQuestion = row;
+    }
+
+    /// <summary>
+    /// 题目列表按题号自然排序（1、1.1、1.2、2、2.1…）：大题在前、小问紧跟、小问号按数字比
+    /// （1.9 在 1.10 前）。等号保持原有先后；已排好就不动集合，不惊动列表选中态。
+    /// </summary>
+    private void SortQuestionsById()
+    {
+        var ordered = Questions.OrderBy(q => ParseNumber(q.Id)).ToArray();
+        if (ordered.SequenceEqual(Questions)) return;
+        for (var i = 0; i < ordered.Length; i++)
+            if (!ReferenceEquals(Questions[i], ordered[i]))
+                Questions.Move(Questions.IndexOf(ordered[i]), i);
     }
 
     public void RemoveRegion(GradingQuestionRow row)
@@ -613,13 +711,58 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         StatusText = $"已把全部题目的答案来源设为「{AnswerSources.First(o => o.Value == source).Label}」。";
     }
 
+    /// <summary>
+    /// 智能续号：按「大题 → 是否小问 → 小问号」取最高题号——末号带点就递增小问
+    /// （1.3→1.4、1.9→1.10），纯整数就递增大题（2→3），空模板从 1 起。
+    /// </summary>
     private string NextId()
     {
-        var max = Questions
-            .Select(q => int.TryParse(q.Id, out var n) ? n : 0)
-            .DefaultIfEmpty(0)
+        var highest = Questions
+            .Select(q => ParseNumber(q.Id))
+            .DefaultIfEmpty((0, false, 0))
             .Max();
-        return (max + 1).ToString();
+        return highest.Item2
+            ? $"{highest.Item1}.{highest.Item3 + 1}"
+            : (highest.Item1 + 1).ToString();
+    }
+
+    private static (int Major, bool HasMinor, int Minor) ParseNumber(string id)
+    {
+        var dot = id.IndexOf('.');
+        if (dot < 0) return (ParsePart(id), false, 0);
+        return (ParsePart(id[..dot]), true, ParsePart(id[(dot + 1)..]));
+
+        static int ParsePart(string part) => int.TryParse(part, out var n) ? n : 0;
+    }
+
+    /// <summary>至少选中一道题才能追加小题；按钮置灰与提示共用这一条。</summary>
+    public bool CanAddSubQuestion => SelectedQuestion is not null;
+
+    /// <summary>
+    /// 在选中题所在的大题下追加小题：预填「大题.1」（已有小问则顺延到下一个）并进入框选，
+    /// 让老师紧接着框出这个小题的区域。
+    /// </summary>
+    public void AddSubQuestion()
+    {
+        var selected = SelectedQuestion;
+        if (selected is null)
+        {
+            StatusText = "请先选中一道题，再点「新增小题」。";
+            return;
+        }
+
+        var major = ParseNumber(selected.Id).Major;
+        var nextMinor = Questions
+            .Select(q => ParseNumber(q.Id))
+            .Where(n => n.Major == major && n.HasMinor)
+            .Select(n => n.Minor)
+            .DefaultIfEmpty(0)
+            .Max() + 1;
+        var subId = $"{major}.{nextMinor}";
+
+        StartRegionSelection();
+        PendingRegionId = subId;
+        StatusText = $"已预填题号 {subId}，请在样例页上框选它的区域后点「添加区域」。";
     }
 
     // ------------------------------ 答案卷导入 ------------------------------

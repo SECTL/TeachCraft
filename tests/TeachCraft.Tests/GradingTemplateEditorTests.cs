@@ -308,7 +308,8 @@ public sealed class GradingTemplateEditorTests
 
         Assert.Single(vm.Questions);
         Assert.Equal(Rect(0.3), vm.Questions[0].Rect);
-        Assert.False(vm.IsSelectingRegion);
+        // todo 32 ①：加完区域保持框选模式（连续多框），只有「完成框选」才退出。
+        Assert.True(vm.IsSelectingRegion);
         Assert.Null(vm.DraftRect);
 
         vm.StartRegionSelection();
