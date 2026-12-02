@@ -1118,5 +1118,76 @@
         <Style Selector="ListBox.sg-card-list ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
         </Style>
+
+        <!-- 从 SeatGridWindow 提升为全局样式：作业批改复用 roster / seat-cell / question-cell / assigned。
+             SeatGridWindow 内的同名局部样式优先，行为不变；top / accent-outline 已是全局，勿重复。 -->
+        <Style Selector="ListBox.roster">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="Border.seat-tag.assigned">
+            <Setter Property="Background" Value="#FBEDE7" />
+            <Setter Property="BorderBrush" Value="#E9C4B6" />
+        </Style>
+        <Style Selector="Button.seat-cell">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid>
+                        <Border Name="SeatSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <Rectangle Name="SeatDashed" Margin="1" RadiusX="5" RadiusY="5"
+                                   Stroke="{TemplateBinding BorderBrush}" StrokeThickness="1"
+                                   StrokeDashArray="4,3"
+                                   IsVisible="{ReflectionBinding ShowEmptyFrame}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.seat-cell.selected /template/ Border#SeatSurface">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
+        <!-- question-cell 由 seat-cell 的视觉规格派生，供题号格使用 -->
+        <Style Selector="Button.question-cell">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Grid>
+                        <Border Name="SeatSurface"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="{TemplateBinding BorderBrush}"
+                                BorderThickness="{TemplateBinding BorderThickness}"
+                                CornerRadius="6">
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" />
+                        </Border>
+                        <Rectangle Name="SeatDashed" Margin="1" RadiusX="5" RadiusY="5"
+                                   Stroke="{TemplateBinding BorderBrush}" StrokeThickness="1"
+                                   StrokeDashArray="4,3"
+                                   IsVisible="{ReflectionBinding ShowEmptyFrame}" />
+                    </Grid>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Button.question-cell.selected /template/ Border#SeatSurface">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
     </Application.Styles>
 </Application>
