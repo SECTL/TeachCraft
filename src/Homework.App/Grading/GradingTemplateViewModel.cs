@@ -79,6 +79,35 @@ public sealed partial class GradingQuestionRow : ObservableObject
         new(question.Id, question.Label, question.Rect, question.Answer, question.Score);
 }
 
+/// <summary>答案卷确认列表的一行：题号 / 题面 / 可编辑答案 / 读取状态。</summary>
+public sealed partial class GradingImportRow : ObservableObject
+{
+    private string _answer;
+
+    public GradingImportRow(string questionId, string label, string? answer, bool isRead)
+    {
+        QuestionId = questionId;
+        Label = label;
+        _answer = answer ?? string.Empty;
+        IsRead = isRead;
+    }
+
+    public string QuestionId { get; }
+
+    public string Label { get; }
+
+    /// <summary>导入器读到的答案；老师可在确认前直接改写，留空等于这道题不写入。</summary>
+    public string Answer
+    {
+        get => _answer;
+        set => SetProperty(ref _answer, value);
+    }
+
+    public bool IsRead { get; }
+
+    public string StatusText => IsRead ? "已读到" : "未读到";
+}
+
 /// <summary>
 /// 批改模板编辑器状态。三段式窗口（步骤条 / 样例页画布 / 右侧题目表）全部绑定本类，
 /// 窗口只负责选文件与触发导入回调。模板读写只走注入的 <see cref="IGradingTemplateStore"/>，
@@ -415,7 +444,17 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     /// 纯校验 + 组装：不写盘，测试可直接断言错误文案。顺序是「有题 → 题号唯一 →
     /// 老师来源有答案 → Core 的题号 / 区域不变量」，前两条给出比 Core 更可操作的中文提示。
     /// </summary>
-    public bool TryBuildTemplate(out GradingTemplate? template, out string? error)
+    public bool TryBuildTemplate(out GradingTemplate? template, out string? error) =>
+        TryBuild(out template, out error, requireTeacherAnswers: true);
+
+    /// <summary>
+    /// 导入答案卷前的草稿物化：答案允许全空（导入正是为了补答案），
+    /// 但题号格式、区域可用性与唯一性仍走与保存相同的校验。
+    /// </summary>
+    public bool TryBuildTemplateForImport(out GradingTemplate? template, out string? error) =>
+        TryBuild(out template, out error, requireTeacherAnswers: false);
+
+    private bool TryBuild(out GradingTemplate? template, out string? error, bool requireTeacherAnswers)
     {
         template = null;
         if (Questions.Count == 0)
@@ -436,7 +475,9 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             }
         }
 
-        if (_answerSource != GradingAnswerSource.AiSolved && !questions.Any(q => q.Answer is not null))
+        if (requireTeacherAnswers
+            && _answerSource != GradingAnswerSource.AiSolved
+            && !questions.Any(q => q.Answer is not null))
         {
             error = "所选答案来源需要标准答案，请先导入答案卷或逐题填写答案。";
             return false;
@@ -456,7 +497,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
         try
         {
-            candidate.Normalize();
+            candidate.Normalize(requireAnswers: requireTeacherAnswers);
         }
         catch (HomeworkException ex)
         {
@@ -599,6 +640,57 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         catch (Exception ex)
         {
             StatusText = ErrorText.Describe(ex, "导入答案卷");
+        }
+    }
+
+    private TaskCompletionSource<bool>? _importConfirmation;
+
+    /// <summary>导入后的确认列表；老师逐题核对 / 改写后点「写入模板」，或取消。</summary>
+    public ObservableCollection<GradingImportRow> ImportRows { get; } = [];
+
+    public bool HasImportRows => ImportRows.Count > 0;
+
+    /// <summary>把导入器的确认行放进列表并停在「等老师确认」上；宿主流程 await 等待结果。</summary>
+    public void BeginImportConfirmation(IReadOnlyList<GradingAnswerSheetRow> rows)
+    {
+        ArgumentNullException.ThrowIfNull(rows);
+        ImportRows.Clear();
+        foreach (var row in rows)
+            ImportRows.Add(new GradingImportRow(row.QuestionId, row.Label, row.Answer, row.IsRead));
+        OnPropertyChanged(nameof(HasImportRows));
+        _importConfirmation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        StatusText = "答案卷已读取，请逐题核对或修改，确认后写入模板。";
+    }
+
+    public Task<bool> WaitForImportConfirmationAsync() =>
+        _importConfirmation?.Task ?? Task.FromResult(false);
+
+    public void ConfirmImport() => _importConfirmation?.TrySetResult(true);
+
+    public void CancelImport() => _importConfirmation?.TrySetResult(false);
+
+    /// <summary>确认结束（无论写入还是取消）都清掉列表，确认面板不残留。</summary>
+    public void EndImportConfirmation()
+    {
+        ImportRows.Clear();
+        OnPropertyChanged(nameof(HasImportRows));
+        _importConfirmation = null;
+    }
+
+    /// <summary>老师确认 / 改写后的答案 → 题号字典；空答案等于这道题不写入。</summary>
+    public IReadOnlyDictionary<string, string> CollectImportedAnswers() => ImportRows
+        .Where(r => !string.IsNullOrWhiteSpace(r.Answer))
+        .GroupBy(r => r.QuestionId, StringComparer.Ordinal)
+        .ToDictionary(g => g.Key, g => g.First().Answer, StringComparer.Ordinal);
+
+    /// <summary>把 ApplyAnswers 之后的答案写回草稿行；只改 Answer，不动区域 / 题号 / 分值。</summary>
+    public void ApplyImportedAnswers(GradingTemplate applied)
+    {
+        foreach (var row in Questions)
+        {
+            var question = applied.Questions.FirstOrDefault(q => q.Id == row.Id);
+            if (question is not null)
+                row.Answer = question.Answer ?? string.Empty;
         }
     }
 

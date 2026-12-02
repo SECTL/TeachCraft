@@ -181,9 +181,9 @@
                                     <TextBlock Grid.Column="2" Text="操作" Classes="field-label" />
                                 </Grid>
                                 <ListBox Classes="roster" ItemsSource="{Binding Questions}"
-                                         SelectedItem="{Binding SelectedQuestion, Mode=TwoWay}"
-                                         MaxHeight="220"
-                                         AutomationProperties.Name="题目列表">
+                                          SelectedItem="{Binding SelectedQuestion, Mode=TwoWay}"
+                                          MaxHeight="220"
+                                          AutomationProperties.Name="题目列表">
                                     <ListBox.ItemTemplate>
                                         <DataTemplate x:DataType="grading:GradingQuestionRow">
                                             <Grid ColumnDefinitions="70,*,52" ColumnSpacing="4">
@@ -203,6 +203,41 @@
                                         </DataTemplate>
                                     </ListBox.ItemTemplate>
                                 </ListBox>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="inspector-section" IsVisible="{Binding HasImportRows}">
+                            <StackPanel Spacing="8">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="答案卷确认" Classes="section-title" />
+                                    <TextBlock Grid.Column="1" Text="IMPORT" Classes="eyebrow" />
+                                </Grid>
+                                <TextBlock Text="按题号对齐；未读到的题留空，绝不挪用邻题答案。可先改再写入。"
+                                           Classes="helper" TextWrapping="Wrap" />
+                                <ListBox Classes="roster" ItemsSource="{Binding ImportRows}" MaxHeight="240"
+                                         AutomationProperties.Name="答案卷确认列表">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="grading:GradingImportRow">
+                                            <Grid ColumnDefinitions="64,*,52" ColumnSpacing="4">
+                                                <Button Classes="question-cell" Content="{Binding QuestionId}"
+                                                        IsEnabled="False"
+                                                        AutomationProperties.Name="确认题号" />
+                                                <TextBox Grid.Column="1" Classes="field"
+                                                         Text="{Binding Answer, Mode=TwoWay}"
+                                                         PlaceholderText="标准答案（可留空）"
+                                                         AutomationProperties.Name="确认答案" />
+                                                <TextBlock Grid.Column="2" Text="{Binding StatusText}"
+                                                           Classes="helper" VerticalAlignment="Center" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <Button Classes="primary" Content="写入模板" Click="OnConfirmImport"
+                                            AutomationProperties.Name="写入模板" />
+                                    <Button Classes="ghost" Content="取消" Click="OnCancelImport"
+                                            AutomationProperties.Name="取消写入" />
+                                </StackPanel>
                             </StackPanel>
                         </Border>
 

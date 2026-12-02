@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Homework.App"
         xmlns:g="using:Homework.Core.Grading"
+        xmlns:grading="using:Homework.App.Grading"
         xmlns:controls="using:Homework.App.Controls"
         x:Class="Homework.App.HomeworkWindow"
         x:DataType="app:HomeworkViewModel"
@@ -347,6 +348,24 @@
                                             <TextBlock Text="{Binding FillInRegionSummary}" Classes="helper"
                                                        Foreground="{StaticResource InkSoftBrush}" />
                                         </StackPanel>
+                                        <!-- 批改三条入口：不随 HasPages 置灰——建模板 / 改设置不需要先有页；
+                                             云存档入口自身按 CloudArchivePolicy 门控（关 / 无页 / 忙碌置灰）。 -->
+                                        <WrapPanel ItemSpacing="6" LineSpacing="6">
+                                            <Button Classes="mode" Content="批改模板…" Click="OnOpenGradingTemplate"
+                                                    AutomationProperties.Name="批改模板"
+                                                    ToolTip.Tip="新建或修改批改模板：框选题目区域、导入答案卷，跨批次复用" />
+                                            <Button Classes="mode" Content="批改设置" Click="OnToggleGradingSettings"
+                                                    Classes.active="{Binding IsGradingSettingsOpen}"
+                                                    AutomationProperties.Name="批改设置"
+                                                    ToolTip.Tip="启用开关、接口地址、模型与 API key；设置只保存在这台电脑" />
+                                            <Button Classes="mode" Content="云存档…" Click="OnOpenCloudArchive"
+                                                    IsEnabled="{Binding CanOpenCloudArchive}"
+                                                    ToolTip.Tip="{Binding CloudArchiveEntryTip}"
+                                                    ToolTip.ShowOnDisabled="True"
+                                                    AutomationProperties.Name="云存档" />
+                                        </WrapPanel>
+                                        <grading:GradingSettingsPanel x:Name="GradingSettingsHost"
+                                                                      IsVisible="{Binding IsGradingSettingsOpen}" />
                                     </StackPanel>
                                 </Border>
 

@@ -46,6 +46,11 @@ public partial class HomeworkWindow : Window, IScanImportSink
         Patterns = ["*.pdf"],
     };
 
+    private static readonly FilePickerFileType AnswerSheetFilter = new("答案卷（图片或 PDF）")
+    {
+        Patterns = ["*.png", "*.jpg", "*.jpeg", "*.webp", "*.bmp", "*.pdf"],
+    };
+
     private const int PdfPreviewDpi = 150;
 
     // Avalonia 12.1.4 没有 Grab/Grabbing 光标；按下与拖动用四向移动光标表达「可搬动」。
@@ -58,6 +63,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private readonly IHomeworkGradingSettingsStore _gradingSettingsStore;
     private readonly IGradingTemplateStore _gradingTemplateStore;
     private readonly IGradingEngine? _gradingEngine;
+    private readonly GradingSettingsViewModel _gradingSettingsViewModel;
     private readonly List<PageThumbnailCache> _caches = [];
     private ScanTaskWindow? _scanWindow;
     private CancellationTokenSource? _importCts;
@@ -101,6 +107,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _gradingTemplateStore = gradingTemplateStore
             ?? (isWalkthrough ? new NoopGradingTemplateStore() : new FileGradingTemplateStore());
         _gradingEngine = gradingEngine;
+        _gradingSettingsViewModel = new GradingSettingsViewModel(_gradingSettingsStore, ReloadGradingOptions);
+        GradingSettingsHost.DataContext = _gradingSettingsViewModel;
+        GradingSettingsHost.CloseRequested += OnGradingSettingsClose;
         ReloadGradingOptions();
         Opened += (_, _) => WindowFit.Clamp(this);
         KeyDown += OnWindowKeyDown;
@@ -141,12 +150,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         _busyBaseText = text;
         ViewModel.BeginBusy(text);
+        if (Workspace is { } ws) ws.IsGradingWindowBusy = true;
         BusyMessageText.Text = text;
     }
 
     private void EndBusy()
     {
         ViewModel.EndBusy();
+        if (Workspace is { } ws) ws.IsGradingWindowBusy = false;
         BusyMessageText.Text = string.Empty;
         _busyBaseText = string.Empty;
     }
@@ -523,12 +534,12 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var settings = _gradingSettingsStore.Load();
         if (template is null)
         {
-            ws.SetStatus("还没有批改模板，请先在「模板…」里新建一个。");
+            ws.SetStatus("还没有批改模板，请先在「批改模板…」里新建一个。");
             return;
         }
         if (!settings.Enabled)
         {
-            ws.SetStatus("未启用批改，请先在批改设置中打开开关。");
+            ws.SetStatus("未启用批改，请先在「批改设置」里打开开关。");
             return;
         }
 
@@ -578,6 +589,94 @@ public partial class HomeworkWindow : Window, IScanImportSink
         if (ws is null || ViewModel.IsBusy) return;
         var dialog = new FillInTemplateWindow(new FillInTemplateViewModel(ws.Batch));
         await dialog.ShowDialog<bool>(this);
+    }
+
+    // ----------------------------- 批改入口（模板 / 设置 / 云存档） -----------------------------
+
+    /// <summary>
+    /// 走查与测试注入的答案卷选文件回调；生产为 null，走宿主窗口的真实文件选择器。
+    /// 每次导入都走这里取一个路径，返回 null 表示老师取消。
+    /// </summary>
+    public Func<Task<string?>>? AnswerSheetPickerOverride { get; set; }
+
+    /// <summary>
+    /// 批改模板编辑器入口（新）：每次打开都注入真实的答案卷导入回调，
+    /// 回来后重读本机模板刷新下拉与各批改门槛。既有「模板…」（填涂模板）入口不动。
+    /// </summary>
+    private async void OnOpenGradingTemplate(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+
+        var editor = new GradingTemplateViewModel(_gradingTemplateStore);
+        var flow = new GradingAnswerSheetImportFlow(
+            _gradingSettingsStore, _isWalkthrough, PickAnswerSheetAsync, _gradingEngine);
+        editor.ImportAnswerSheetAsync = () => flow.RunAsync(editor);
+
+        var window = new GradingTemplateWindow(editor);
+        await window.ShowDialog<bool>(this);
+        ReloadGradingOptions();
+    }
+
+    private async Task<string?> PickAnswerSheetAsync()
+    {
+        if (AnswerSheetPickerOverride is { } pick) return await pick();
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择答案卷",
+            AllowMultiple = false,
+            FileTypeFilter = [AnswerSheetFilter],
+        });
+        return files.Count > 0 ? files[0].TryGetLocalPath() : null;
+    }
+
+    private void OnToggleGradingSettings(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        if (Workspace is not { } ws) return;
+
+        if (ws.IsGradingSettingsOpen)
+        {
+            ws.IsGradingSettingsOpen = false;
+            return;
+        }
+
+        _gradingSettingsViewModel.Load();
+        ws.IsGradingSettingsOpen = true;
+    }
+
+    private void OnGradingSettingsClose(object? sender, EventArgs e)
+    {
+        if (Workspace is { } ws) ws.IsGradingSettingsOpen = false;
+    }
+
+    private async void OnOpenCloudArchive(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        if (Workspace is not { } ws || !ws.CanOpenCloudArchive) return;
+
+        var window = CloudArchiveWindow.Create(
+            _gradingSettingsStore, new FileCloudArchiveExporter(), () => CloudArchivePapers(ws));
+        await window.ShowDialog(this);
+    }
+
+    /// <summary>当前批次的试卷页快照（路径 + 显示名 + 每页批改结果 JSON）；只读，不改页状态。</summary>
+    private static IReadOnlyList<CloudArchivePaper> CloudArchivePapers(BatchWorkspaceViewModel ws)
+    {
+        var papers = new List<CloudArchivePaper>();
+        foreach (var page in ws.Batch.Pages)
+        {
+            var student = page.StudentId is { } id
+                ? ws.Batch.Students.FirstOrDefault(s => s.Id == id)
+                : null;
+            var displayName = student is null
+                ? page.UnknownLabel
+                : $"{student.Number}_{student.Name}";
+            papers.Add(new CloudArchivePaper(
+                page.SourcePath, displayName, GradingResult.ToJson(page.Grading)));
+        }
+
+        return papers;
     }
 
     // ----------------------------- 人工批改（不依赖 AI） -----------------------------

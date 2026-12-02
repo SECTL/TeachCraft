@@ -38,6 +38,21 @@ public sealed record GradingResult(
     bool ShowScore = true,
     bool IsManual = false)
 {
+    /// <summary>
+    /// 把一页的批改结果序列化成云存档旁车 JSON（枚举写成名字，方便老师日后打开阅读）；
+    /// 没有结果时返回 null，不产出空旁车。云存档入口（todo 31）用它组装 <see cref="CloudArchivePaper"/>。
+    /// </summary>
+    public static string? ToJson(IReadOnlyDictionary<string, GradingResult>? grading)
+    {
+        if (grading is null || grading.Count == 0) return null;
+        return JsonSerializer.Serialize(grading, new JsonSerializerOptions
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+            WriteIndented = true,
+        });
+    }
+
     /// <summary>模型输出不可信：解析失败一律回落成可复核的 Unreadable，绝不抛异常。</summary>
     public static GradingResult FromJson(string json)
     {

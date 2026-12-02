@@ -94,8 +94,12 @@ public sealed record GradingTemplate(
 
     /// <summary>
     /// 校验题号格式、区域可用性与唯一性，并按答案来源校验答案是否齐备；通过后返回自身。
+    /// <para>
+    /// <paramref name="requireAnswers"/> 只给「导入答案卷前的草稿物化」用：那时答案正是要导入的东西，
+    /// 答案检查必然不过；题号 / 区域校验仍要走同一把尺子。保存路径保持默认 true，行为不变。
+    /// </para>
     /// </summary>
-    public GradingTemplate Normalize()
+    public GradingTemplate Normalize(bool requireAnswers = true)
     {
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var question in Questions)
@@ -108,7 +112,7 @@ public sealed record GradingTemplate(
                 throw new HomeworkException($"题号“{question.Id}”重复，题号必须全局唯一。");
         }
 
-        if (AnswerSource != GradingAnswerSource.AiSolved && !Questions.Any(q => q.Answer is not null))
+        if (requireAnswers && AnswerSource != GradingAnswerSource.AiSolved && !Questions.Any(q => q.Answer is not null))
             throw new HomeworkException("所选答案来源没有任何答案");
 
         return this;

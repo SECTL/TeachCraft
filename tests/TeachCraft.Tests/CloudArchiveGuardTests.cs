@@ -90,16 +90,20 @@ public sealed class CloudArchiveGuardTests
     public void GradingUi_ReusesSeatGridStyles()
     {
         // 只扫本特性新增的 grading / cloud 界面文件；HomeworkWindow.axaml 早于本特性，
-        // 整体扫它会把既存样式误当违规，不在范围。
+        // 整体扫它会把既存样式误当违规，不在范围。todo 31 追加的三条入口文件一并纳入。
         var scannedAxaml = new[]
         {
             Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml"),
+            Path.Combine("src", "Homework.App", "Grading", "GradingSettingsPanel.axaml"),
             Path.Combine("src", "Homework.App", "Cloud", "CloudArchiveWindow.axaml"),
         };
         var scannedCs = new[]
         {
             Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml.cs"),
             Path.Combine("src", "Homework.App", "Grading", "GradingTemplateViewModel.cs"),
+            Path.Combine("src", "Homework.App", "Grading", "GradingSettingsPanel.axaml.cs"),
+            Path.Combine("src", "Homework.App", "Grading", "GradingSettingsViewModel.cs"),
+            Path.Combine("src", "Homework.App", "Grading", "GradingAnswerSheetImportFlow.cs"),
             Path.Combine("src", "Homework.App", "Grading", "HomeworkGradingWiring.cs"),
             Path.Combine("src", "Homework.App", "Cloud", "CloudArchiveWindow.axaml.cs"),
             Path.Combine("src", "Homework.App", "Cloud", "CloudArchiveViewModel.cs"),

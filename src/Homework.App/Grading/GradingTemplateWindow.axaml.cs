@@ -87,6 +87,10 @@ public sealed partial class GradingTemplateWindow : Window
     private async void OnImportAnswerSheet(object? sender, RoutedEventArgs e) =>
         await ViewModel.RunImportAnswerSheetAsync();
 
+    private void OnConfirmImport(object? sender, RoutedEventArgs e) => ViewModel.ConfirmImport();
+
+    private void OnCancelImport(object? sender, RoutedEventArgs e) => ViewModel.CancelImport();
+
     private void OnNew(object? sender, RoutedEventArgs e) => ViewModel.NewTemplate();
 
     private void OnOpen(object? sender, RoutedEventArgs e)
