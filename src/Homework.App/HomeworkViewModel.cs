@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Homework.Core.Grading;
 using Homework.Core.Models;
 
 namespace Homework.App;
@@ -15,6 +16,8 @@ public sealed partial class HomeworkViewModel : ObservableObject
     private bool _isBusy;
     private string _busyText = string.Empty;
     private bool _cancelRequested;
+    private HomeworkGradingSettings _gradingSettings = HomeworkGradingSettings.Default;
+    private IReadOnlyList<GradingTemplate> _gradingTemplates = Array.Empty<GradingTemplate>();
 
     public ObservableCollection<BatchSummaryViewModel> Batches { get; } = [];
 
@@ -121,9 +124,20 @@ public sealed partial class HomeworkViewModel : ObservableObject
         Batches.Any(summary => summary.Batch.State == HomeworkBatchState.Editing
                                && summary.Batch.Pages.Count > 0);
 
+    /// <summary>批改开关与模板列表属于整个窗口而非单个批次；新开的批次沿用同一份选择。</summary>
+    public void ConfigureGrading(HomeworkGradingSettings settings, IReadOnlyList<GradingTemplate> templates)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(templates);
+        _gradingSettings = settings;
+        _gradingTemplates = templates;
+        Workspace?.ConfigureGrading(settings, templates);
+    }
+
     private void OpenWorkspace(HomeworkBatch batch, BatchSummaryViewModel summary)
     {
         var workspace = new BatchWorkspaceViewModel(batch);
+        workspace.ConfigureGrading(_gradingSettings, _gradingTemplates);
         workspace.AbandonRequested += (_, _) => BackToHome();
         Workspace = workspace;
         IsWorkspaceOpen = true;

@@ -1238,6 +1238,60 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     // ----------------------------- AI 批改 -----------------------------
 
+    private IReadOnlyList<GradingTemplate> _gradingTemplates = Array.Empty<GradingTemplate>();
+    private GradingTemplate? _selectedGradingTemplate;
+    private bool _gradingEnabled;
+
+    /// <summary>本机模板列表，来自 <see cref="IGradingTemplateStore.List"/>；由窗口在打开批次时注入。</summary>
+    public IReadOnlyList<GradingTemplate> GradingTemplates
+    {
+        get => _gradingTemplates;
+        private set
+        {
+            if (SetProperty(ref _gradingTemplates, value))
+                OnPropertyChanged(nameof(GradingButtonTip));
+        }
+    }
+
+    /// <summary>当前选中的批改模板；批改动作只用这一份，不另建临时模板。</summary>
+    public GradingTemplate? SelectedGradingTemplate
+    {
+        get => _selectedGradingTemplate;
+        set
+        {
+            if (!SetProperty(ref _selectedGradingTemplate, value)) return;
+            OnPropertyChanged(nameof(CanRunGrading));
+            OnPropertyChanged(nameof(GradingButtonTip));
+        }
+    }
+
+    /// <summary>开关关闭或没有模板时按钮置灰；两者都不满足才允许发起批改。</summary>
+    public bool CanRunGrading => _gradingEnabled && _selectedGradingTemplate is not null;
+
+    /// <summary>按钮悬浮提示：先说清为什么不能点，再说明将用哪份模板。</summary>
+    public string GradingButtonTip => !_gradingEnabled
+        ? "未启用批改。请先在批改设置中打开开关。"
+        : _selectedGradingTemplate is null
+            ? "还没有批改模板，请先在「模板…」里新建一个。"
+            : $"用模板「{_selectedGradingTemplate.Name}」批改已匹配的页。";
+
+    /// <summary>注入本机批改设置与模板列表；按 Id 保留当前选择，模板被删时退回第一项。</summary>
+    public void ConfigureGrading(HomeworkGradingSettings settings, IReadOnlyList<GradingTemplate> templates)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        ArgumentNullException.ThrowIfNull(templates);
+
+        _gradingEnabled = settings.Enabled;
+        GradingTemplates = templates;
+
+        var keep = _selectedGradingTemplate is not null
+                   && templates.Any(t => t.Id == _selectedGradingTemplate.Id);
+        if (!keep) SelectedGradingTemplate = templates.FirstOrDefault();
+
+        OnPropertyChanged(nameof(CanRunGrading));
+        OnPropertyChanged(nameof(GradingButtonTip));
+    }
+
     /// <summary>批改服务拒绝（401/403）的固定文案，与 HttpGradingEngine 一致；命中即整批中止。</summary>
     private const string GradingAuthRejectedText = "批改服务拒绝";
 

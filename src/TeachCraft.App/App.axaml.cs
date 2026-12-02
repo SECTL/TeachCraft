@@ -3,11 +3,14 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
+using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using TeachCraft.App.Cloud;
 using TeachCraft.App.ControlCenter;
 using TeachCraft.App.ViewModels;
@@ -1970,7 +1973,8 @@ public partial class App : Application
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(homeworkTarget)!);
-                    var homeworkWindow = new Homework.App.HomeworkWindow { Width = homeworkWidth };
+                    var homeworkWindow = new Homework.App.HomeworkWindow(
+                        new Homework.App.HomeworkViewModel(), isWalkthrough: true) { Width = homeworkWidth };
                     homeworkWindow.Show();
                     await Task.Delay(500);
                     var viewModel = (Homework.App.HomeworkViewModel)homeworkWindow.DataContext!;
@@ -2039,6 +2043,133 @@ public partial class App : Application
             return;
         }
 
+        // AI 批改按钮走查：合成 1 页 1 题，注入内存设置 / 模板与计数引擎。
+        // 状态串是验收对象；PNG 只作留档（仓库口径：图像读取不受支持，视觉验收 INCONCLUSIVE）。
+        var homeworkGradingShotIndex = Array.IndexOf(args, "--homework-grading-shot");
+        if (homeworkGradingShotIndex >= 0 && homeworkGradingShotIndex + 1 < args.Length)
+        {
+            var gradingTarget = Path.GetFullPath(args[homeworkGradingShotIndex + 1]);
+            var gradingWidthIndex = Array.IndexOf(args, "--width");
+            var gradingWidth = gradingWidthIndex >= 0 && gradingWidthIndex + 1 < args.Length
+                && double.TryParse(args[gradingWidthIndex + 1], out var parsedGradingWidth)
+                ? parsedGradingWidth : 1440;
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(gradingTarget)!);
+                    var (demoImages, _) = CreateHomeworkDemoInputs(1);
+                    var template = new Homework.Core.Grading.GradingTemplate(
+                        Guid.NewGuid(), "演示批改模板", 800, 1100,
+                        Homework.Core.Grading.GradingAnswerSource.TeacherAnswerSheet,
+                        Homework.Core.Grading.GradingAnswerSheetForm.SameLayoutAsPaper,
+                        Homework.Core.Grading.GradingScoreMode.Correctness,
+                        [
+                            new Homework.Core.Grading.GradingQuestion(
+                                "1", "第 1 题",
+                                new Homework.Core.Recognition.NormalizedRect(0.1, 0.1, 0.8, 0.3), "3", 5),
+                        ]);
+                    var settingsStore = new CaptureGradingSettingsStore(
+                        new Homework.Core.Grading.HomeworkGradingSettings(
+                            Enabled: true,
+                            BaseUrl: "https://grader.example.test/v1",
+                            Model: "walkthrough",
+                            ApiKey: "sk-walkthrough",
+                            ConfirmBeforeRun: false));
+                    var templateStore = new CaptureGradingTemplateStore([template]);
+                    var engine = new CaptureGradingEngine();
+
+                    var gradingWindow = new Homework.App.HomeworkWindow(
+                        new Homework.App.HomeworkViewModel(),
+                        isWalkthrough: true,
+                        gradingSettingsStore: settingsStore,
+                        gradingTemplateStore: templateStore,
+                        gradingEngine: engine)
+                    { Width = gradingWidth };
+                    gradingWindow.Show();
+                    await Task.Delay(500);
+                    var gradingViewModel = (Homework.App.HomeworkViewModel)gradingWindow.DataContext!;
+                    gradingViewModel.BeginNewBatch();
+                    await Task.Delay(300);
+                    var gradingWorkspace = gradingViewModel.Workspace!;
+                    gradingWorkspace.ApplyPaste(Homework.Core.Roster.RosterPasteParser.Parse(
+                        "八年级1班,01,苏晚晴", "八年级1班"));
+                    using var gradingCache = new Homework.Core.Pages.PageThumbnailCache();
+                    gradingWorkspace.ImportImages(demoImages, gradingCache, null, CancellationToken.None);
+                    if (gradingWorkspace.VisiblePages.Count > 0)
+                    {
+                        gradingWorkspace.SelectPage(gradingWorkspace.VisiblePages[0]);
+                        if (gradingWorkspace.Students.Count > 0)
+                            gradingWorkspace.MatchStudent(gradingWorkspace.Students[0]);
+                    }
+                    await Task.Delay(400);
+
+                    var gradingButton = gradingWindow.GetVisualDescendants().OfType<Button>()
+                        .FirstOrDefault(b => string.Equals(
+                            AutomationProperties.GetName(b), "AI 批改", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到 AI 批改按钮。");
+
+                    // 主图是启用态：能看见模板选择与 AI 批改按钮；忙碌态另存一张。
+                    gradingWindow.CaptureTo(gradingTarget);
+
+                    // 第一次点击进入忙碌并停在第一次引擎调用上；忙碌中再点一次必须被闸门挡下。
+                    gradingButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    var deadline = DateTime.UtcNow.AddSeconds(5);
+                    while (!gradingViewModel.IsBusy && DateTime.UtcNow < deadline) await Task.Delay(20);
+                    if (!gradingViewModel.IsBusy) throw new InvalidOperationException("批改未进入忙碌状态。");
+                    var enabledWhileBusy = gradingButton.IsEnabled;
+                    var busyTemplate = gradingWorkspace.SelectedGradingTemplate?.Name;
+                    await Task.Delay(150);
+                    gradingWindow.CaptureTo(gradingTarget + ".busy.png");
+
+                    gradingButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Task.Delay(200);
+                    var callsAfterSecondClick = engine.CallCount;
+                    engine.Release();
+                    deadline = DateTime.UtcNow.AddSeconds(10);
+                    while (gradingViewModel.IsBusy && DateTime.UtcNow < deadline) await Task.Delay(20);
+                    var busyAfterFinish = gradingViewModel.IsBusy;
+
+                    // 关闭开关：按钮置灰且提示含「未启用」；即使事件被强行触发也不得调用引擎。
+                    settingsStore.Settings = settingsStore.Settings with { Enabled = false };
+                    gradingWindow.ReloadGradingOptions();
+                    await Task.Delay(100);
+                    var disabledEnabled = gradingButton.IsEnabled;
+                    var disabledTip = ToolTip.GetTip(gradingButton) as string ?? "";
+                    gradingButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    await Task.Delay(100);
+                    var callsAfterDisabledClick = engine.CallCount;
+
+                    // 没有模板：同样置灰，提示说明先建模板。
+                    settingsStore.Settings = settingsStore.Settings with { Enabled = true };
+                    templateStore.Templates = [];
+                    gradingWindow.ReloadGradingOptions();
+                    await Task.Delay(100);
+                    var noTemplateEnabled = gradingButton.IsEnabled;
+                    var noTemplateTip = ToolTip.GetTip(gradingButton) as string ?? "";
+
+                    var state =
+                        $"button=AI 批改; enabled={enabledWhileBusy}; busy=True; template={busyTemplate}; " +
+                        $"clicks=2; engineCalls={callsAfterSecondClick}; busyAfterFinish={busyAfterFinish}; " +
+                        $"window={gradingWindow.Bounds.Size}\n" +
+                        $"disabled: enabled={disabledEnabled}; tooltip={disabledTip}; " +
+                        $"engineCallsAfterClick={callsAfterDisabledClick}\n" +
+                        $"noTemplate: enabled={noTemplateEnabled}; template=None; tooltip={noTemplateTip}";
+                    File.WriteAllText(gradingTarget + ".state.txt", state);
+                    Console.WriteLine(state);
+                    gradingWindow.Close();
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(gradingTarget + ".error.txt", ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
+
         // 填涂识别走查：合成 3 名学号 001/002/003 的学生与 3 张已知数字的填涂页，
         // 框选数字格区域、列数 3，运行识别后截主窗口，并生成模板 PNG/PDF 校验几何。
         // 与 --width 组合；--homework-fillin-demo 为显式演示开关（本分支默认即演示）。
@@ -2056,7 +2187,8 @@ public partial class App : Application
                 try
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(fillInTarget)!);
-                    var fillInWindow = new Homework.App.HomeworkWindow { Width = fillInWidth };
+                    var fillInWindow = new Homework.App.HomeworkWindow(
+                        new Homework.App.HomeworkViewModel(), isWalkthrough: true) { Width = fillInWidth };
                     fillInWindow.Show();
                     await Task.Delay(500);
                     var viewModel = (Homework.App.HomeworkViewModel)fillInWindow.DataContext!;
@@ -2768,6 +2900,65 @@ public partial class App : Application
         using var stream = File.Create(path);
         bitmap.Encode(stream, SkiaSharp.SKEncodedImageFormat.Png, 100);
         return path;
+    }
+
+    private sealed class CaptureGradingSettingsStore : Homework.Core.Grading.IHomeworkGradingSettingsStore
+    {
+        public CaptureGradingSettingsStore(Homework.Core.Grading.HomeworkGradingSettings settings) =>
+            Settings = settings;
+
+        public Homework.Core.Grading.HomeworkGradingSettings Settings { get; set; }
+
+        public Homework.Core.Grading.HomeworkGradingSettings Load() => Settings;
+
+        public void Save(Homework.Core.Grading.HomeworkGradingSettings settings) => Settings = settings;
+
+        public string Path => "";
+    }
+
+    private sealed class CaptureGradingTemplateStore : Homework.Core.Grading.IGradingTemplateStore
+    {
+        public CaptureGradingTemplateStore(
+            IReadOnlyList<Homework.Core.Grading.GradingTemplate> templates) => Templates = templates;
+
+        public IReadOnlyList<Homework.Core.Grading.GradingTemplate> Templates { get; set; }
+
+        public IReadOnlyList<Homework.Core.Grading.GradingTemplate> List() => Templates;
+
+        public Homework.Core.Grading.GradingTemplate? Load(Guid id) =>
+            Templates.FirstOrDefault(t => t.Id == id);
+
+        public void Save(Homework.Core.Grading.GradingTemplate t)
+        {
+        }
+
+        public void Delete(Guid id)
+        {
+        }
+
+        public string? LastError => null;
+    }
+
+    /// <summary>走查用计数引擎：第一次调用停在闸门上，便于验证忙碌中的重复点击。</summary>
+    private sealed class CaptureGradingEngine : Homework.Core.Grading.IGradingEngine
+    {
+        private readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _callCount;
+
+        public int CallCount => Volatile.Read(ref _callCount);
+
+        public async Task<Homework.Core.Grading.GradingResult> GradeAsync(
+            SkiaSharp.SKBitmap crop,
+            Homework.Core.Grading.GradingQuestion question,
+            Homework.Core.Grading.GradingAnswerSource source,
+            CancellationToken token)
+        {
+            Interlocked.Increment(ref _callCount);
+            await _gate.Task.WaitAsync(token).ConfigureAwait(false);
+            return Homework.Core.Grading.GradingResult.Unreadable("走查占位");
+        }
+
+        public void Release() => _gate.TrySetResult();
     }
 
     private static (string Template, string Roster) CreateCertificateShotInputs(bool portrait)

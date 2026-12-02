@@ -13,9 +13,11 @@ using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Homework.App.Cloud;
+using Homework.App.Grading;
 using Homework.App.Scanning;
 using Homework.Core;
 using Homework.Core.Export;
+using Homework.Core.Grading;
 using Homework.Core.Pages;
 using Homework.Core.Roster;
 using Homework.Core.Scanning;
@@ -52,9 +54,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private readonly FileProbe _probe = new();
     private readonly IHomeworkRosterBridge _rosterBridge;
+    private readonly bool _isWalkthrough;
+    private readonly IHomeworkGradingSettingsStore _gradingSettingsStore;
+    private readonly IGradingTemplateStore _gradingTemplateStore;
+    private readonly IGradingEngine? _gradingEngine;
     private readonly List<PageThumbnailCache> _caches = [];
     private ScanTaskWindow? _scanWindow;
     private CancellationTokenSource? _importCts;
+    private bool _gradingGateOpen;
     private string _busyBaseText = string.Empty;
     private string? _lastOutputDirectory;
     private bool _closeConfirmed;
@@ -73,15 +80,28 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private Size _zoomAnchorViewport;
     private Stopwatch? _zoomSpringClock;
 
-    public HomeworkWindow() : this(new HomeworkViewModel(), null)
+    public HomeworkWindow() : this(new HomeworkViewModel())
     {
     }
 
-    public HomeworkWindow(HomeworkViewModel viewModel, IHomeworkRosterBridge? bridge = null)
+    public HomeworkWindow(
+        HomeworkViewModel viewModel,
+        IHomeworkRosterBridge? bridge = null,
+        bool isWalkthrough = false,
+        IHomeworkGradingSettingsStore? gradingSettingsStore = null,
+        IGradingTemplateStore? gradingTemplateStore = null,
+        IGradingEngine? gradingEngine = null)
     {
         InitializeComponent();
         DataContext = viewModel;
         _rosterBridge = bridge ?? NullHomeworkRosterBridge.Instance;
+        _isWalkthrough = isWalkthrough;
+        _gradingSettingsStore = gradingSettingsStore
+            ?? (isWalkthrough ? new NoopHomeworkGradingSettingsStore() : new FileHomeworkGradingSettingsStore());
+        _gradingTemplateStore = gradingTemplateStore
+            ?? (isWalkthrough ? new NoopGradingTemplateStore() : new FileGradingTemplateStore());
+        _gradingEngine = gradingEngine;
+        ReloadGradingOptions();
         Opened += (_, _) => WindowFit.Clamp(this);
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
@@ -97,6 +117,23 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private HomeworkViewModel ViewModel => (HomeworkViewModel)DataContext!;
 
     private BatchWorkspaceViewModel? Workspace => ViewModel.Workspace;
+
+    /// <summary>重读本机批改设置与模板列表并推给当前批次；走查与正常启动共用同一入口。</summary>
+    public void ReloadGradingOptions()
+    {
+        IReadOnlyList<GradingTemplate> templates;
+        try
+        {
+            templates = _gradingTemplateStore.List();
+        }
+        catch (Exception)
+        {
+            // 模板目录不可读时按「没有模板」处理，窗口仍能打开；具体原因由模板编辑器展示。
+            templates = Array.Empty<GradingTemplate>();
+        }
+
+        ViewModel.ConfigureGrading(_gradingSettingsStore.Load(), templates);
+    }
 
     // ----------------------------- 忙碌状态 -----------------------------
 
@@ -459,6 +496,69 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (ViewModel.IsBusy) return;
         Workspace?.ClearFillInRegion();
+    }
+
+    // ----------------------------- AI 批改 -----------------------------
+
+    private async void OnRunGrading(object? sender, RoutedEventArgs e) => await RunGradingAsync();
+
+    private async Task RunGradingAsync()
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy) return;
+        if (_gradingGateOpen) return;
+
+        var template = ws.SelectedGradingTemplate;
+        var settings = _gradingSettingsStore.Load();
+        if (template is null)
+        {
+            ws.SetStatus("还没有批改模板，请先在「模板…」里新建一个。");
+            return;
+        }
+        if (!settings.Enabled)
+        {
+            ws.SetStatus("未启用批改，请先在批改设置中打开开关。");
+            return;
+        }
+
+        _gradingGateOpen = true;
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            if (settings.ConfirmBeforeRun && !await ConfirmGradingAsync(ws, template, settings)) return;
+
+            _importCts = cts;
+            BeginBusy("正在批改…");
+            var engine = _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, settings);
+            var progress = new Progress<int>(ReportProgress);
+            await ws.RunGradingAsync(template, engine, settings, progress, cts.Token);
+        }
+        catch (Exception ex)
+        {
+            ws.SetStatus(ErrorText.Describe(ex, "AI 批改"));
+        }
+        finally
+        {
+            _importCts = null;
+            _gradingGateOpen = false;
+            EndBusy();
+        }
+    }
+
+    /// <summary>批改前花费拦截：页数、题数、未填答案数与最坏调用 / token 区间一次说清。</summary>
+    private async Task<bool> ConfirmGradingAsync(
+        BatchWorkspaceViewModel ws, GradingTemplate template, HomeworkGradingSettings settings)
+    {
+        var pageCount = ws.Batch.Pages.Count(p => p.StudentId is not null);
+        var questionCount = template.Questions.Count;
+        var unanswered = template.Questions.Count(q => q.Answer is null);
+        var estimate = GradingTokenEstimator.Estimate(pageCount, questionCount, settings.DoublePass);
+        var message = GradingConfirmPlanner.Describe(
+            pageCount, questionCount, unanswered, settings.DoublePass, estimate);
+        if (message is null) return false;
+
+        return await ConfirmDialog.ShowAsync(
+            this, "开始 AI 批改？", message, "开始批改", "取消", danger: false);
     }
 
     private async void OnOpenTemplateDialog(object? sender, RoutedEventArgs e)
