@@ -1,0 +1,123 @@
+using System.Globalization;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Homework.Core.Grading;
+using TeachCraft.Shared;
+
+namespace Homework.App.Grading;
+
+/// <summary>
+/// 批改模板编辑器窗口。所有状态与校验都在 <see cref="GradingTemplateViewModel"/>，
+/// 本类只做按钮路由、模板选择与删除确认；不写任何局部样式，也不构造导入器。
+/// </summary>
+public sealed partial class GradingTemplateWindow : Window
+{
+    public GradingTemplateWindow()
+        : this(new GradingTemplateViewModel(new NoopGradingTemplateStore()))
+    {
+    }
+
+    public GradingTemplateWindow(GradingTemplateViewModel viewModel)
+    {
+        ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
+        InitializeComponent();
+        DataContext = ViewModel;
+        Opened += (_, _) =>
+        {
+            WindowFit.Clamp(this);
+            ViewModel.LoadTemplates();
+        };
+    }
+
+    public GradingTemplateViewModel ViewModel { get; }
+
+    private void OnStep1(object? sender, RoutedEventArgs e) => ViewModel.SetStep(1);
+    private void OnStep2(object? sender, RoutedEventArgs e) => ViewModel.SetStep(2);
+    private void OnStep3(object? sender, RoutedEventArgs e) => ViewModel.SetStep(3);
+
+    private void OnStartSelection(object? sender, RoutedEventArgs e) => ViewModel.StartRegionSelection();
+    private void OnApplyRegion(object? sender, RoutedEventArgs e) => ViewModel.ApplyDraftRegion();
+    private void OnCancelSelection(object? sender, RoutedEventArgs e) => ViewModel.CancelRegionSelection();
+
+    private void OnCorrectnessMode(object? sender, RoutedEventArgs e) =>
+        ViewModel.ScoreMode = GradingScoreMode.Correctness;
+
+    private void OnPointsMode(object? sender, RoutedEventArgs e) =>
+        ViewModel.ScoreMode = GradingScoreMode.Points;
+
+    private void OnSameLayoutForm(object? sender, RoutedEventArgs e) =>
+        ViewModel.AnswerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
+
+    private void OnSeparateForm(object? sender, RoutedEventArgs e) =>
+        ViewModel.AnswerSheetForm = GradingAnswerSheetForm.SeparateDocument;
+
+    private void OnSelectQuestion(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is GradingQuestionRow row)
+            ViewModel.SelectRegion(row);
+    }
+
+    private void OnRemoveQuestion(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is GradingQuestionRow row)
+            ViewModel.RemoveRegion(row);
+    }
+
+    private void OnSetAllScores(object? sender, RoutedEventArgs e)
+    {
+        var text = this.FindControl<TextBox>("BulkScore")?.Text;
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var score))
+        {
+            ViewModel.StatusText = "请输入有效的分值（数字）。";
+            return;
+        }
+        ViewModel.SetAllScores(score);
+    }
+
+    private void OnSetAllAnswerSources(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.BulkAnswerSourceOption is not { } option)
+        {
+            ViewModel.StatusText = "请先选择要批量设置的答案来源。";
+            return;
+        }
+        ViewModel.SetAllAnswerSources(option.Value);
+    }
+
+    private async void OnImportAnswerSheet(object? sender, RoutedEventArgs e) =>
+        await ViewModel.RunImportAnswerSheetAsync();
+
+    private void OnNew(object? sender, RoutedEventArgs e) => ViewModel.NewTemplate();
+
+    private void OnOpen(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedTemplate is not { } template)
+        {
+            ViewModel.StatusText = "请先选择要打开的模板。";
+            return;
+        }
+        ViewModel.OpenTemplate(template.Id);
+    }
+
+    private void OnSave(object? sender, RoutedEventArgs e) => ViewModel.SaveTemplate();
+
+    private void OnSaveAs(object? sender, RoutedEventArgs e) =>
+        ViewModel.SaveAsTemplate(ViewModel.Name);
+
+    private async void OnDelete(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedTemplate is not { } template)
+        {
+            ViewModel.StatusText = "请先选择要删除的模板。";
+            return;
+        }
+
+        var confirmed = await ConfirmDialog.ShowAsync(
+            this,
+            "删除批改模板",
+            $"确定删除「{template.Name}」？删除后无法恢复，当前编辑内容不会自动保存。",
+            "删除",
+            danger: true);
+        if (confirmed) ViewModel.DeleteTemplate(template.Id);
+    }
+}
