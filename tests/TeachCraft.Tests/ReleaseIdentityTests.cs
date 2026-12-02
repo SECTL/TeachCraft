@@ -162,7 +162,8 @@ public sealed class ReleaseIdentityTests
     public void Release_BodyStatesThreeOptInNetworkSurfaces()
     {
         var wf = RepoRoot.Read(".github/workflows/release-draft.yml");
-        Assert.Contains("联网只有三处", wf);
+        Assert.Contains("联网只有四处", wf);
+        Assert.Contains("AI 批改", wf);
         Assert.Contains("默认关闭", wf);
         Assert.DoesNotContain("仅「检查更新」会联网", wf);
     }

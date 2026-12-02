@@ -73,15 +73,18 @@ public sealed class LocalFirstCopyTests
             .Select(f => f.Text)
             .ToList();
 
-        // 1.45.0 起是三处：更新、账号与共享名单、集控。三处都要在界面文案里点名。
-        Assert.Contains(corpus, text => text.Contains("联网仅限更新、账号与集控", StringComparison.Ordinal));
+        // 现在是四处：更新、账号与云同步、集控、AI 批改。四处都要在界面文案里点名。
+        Assert.Contains(corpus, text => text.Contains("联网仅限更新、账号与云同步、集控、AI 批改", StringComparison.Ordinal));
         Assert.Contains(corpus, text => text.Contains("账号与云同步", StringComparison.Ordinal));
+        Assert.Contains(corpus, text => text.Contains("AI 批改", StringComparison.Ordinal));
 
         // 这两句必须真的 shipped 在主窗口上，不能只躺在某个 ViewModel 常量里——
         // 否则「界面说清楚了」就是一句空话。
         var mainWindow = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Views", "MainWindow.axaml"));
-        Assert.Contains("联网仅限更新、账号与集控", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("联网仅限更新、账号与云同步、集控、AI 批改", mainWindow, StringComparison.Ordinal);
         Assert.Contains("账号与云同步", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("AI 批改", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("云存档", mainWindow, StringComparison.Ordinal);
     }
 
     [Fact]
