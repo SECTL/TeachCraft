@@ -145,17 +145,18 @@ public sealed class HomeworkExportOptionsViewModelTests : IDisposable
     }
 
     [Fact]
-    public void Modes_CoversAllFourExportFormats()
+    public void Modes_CoversAllFiveExportFormats()
     {
         var vm = new ExportOptionsViewModel();
 
-        Assert.Equal(4, vm.Modes.Count);
+        Assert.Equal(5, vm.Modes.Count);
         Assert.Equal(new[]
         {
             HomeworkExportMode.RenameArchive,
             HomeworkExportMode.MergePdf,
             HomeworkExportMode.ArchiveWithIndex,
             HomeworkExportMode.CopyToFolders,
+            HomeworkExportMode.GradedArchive,
         }, vm.Modes.Select(m => m.Mode));
         Assert.All(vm.Modes, m =>
         {
