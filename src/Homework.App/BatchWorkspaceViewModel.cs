@@ -36,8 +36,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private StudentRowViewModel? _selectedStudent;
     private ClassFilterItemViewModel? _selectedClassFilter;
     private bool _showAllPages;
+    private bool _showOnlyNeedsManualReview;
     private StudentFilter _studentFilter = StudentFilter.Unmatched;
     private string _searchText = string.Empty;
+
+    private static readonly IComparer<string> QuestionIdOrder =
+        Comparer<string>.Create(CompareQuestionIds);
 
     private enum StudentFilter
     {
@@ -74,6 +78,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public ObservableCollection<StudentRowViewModel> Students { get; } = [];
     public ObservableCollection<ClassFilterItemViewModel> ClassFilters { get; } = [];
     public ObservableCollection<PageItemViewModel> StudentPages { get; } = [];
+    public ObservableCollection<GradingQuestionRowViewModel> GradingQuestions { get; } = [];
 
     public string Title => $"{Batch.Name} · 共 {Batch.Pages.Count} 张";
     public string LeftHeader => $"待处理 共{PendingPages.Count}条";
@@ -88,6 +93,43 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             if (SetProperty(ref _showAllPages, value)) ApplyPageFilter();
         }
     }
+
+    /// <summary>只看待人工审查：页列表与右侧逐题清单都只保留 NeedsManualReview 的项。</summary>
+    public bool ShowOnlyNeedsManualReview
+    {
+        get => _showOnlyNeedsManualReview;
+        set
+        {
+            if (!SetProperty(ref _showOnlyNeedsManualReview, value)) return;
+            ApplyPageFilter();
+            RefreshGradingQuestions();
+        }
+    }
+
+    public int ManualReviewQuestionCount => _allPages.Sum(p => p.ManualReviewQuestionCount);
+
+    public int SelectedPageManualReviewCount => _selectedPage?.ManualReviewQuestionCount ?? 0;
+
+    public string ManualReviewSummary => $"共 {ManualReviewQuestionCount} 题待审查";
+
+    public string SelectedPageManualReviewSummary => $"共 {SelectedPageManualReviewCount} 题待审查";
+
+    public bool HasSelectedPage => _selectedPage is not null;
+
+    public bool HasSelectedPageGrading => _selectedPage?.HasGrading == true;
+
+    public bool HasGradingQuestions => GradingQuestions.Count > 0;
+
+    public bool ShowGradingEmptyState => _selectedPage is null || !_selectedPage.HasGrading;
+
+    public string GradingEmptyText =>
+        _selectedPage is null ? "请先选择一页作业。" : "本页还没有批改结果。";
+
+    public bool ShowManualReviewEmptyState =>
+        _selectedPage is not null && _selectedPage.HasGrading &&
+        _showOnlyNeedsManualReview && GradingQuestions.Count == 0;
+
+    public bool ShowPageFilterEmptyState => _showOnlyNeedsManualReview && VisiblePages.Count == 0;
 
     public PageItemViewModel? SelectedPage
     {
@@ -364,6 +406,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             OnPropertyChanged(nameof(SelectedPage));
             OnPropertyChanged(nameof(CanApplyPerPage));
         }
+        OnPropertyChanged(nameof(HasSelectedPage));
+        OnPropertyChanged(nameof(HasSelectedPageGrading));
+        OnPropertyChanged(nameof(GradingEmptyText));
+        RefreshGradingQuestions();
         PreviewImagePath = _selectedPage?.ThumbnailPath ?? string.Empty;
         RefreshPreviewPixelDimensions();
         TryAutoFit();
@@ -505,6 +551,147 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _undo.Record(label, before, after);
         Refresh();
         RaiseUndoRedo();
+    }
+
+    // ----------------------------- 逐页复核与改判 -----------------------------
+
+    public void OverrideVerdict(string questionId, GradingVerdict verdict)
+    {
+        if (SelectedPage is null)
+        {
+            SetStatus("请先选择一页作业。");
+            return;
+        }
+        OverrideVerdict(SelectedPage.Id, questionId, verdict);
+    }
+
+    /// <summary>
+    /// 复制整份字典、只替换该题，再经 SetGrading 换掉整份结果；绝不原地改 page.Grading。
+    /// 新结果清掉 Unstable / NeedsManualReview / ReviewReason 并置 IsManual，改判即视为老师确认。
+    /// </summary>
+    public void OverrideVerdict(Guid pageId, string questionId, GradingVerdict verdict)
+    {
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return;
+        }
+
+        IReadOnlyDictionary<string, GradingResult>? old;
+        try
+        {
+            old = Batch.GradingsOf(pageId);
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "改判"));
+            return;
+        }
+
+        if (old is null || !old.TryGetValue(questionId, out var current))
+        {
+            SetStatus($"本页没有第 {questionId} 题的批改结果。");
+            return;
+        }
+
+        var next = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+        foreach (var (key, value) in old) next[key] = value;
+        next[questionId] = current with
+        {
+            Verdict = verdict,
+            Unstable = false,
+            NeedsManualReview = false,
+            ReviewReason = null,
+            IsManual = true,
+        };
+
+        if (GradingsEqual(old, next)) return;
+
+        RecordChange($"改判第 {questionId} 题", () => Batch.SetGrading(pageId, next));
+        SetStatus($"第 {questionId} 题已改判为「{GradingVerdictOption.LabelFor(verdict)}」。");
+    }
+
+    /// <summary>只清除选中页的批改结果；绝不调用批次级的 ClearGradings。</summary>
+    public void ClearSelectedPageGrading()
+    {
+        if (SelectedPage is null)
+        {
+            SetStatus("请先选择一页作业。");
+            return;
+        }
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return;
+        }
+
+        var pageId = SelectedPage.Id;
+        var old = Batch.GradingsOf(pageId);
+        if (old is null || old.Count == 0)
+        {
+            SetStatus("本页还没有批改结果。");
+            return;
+        }
+
+        RecordChange("清除本页批改", () =>
+            Batch.SetGrading(pageId, new Dictionary<string, GradingResult>(StringComparer.Ordinal)));
+        SetStatus("已清除本页批改结果。");
+    }
+
+    private static bool GradingsEqual(
+        IReadOnlyDictionary<string, GradingResult> left,
+        IReadOnlyDictionary<string, GradingResult> right)
+    {
+        if (left.Count != right.Count) return false;
+        foreach (var (key, value) in left)
+            if (!right.TryGetValue(key, out var other) ||
+                !EqualityComparer<GradingResult>.Default.Equals(value, other))
+                return false;
+        return true;
+    }
+
+    private void RefreshGradingQuestions()
+    {
+        GradingQuestions.Clear();
+        if (_selectedPage?.Page.Grading is { Count: > 0 } grading)
+        {
+            foreach (var pair in grading.OrderBy(p => p.Key, QuestionIdOrder))
+            {
+                if (_showOnlyNeedsManualReview && !pair.Value.NeedsManualReview) continue;
+                var questionId = pair.Key;
+                GradingQuestions.Add(new GradingQuestionRowViewModel(
+                    questionId, pair.Value, verdict => OverrideVerdict(questionId, verdict)));
+            }
+        }
+
+        OnPropertyChanged(nameof(HasGradingQuestions));
+        OnPropertyChanged(nameof(ShowGradingEmptyState));
+        OnPropertyChanged(nameof(GradingEmptyText));
+        OnPropertyChanged(nameof(ShowManualReviewEmptyState));
+        OnPropertyChanged(nameof(SelectedPageManualReviewCount));
+        OnPropertyChanged(nameof(SelectedPageManualReviewSummary));
+        OnPropertyChanged(nameof(ManualReviewQuestionCount));
+        OnPropertyChanged(nameof(ManualReviewSummary));
+        OnPropertyChanged(nameof(HasSelectedPageGrading));
+    }
+
+    private static int CompareQuestionIds(string x, string y)
+    {
+        var left = x.Split('.');
+        var right = y.Split('.');
+        for (var i = 0; i < Math.Min(left.Length, right.Length); i++)
+        {
+            if (int.TryParse(left[i], out var a) && int.TryParse(right[i], out var b))
+            {
+                if (a != b) return a.CompareTo(b);
+            }
+            else
+            {
+                var text = string.CompareOrdinal(left[i], right[i]);
+                if (text != 0) return text;
+            }
+        }
+        return left.Length.CompareTo(right.Length);
     }
 
     public void MatchStudent(StudentRowViewModel student)
@@ -1111,8 +1298,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private void ApplyPageFilter()
     {
         VisiblePages.Clear();
-        var source = ShowAllPages ? _allPages : _allPages.Where(p => p.Page.StudentId is null);
+        var source = _showOnlyNeedsManualReview
+            ? _allPages.Where(p => p.ManualReviewQuestionCount > 0)
+            : ShowAllPages
+                ? _allPages
+                : _allPages.Where(p => p.Page.StudentId is null);
         foreach (var page in source.DistinctBy(p => p.Page.Id)) VisiblePages.Add(page);
+        OnPropertyChanged(nameof(ShowPageFilterEmptyState));
     }
 
     private void ApplyStudentFilter()
@@ -1156,6 +1348,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(FillInRegion));
         OnPropertyChanged(nameof(FillInColumns));
         OnPropertyChanged(nameof(FillInRegionSummary));
+        OnPropertyChanged(nameof(ManualReviewQuestionCount));
+        OnPropertyChanged(nameof(ManualReviewSummary));
+        OnPropertyChanged(nameof(ShowPageFilterEmptyState));
     }
 
     private void RaiseUndoRedo()
