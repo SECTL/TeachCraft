@@ -46,6 +46,7 @@ public static class HomeworkExportPlanner
         var entries = new List<HomeworkExportEntry>();
         var namesPerFolder = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
         var ungradedPages = 0;
+        var ungradedOverlayPages = 0;
 
         foreach (var student in batch.Students)
         {
@@ -102,6 +103,25 @@ public static class HomeworkExportPlanner
                     break;
                 }
 
+                case HomeworkExportMode.MarksOnly:
+                {
+                    for (var i = 0; i < pages.Count; i++)
+                    {
+                        var page = pages[i];
+                        if (page.Grading is null || page.Grading.Count == 0)
+                        {
+                            ungradedOverlayPages++;
+                            continue;
+                        }
+                        var file = HomeworkFileNamer.MarksOverlayFileName(
+                            className, student.Number, student.Name, i + 1);
+                        entries.Add(new HomeworkExportEntry(
+                            HomeworkExportEntryKind.MarksOverlay, page.Id, student.Id,
+                            page.SourcePath, page.SourcePageNumber, Path.Combine(classFolder, file)));
+                    }
+                    break;
+                }
+
                 case HomeworkExportMode.RenameArchive:
                 case HomeworkExportMode.ArchiveWithIndex:
                 {
@@ -130,6 +150,8 @@ public static class HomeworkExportPlanner
 
         if (ungradedPages > 0)
             warnings.Add($"有 {ungradedPages} 页没有批改结果，将按原样导出。");
+        if (ungradedOverlayPages > 0)
+            warnings.Add($"有 {ungradedOverlayPages} 页没有批改结果，未生成批改层。");
 
         // 目标路径去重：任何两条最终指向同一路径都记冲突，并确定性地改名，保证 Entries 内无重复。
         var finalEntries = new List<HomeworkExportEntry>(entries.Count);

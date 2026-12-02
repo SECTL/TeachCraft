@@ -185,6 +185,10 @@ public static class HomeworkExporter
                     WriteGradedPage(entry, batch, temp);
                     break;
 
+                case HomeworkExportEntryKind.MarksOverlay:
+                    WriteMarksOverlay(entry, batch, temp);
+                    break;
+
                 default:
                     throw new HomeworkException($"未知的导出类型：{entry.Kind}。");
             }
@@ -231,6 +235,46 @@ public static class HomeworkExporter
         }
 
         using var image = SKImage.FromBitmap(decoded.Bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var stream = File.Create(target);
+        data.SaveTo(stream);
+    }
+
+    /// <summary>
+    /// 透明批改层：与 <see cref="WriteGradedPage"/> 共用同一次解码调用与同一套落笔坐标，
+    /// 但只把标记画到透明底上，绝不画页面、题目或背景。
+    /// </summary>
+    private static void WriteMarksOverlay(HomeworkExportEntry entry, HomeworkBatch batch, string target)
+    {
+        var page = entry.PageId.HasValue
+            ? batch.Pages.FirstOrDefault(p => p.Id == entry.PageId.Value)
+            : null;
+        if (page is null)
+            throw new HomeworkException("批改层导出缺少页信息，无法生成。");
+
+        var grading = page.Grading;
+        if (grading is null || grading.Count == 0)
+            throw new HomeworkException("批改层导出缺少批改结果，无法生成。");
+
+        using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
+        using var overlay = new SKBitmap(
+            new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
+        using (var canvas = new SKCanvas(overlay))
+        {
+            canvas.Clear(SKColors.Transparent);
+            foreach (var result in grading
+                         .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                         .Select(pair => pair.Value))
+            {
+                var box = result.Rect.ToPixelRect(decoded.Width, decoded.Height);
+                GradingMarkRenderer.Draw(
+                    canvas, box, result.Verdict,
+                    result.ShowScore ? result.Score : null,
+                    decoded.Width, result.Unstable, result.NeedsManualReview);
+            }
+        }
+
+        using var image = SKImage.FromBitmap(overlay);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         using var stream = File.Create(target);
         data.SaveTo(stream);
