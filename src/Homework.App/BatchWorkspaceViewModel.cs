@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Homework.Core;
 using Homework.Core.Export;
+using Homework.Core.Grading;
 using Homework.Core.Matching;
 using Homework.Core.Models;
 using Homework.Core.Pages;
@@ -1233,5 +1234,137 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 text += $" 当前列数 {columns} 与名单最长学号 {auto} 位不同，请确认模板列数。";
         }
         return text;
+    }
+
+    // ----------------------------- AI 批改 -----------------------------
+
+    /// <summary>批改服务拒绝（401/403）的固定文案，与 HttpGradingEngine 一致；命中即整批中止。</summary>
+    private const string GradingAuthRejectedText = "批改服务拒绝";
+
+    /// <summary>
+    /// 逐页逐题批改已匹配页。先算后写：全部题目处理完且未取消、未遇鉴权拒绝才一次性写入，
+    /// 整次运行只记一步撤销。单题失败只记该题 Unreadable，不中断整批；取消一个字节都不写。
+    /// 答案来源由模板拥有，ShowScore 由模板的判分方式决定，均随结果走。
+    /// </summary>
+    public async Task RunGradingAsync(
+        GradingTemplate template,
+        IGradingEngine engine,
+        HomeworkGradingSettings settings,
+        IProgress<int>? progress,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        ArgumentNullException.ThrowIfNull(engine);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能批改。");
+            return;
+        }
+
+        var targets = Batch.Pages
+            .Where(p => p.StudentId is not null)
+            .OrderBy(p => p.Index)
+            .ToList();
+        if (targets.Count == 0)
+        {
+            SetStatus("没有已匹配的页，无法批改。");
+            return;
+        }
+
+        var showScore = template.ScoreMode == GradingScoreMode.Points;
+        var results = new List<(Guid PageId, Dictionary<string, GradingResult> Gradings)>();
+        var cancelled = false;
+        string? authFailure = null;
+
+        await Task.Run(async () =>
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                if (token.IsCancellationRequested) { cancelled = true; break; }
+
+                var page = targets[i];
+                var gradings = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+
+                try
+                {
+                    using var decoded = PageImageDecoder.DecodePage(
+                        page, settings.MaxEdge, GradingOptions.PdfDpi);
+
+                    foreach (var question in template.Questions)
+                    {
+                        if (token.IsCancellationRequested) { cancelled = true; break; }
+
+                        try
+                        {
+                            using var crop = GradingRegionCropper.Crop(
+                                decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
+                            var graded = await engine.GradeAsync(crop, question, template.AnswerSource, token)
+                                .ConfigureAwait(false);
+                            gradings[question.Id] = graded with { ShowScore = showScore };
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            cancelled = true;
+                            break;
+                        }
+                        catch (HomeworkException ex) when (
+                            ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
+                        {
+                            authFailure = ex.UserFacingMessage;
+                            break;
+                        }
+                        catch (Exception ex)
+                        {
+                            gradings[question.Id] = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
+                                with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
+                        }
+                    }
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    cancelled = true;
+                }
+                catch (HomeworkException ex) when (
+                    ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
+                {
+                    authFailure = ex.UserFacingMessage;
+                }
+                catch (Exception ex)
+                {
+                    // 整页解码失败：逐题记 Unreadable，不中断整批。
+                    foreach (var question in template.Questions)
+                        gradings[question.Id] = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
+                            with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
+                }
+
+                if (cancelled || authFailure is not null) break;
+
+                results.Add((page.Id, gradings));
+                progress?.Report((i + 1) * 100 / targets.Count);
+            }
+        }).ConfigureAwait(false);
+
+        if (cancelled || token.IsCancellationRequested)
+        {
+            SetStatus("已取消，未改动。");
+            return;
+        }
+
+        if (authFailure is not null)
+        {
+            SetStatus(authFailure);
+            return;
+        }
+
+        var questionCount = results.Sum(r => r.Gradings.Count);
+        RecordChange("AI 批改", () =>
+        {
+            foreach (var (pageId, gradings) in results)
+                Batch.SetGrading(pageId, gradings);
+        });
+
+        SetStatus($"批改完成：{results.Count} 页、{questionCount} 题。");
     }
 }
