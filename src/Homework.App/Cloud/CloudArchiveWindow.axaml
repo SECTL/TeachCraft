@@ -8,16 +8,6 @@
         MinWidth="620" MinHeight="440"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource PaperBrush}">
-    <Window.Styles>
-        <Style Selector="Border.notice">
-            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource AccentWashBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="13,11" />
-        </Style>
-    </Window.Styles>
-
     <Grid RowDefinitions="Auto,*,Auto">
         <Border Grid.Row="0" Classes="dialog-header">
             <StackPanel Spacing="3">
