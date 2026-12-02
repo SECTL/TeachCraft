@@ -91,6 +91,49 @@ public sealed class HomeworkGradingResultTests
     }
 
     [Fact]
+    public void FromJson_WithNullOptionalFields_PreservesVerdict()
+    {
+        const string json = """
+            {"verdict":"correct","student_answer":"x","review_reason":null,"needs_manual_review":false,"confidence":0.9}
+            """;
+
+        var result = GradingResult.FromJson(json);
+
+        Assert.Equal(GradingVerdict.Correct, result.Verdict);
+        Assert.Equal("x", result.StudentAnswer);
+        Assert.Null(result.ReviewReason);
+        Assert.False(result.NeedsManualReview);
+        Assert.Equal(0.9d, result.Confidence!.Value);
+    }
+
+    [Theory]
+    [InlineData("{\"verdict\":\"correct\",\"confidence\":null}")]
+    [InlineData("{\"verdict\":\"correct\",\"needs_manual_review\":null}")]
+    [InlineData("{\"verdict\":\"correct\",\"student_answer\":null,\"correct_answer\":null,\"model_solved_answer\":null,\"reason\":null,\"review_reason\":null}")]
+    public void FromJson_NullOptionalFields_AreTreatedAsNotProvided(string json)
+    {
+        var result = GradingResult.FromJson(json);
+
+        Assert.Equal(GradingVerdict.Correct, result.Verdict);
+        Assert.Null(result.StudentAnswer);
+        Assert.Null(result.CorrectAnswer);
+        Assert.Null(result.ModelSolvedAnswer);
+        Assert.Null(result.Confidence);
+        Assert.Null(result.ReviewReason);
+        Assert.False(result.NeedsManualReview);
+    }
+
+    [Fact]
+    public void FromJson_NullVerdict_StillFallsBackToUnreadable()
+    {
+        var result = GradingResult.FromJson("{\"verdict\":null}");
+
+        Assert.Equal(GradingVerdict.Unreadable, result.Verdict);
+        Assert.Contains("复核", result.Reason);
+        Assert.True(result.NeedsManualReview);
+    }
+
+    [Fact]
     public void FromJson_LowConfidence_ForcesManualReview()
     {
         var result = GradingResult.FromJson("{\"verdict\":\"correct\",\"confidence\":0.5}");

@@ -128,16 +128,19 @@ public sealed record GradingResult(
 
     private static bool HasUnexpectedTypes(JsonElement root)
     {
+        // 可选字段的 null 表示「未提供」（提示词示例里 review_reason 就是 null），不是类型错误。
         foreach (var (name, kind) in StringFields)
-            if (root.TryGetProperty(name, out var node) && node.ValueKind != kind)
+            if (root.TryGetProperty(name, out var node) &&
+                node.ValueKind != JsonValueKind.Null &&
+                node.ValueKind != kind)
                 return true;
 
         if (root.TryGetProperty("confidence", out var confidence) &&
-            confidence.ValueKind != JsonValueKind.Number)
+            confidence.ValueKind is not (JsonValueKind.Null or JsonValueKind.Number))
             return true;
 
         if (root.TryGetProperty("needs_manual_review", out var review) &&
-            review.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            review.ValueKind is not (JsonValueKind.Null or JsonValueKind.True or JsonValueKind.False))
             return true;
 
         return false;
