@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Homework.App"
+        xmlns:g="using:Homework.Core.Grading"
         xmlns:controls="using:Homework.App.Controls"
         x:Class="Homework.App.HomeworkWindow"
         x:DataType="app:HomeworkViewModel"
@@ -296,8 +297,8 @@
                 <Grid IsVisible="{Binding IsWorkspaceOpen}" x:DataType="app:HomeworkViewModel">
                     <Border DataContext="{Binding Workspace}">
                     <Grid x:DataType="app:BatchWorkspaceViewModel" ColumnDefinitions="264,*,328" ColumnSpacing="14">
-                        <!-- ===== 左：作业页列表 ===== -->
-                        <Border Grid.Column="0" Classes="workspace-panel">
+                        <!-- ===== 左：作业页列表（按题批模式时让位给题目列表） ===== -->
+                        <Border Grid.Column="0" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid RowDefinitions="Auto,Auto,Auto,*">
                                 <!-- 识别工具条 -->
                                 <Border Grid.Row="0" Classes="inspector-section" Padding="14,12,14,12"
@@ -332,6 +333,12 @@
                                                         ToolTip.Tip="{Binding ManualGradingTip}"
                                                         ToolTip.ShowOnDisabled="True"
                                                         AutomationProperties.Name="人工批改" />
+                                                <Button Classes="mode" Content="按题批" Click="OnToggleQuestionMajor"
+                                                        Classes.active="{Binding IsQuestionMajor}"
+                                                        IsEnabled="{Binding CanEnterQuestionMajor}"
+                                                        ToolTip.Tip="{Binding QuestionMajorTip}"
+                                                        ToolTip.ShowOnDisabled="True"
+                                                        AutomationProperties.Name="按题批" />
                                             </WrapPanel>
                                             <TextBlock Text="{Binding FillInRegionSummary}" Classes="helper"
                                                        Foreground="{StaticResource InkSoftBrush}" />
@@ -443,7 +450,7 @@
                         </Border>
 
                         <!-- ===== 中：预览 ===== -->
-                        <Border Grid.Column="1" Classes="workspace-panel" ClipToBounds="True">
+                        <Border Grid.Column="1" Classes="workspace-panel" ClipToBounds="True" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid>
                                 <!-- 空状态 -->
                                 <Border Classes="chart-card"
@@ -628,7 +635,7 @@
                         </Border>
 
                         <!-- ===== 右：学生匹配 ===== -->
-                        <Border Grid.Column="2" Classes="workspace-panel">
+                        <Border Grid.Column="2" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,Auto">
                                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="14,14,14,8">
                                     <TextBlock Text="请匹配学生" Classes="section-title" />
@@ -827,6 +834,185 @@
                                                     AutomationProperties.Name="清除本页批改" />
                                         </StackPanel>
                                     </ScrollViewer>
+                                </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- ===== 按题批：同一题、全班一起批 ===== -->
+                        <Border Grid.Column="0" Grid.ColumnSpan="3" Classes="workspace-panel"
+                                IsVisible="{Binding IsQuestionMajor}" Padding="14">
+                            <Grid ColumnDefinitions="216,*,272" ColumnSpacing="12">
+                                <!-- 左：题目列表（题号 + 已批 N / 共 M 进度条） -->
+                                <Border Grid.Column="0" Classes="inspector-section">
+                                    <Grid RowDefinitions="Auto,*">
+                                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                                            <TextBlock Text="题目" Classes="section-title" />
+                                            <TextBlock Grid.Column="1" Text="QUESTIONS" Classes="eyebrow" />
+                                        </Grid>
+                                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                                      HorizontalScrollBarVisibility="Disabled">
+                                            <StackPanel>
+                                                <ItemsControl ItemsSource="{Binding QuestionMajorQuestions}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="app:QuestionMajorQuestionRowViewModel">
+                                                            <Border Classes="page-row" Classes.selected="{Binding IsSelected}"
+                                                                    Tapped="OnSelectQuestionMajorQuestion">
+                                                                <StackPanel Spacing="4">
+                                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                        <TextBlock Text="{Binding Display}" FontSize="12"
+                                                                                   FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource InkBrush}" />
+                                                                        <TextBlock Grid.Column="1" Text="{Binding ProgressText}"
+                                                                                   Classes="helper" VerticalAlignment="Center" />
+                                                                    </Grid>
+                                                                    <ProgressBar Minimum="0" Maximum="1" Height="4"
+                                                                                 Value="{Binding ProgressRatio}"
+                                                                                 IsVisible="{Binding HasProgress}" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                                <TextBlock Text="{Binding QuestionMajorQuestionEmptyText}" Classes="helper"
+                                                           TextWrapping="Wrap" Margin="0,8,0,0"
+                                                           IsVisible="{Binding ShowQuestionMajorQuestionEmptyState}" />
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </Grid>
+                                </Border>
+
+                                <!-- 中：该题的全班答卷卡片流 -->
+                                <Border Grid.Column="1">
+                                    <Grid RowDefinitions="Auto,Auto,*">
+                                        <Border Grid.Row="0" Classes="inspector-section" Padding="10,8" Margin="0,0,0,8">
+                                            <StackPanel Spacing="6">
+                                                <WrapPanel ItemSpacing="6" LineSpacing="6">
+                                                    <Button Classes="mode" Content="剩余全对" Click="OnQuestionMajorAllCorrect"
+                                                            AutomationProperties.Name="剩余全对" />
+                                                    <Button Classes="mode" Content="剩余全错" Click="OnQuestionMajorAllIncorrect"
+                                                            AutomationProperties.Name="剩余全错" />
+                                                    <Button Classes="mode" Content="清空 AI 结果" Click="OnQuestionMajorClearAi"
+                                                            AutomationProperties.Name="清空本题 AI 结果" />
+                                                    <CheckBox Content="批改后自动跳转下一位学生" FontSize="11.5"
+                                                              IsChecked="{Binding QuestionMajorAutoJump, Mode=TwoWay}"
+                                                              VerticalAlignment="Center"
+                                                              AutomationProperties.Name="批改后自动跳转下一位学生" />
+                                                </WrapPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <Button Classes="ghost" Content="上一页" Click="OnQuestionMajorPrevPage"
+                                                            Padding="10,4" FontSize="11"
+                                                            IsEnabled="{Binding CanQuestionMajorPrevPage}"
+                                                            AutomationProperties.Name="上一页答卷" />
+                                                    <TextBlock Text="{Binding QuestionMajorPageText}" Classes="helper"
+                                                               VerticalAlignment="Center" />
+                                                    <Button Classes="ghost" Content="下一页" Click="OnQuestionMajorNextPage"
+                                                            Padding="10,4" FontSize="11"
+                                                            IsEnabled="{Binding CanQuestionMajorNextPage}"
+                                                            AutomationProperties.Name="下一页答卷" />
+                                                    <TextBlock Text="每页" Classes="field-label" VerticalAlignment="Center" />
+                                                    <ComboBox Classes="field" Width="76" FontSize="11"
+                                                              ItemsSource="{Binding QuestionMajorPageSizeOptions}"
+                                                              SelectedItem="{Binding QuestionMajorPageSize, Mode=TwoWay}"
+                                                              AutomationProperties.Name="每页答卷数" />
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock Grid.Row="1" Text="{Binding QuestionMajorCardEmptyText}" Classes="helper"
+                                                   Margin="4,10" IsVisible="{Binding ShowQuestionMajorCardEmptyState}" />
+                                        <ListBox Grid.Row="2" Classes="roster" ClipToBounds="True"
+                                                 ItemsSource="{Binding QuestionMajorCards}"
+                                                 SelectedItem="{Binding SelectedQuestionMajorCard, Mode=TwoWay}"
+                                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                                 IsVisible="{Binding !ShowQuestionMajorCardEmptyState}">
+                                            <ListBox.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal" />
+                                                </ItemsPanelTemplate>
+                                            </ListBox.ItemsPanel>
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate x:DataType="app:QuestionMajorCardViewModel">
+                                                    <Border Classes="chart-card" Width="236" Margin="0,0,8,8" Padding="10,8">
+                                                        <StackPanel Spacing="6">
+                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5"
+                                                                            VerticalAlignment="Center">
+                                                                    <TextBlock Text="✓" FontSize="11"
+                                                                               Foreground="{StaticResource AccentDeepBrush}"
+                                                                               VerticalAlignment="Center"
+                                                                               IsVisible="{Binding IsSelected}" />
+                                                                    <TextBlock Text="{Binding StudentName}" FontSize="12"
+                                                                               FontWeight="SemiBold"
+                                                                               Foreground="{StaticResource InkBrush}"
+                                                                               VerticalAlignment="Center" />
+                                                                    <TextBlock Text="{Binding PageHint}" Classes="helper"
+                                                                               VerticalAlignment="Center" />
+                                                                </StackPanel>
+                                                                <Border Grid.Column="1" Classes="badge">
+                                                                    <TextBlock Text="{Binding VerdictText}" />
+                                                                </Border>
+                                                            </Grid>
+                                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                                <Button Classes="question-cell" Width="52" Height="26" Content="勾"
+                                                                        CommandParameter="{x:Static g:GradingVerdict.Correct}"
+                                                                        Classes.selected="{Binding IsCorrect}"
+                                                                        Click="OnQuestionMajorCardVerdict"
+                                                                        AutomationProperties.Name="勾：判正确" />
+                                                                <Button Classes="question-cell" Width="52" Height="26" Content="叉"
+                                                                        CommandParameter="{x:Static g:GradingVerdict.Incorrect}"
+                                                                        Classes.selected="{Binding IsIncorrect}"
+                                                                        Click="OnQuestionMajorCardVerdict"
+                                                                        AutomationProperties.Name="叉：判错误" />
+                                                                <Button Classes="question-cell" Width="52" Height="26" Content="半对"
+                                                                        CommandParameter="{x:Static g:GradingVerdict.Partial}"
+                                                                        Classes.selected="{Binding IsPartial}"
+                                                                        Click="OnQuestionMajorCardVerdict"
+                                                                        AutomationProperties.Name="半对：判部分对" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="已人工" Classes="helper" FontSize="9.5"
+                                                                       IsVisible="{Binding IsManual}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Grid>
+                                </Border>
+
+                                <!-- 右：当前学生判定面板 -->
+                                <Border Grid.Column="2" Classes="inspector-section">
+                                    <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,*">
+                                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,8">
+                                            <TextBlock Text="当前学生" Classes="section-title" />
+                                            <TextBlock Grid.Column="1" Text="STUDENT" Classes="eyebrow" />
+                                        </Grid>
+                                        <TextBlock Grid.Row="1" Text="{Binding QuestionMajorCurrentTitle}" Classes="subhead"
+                                                   TextWrapping="Wrap" Margin="0,0,0,2" />
+                                        <TextBlock Grid.Row="2" Text="{Binding QuestionMajorCurrentVerdictText}" Classes="helper"
+                                                   TextWrapping="Wrap" Margin="0,0,0,8" />
+                                        <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="6" Margin="0,0,0,8"
+                                                    IsVisible="{Binding QuestionMajorHasCurrentCard}">
+                                            <Button Classes="primary top" Content="正确" Click="OnQuestionMajorCurrentCorrect"
+                                                    Padding="14,5" AutomationProperties.Name="当前学生判正确" />
+                                            <Button Classes="ghost top" Content="半对" Click="OnQuestionMajorCurrentPartial"
+                                                    Padding="14,5" AutomationProperties.Name="当前学生判部分对" />
+                                            <Button Classes="ghost top" Content="错误" Click="OnQuestionMajorCurrentIncorrect"
+                                                    Padding="14,5" AutomationProperties.Name="当前学生判错误" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Row="4" Text="作答评价" Classes="field-label" Margin="0,0,0,4"
+                                                   IsVisible="{Binding QuestionMajorHasCurrentCard}" />
+                                        <TextBox Grid.Row="5" Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
+                                                 MinHeight="72" MaxHeight="150"
+                                                 PlaceholderText="写一句对这份作答的评价，随判定一起保存"
+                                                 Text="{Binding QuestionMajorNote, Mode=TwoWay}"
+                                                 IsVisible="{Binding QuestionMajorHasCurrentCard}"
+                                                 AutomationProperties.Name="作答评价" />
+                                        <Button Grid.Row="6" Classes="ghost tool" Content="保存评价" Click="OnQuestionMajorSaveNote"
+                                                Margin="0,8,0,0" IsVisible="{Binding QuestionMajorHasCurrentCard}"
+                                                AutomationProperties.Name="保存作答评价" />
+                                        <TextBlock Grid.Row="7" Text="评价写进教师评语，不覆盖模型给出的理由。" Classes="helper"
+                                                   TextWrapping="Wrap" Margin="0,6,0,0"
+                                                   IsVisible="{Binding QuestionMajorHasCurrentCard}" />
+                                    </Grid>
                                 </Border>
                             </Grid>
                         </Border>
