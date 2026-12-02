@@ -65,6 +65,11 @@ public static class HomeworkFileNamer
     public static string StudentPdfFileName(string className, string number, string name) =>
         $"{StudentStem(className, number, name)}.pdf";
 
+    /// <summary>透明批改层的文件名：班级_学号_姓名_第N页_批改层.png。</summary>
+    public static string MarksOverlayFileName(
+        string className, string number, string name, int pageNumber) =>
+        $"{StudentStem(className, number, name)}_{PageSuffix(pageNumber)}_批改层.png";
+
     /// <summary>按班级建的输出文件夹名。</summary>
     public static string ClassFolderName(string className) => Sanitize(className);
 

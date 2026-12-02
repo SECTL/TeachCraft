@@ -10,6 +10,7 @@ public enum HomeworkExportEntryKind
     MergedPdf,
     FolderCopy,
     GradedPage,
+    MarksOverlay,
 }
 
 /// <summary>

@@ -1,6 +1,6 @@
 namespace Homework.Core.Export;
 
-/// <summary>作业导出的五种形态。</summary>
+/// <summary>作业导出的六种形态。</summary>
 public enum HomeworkExportMode
 {
     /// <summary>按「班级/班级_学号_姓名_第N页.ext」逐页重命名归档。</summary>
@@ -13,6 +13,8 @@ public enum HomeworkExportMode
     CopyToFolders,
     /// <summary>每页一张 PNG：已批改的页画上批改标记，未批改的页原样输出。</summary>
     GradedArchive,
+    /// <summary>每页一张透明底 PNG：只画批改标记，不含页面、题目与背景。</summary>
+    MarksOnly,
 }
 
 /// <summary>导出选项。覆盖开关只影响「目标已存在」这一类冲突，对导入来源永远无效。</summary>
