@@ -1,9 +1,11 @@
+using Homework.Core.Grading;
 using Homework.Core.Models;
 using Homework.Core.Pages;
 using PdfSharp;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
+using SkiaSharp;
 
 namespace Homework.Core.Export;
 
@@ -179,12 +181,59 @@ public static class HomeworkExporter
                     WriteMergedPdf(entry, batch, temp);
                     break;
 
+                case HomeworkExportEntryKind.GradedPage:
+                    WriteGradedPage(entry, batch, temp);
+                    break;
+
                 default:
                     throw new HomeworkException($"未知的导出类型：{entry.Kind}。");
             }
         });
 
         if (!existed) created.Add(target);
+    }
+
+    /// <summary>
+    /// 批改版导出：未批改的页与 RenameArchive 完全一致地原样输出（图片复制 / PDF 抽页），
+    /// 已批改的页用与识别相同的解码上限取整页位图，再逐题画标记后编码为 PNG。
+    /// </summary>
+    private static void WriteGradedPage(HomeworkExportEntry entry, HomeworkBatch batch, string target)
+    {
+        var page = entry.PageId.HasValue
+            ? batch.Pages.FirstOrDefault(p => p.Id == entry.PageId.Value)
+            : null;
+        if (page is null)
+            throw new HomeworkException("批改版导出缺少页信息，无法生成。");
+
+        var grading = page.Grading;
+        if (grading is null || grading.Count == 0)
+        {
+            if (page.Kind == HomeworkPageKind.PdfPage)
+                ExtractPdfPage(entry.SourcePath, entry.SourcePageNumber, target);
+            else
+                File.Copy(entry.SourcePath, target, overwrite: true);
+            return;
+        }
+
+        using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
+        using (var canvas = new SKCanvas(decoded.Bitmap))
+        {
+            foreach (var result in grading
+                         .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                         .Select(pair => pair.Value))
+            {
+                var box = result.Rect.ToPixelRect(decoded.Width, decoded.Height);
+                GradingMarkRenderer.Draw(
+                    canvas, box, result.Verdict,
+                    result.ShowScore ? result.Score : null,
+                    decoded.Width, result.Unstable, result.NeedsManualReview);
+            }
+        }
+
+        using var image = SKImage.FromBitmap(decoded.Bitmap);
+        using var data = image.Encode(SKEncodedImageFormat.Png, 100);
+        using var stream = File.Create(target);
+        data.SaveTo(stream);
     }
 
     private static void WriteAtomically(string target, bool overwriteExisting, Action<string> writeTemp)

@@ -164,6 +164,8 @@ public sealed partial class ExportOptionsWindow : Window, INotifyPropertyChanged
                 "逐页重命名归档，并在输出根目录额外生成一份索引工作簿，方便核对。",
             HomeworkExportMode.CopyToFolders =>
                 "按班级与学生分文件夹，保留每页的原始文件名。",
+            HomeworkExportMode.GradedArchive =>
+                "每页输出一张 PNG；已批改的页画上批改标记，未批改的页按原样导出。",
             _ =>
                 "按班级与姓名逐页重命名，直接放进对应班级文件夹。",
         };

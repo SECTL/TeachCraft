@@ -45,6 +45,7 @@ public static class HomeworkExportPlanner
         var sources = batch.Pages.Select(p => p.SourcePath).ToList();
         var entries = new List<HomeworkExportEntry>();
         var namesPerFolder = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        var ungradedPages = 0;
 
         foreach (var student in batch.Students)
         {
@@ -86,7 +87,23 @@ public static class HomeworkExportPlanner
                     break;
                 }
 
-                default: // RenameArchive / ArchiveWithIndex
+                case HomeworkExportMode.GradedArchive:
+                {
+                    for (var i = 0; i < pages.Count; i++)
+                    {
+                        var page = pages[i];
+                        if (page.Grading is null || page.Grading.Count == 0) ungradedPages++;
+                        var file = HomeworkFileNamer.StudentFileName(
+                            className, student.Number, student.Name, i + 1, "png");
+                        entries.Add(new HomeworkExportEntry(
+                            HomeworkExportEntryKind.GradedPage, page.Id, student.Id,
+                            page.SourcePath, page.SourcePageNumber, Path.Combine(classFolder, file)));
+                    }
+                    break;
+                }
+
+                case HomeworkExportMode.RenameArchive:
+                case HomeworkExportMode.ArchiveWithIndex:
                 {
                     for (var i = 0; i < pages.Count; i++)
                     {
@@ -105,8 +122,14 @@ public static class HomeworkExportPlanner
                     }
                     break;
                 }
+
+                default:
+                    throw new HomeworkException($"未知的导出模式：{options.Mode}。");
             }
         }
+
+        if (ungradedPages > 0)
+            warnings.Add($"有 {ungradedPages} 页没有批改结果，将按原样导出。");
 
         // 目标路径去重：任何两条最终指向同一路径都记冲突，并确定性地改名，保证 Entries 内无重复。
         var finalEntries = new List<HomeworkExportEntry>(entries.Count);

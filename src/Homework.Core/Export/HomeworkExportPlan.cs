@@ -9,6 +9,7 @@ public enum HomeworkExportEntryKind
     PdfPageExtract,
     MergedPdf,
     FolderCopy,
+    GradedPage,
 }
 
 /// <summary>
