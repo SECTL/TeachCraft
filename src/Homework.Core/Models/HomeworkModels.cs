@@ -1,3 +1,4 @@
+using Homework.Core.Grading;
 using Homework.Core.Recognition;
 
 namespace Homework.Core.Models;
@@ -46,4 +47,6 @@ public sealed class HomeworkPage
     public PageRecognition? Recognition { get; internal set; }
     /// <summary>单页框选覆盖；非空时优先于批次级 FillInRegion。App 框选后需直接写入，故为 public set。</summary>
     public NormalizedRect? FillInRegionOverride { get; set; }
+    /// <summary>本页逐题批改结果，按题目 id 键；null 表示尚未批改。写入时整份替换，不就地改内层字典。</summary>
+    public IReadOnlyDictionary<string, GradingResult>? Grading { get; internal set; }
 }
