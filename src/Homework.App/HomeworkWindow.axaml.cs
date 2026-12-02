@@ -305,6 +305,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnPreviewPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        // 人工批改模式优先：点中题目区域就选中并弹判定，没点中再走平移。
+        if (Workspace is { IsManualGrading: true, IsSelectingFillInRegion: false } manual &&
+            TrySelectManualQuestion(manual, e))
+        {
+            e.Handled = true;
+            return;
+        }
+
         if (Workspace is not { IsSelectingFillInRegion: false }) return;
         if (!e.GetCurrentPoint(PreviewScroll).Properties.IsLeftButtonPressed) return;
 
@@ -570,6 +578,52 @@ public partial class HomeworkWindow : Window, IScanImportSink
         if (ws is null || ViewModel.IsBusy) return;
         var dialog = new FillInTemplateWindow(new FillInTemplateViewModel(ws.Batch));
         await dialog.ShowDialog<bool>(this);
+    }
+
+    // ----------------------------- 人工批改（不依赖 AI） -----------------------------
+
+    private void OnToggleManualGrading(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        if (Workspace is not { } ws) return;
+        ws.IsManualGrading = !ws.IsManualGrading;
+    }
+
+    private void OnPickManualVerdict(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: ManualVerdictChoiceViewModel choice })
+            Workspace?.PickManualVerdict(choice.Value);
+    }
+
+    private void OnConfirmManualVerdict(object? sender, RoutedEventArgs e) =>
+        Workspace?.ConfirmManualVerdict();
+
+    private void OnCancelManualVerdict(object? sender, RoutedEventArgs e) =>
+        Workspace?.CancelManualVerdict();
+
+    private void OnJumpManualReview(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: ManualReviewQueueItemViewModel item })
+            Workspace?.JumpToManualReview(item);
+    }
+
+    /// <summary>
+    /// 人工批改模式下点击预览：命中模板题目区域就选中该题并弹出判定，没有命中就照常平移。
+    /// 坐标按预览面板尺寸归一化，与模板区域的归一化矩形同一坐标系。
+    /// </summary>
+    private bool TrySelectManualQuestion(BatchWorkspaceViewModel ws, PointerPressedEventArgs e)
+    {
+        if (!e.GetCurrentPoint(PreviewScroll).Properties.IsLeftButtonPressed) return false;
+        var surface = PreviewSurface;
+        if (surface.Bounds.Width <= 0 || surface.Bounds.Height <= 0) return false;
+
+        var point = e.GetPosition(surface);
+        var questionId = ws.HitTestManualQuestion(
+            point.X / surface.Bounds.Width, point.Y / surface.Bounds.Height);
+        if (questionId is null) return false;
+
+        ws.BeginManualVerdict(questionId);
+        return true;
     }
 
     // ----------------------------- 导入 -----------------------------

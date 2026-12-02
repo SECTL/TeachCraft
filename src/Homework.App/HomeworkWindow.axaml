@@ -326,6 +326,12 @@
                                                 <Button Classes="mode" Content="AI 批改" Click="OnRunGrading" AutomationProperties.Name="AI 批改"
                                                         IsEnabled="{Binding CanRunGrading}" ToolTip.Tip="{Binding GradingButtonTip}"
                                                         ToolTip.ShowOnDisabled="True" />
+                                                <Button Classes="mode" Content="人工批改" Click="OnToggleManualGrading"
+                                                        Classes.active="{Binding IsManualGrading}"
+                                                        IsEnabled="{Binding CanEnterManualGrading}"
+                                                        ToolTip.Tip="{Binding ManualGradingTip}"
+                                                        ToolTip.ShowOnDisabled="True"
+                                                        AutomationProperties.Name="人工批改" />
                                             </WrapPanel>
                                             <TextBlock Text="{Binding FillInRegionSummary}" Classes="helper"
                                                        Foreground="{StaticResource InkSoftBrush}" />
@@ -369,6 +375,23 @@
                                               AutomationProperties.Name="只看待人工审查" />
                                     <TextBlock Text="{Binding ManualReviewSummary}" Classes="helper"
                                                IsVisible="{Binding ShowOnlyNeedsManualReview}" />
+                                    <TextBlock Text="{Binding ManualGradingProgress}" Classes="helper"
+                                               IsVisible="{Binding IsManualGrading}"
+                                               Foreground="{StaticResource InkSoftBrush}" />
+                                    <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto"
+                                                  IsVisible="{Binding HasManualReviewQueue}">
+                                        <ItemsControl ItemsSource="{Binding ManualReviewQueue}" Margin="0,2,0,0">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="app:ManualReviewQueueItemViewModel">
+                                                    <Button Classes="question-cell" Content="{Binding Display}" Tag="{Binding}"
+                                                            Click="OnJumpManualReview" HorizontalAlignment="Stretch"
+                                                            HorizontalContentAlignment="Left" Padding="8,4" Margin="0,1"
+                                                            ToolTip.Tip="{Binding Reason}"
+                                                            AutomationProperties.Name="{Binding Display}" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
                                 </StackPanel>
 
                                 <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto"
@@ -456,13 +479,32 @@
                                                       Background="{StaticResource PaperBrush}"
                                                       SizeChanged="OnPreviewSizeChanged">
                                             <Panel Width="{Binding PreviewDisplayWidth}"
-                                                   Height="{Binding PreviewDisplayHeight}">
+                                                   Height="{Binding PreviewDisplayHeight}"
+                                                   x:Name="PreviewSurface">
                                                 <Image Source="{Binding PreviewImagePath, Converter={StaticResource PathToBitmap}}"
                                                        Stretch="Fill" />
                                                 <controls:NormalizedRectSelector
                                                     IsVisible="{Binding IsSelectingFillInRegion}"
                                                     IsSelectionEnabled="{Binding IsSelectingFillInRegion}"
                                                     Rect="{Binding DraftFillInRegion, Mode=TwoWay}" />
+                                                <!-- 人工批改：模板题目区域提示层。只画框提示可点，不参与命中；
+                                                     点击命中在代码后置按归一化坐标完成。 -->
+                                                <ItemsControl IsVisible="{Binding IsManualGrading}"
+                                                              IsHitTestVisible="False"
+                                                              ItemsSource="{Binding ManualQuestionRegions}">
+                                                    <ItemsControl.ItemsPanel>
+                                                        <ItemsPanelTemplate>
+                                                            <Grid />
+                                                        </ItemsPanelTemplate>
+                                                    </ItemsControl.ItemsPanel>
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate x:DataType="app:ManualQuestionRegionViewModel">
+                                                            <controls:NormalizedRectSelector
+                                                                Rect="{Binding Rect}"
+                                                                IsSelectionEnabled="False" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
                                             </Panel>
                                         </ScrollViewer>
                                         <!-- 框选操作条 -->
@@ -481,6 +523,48 @@
                                                         Padding="12,5" AutomationProperties.Name="应用填涂区" />
                                                 <Button Classes="ghost top" Content="取消" Click="OnCancelRegion"
                                                         Padding="12,5" AutomationProperties.Name="取消框选" />
+                                            </StackPanel>
+                                        </Border>
+                                        <!-- 人工批改判定条：点选题目区域后弹出，五值判定 + 可选分值；全程不联网。 -->
+                                        <Border Grid.Row="0" ZIndex="12" IsVisible="{Binding HasPendingManualQuestion}"
+                                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                                Margin="0,0,0,12" MaxWidth="680"
+                                                Classes="chart-card" Padding="12,10">
+                                            <StackPanel Spacing="7">
+                                                <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                    <TextBlock Text="{Binding PendingManualQuestionLabel}"
+                                                               Classes="field-label" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding PendingManualQuestionHint}"
+                                                               Classes="helper" VerticalAlignment="Center" />
+                                                </StackPanel>
+                                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                                    <ItemsControl ItemsSource="{Binding ManualVerdictChoices}"
+                                                                  VerticalAlignment="Center">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <StackPanel Orientation="Horizontal" Spacing="4" />
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="app:ManualVerdictChoiceViewModel">
+                                                                <Button Classes="question-cell" Content="{Binding Label}"
+                                                                        Classes.selected="{Binding IsSelected}"
+                                                                        Click="OnPickManualVerdict" Padding="10,5"
+                                                                        AutomationProperties.Name="{Binding Label}" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                    <TextBlock Text="分值" Classes="field-label"
+                                                               VerticalAlignment="Center" Margin="6,0,0,0" />
+                                                    <NumericUpDown Classes="field" Width="84" Minimum="0" Maximum="1000"
+                                                                   Increment="0.5" VerticalAlignment="Center"
+                                                                   Value="{Binding PendingManualScore, Mode=TwoWay}"
+                                                                   AutomationProperties.Name="人工批改分值" />
+                                                    <Button Classes="primary top" Content="确认" Click="OnConfirmManualVerdict"
+                                                            Padding="12,5" AutomationProperties.Name="确认人工批改" />
+                                                    <Button Classes="ghost top" Content="取消" Click="OnCancelManualVerdict"
+                                                            Padding="12,5" AutomationProperties.Name="取消人工批改" />
+                                                </StackPanel>
                                             </StackPanel>
                                         </Border>
                                         <!-- 缩放条 -->
