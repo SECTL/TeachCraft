@@ -230,6 +230,22 @@ public sealed class HomeworkBatch
         foreach (var page in _pages) page.Recognition = null;
     }
 
+    /// <summary>设置一页的逐题批改结果；整份替换，不就地改内层字典。未知页拒绝。</summary>
+    public void SetGrading(Guid pageId, IReadOnlyDictionary<string, GradingResult> results)
+    {
+        EnsureEditing();
+        var page = FindPage(pageId) ?? throw new HomeworkException("找不到这一页，无法记录批改结果。");
+        page.Grading = results;
+    }
+
+    /// <summary>读取一页的逐题批改结果；尚未批改时返回 null。未知页拒绝。</summary>
+    public IReadOnlyDictionary<string, GradingResult>? GradingsOf(Guid pageId)
+    {
+        EnsureEditing();
+        var page = FindPage(pageId) ?? throw new HomeworkException("找不到这一页，无法读取批改结果。");
+        return page.Grading;
+    }
+
     /// <summary>清空全部页的批改结果。</summary>
     public void ClearGradings()
     {
