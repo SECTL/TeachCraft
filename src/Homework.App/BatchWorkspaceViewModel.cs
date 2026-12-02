@@ -10,6 +10,7 @@ using Homework.Core.Models;
 using Homework.Core.Pages;
 using Homework.Core.Recognition;
 using Homework.Core.Roster;
+using SkiaSharp;
 using TeachCraft.Shared;
 
 namespace Homework.App;
@@ -1494,6 +1495,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     /// 逐页逐题批改已匹配页。先算后写：全部题目处理完且未取消、未遇鉴权拒绝才一次性写入，
     /// 整次运行只记一步撤销。单题失败只记该题 Unreadable，不中断整批；取消一个字节都不写。
     /// 答案来源由模板拥有，ShowScore 由模板的判分方式决定，均随结果走。
+    /// 复核模式（settings.DoublePass）下每题再调一次引擎互相印证，不一致保留第一次判定并置 Unstable。
     /// </summary>
     public async Task RunGradingAsync(
         GradingTemplate template,
@@ -1549,7 +1551,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                         {
                             using var crop = GradingRegionCropper.Crop(
                                 decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
-                            var graded = await engine.GradeAsync(crop, question, template.AnswerSource, token)
+                            var graded = await GradeQuestionAsync(
+                                engine, crop, question, template.AnswerSource, settings.DoublePass, token)
                                 .ConfigureAwait(false);
                             gradings[question.Id] = graded with { ShowScore = showScore };
                         }
@@ -1616,4 +1619,50 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
         SetStatus($"批改完成：{results.Count} 页、{questionCount} 题。");
     }
+
+    // ----------------------------- 复核模式（两遍批改） -----------------------------
+
+    /// <summary>
+    /// 批改一道题。复核模式下同一裁切图再调一次引擎互相印证：判定或归一化作答不一致时
+    /// 保留第一次结论并置 Unstable 交人工复核，一致则原样取第一次。
+    /// 第二遍失败不推翻第一遍结论，只按不一致处理；取消与鉴权拒绝照常外抛，交由调用方统一收口。
+    /// </summary>
+    private static async Task<GradingResult> GradeQuestionAsync(
+        IGradingEngine engine,
+        SKBitmap crop,
+        GradingQuestion question,
+        GradingAnswerSource source,
+        bool doublePass,
+        CancellationToken token)
+    {
+        var first = await engine.GradeAsync(crop, question, source, token).ConfigureAwait(false);
+        if (!doublePass) return first;
+
+        GradingResult second;
+        try
+        {
+            second = await engine.GradeAsync(crop, question, source, token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (HomeworkException ex) when (
+            ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal)) { throw; }
+        catch (Exception)
+        {
+            // 第二遍没能完成印证：第一遍结论已经可信，不推翻它，只按不一致进人工复核。
+            return first with { Unstable = true };
+        }
+
+        return MergeDoublePass(first, second);
+    }
+
+    /// <summary>两遍合并：一致取第一次且 Unstable=false；不一致保留第一次判定与内容，仅置 Unstable=true。</summary>
+    private static GradingResult MergeDoublePass(GradingResult first, GradingResult second) =>
+        first.Verdict == second.Verdict && SameAnswer(first.StudentAnswer, second.StudentAnswer)
+            ? first with { Unstable = false }
+            : first with { Unstable = true };
+
+    /// <summary>作答归一化：去首尾空白、忽略大小写后比较；未作答与空串视为一致。</summary>
+    private static bool SameAnswer(string? left, string? right) =>
+        string.Equals(left?.Trim() ?? string.Empty, right?.Trim() ?? string.Empty,
+            StringComparison.OrdinalIgnoreCase);
 }
