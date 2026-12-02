@@ -339,6 +339,10 @@
                                                         ToolTip.Tip="{Binding QuestionMajorTip}"
                                                         ToolTip.ShowOnDisabled="True"
                                                         AutomationProperties.Name="按题批" />
+                                                <Button Classes="mode" Content="进度表" Click="OnToggleProgressView"
+                                                        Classes.active="{Binding IsProgressView}"
+                                                        ToolTip.Tip="按学生查看全班的提交与批改进度"
+                                                        AutomationProperties.Name="班级进度表" />
                                             </WrapPanel>
                                             <TextBlock Text="{Binding FillInRegionSummary}" Classes="helper"
                                                        Foreground="{StaticResource InkSoftBrush}" />
@@ -1014,6 +1018,131 @@
                                                    IsVisible="{Binding QuestionMajorHasCurrentCard}" />
                                     </Grid>
                                 </Border>
+                            </Grid>
+                        </Border>
+
+                        <!-- ===== 班级进度表：学生 × 提交 × 批改进度 × 错题 × 待审查 × 导出 × 去批 ===== -->
+                        <Border Grid.Column="0" Grid.ColumnSpan="3" Classes="workspace-panel"
+                                IsVisible="{Binding IsProgressView}" Padding="14">
+                            <Grid RowDefinitions="Auto,*,Auto">
+                                <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10"
+                                      Margin="2,0,2,10" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10"
+                                                VerticalAlignment="Center">
+                                        <TextBlock Text="班级进度表" Classes="section-title" />
+                                        <TextBlock Text="{Binding ProgressSummary}" Classes="helper"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Grid.Column="1" Text="PROGRESS" Classes="eyebrow"
+                                               VerticalAlignment="Center" />
+                                    <ComboBox Grid.Column="2" Classes="field" Width="150" FontSize="11"
+                                              ItemsSource="{Binding ProgressClassFilters}"
+                                              SelectedItem="{Binding ProgressClassFilter, Mode=TwoWay}"
+                                              DisplayMemberBinding="{Binding DisplayName}"
+                                              AutomationProperties.Name="进度表班级筛选" />
+                                    <TextBox Grid.Column="3" Classes="search compact" Width="180" FontSize="11"
+                                             PlaceholderText="搜索姓名 / 学号"
+                                             Text="{Binding ProgressSearchText, Mode=TwoWay}"
+                                             AutomationProperties.Name="进度表搜索学生" />
+                                    <Button Grid.Column="4" Classes="ghost top" Content="收起进度表"
+                                            Click="OnToggleProgressView"
+                                            AutomationProperties.Name="收起班级进度表" />
+                                </Grid>
+
+                                <!-- 空态：批次里还没有名单 -->
+                                <Border Grid.Row="1" Classes="chart-card" Width="430" Padding="30,26"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        IsVisible="{Binding ShowProgressEmptyState}">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                        <TextBlock Text="PROGRESS" Classes="eyebrow" HorizontalAlignment="Center" />
+                                        <TextBlock Text="这个批次还没有名单" FontFamily="{StaticResource SerifFont}"
+                                                   FontSize="20" Foreground="{StaticResource InkBrush}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="先导入作业页与班级名单，匹配完成后批改进度会显示在这里。"
+                                                   Classes="helper" TextWrapping="Wrap" TextAlignment="Center"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 空态：还没有任何批改结果 -->
+                                <Border Grid.Row="1" Classes="chart-card" Width="460" Padding="30,26"
+                                        HorizontalAlignment="Center" VerticalAlignment="Center"
+                                        IsVisible="{Binding ShowProgressNotGradedState}">
+                                    <StackPanel Spacing="8" HorizontalAlignment="Center">
+                                        <TextBlock Text="尚未批改" FontFamily="{StaticResource SerifFont}"
+                                                   FontSize="22" Foreground="{StaticResource InkBrush}"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="用「AI 批改」「人工批改」或「按题批」批完一部分后，这里会显示每个学生的进度。"
+                                                   Classes="helper" TextWrapping="Wrap" TextAlignment="Center"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 表格：表头常驻，行在 ListBox（roster）里滚动 -->
+                                <Grid Grid.Row="1" IsVisible="{Binding ShowProgressTable}"
+                                      RowDefinitions="Auto,*">
+                                    <Grid Grid.Row="0" ColumnDefinitions="150,84,*,64,84,70,60"
+                                          Margin="14,0,4,4">
+                                        <TextBlock Text="学生" Classes="field-label" />
+                                        <TextBlock Grid.Column="1" Text="提交情况" Classes="field-label" />
+                                        <TextBlock Grid.Column="2" Text="批改进度" Classes="field-label" />
+                                        <TextBlock Grid.Column="3" Text="错题数" Classes="field-label" />
+                                        <TextBlock Grid.Column="4" Text="待人工审查" Classes="field-label" />
+                                        <TextBlock Grid.Column="5" Text="导出状态" Classes="field-label" />
+                                        <TextBlock Grid.Column="6" Text="操作" Classes="field-label" />
+                                    </Grid>
+                                    <ListBox Grid.Row="1" Classes="roster" ClipToBounds="True"
+                                             ItemsSource="{Binding ProgressRows}"
+                                             ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate x:DataType="app:ClassProgressRowViewModel">
+                                                <Border Classes="student-row">
+                                                    <Grid ColumnDefinitions="150,84,*,64,84,70,60">
+                                                        <StackPanel Grid.Column="0" Spacing="2"
+                                                                    VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding StudentName}" FontSize="12"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource InkBrush}" />
+                                                            <TextBlock Text="{Binding Number}" Classes="helper" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="1" Text="{Binding SubmissionText}"
+                                                                   FontSize="11.5" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource InkSoftBrush}" />
+                                                        <StackPanel Grid.Column="2" Spacing="3"
+                                                                    VerticalAlignment="Center" Margin="0,0,16,0">
+                                                            <TextBlock Text="{Binding ProgressText}" Classes="helper" />
+                                                            <ProgressBar Minimum="0" Maximum="1" Height="4"
+                                                                         Value="{Binding ProgressRatio}"
+                                                                         IsVisible="{Binding HasProgress}" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="3" Text="{Binding ErrorCount}"
+                                                                   FontSize="11.5" VerticalAlignment="Center"
+                                                                   HorizontalAlignment="Center"
+                                                                   Foreground="{StaticResource AccentDeepBrush}" />
+                                                        <TextBlock Grid.Column="4" Text="{Binding ManualReviewCount}"
+                                                                   FontSize="11.5" VerticalAlignment="Center"
+                                                                   HorizontalAlignment="Center"
+                                                                   Foreground="{StaticResource AccentDeepBrush}" />
+                                                        <TextBlock Grid.Column="5" Text="{Binding ExportStatusText}"
+                                                                   FontSize="11.5" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource InkSoftBrush}" />
+                                                        <Button Grid.Column="6" Classes="ghost" Content="去批"
+                                                                Padding="10,3" FontSize="11"
+                                                                HorizontalAlignment="Right"
+                                                                Click="OnProgressGoGrade"
+                                                                AutomationProperties.Name="去批改该生" />
+                                                    </Grid>
+                                                </Border>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <TextBlock Grid.Row="1" Text="没有符合条件的学生。" Classes="helper"
+                                               HorizontalAlignment="Center" Margin="0,18"
+                                               IsVisible="{Binding ShowProgressFilterEmptyState}" />
+                                </Grid>
+
+                                <TextBlock Grid.Row="2" Classes="helper" Margin="2,8,2,0"
+                                           Text="进度与数字来自当前批改模板；「去批」会进入按题批并落到该生还没批的第一题。" />
                             </Grid>
                         </Border>
                     </Grid>

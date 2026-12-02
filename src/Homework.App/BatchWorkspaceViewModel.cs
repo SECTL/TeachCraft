@@ -1200,9 +1200,23 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _selectedPage = null;
         _selectedStudent = null;
         _selectedClassFilter = null;
+        ProgressRows.Clear();
+        ProgressClassFilters.Clear();
+        _progressAllRows.Clear();
+        _isProgressView = false;
+        _progressClassFilter = null;
+        _progressSearchText = string.Empty;
         OnPropertyChanged(nameof(SelectedPage));
         OnPropertyChanged(nameof(SelectedStudent));
         OnPropertyChanged(nameof(SelectedClassFilter));
+        OnPropertyChanged(nameof(IsProgressView));
+        OnPropertyChanged(nameof(ProgressClassFilter));
+        OnPropertyChanged(nameof(ProgressSearchText));
+        OnPropertyChanged(nameof(ShowProgressEmptyState));
+        OnPropertyChanged(nameof(ShowProgressNotGradedState));
+        OnPropertyChanged(nameof(ShowProgressTable));
+        OnPropertyChanged(nameof(ShowProgressFilterEmptyState));
+        OnPropertyChanged(nameof(ProgressSummary));
         PreviewImagePath = string.Empty;
         RefreshPreviewPixelDimensions();
         RaiseDerived();
@@ -1303,6 +1317,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         // 按题批的题目进度与卡片流都来自批次状态；任何一侧的改动经 Refresh 立刻反映到这里。
         RebuildQuestionMajorQuestions();
         RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: false);
+
+        // 班级进度表的行同样来自批次状态；换模板由 ConfigureGrading / SelectedGradingTemplate 触发。
+        RebuildProgressRows();
 
         RaiseDerived();
     }
@@ -1481,6 +1498,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             RebuildManualQuestionRegions();
             RebuildQuestionMajorQuestions();
             RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: true);
+            RebuildProgressRows(); // 总题数随模板变，进度行要跟着重算。
             OnPropertyChanged(nameof(CanRunGrading));
             OnPropertyChanged(nameof(GradingButtonTip));
             OnPropertyChanged(nameof(CanEnterManualGrading));
@@ -1519,6 +1537,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RebuildManualQuestionRegions();
         RebuildQuestionMajorQuestions();
         RebuildQuestionMajorCards(_selectedQuestionMajorCard?.PageId, resetSelection: true);
+        RebuildProgressRows();
         OnPropertyChanged(nameof(CanRunGrading));
         OnPropertyChanged(nameof(GradingButtonTip));
         OnPropertyChanged(nameof(CanEnterManualGrading));
@@ -1744,6 +1763,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 // 两个批改界面互斥：进人工批改就退出按题批，避免两套叠加层同时生效。
                 _isQuestionMajor = false;
                 OnPropertyChanged(nameof(IsQuestionMajor));
+            }
+            if (value && _isProgressView)
+            {
+                // 班级进度表整幅接管工作区，同样互斥：进人工批改就收起进度表。
+                _isProgressView = false;
+                OnPropertyChanged(nameof(IsProgressView));
             }
             _manualCoalescePageId = null;
             CancelManualVerdict();
@@ -2095,6 +2120,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 CancelManualVerdict();
                 RebuildManualQuestionRegions();
                 OnPropertyChanged(nameof(IsManualGrading));
+            }
+            if (value && _isProgressView)
+            {
+                // 班级进度表整幅接管工作区，同样互斥：进按题批就收起进度表。
+                _isProgressView = false;
+                OnPropertyChanged(nameof(IsProgressView));
             }
             _manualCoalescePageId = null;
             RebuildQuestionMajorQuestions();
@@ -2505,5 +2536,155 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             foreach (var (pageId, next) in writes) Batch.SetGrading(pageId, next);
         });
         SetStatus($"已清空本题 {writes.Count} 份 AI 结果，老师改判的保留。");
+    }
+
+    // ----------------------------- 班级进度表（按学生看全班进度） -----------------------------
+
+    private bool _isProgressView;
+    private string _progressSearchText = string.Empty;
+    private ClassFilterItemViewModel? _progressClassFilter;
+    private readonly List<ClassProgressRowViewModel> _progressAllRows = [];
+
+    public ObservableCollection<ClassProgressRowViewModel> ProgressRows { get; } = [];
+    public ObservableCollection<ClassFilterItemViewModel> ProgressClassFilters { get; } = [];
+
+    /// <summary>班级进度表模式：整幅接管工作区，与人工批改 / 按题批互斥。</summary>
+    public bool IsProgressView
+    {
+        get => _isProgressView;
+        set
+        {
+            if (!SetProperty(ref _isProgressView, value)) return;
+            if (value && _isQuestionMajor)
+            {
+                _isQuestionMajor = false;
+                OnPropertyChanged(nameof(IsQuestionMajor));
+            }
+            if (value && _isManualGrading)
+            {
+                _isManualGrading = false;
+                CancelManualVerdict();
+                RebuildManualQuestionRegions();
+                OnPropertyChanged(nameof(IsManualGrading));
+            }
+            SetStatus(value
+                ? "进度表已打开：按学生查看全班批改进度。"
+                : "已关闭进度表。");
+        }
+    }
+
+    public string ProgressSearchText
+    {
+        get => _progressSearchText;
+        set
+        {
+            if (SetProperty(ref _progressSearchText, value)) ApplyProgressFilter();
+        }
+    }
+
+    public ClassFilterItemViewModel? ProgressClassFilter
+    {
+        get => _progressClassFilter;
+        set
+        {
+            if (SetProperty(ref _progressClassFilter, value)) ApplyProgressFilter();
+        }
+    }
+
+    public bool ShowProgressEmptyState => Batch.Students.Count == 0;
+
+    /// <summary>名单不为空但整批一条批改结果都没有：给「尚未批改」空态而不是一张全零的表。</summary>
+    public bool ShowProgressNotGradedState => Batch.Students.Count > 0 && !BatchHasAnyGrading;
+
+    public bool ShowProgressTable => !ShowProgressEmptyState && !ShowProgressNotGradedState;
+
+    /// <summary>表格已展示但筛选 / 搜索后一行不剩（含筛到不存在的班级）：空表加提示，绝不崩溃。</summary>
+    public bool ShowProgressFilterEmptyState => ShowProgressTable && ProgressRows.Count == 0;
+
+    public string ProgressSummary
+    {
+        get
+        {
+            var full = _progressAllRows.Count(r => r.IsFullProgress);
+            return $"共 {_progressAllRows.Count} 名学生 · 已批满 {full} 人";
+        }
+    }
+
+    private bool BatchHasAnyGrading => Batch.Pages.Any(p => p.Grading is { Count: > 0 });
+
+    private void RebuildProgressRows()
+    {
+        var oldFilterId = _progressClassFilter?.ClassId;
+        var exported = Batch.State == HomeworkBatchState.Committed;
+        var rows = ClassProgressIndex.Build(Batch, _selectedGradingTemplate);
+
+        _progressAllRows.Clear();
+        _progressAllRows.AddRange(rows.Select(r => new ClassProgressRowViewModel(r, exported)));
+
+        ProgressClassFilters.Clear();
+        ProgressClassFilters.Add(new ClassFilterItemViewModel(null));
+        foreach (var cls in Batch.Classes) ProgressClassFilters.Add(new ClassFilterItemViewModel(cls));
+        _progressClassFilter = ProgressClassFilters.FirstOrDefault(f => f.ClassId == oldFilterId)
+                               ?? ProgressClassFilters[0];
+        OnPropertyChanged(nameof(ProgressClassFilter));
+
+        ApplyProgressFilter();
+    }
+
+    private void ApplyProgressFilter()
+    {
+        ProgressRows.Clear();
+        IEnumerable<ClassProgressRowViewModel> query = _progressAllRows;
+
+        if (_progressClassFilter?.ClassId is Guid classId)
+            query = query.Where(r => r.ClassId == classId);
+        if (!string.IsNullOrWhiteSpace(_progressSearchText))
+        {
+            var q = _progressSearchText.Trim();
+            query = query.Where(r =>
+                r.StudentName.Contains(q, StringComparison.OrdinalIgnoreCase) ||
+                r.Number.Contains(q, StringComparison.OrdinalIgnoreCase));
+        }
+
+        foreach (var row in query) ProgressRows.Add(row);
+        OnPropertyChanged(nameof(ShowProgressFilterEmptyState));
+        OnPropertyChanged(nameof(ShowProgressTable));
+        OnPropertyChanged(nameof(ProgressSummary));
+    }
+
+    /// <summary>
+    /// 「去批」：进入按题批视图并落到该生该题——题取该生还没批的第一题，
+    /// 全批过则取第一道错题；卡片流翻到该生第一份答卷并选中。
+    /// </summary>
+    public void GoGradeStudent(ClassProgressRowViewModel? row)
+    {
+        if (row is null) return;
+        var template = _selectedGradingTemplate;
+        if (template is null)
+        {
+            SetStatus("还没有批改模板，无法去批。");
+            return;
+        }
+
+        if (!_isQuestionMajor) IsQuestionMajor = true;
+
+        var targetId = ClassProgressIndex.SuggestQuestion(Batch, template, row.StudentId);
+        if (targetId is not null)
+        {
+            var questionRow = QuestionMajorQuestions.FirstOrDefault(q => q.QuestionId == targetId);
+            if (questionRow is not null) SelectQuestionMajorQuestion(questionRow);
+        }
+
+        var card = _questionMajorAllCards.FirstOrDefault(c => c.StudentId == row.StudentId);
+        if (card is not null)
+        {
+            var index = _questionMajorAllCards.IndexOf(card);
+            _questionMajorPage = index / _questionMajorPageSize + 1;
+            RebuildQuestionMajorCards(card.PageId, resetSelection: false);
+        }
+
+        SetStatus(targetId is null
+            ? $"模板里没有题目，无法批改「{row.StudentName}」。"
+            : $"已跳到「{row.StudentName}」的第 {targetId} 题，可直接批改。");
     }
 }
