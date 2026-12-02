@@ -2,6 +2,7 @@ using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Homework.Core.Grading;
 using Homework.Core.Models;
+using Homework.Core.Recognition;
 
 namespace Homework.App;
 
@@ -238,3 +239,14 @@ public sealed class GradingQuestionRowViewModel : ObservableObject
         return !string.Equals(left.Trim(), right.Trim(), StringComparison.Ordinal);
     }
 }
+
+/// <summary>人工批改模式下叠加在预览上的题目区域提示；只画框提示可点，不参与命中，
+/// 点击命中由窗口代码后置算归一化坐标后交给 BatchWorkspaceViewModel。</summary>
+public sealed record ManualQuestionRegionViewModel(string QuestionId, string Label, NormalizedRect Rect);
+
+/// <summary>人工批改弹窗里的判定按钮；IsSelected 驱动 question-cell.selected 高亮。</summary>
+public sealed record ManualVerdictChoiceViewModel(GradingVerdict Value, string Label, bool IsSelected);
+
+/// <summary>「只看待人工审查」队列的一行：页 + 题号，点击跳过去逐题处理。</summary>
+public sealed record ManualReviewQueueItemViewModel(
+    Guid PageId, string QuestionId, string Display, string? Reason);

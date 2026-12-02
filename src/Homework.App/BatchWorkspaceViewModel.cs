@@ -535,6 +535,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        _manualCoalescePageId = null; // 其它改动结束了人工批改的合并会话。
+
         var before = Batch.Capture();
         try
         {
@@ -674,6 +676,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ManualReviewQuestionCount));
         OnPropertyChanged(nameof(ManualReviewSummary));
         OnPropertyChanged(nameof(HasSelectedPageGrading));
+        RebuildManualReviewQueue();
+        OnPropertyChanged(nameof(PendingManualQuestionHint));
     }
 
     private static int CompareQuestionIds(string x, string y)
@@ -794,6 +798,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public void Undo()
     {
+        _manualCoalescePageId = null;
         if (!_undo.CanUndo) return;
         var target = _undo.Undo(Batch.Capture());
         if (target is null) return;
@@ -812,6 +817,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public void Redo()
     {
+        _manualCoalescePageId = null;
         if (!_undo.CanRedo) return;
         var target = _undo.Redo(Batch.Capture());
         if (target is null) return;
@@ -849,6 +855,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
         // 学生 Id 全部换新，旧快照无法 Restore——清空撤销栈，不记假撤销。
         _undo.Clear();
+        _manualCoalescePageId = null;
         Refresh();
         RaiseUndoRedo();
         SetStatus(RosterSummary(result.Students.Count, result.Classes.Count, result.Warnings, result.SkippedRows)
@@ -873,6 +880,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
 
         _undo.Clear();
+        _manualCoalescePageId = null;
         Refresh();
         RaiseUndoRedo();
         SetStatus(PasteSummary(result.Students.Count, result.Classes.Count, result.Errors)
@@ -1174,6 +1182,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
 
         _undo.Clear();
+        _manualCoalescePageId = null;
         _allPages.Clear();
         _allStudents.Clear();
         PendingPages.Clear();
@@ -1352,6 +1361,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ManualReviewQuestionCount));
         OnPropertyChanged(nameof(ManualReviewSummary));
         OnPropertyChanged(nameof(ShowPageFilterEmptyState));
+        OnPropertyChanged(nameof(ManualGradedCount));
+        OnPropertyChanged(nameof(ManualTotalCount));
+        OnPropertyChanged(nameof(ManualGradingProgress));
     }
 
     private void RaiseUndoRedo()
@@ -1456,8 +1468,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _selectedGradingTemplate, value)) return;
+            RebuildManualQuestionRegions();
             OnPropertyChanged(nameof(CanRunGrading));
             OnPropertyChanged(nameof(GradingButtonTip));
+            OnPropertyChanged(nameof(CanEnterManualGrading));
+            OnPropertyChanged(nameof(ManualGradingTip));
+            OnPropertyChanged(nameof(ManualGradedCount));
+            OnPropertyChanged(nameof(ManualTotalCount));
+            OnPropertyChanged(nameof(ManualGradingProgress));
         }
     }
 
@@ -1484,8 +1502,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                    && templates.Any(t => t.Id == _selectedGradingTemplate.Id);
         if (!keep) SelectedGradingTemplate = templates.FirstOrDefault();
 
+        RebuildManualQuestionRegions();
         OnPropertyChanged(nameof(CanRunGrading));
         OnPropertyChanged(nameof(GradingButtonTip));
+        OnPropertyChanged(nameof(CanEnterManualGrading));
+        OnPropertyChanged(nameof(ManualGradingTip));
+        OnPropertyChanged(nameof(ManualGradedCount));
+        OnPropertyChanged(nameof(ManualTotalCount));
+        OnPropertyChanged(nameof(ManualGradingProgress));
     }
 
     /// <summary>批改服务拒绝（401/403）的固定文案，与 HttpGradingEngine 一致；命中即整批中止。</summary>
@@ -1665,4 +1689,345 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private static bool SameAnswer(string? left, string? right) =>
         string.Equals(left?.Trim() ?? string.Empty, right?.Trim() ?? string.Empty,
             StringComparison.OrdinalIgnoreCase);
+
+    // ----------------------------- 人工批改（不依赖 AI） -----------------------------
+
+    private bool _isManualGrading;
+    private string? _pendingManualQuestionId;
+    private GradingVerdict _pendingManualVerdict = GradingVerdict.Correct;
+    private double? _pendingManualScore;
+    private IReadOnlyList<ManualVerdictChoiceViewModel> _manualVerdictChoices =
+        BuildVerdictChoices(GradingVerdict.Correct);
+
+    /// <summary>同一页连续人工判定合并成一步撤销：记录最近一次人工步所属的页；null 表示没有未闭合的人工步。
+    /// 任何其它改动入口（RecordChange / Undo / Redo / 换名单 / 放弃）都会把它清空。</summary>
+    private Guid? _manualCoalescePageId;
+
+    public ObservableCollection<ManualQuestionRegionViewModel> ManualQuestionRegions { get; } = [];
+    public ObservableCollection<ManualReviewQueueItemViewModel> ManualReviewQueue { get; } = [];
+
+    /// <summary>人工批改只需要模板（出题目区域与判分方式），不依赖 AI 开关，全程不构造引擎。</summary>
+    public bool CanEnterManualGrading => _selectedGradingTemplate is not null;
+
+    public string ManualGradingTip =>
+        _selectedGradingTemplate is null
+            ? "还没有批改模板，请先在「模板…」里新建一个。人工批改不需要打开 AI 开关。"
+            : $"用模板「{_selectedGradingTemplate.Name}」在预览上点选题目区域逐题判定，全程不联网。";
+
+    /// <summary>人工批改模式：开启后在预览上叠加模板题目区域，点选即弹出判定。</summary>
+    public bool IsManualGrading
+    {
+        get => _isManualGrading;
+        set
+        {
+            if (!SetProperty(ref _isManualGrading, value)) return;
+            _manualCoalescePageId = null;
+            CancelManualVerdict();
+            RebuildManualQuestionRegions();
+            SetStatus(value
+                ? "人工批改已开启：在预览上点选题目区域，选判定后确认，全程不联网。"
+                : "已退出人工批改。");
+        }
+    }
+
+    public int ManualGradedCount
+    {
+        get
+        {
+            var template = _selectedGradingTemplate;
+            if (template is null) return 0;
+            return Batch.Pages.Sum(p =>
+                template.Questions.Count(q => p.Grading?.ContainsKey(q.Id) == true));
+        }
+    }
+
+    public int ManualTotalCount
+    {
+        get
+        {
+            var template = _selectedGradingTemplate;
+            if (template is null) return 0;
+            return Batch.Pages.Count * template.Questions.Count;
+        }
+    }
+
+    /// <summary>进度文案「已批 N / 共 M」：整批按当前模板逐题数，AI 与人工写进的是同一份状态。</summary>
+    public string ManualGradingProgress => $"已批 {ManualGradedCount} / 共 {ManualTotalCount}";
+
+    public bool HasManualReviewQueue => ManualReviewQueue.Count > 0;
+
+    /// <summary>人工批改弹窗当前选中的题目区域；null 表示还没有点选任何题。</summary>
+    public string? PendingManualQuestionId
+    {
+        get => _pendingManualQuestionId;
+        private set
+        {
+            if (!SetProperty(ref _pendingManualQuestionId, value)) return;
+            OnPropertyChanged(nameof(HasPendingManualQuestion));
+            OnPropertyChanged(nameof(PendingManualQuestionLabel));
+            OnPropertyChanged(nameof(PendingManualQuestionHint));
+        }
+    }
+
+    public bool HasPendingManualQuestion => _pendingManualQuestionId is not null;
+
+    public string PendingManualQuestionLabel =>
+        _pendingManualQuestionId is null ? string.Empty : $"第 {_pendingManualQuestionId} 题";
+
+    public string PendingManualQuestionHint
+    {
+        get
+        {
+            if (_pendingManualQuestionId is null) return string.Empty;
+            return SelectedPage?.Page.Grading is { } grading && grading.ContainsKey(_pendingManualQuestionId)
+                ? "本题已有批改结果，确认后覆盖为人工判定。"
+                : "本题还没有批改结果，确认后按人工判定写入。";
+        }
+    }
+
+    /// <summary>弹窗当前判定；由 PickManualVerdict 修改，确认时写进批改结果。</summary>
+    public GradingVerdict PendingManualVerdict
+    {
+        get => _pendingManualVerdict;
+        private set
+        {
+            if (!SetProperty(ref _pendingManualVerdict, value)) return;
+            _manualVerdictChoices = BuildVerdictChoices(value);
+            OnPropertyChanged(nameof(ManualVerdictChoices));
+        }
+    }
+
+    /// <summary>弹窗分值（可选）：null 表示用模板分值（未批过的题）或保留原分值（已批过的题）。</summary>
+    public double? PendingManualScore
+    {
+        get => _pendingManualScore;
+        set => SetProperty(ref _pendingManualScore, value);
+    }
+
+    public IReadOnlyList<ManualVerdictChoiceViewModel> ManualVerdictChoices => _manualVerdictChoices;
+
+    private static IReadOnlyList<ManualVerdictChoiceViewModel> BuildVerdictChoices(GradingVerdict selected) =>
+        GradingVerdictOption.All
+            .Select(o => new ManualVerdictChoiceViewModel(o.Value, o.Label, o.Value == selected))
+            .ToList();
+
+    /// <summary>按归一化坐标找点击命中的题目区域；只在人工批改模式下生效，区域外返回 null。</summary>
+    public string? HitTestManualQuestion(double x, double y)
+    {
+        if (!_isManualGrading || _selectedGradingTemplate is not { } template) return null;
+        foreach (var question in template.Questions)
+        {
+            var rect = question.Rect;
+            if (x >= rect.X && x <= rect.X + rect.Width && y >= rect.Y && y <= rect.Y + rect.Height)
+                return question.Id;
+        }
+        return null;
+    }
+
+    /// <summary>点选题目区域：弹出判定并预填（已有结果带出旧判定与分值，否则带模板分值）。</summary>
+    public void BeginManualVerdict(string questionId)
+    {
+        if (!_isManualGrading) return;
+        var question = _selectedGradingTemplate?.Questions.FirstOrDefault(q => q.Id == questionId);
+        if (question is null)
+        {
+            SetStatus($"模板里没有第 {questionId} 题，请确认批改模板后再点选。");
+            return;
+        }
+
+        PendingManualQuestionId = questionId;
+        var existing = SelectedPage?.Page.Grading is { } grading && grading.TryGetValue(questionId, out var found)
+            ? found
+            : null;
+        PendingManualVerdict = existing?.Verdict ?? GradingVerdict.Correct;
+        PendingManualScore = existing?.Score ?? question.Score;
+        SetStatus($"已选中第 {questionId} 题，选择判定后点「确认」。");
+    }
+
+    public void PickManualVerdict(GradingVerdict verdict) => PendingManualVerdict = verdict;
+
+    public void CancelManualVerdict()
+    {
+        if (_pendingManualQuestionId is null) return;
+        PendingManualQuestionId = null;
+        PendingManualScore = null;
+        SetStatus("已取消本题的判定。");
+    }
+
+    /// <summary>确认弹窗判定：没有选中区域就提示先点选，绝不写到别的题上。</summary>
+    public void ConfirmManualVerdict()
+    {
+        if (SelectedPage is null)
+        {
+            SetStatus("请先选择一页作业。");
+            return;
+        }
+        if (_pendingManualQuestionId is null)
+        {
+            SetStatus("请先在预览上点选一个题目区域，再确认判定。");
+            return;
+        }
+
+        var pageId = SelectedPage.Id;
+        var questionId = _pendingManualQuestionId;
+        if (ApplyManualVerdict(pageId, questionId, _pendingManualVerdict, _pendingManualScore))
+        {
+            PendingManualQuestionId = null; // 直接收起弹窗，不覆盖写入成功的状态提示。
+            PendingManualScore = null;
+        }
+    }
+
+    /// <summary>
+    /// 人工批改写入路径，与 todo 16 的改判同构：复制整份字典 → 只替换该题 → SetGrading → RecordChange，
+    /// 绝不原地改 page.Grading。未批过的题用 GradingResult.Manual 构造（ShowScore 按模板 ScoreMode），
+    /// 已批过的题在 old 上 with 覆盖判定并清 Unstable / NeedsManualReview / ReviewReason。
+    /// 逐项相等则不写、不记撤销步。返回是否视为完成（含「已是这个判定」的无写确认）。
+    /// </summary>
+    public bool ApplyManualVerdict(Guid pageId, string questionId, GradingVerdict verdict, double? score)
+    {
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return false;
+        }
+
+        var template = _selectedGradingTemplate;
+        if (template is null)
+        {
+            SetStatus("还没有批改模板，请先在「模板…」里新建一个。");
+            return false;
+        }
+
+        var question = template.Questions.FirstOrDefault(q => q.Id == questionId);
+        if (question is null)
+        {
+            SetStatus($"模板里没有第 {questionId} 题，不能批改。");
+            return false;
+        }
+
+        IReadOnlyDictionary<string, GradingResult>? old;
+        try
+        {
+            old = Batch.GradingsOf(pageId);
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "人工批改"));
+            return false;
+        }
+
+        var next = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+        if (old is not null)
+            foreach (var (key, value) in old) next[key] = value;
+
+        if (old is not null && old.TryGetValue(questionId, out var current))
+        {
+            next[questionId] = current with
+            {
+                Verdict = verdict,
+                Score = score ?? current.Score,
+                Unstable = false,
+                NeedsManualReview = false,
+                ReviewReason = null,
+                IsManual = true,
+            };
+        }
+        else
+        {
+            next[questionId] = GradingResult.Manual(
+                verdict, score ?? question.Score, question.Rect, null,
+                showScore: template.ScoreMode == GradingScoreMode.Points);
+        }
+
+        if (old is not null && GradingsEqual(old, next))
+        {
+            SetStatus($"第 {questionId} 题已是这个判定，未改动。");
+            return true;
+        }
+
+        RecordManualChange(pageId, () => Batch.SetGrading(pageId, next));
+        SetStatus($"第 {questionId} 题已人工批改为「{GradingVerdictOption.LabelFor(verdict)}」。");
+        return true;
+    }
+
+    /// <summary>
+    /// 人工批改的撤销登记：同一页连续的人工判定合并成一步撤销（与 AI 批改「整批一步」同构），
+    /// 换页、退出模式或其它改动会结束合并。合并只动撤销栈的公开 API：弹出栈顶那步取它的 before，
+    /// 再以（原 before + 新 after）重记，等价于把会话内的多步缩成一步。栈顶必然是本页上一次人工步，
+    /// 因为每个会改数据的入口都会清掉合并标记。合并前的 before 与新 after 相等在本流程不可达：
+    /// 人工步只新增 / 替换单题结论，另一题的确认不可能把字典还原成会话开始前的样子。
+    /// </summary>
+    private void RecordManualChange(Guid pageId, Action action)
+    {
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return;
+        }
+
+        var before = Batch.Capture();
+        try
+        {
+            action();
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "人工批改"));
+            return;
+        }
+
+        var after = Batch.Capture();
+        if (before.Equals(after)) return; // 内容没变不入栈，也不改变合并状态。
+
+        if (_manualCoalescePageId == pageId)
+        {
+            var mergedBefore = _undo.Undo(after);
+            if (mergedBefore is not null && !mergedBefore.Equals(after))
+                _undo.Record("人工批改", mergedBefore, after);
+        }
+        else
+        {
+            _undo.Record("人工批改", before, after);
+        }
+
+        _manualCoalescePageId = pageId;
+        Refresh();
+        RaiseUndoRedo();
+    }
+
+    /// <summary>「只看待人工审查」队列逐题跳转：选页；人工批改模式下同时点开该题的判定弹窗。</summary>
+    public void JumpToManualReview(ManualReviewQueueItemViewModel item)
+    {
+        var page = _allPages.FirstOrDefault(p => p.Id == item.PageId);
+        if (page is null) return;
+        SetSelectedPage(page);
+        if (_isManualGrading) BeginManualVerdict(item.QuestionId);
+        SetStatus($"已跳转到「{(page.Student?.Name ?? page.Label)}」的第 {item.QuestionId} 题。");
+    }
+
+    private void RebuildManualQuestionRegions()
+    {
+        ManualQuestionRegions.Clear();
+        if (_isManualGrading && _selectedGradingTemplate is { } template)
+            foreach (var question in template.Questions)
+                ManualQuestionRegions.Add(
+                    new ManualQuestionRegionViewModel(question.Id, $"第 {question.Id} 题", question.Rect));
+    }
+
+    private void RebuildManualReviewQueue()
+    {
+        ManualReviewQueue.Clear();
+        foreach (var page in _allPages)
+        {
+            if (page.Page.Grading is not { Count: > 0 } grading) continue;
+            foreach (var (questionId, result) in grading.OrderBy(p => p.Key, QuestionIdOrder))
+            {
+                if (!result.NeedsManualReview) continue;
+                var owner = page.Student?.Name ?? page.Label;
+                ManualReviewQueue.Add(new ManualReviewQueueItemViewModel(
+                    page.Id, questionId, $"{owner} · 第 {questionId} 题", result.ReviewReason));
+            }
+        }
+        OnPropertyChanged(nameof(HasManualReviewQueue));
+    }
 }
