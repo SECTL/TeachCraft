@@ -37,14 +37,17 @@ public interface IGradingEngine
 /// <summary>
 /// 批改服务的连接与生成参数。ApiKey 只在内存中流转，ToString 必须脱敏，
 /// 否则 record 自动生成的字符串会把 key 明文打进日志。
+/// <para>Effort（思考强度）留空表示由服务端决定，请求体不携带 effort 键；
+/// token 上限不再由客户端设置，输出预算交给服务端配置。</para>
 /// </summary>
 public sealed record GradingEngineOptions(
-    string BaseUrl, string Model, string ApiKey, int MaxEdge, int TimeoutSeconds, double Temperature)
+    string BaseUrl, string Model, string ApiKey, int MaxEdge, int TimeoutSeconds, double Temperature,
+    string Effort = "")
 {
     /// <summary>只把 ApiKey 打成掩码，其余字段照常输出以便排查连接问题。</summary>
     public override string ToString()
         => $"GradingEngineOptions(BaseUrl={BaseUrl}, Model={Model}, ApiKey=sk-***, " +
-           $"MaxEdge={MaxEdge}, TimeoutSeconds={TimeoutSeconds}, Temperature={Temperature})";
+           $"MaxEdge={MaxEdge}, TimeoutSeconds={TimeoutSeconds}, Temperature={Temperature}, Effort={Effort})";
 }
 
 /// <summary>批改流程共用的版面常量，与填涂识别的 PDF DPI 保持一致。</summary>

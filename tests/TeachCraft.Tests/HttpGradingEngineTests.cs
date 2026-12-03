@@ -117,6 +117,58 @@ public sealed class HttpGradingEngineTests
         Assert.Equal((byte)0xFF, jpeg[2]);
     }
 
+    // --------------------- effort 与 token 预算（todo 42） ---------------------
+
+    [Fact]
+    public async Task Effort_SingleGrade_NeverSendsTokenLimitKeys()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(FencedJson));
+        using var engine = Create(handler);
+
+        await engine.GradeAsync(
+            crop, Question, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.False(
+            body.RootElement.TryGetProperty("max_tokens", out _),
+            "单题请求不得携带 max_tokens：输出预算由服务端配置。");
+        Assert.False(
+            body.RootElement.TryGetProperty("max_completion_tokens", out _),
+            "单题请求不得携带 max_completion_tokens。");
+    }
+
+    [Fact]
+    public async Task Effort_SingleGrade_Set_SendsEffortKey()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(FencedJson));
+        using var engine = new HttpGradingEngine(
+            Options() with { Effort = "high" }, handler, TimeSpan.Zero);
+
+        await engine.GradeAsync(
+            crop, Question, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.Equal("high", body.RootElement.GetProperty("effort").GetString());
+    }
+
+    [Fact]
+    public async Task Effort_SingleGrade_Empty_OmitsEffortKey()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(FencedJson));
+        using var engine = Create(handler);
+
+        await engine.GradeAsync(
+            crop, Question, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.False(
+            body.RootElement.TryGetProperty("effort", out _),
+            "effort 留空时不得出现 effort 键（也不能是 null）。");
+    }
+
     [Theory]
     [InlineData(HttpStatusCode.TooManyRequests)]
     [InlineData(HttpStatusCode.InternalServerError)]
@@ -458,6 +510,61 @@ public sealed class HttpGradingEngineTests
         Assert.False(reading.Ambiguous);
         Assert.Null(reading.Reason);
         Assert.Equal("vision-test", reading.Model);
+    }
+
+    [Fact]
+    public async Task Effort_RosterRead_NeverSendsTokenLimitKeys()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(RosterJson));
+        using var engine = Create(handler);
+
+        await engine.ReadAsync(crop, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.False(
+            body.RootElement.TryGetProperty("max_tokens", out _),
+            "AI 匹配请求不得携带 max_tokens：输出预算由服务端配置。");
+        Assert.False(
+            body.RootElement.TryGetProperty("max_completion_tokens", out _),
+            "AI 匹配请求不得携带 max_completion_tokens。");
+    }
+
+    [Fact]
+    public async Task Effort_RosterRead_Set_SendsEffortKey()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(RosterJson));
+        using var engine = new HttpGradingEngine(
+            Options() with { Effort = "high" }, handler, TimeSpan.Zero);
+
+        await engine.ReadAsync(crop, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.Equal("high", body.RootElement.GetProperty("effort").GetString());
+    }
+
+    [Fact]
+    public async Task Effort_RosterRead_Empty_OmitsEffortKey()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(RosterJson));
+        using var engine = Create(handler);
+
+        await engine.ReadAsync(crop, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.False(
+            body.RootElement.TryGetProperty("effort", out _),
+            "effort 留空时不得出现 effort 键（也不能是 null）。");
+    }
+
+    [Fact]
+    public void Effort_OptionsToString_ContainsEffort()
+    {
+        var text = (Options() with { Effort = "high" }).ToString();
+
+        Assert.Contains("Effort=high", text, StringComparison.Ordinal);
     }
 
     private sealed record RecordedRequest(

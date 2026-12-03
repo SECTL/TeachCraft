@@ -5,6 +5,7 @@ using Homework.Core.Grading;
 using Homework.Core.Models;
 using Homework.Core.Recognition;
 using SkiaSharp;
+using System.Text.Json;
 using TeachCraft.Core.Cloud;
 
 namespace TeachCraft.Tests;
@@ -42,6 +43,23 @@ public sealed class HomeworkGradingEntryWiringTests : IDisposable
             {
                 Content = new StringContent("{}"),
             });
+        }
+    }
+
+    private sealed class BodyRecordingHandler : HttpMessageHandler
+    {
+        public List<string> Bodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Bodies.Add(request.Content is null
+                ? string.Empty
+                : await request.Content.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent("{}"),
+            };
         }
     }
 
@@ -242,6 +260,68 @@ public sealed class HomeworkGradingEntryWiringTests : IDisposable
         Assert.True(elementStart >= 0 && elementEnd > elementStart, "API 密钥字段结构异常。");
         var keyElement = xaml[elementStart..elementEnd];
         Assert.Contains("PasswordChar", keyElement, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Effort_SettingsPanel_ContainsEffortFieldAndWarning()
+    {
+        var xaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "Grading", "GradingSettingsPanel.axaml"));
+
+        Assert.Contains("effort（思考强度，留空由服务端决定）", xaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"{Binding Effort, Mode=TwoWay}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("low / medium / high / max", xaml, StringComparison.Ordinal);
+        Assert.Contains(
+            "提示：effort=max 时服务端有输出预算下限；低于它时思考会吃掉大半预算、正文可能被截断（抬的是上限，不是目标长度）。客户端不再设置 max_tokens。",
+            xaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Effort_SettingsViewModel_RoundTripsThroughStore()
+    {
+        using var dir = new TempDir();
+        var store = new FileHomeworkGradingSettingsStore(dir.Path, new NoopTokenProtector());
+
+        var editor = new GradingSettingsViewModel(store);
+        editor.Load();
+        Assert.Equal(string.Empty, editor.Effort);
+
+        editor.Effort = " high ";
+        Assert.True(editor.Save());
+
+        Assert.Equal("high", store.Load().Effort);
+        var reloaded = new GradingSettingsViewModel(store);
+        reloaded.Load();
+        Assert.Equal("high", reloaded.Effort);
+    }
+
+    [Fact]
+    public async Task Effort_Wiring_PassesSettingsEffortIntoRequestBody()
+    {
+        using var dir = new TempDir();
+        var store = new FileHomeworkGradingSettingsStore(dir.Path, new NoopTokenProtector());
+        var editor = new GradingSettingsViewModel(store);
+        editor.Load();
+        editor.Enabled = true;
+        editor.BaseUrl = BaseUrlV2;
+        editor.Model = "vision-entry-test";
+        editor.ApiKey = SentinelKey;
+        editor.Effort = "high";
+        Assert.True(editor.Save());
+
+        var handler = new BodyRecordingHandler();
+        var engine = HomeworkGradingWiring.Create(false, store.Load(), handler);
+        using var crop = new SKBitmap(16, 12);
+        var question = new GradingQuestion(
+            "1", "接线测试", new NormalizedRect(0, 0, 1, 1), null, 5d);
+        await engine.GradeAsync(
+            crop, question, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None);
+
+        var request = Assert.Single(handler.Bodies);
+        using var body = JsonDocument.Parse(request);
+        Assert.Equal("high", body.RootElement.GetProperty("effort").GetString());
+        Assert.False(
+            body.RootElement.TryGetProperty("max_tokens", out _),
+            "装配点产出的请求同样不得携带 max_tokens。");
     }
 
     // ----------------------------- ③ 云存档入口门控 -----------------------------

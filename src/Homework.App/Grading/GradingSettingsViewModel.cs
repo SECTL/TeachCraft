@@ -48,6 +48,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
     private GradingBatchUnitOption _selectedUnit = BatchUnitOptions[0];
     private int _batchSize = 1;
     private int _maxParallelism = 1;
+    private string _effort = string.Empty;
 
     public GradingSettingsViewModel(IHomeworkGradingSettingsStore store, Action? onSaved = null)
     {
@@ -126,6 +127,13 @@ public sealed class GradingSettingsViewModel : ObservableObject
             value, HomeworkGradingSettings.MaxParallelismMin, HomeworkGradingSettings.MaxParallelismMax));
     }
 
+    /// <summary>思考强度（low / medium / high / max）；留空由服务端决定，请求体不携带 effort 键。</summary>
+    public string Effort
+    {
+        get => _effort;
+        set => SetProperty(ref _effort, value);
+    }
+
     /// <summary>「每 X 个请求一组」的标签：按请求单位显示对应的量词。</summary>
     public string BatchSizeLabel => SelectedUnit.Unit switch
     {
@@ -156,6 +164,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
         SelectedUnit = BatchUnitOptions.FirstOrDefault(o => o.Unit == _loaded.BatchUnit) ?? BatchUnitOptions[0];
         BatchSize = _loaded.BatchSize;
         MaxParallelism = _loaded.MaxParallelism;
+        Effort = _loaded.Effort;
         StatusText = _loaded.Enabled
             ? "批改已启用；改动后记得保存。"
             : "批改默认关闭；打开开关前不会发出任何请求。";
@@ -174,6 +183,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
         BatchSize = Math.Clamp(BatchSize, HomeworkGradingSettings.BatchSizeMin, HomeworkGradingSettings.BatchSizeMax),
         MaxParallelism = Math.Clamp(
             MaxParallelism, HomeworkGradingSettings.MaxParallelismMin, HomeworkGradingSettings.MaxParallelismMax),
+        Effort = (Effort ?? string.Empty).Trim(),
     };
 
     /// <summary>

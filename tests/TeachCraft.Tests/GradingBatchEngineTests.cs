@@ -126,7 +126,6 @@ public sealed class GradingBatchEngineTests
         var root = body.RootElement;
         Assert.Equal("vision-test", root.GetProperty("model").GetString());
         Assert.Equal(0.2d, root.GetProperty("temperature").GetDouble());
-        Assert.Equal(800, root.GetProperty("max_tokens").GetInt32());
 
         var messages = root.GetProperty("messages");
         Assert.Equal(2, messages.GetArrayLength());
@@ -158,10 +157,10 @@ public sealed class GradingBatchEngineTests
     }
 
     [Theory]
-    [InlineData(1, 400)]
-    [InlineData(2, 800)]
-    [InlineData(12, 4000)]
-    public async Task GradeBatch_MaxTokens_ScalesWithItemCount_AndClampsTo400To4000(int count, int expected)
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(12)]
+    public async Task Effort_Batch_NeverSendsTokenLimitKeys_AtAnyBatchSize(int count)
     {
         var items = MakeItems(count);
         var handler = new ScriptedHandler(Ok("{\"results\":[]}"));
@@ -170,9 +169,44 @@ public sealed class GradingBatchEngineTests
         await engine.GradeBatchAsync(
             items, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None);
 
-        var request = Assert.Single(handler.Requests);
-        using var body = JsonDocument.Parse(request.Body);
-        Assert.Equal(expected, body.RootElement.GetProperty("max_tokens").GetInt32());
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.False(
+            body.RootElement.TryGetProperty("max_tokens", out _),
+            "批量请求不得携带 max_tokens：输出预算由服务端配置。");
+        Assert.False(
+            body.RootElement.TryGetProperty("max_completion_tokens", out _),
+            "批量请求不得携带 max_completion_tokens。");
+    }
+
+    [Fact]
+    public async Task Effort_Batch_Set_SendsEffortKey()
+    {
+        var items = MakeItems(2);
+        var handler = new ScriptedHandler(Ok("{\"results\":[]}"));
+        using var engine = new HttpGradingEngine(
+            Options() with { Effort = "high" }, handler, TimeSpan.Zero);
+
+        await engine.GradeBatchAsync(
+            items, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.Equal("high", body.RootElement.GetProperty("effort").GetString());
+    }
+
+    [Fact]
+    public async Task Effort_Batch_Empty_OmitsEffortKey()
+    {
+        var items = MakeItems(2);
+        var handler = new ScriptedHandler(Ok("{\"results\":[]}"));
+        using var engine = Create(handler);
+
+        await engine.GradeBatchAsync(
+            items, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None);
+
+        using var body = JsonDocument.Parse(Assert.Single(handler.Requests).Body);
+        Assert.False(
+            body.RootElement.TryGetProperty("effort", out _),
+            "effort 留空时不得出现 effort 键（也不能是 null）。");
     }
 
     [Fact]
