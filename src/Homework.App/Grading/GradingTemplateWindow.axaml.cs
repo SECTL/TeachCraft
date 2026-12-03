@@ -107,6 +107,9 @@ public sealed partial class GradingTemplateWindow : Window
 
     private void OnSave(object? sender, RoutedEventArgs e) => ViewModel.SaveTemplate();
 
+    /// <summary>完成即以 true 关闭对话框，宿主收到结果后刷新工作区模板下拉。</summary>
+    private void OnFinish(object? sender, RoutedEventArgs e) => Close(true);
+
     private void OnSaveAs(object? sender, RoutedEventArgs e) =>
         ViewModel.SaveAsTemplate(ViewModel.Name);
 
