@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -76,6 +78,10 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private Point _panStart;
     private Vector _panStartOffset;
 
+    // 批改实时可视化：当前页标记层位图与已订阅实时状态的工作区。
+    private Bitmap? _gradingOverlayBitmap;
+    private BatchWorkspaceViewModel? _subscribedWorkspace;
+
     // 滚轮缩放弹簧：从当前呈现值出发，可被新滚轮事件随时改目标并继承速度。
     private bool _zoomSpringRunning;
     private double _zoomSpringVelocity;
@@ -114,6 +120,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
         Opened += (_, _) => WindowFit.Clamp(this);
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
+        ViewModel.PropertyChanged += OnShellPropertyChanged;
+        HookLiveWorkspace();
 
         // 滚轮走隧道阶段：先于 ScrollViewer 自身的滚轮滚动，Handled 后只缩放不滚动。
         PreviewScroll.AddHandler(PointerWheelChangedEvent, OnPreviewPointerWheel, RoutingStrategies.Tunnel);
@@ -171,6 +179,69 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _importCts?.Cancel();
         ViewModel.RequestCancel();
         BusyMessageText.Text = ViewModel.BusyText;
+    }
+
+    // ----------------------------- 批改实时可视化 -----------------------------
+
+    private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(HomeworkViewModel.Workspace)) return;
+        UnsubscribeLiveWorkspace();
+        HookLiveWorkspace();
+    }
+
+    private void HookLiveWorkspace()
+    {
+        if (ViewModel.Workspace is not { } ws) return;
+        _subscribedWorkspace = ws;
+        ws.PropertyChanged += OnWorkspacePropertyChanged;
+        ws.LiveGradingEntries.CollectionChanged += OnLiveGradingEntriesChanged;
+        UpdateGradingPreviewOverlay();
+    }
+
+    private void UnsubscribeLiveWorkspace()
+    {
+        if (_subscribedWorkspace is not { } old) return;
+        old.PropertyChanged -= OnWorkspacePropertyChanged;
+        old.LiveGradingEntries.CollectionChanged -= OnLiveGradingEntriesChanged;
+        _subscribedWorkspace = null;
+    }
+
+    private void OnWorkspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // 标记集合变化、换页与缩放（显示尺寸变化）都要重画标记层，保持与画布对齐。
+        if (e.PropertyName is nameof(BatchWorkspaceViewModel.PreviewGradingMarks)
+            or nameof(BatchWorkspaceViewModel.PreviewDisplayWidth)
+            or nameof(BatchWorkspaceViewModel.PreviewDisplayHeight))
+            UpdateGradingPreviewOverlay();
+    }
+
+    private void OnLiveGradingEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (e.Action != NotifyCollectionChangedAction.Add) return;
+        // 新行长出来后再推到底部；CollectionChanged 时 Extent 还是旧值。
+        Dispatcher.UIThread.Post(
+            () => GradingLiveLog.Offset = new Vector(GradingLiveLog.Offset.X, GradingLiveLog.Extent.Height),
+            DispatcherPriority.Loaded);
+    }
+
+    /// <summary>按当前页的标记重画透明层；没有标记就清空源，绝不画页面内容。</summary>
+    private void UpdateGradingPreviewOverlay()
+    {
+        var ws = Workspace;
+        Bitmap? image = null;
+        if (ws is not null && ws.HasPreviewGradingMarks &&
+            ws.PreviewPixelWidth > 0 && ws.PreviewPixelHeight > 0)
+        {
+            using var marks = GradingMarkPreviewRenderer.Render(
+                ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks);
+            image = GradingPreviewBitmap.ToBitmap(marks);
+        }
+
+        var old = _gradingOverlayBitmap;
+        _gradingOverlayBitmap = image;
+        GradingPreviewOverlay.Source = image;
+        if (!ReferenceEquals(old, image)) old?.Dispose();
     }
 
     // ----------------------------- 导航 -----------------------------

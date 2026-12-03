@@ -521,6 +521,11 @@
                                                    x:Name="PreviewSurface">
                                                 <Image Source="{Binding PreviewImagePath, Converter={StaticResource PathToBitmap}}"
                                                        Stretch="Fill" />
+                                                <!-- 批改实时标记层：窗口代码后置按 PreviewGradingMarks 重画，
+                                                     只叠判定标记，不画页面内容；命中穿透交给页面图像。 -->
+                                                <Image x:Name="GradingPreviewOverlay" Stretch="Fill"
+                                                       IsHitTestVisible="False"
+                                                       IsVisible="{Binding HasPreviewGradingMarks}" />
                                                 <controls:NormalizedRectSelector
                                                     IsVisible="{Binding IsSelectingFillInRegion}"
                                                     IsSelectionEnabled="{Binding IsSelectingFillInRegion}"
@@ -561,6 +566,39 @@
                                                         Padding="12,5" AutomationProperties.Name="应用填涂区" />
                                                 <Button Classes="ghost top" Content="取消" Click="OnCancelRegion"
                                                         Padding="12,5" AutomationProperties.Name="取消框选" />
+                                            </StackPanel>
+                                        </Border>
+                                        <!-- 批改进程横幅：批改期间画布保持可见可缩放，只在预览区顶部叠一条
+                                             可取消的紧凑卡（不是全窗遮罩）。逐题日志封顶 50 条、最新一条滚到底。 -->
+                                        <Border Grid.Row="0" ZIndex="11" IsVisible="{Binding IsGradingLive}"
+                                                HorizontalAlignment="Center" VerticalAlignment="Top"
+                                                Margin="0,10,0,0" MaxWidth="620"
+                                                Classes="chart-card" Padding="12,10">
+                                            <StackPanel Spacing="7">
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                                                        <TextBlock Text="正在批改" Classes="field-label" VerticalAlignment="Center" />
+                                                        <TextBlock Text="{Binding LiveGradingProgressText}"
+                                                                   Classes="helper" VerticalAlignment="Center" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="1" Classes="ghost top" Content="取消"
+                                                            Click="OnCancelBusy" Padding="12,4"
+                                                            AutomationProperties.Name="取消批改" />
+                                                </Grid>
+                                                <ProgressBar Maximum="{Binding LiveGradingMaximum}"
+                                                             Value="{Binding LiveGradingValue}" />
+                                                <ScrollViewer x:Name="GradingLiveLog" MaxHeight="140"
+                                                              VerticalScrollBarVisibility="Auto"
+                                                              HorizontalScrollBarVisibility="Disabled">
+                                                    <ItemsControl ItemsSource="{Binding LiveGradingEntries}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate x:DataType="app:GradingLiveEntry">
+                                                                <TextBlock Text="{Binding Display}" FontSize="10.5"
+                                                                           Foreground="{StaticResource MutedBrush}" />
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
                                             </StackPanel>
                                         </Border>
                                         <!-- 人工批改判定条：点选题目区域后弹出，五值判定 + 可选分值；全程不联网。 -->
@@ -1202,8 +1240,8 @@
             </Border>
         </Grid>
 
-        <!-- ==================== 忙碌遮罩（覆盖整窗） ==================== -->
-        <Border IsVisible="{Binding IsBusy}" Classes="busy-overlay" ZIndex="100">
+        <!-- ==================== 忙碌遮罩（覆盖整窗；批改期间由 ShowBusyOverlay 让位给进程横幅） ==================== -->
+        <Border IsVisible="{Binding Workspace.ShowBusyOverlay, FallbackValue=false}" Classes="busy-overlay" ZIndex="100">
             <Border Classes="busy-card" Width="360" HorizontalAlignment="Center"
                     VerticalAlignment="Center">
                 <StackPanel Spacing="14">
