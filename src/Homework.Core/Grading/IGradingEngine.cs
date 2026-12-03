@@ -13,6 +13,25 @@ public interface IGradingEngine
     /// </summary>
     Task<GradingResult> GradeAsync(
         SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token);
+
+    /// <summary>
+    /// 批量批改：一次调用处理多个裁切图。默认实现逐项调用 <see cref="GradeAsync"/>，
+    /// Noop 与测试假引擎无需改动即可继续工作；HTTP 引擎覆盖为一次请求多张裁图。
+    /// Core 只处理给定的项，绝不为凑批自己裁页或发送整页。
+    /// </summary>
+    async Task<IReadOnlyList<GradingBatchResult>> GradeBatchAsync(
+        IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        var results = new List<GradingBatchResult>(items.Count);
+        foreach (var item in items)
+        {
+            token.ThrowIfCancellationRequested();
+            var result = await GradeAsync(item.Crop, item.Question, source, token).ConfigureAwait(false);
+            results.Add(new GradingBatchResult(item.PageId, item.Question.Id, result));
+        }
+        return results;
+    }
 }
 
 /// <summary>
@@ -32,6 +51,9 @@ public sealed record GradingEngineOptions(
 public static class GradingOptions
 {
     public const int PdfDpi = 200;
+
+    /// <summary>单个批量请求最多携带的裁图数；App 负责把更大的批拆小，Core 只处理给定项。</summary>
+    public const int MaxImagesPerRequest = 10;
 }
 
 /// <summary>批改未启用时的默认引擎：恒返回可复核的 Unreadable 与空读数，且尊重取消。</summary>
