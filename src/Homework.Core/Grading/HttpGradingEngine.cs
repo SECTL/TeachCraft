@@ -18,9 +18,6 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
 {
     /// <summary>与原型一致：初次请求 + 2 次重试，总共最多 3 次。</summary>
     private const int MaxAttempts = 3;
-    private const int MaxTokens = 400;
-    private const int BatchTokensPerItem = 400;
-    private const int BatchTokensMax = 4000;
     private const string DataUrlPrefix = "data:image/jpeg;base64,";
     private static readonly TimeSpan DefaultRetryBaseDelay = TimeSpan.FromSeconds(1);
 
@@ -90,17 +87,9 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             parts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
         }
 
-        var payload = new
-        {
-            model = _options.Model,
-            messages = new object[]
-            {
-                new { role = "system", content = GradingBatchPrompt.System },
-                new { role = "user", content = parts.ToArray() },
-            },
-            temperature = _options.Temperature,
-            max_tokens = Math.Clamp(BatchTokensPerItem * items.Count, BatchTokensPerItem, BatchTokensMax),
-        };
+        var payload = BuildPayload(
+            new { role = "system", content = GradingBatchPrompt.System },
+            new { role = "user", content = parts.ToArray() });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 
         var raw = await PostChatAsync(body, "批改", token).ConfigureAwait(false);
@@ -118,25 +107,17 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
         using var encoded = crop.Encode(SKEncodedImageFormat.Jpeg, 90);
         var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
 
-        var payload = new
-        {
-            model = _options.Model,
-            messages = new object[]
+        var payload = BuildPayload(
+            new { role = "system", content = GradingPrompt.System },
+            new
             {
-                new { role = "system", content = GradingPrompt.System },
-                new
+                role = "user",
+                content = new object[]
                 {
-                    role = "user",
-                    content = new object[]
-                    {
-                        new { type = "text", text = GradingPrompt.BuildUser(question, source) },
-                        new { type = "image_url", image_url = new { url = imageUrl } },
-                    },
+                    new { type = "text", text = GradingPrompt.BuildUser(question, source) },
+                    new { type = "image_url", image_url = new { url = imageUrl } },
                 },
-            },
-            temperature = _options.Temperature,
-            max_tokens = MaxTokens,
-        };
+            });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 
         var raw = await PostChatAsync(body, "批改", token).ConfigureAwait(false);
@@ -147,6 +128,23 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
 
         // 判定 JSON 只有 FromJson 一个解析器；这里只负责取出信封里的 content。
         return GradingResult.FromJson(content) with { Rect = question.Rect, Score = question.Score };
+    }
+
+    /// <summary>
+    /// 三种 AI 请求（单题批改 / 批量批改 / AI 匹配）共用的负载底座。
+    /// token 上限不在这里设：输出预算由服务端配置；effort 由设置下发，留空时不出现该键。
+    /// </summary>
+    private Dictionary<string, object?> BuildPayload(params object[] messages)
+    {
+        var payload = new Dictionary<string, object?>
+        {
+            ["model"] = _options.Model,
+            ["messages"] = messages,
+            ["temperature"] = _options.Temperature,
+        };
+        if (!string.IsNullOrWhiteSpace(_options.Effort))
+            payload["effort"] = _options.Effort;
+        return payload;
     }
 
     /// <summary>

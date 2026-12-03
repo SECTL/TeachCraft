@@ -12,6 +12,7 @@ namespace Homework.Core.Grading;
 /// 批量参数：请求单位（题 / 页 / 份）、每 X 个单位合一个请求、最高并行数。
 /// 越界值经 <see cref="Normalized"/> 夹回 1–50 / 1–200，读盘与构造后都必须归一。
 /// </para>
+/// <para>Effort：思考强度，留空由服务端决定；token 上限不再由客户端设置。</para>
 /// </summary>
 public sealed record HomeworkGradingSettings(
     bool Enabled = false,
@@ -28,7 +29,8 @@ public sealed record HomeworkGradingSettings(
     bool AiMatchingEnabled = false,
     GradingBatchUnit BatchUnit = GradingBatchUnit.Question,
     int BatchSize = 1,
-    int MaxParallelism = 1)
+    int MaxParallelism = 1,
+    string Effort = "")
 {
     public const int BatchSizeMin = 1;
     public const int BatchSizeMax = 50;
@@ -51,7 +53,8 @@ public sealed record HomeworkGradingSettings(
            + $"RegionMargin={RegionMargin}, ConfirmBeforeRun={ConfirmBeforeRun}, DoublePass={DoublePass}, "
            + $"CloudArchiveEnabled={CloudArchiveEnabled}, CloudArchiveRetentionDays={CloudArchiveRetentionDays}, "
            + $"MarksOnlyDefault={MarksOnlyDefault}, AiMatchingEnabled={AiMatchingEnabled}, "
-           + $"BatchUnit={BatchUnit}, BatchSize={BatchSize}, MaxParallelism={MaxParallelism})";
+           + $"BatchUnit={BatchUnit}, BatchSize={BatchSize}, MaxParallelism={MaxParallelism}, "
+           + $"Effort={Effort})";
 }
 
 /// <summary>批改设置的本机存储。走查路径注入 <see cref="NoopHomeworkGradingSettingsStore"/>。</summary>
@@ -168,7 +171,8 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 AiMatchingEnabled: GetBool(root, "AiMatchingEnabled"),
                 BatchUnit: ParseBatchUnit(GetString(root, "BatchUnit")),
                 BatchSize: GetInt(root, "BatchSize", 1),
-                MaxParallelism: GetInt(root, "MaxParallelism", 1)).Normalized();
+                MaxParallelism: GetInt(root, "MaxParallelism", 1),
+                Effort: GetString(root, "Effort")).Normalized();
         }
         catch (Exception)
         {
@@ -207,6 +211,7 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 BatchUnit = settings.BatchUnit.ToString(),
                 BatchSize = settings.BatchSize,
                 MaxParallelism = settings.MaxParallelism,
+                Effort = settings.Effort,
             }, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)

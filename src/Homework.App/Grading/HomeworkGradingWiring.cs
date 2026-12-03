@@ -29,7 +29,7 @@ namespace Homework.App.Grading
 
             var options = new GradingEngineOptions(
                 settings.BaseUrl, settings.Model, settings.ApiKey, settings.MaxEdge,
-                DefaultTimeoutSeconds, DefaultTemperature);
+                DefaultTimeoutSeconds, DefaultTemperature, settings.Effort);
             return new HttpGradingEngine(options, handler ?? SharedHandlers.Default);
         }
 
@@ -52,7 +52,7 @@ namespace Homework.App.Grading
 
             var options = new GradingEngineOptions(
                 settings.BaseUrl, settings.Model, settings.ApiKey, settings.MaxEdge,
-                DefaultTimeoutSeconds, DefaultTemperature);
+                DefaultTimeoutSeconds, DefaultTemperature, settings.Effort);
             return new HttpGradingEngine(options, handler ?? SharedHandlers.Default);
         }
     }

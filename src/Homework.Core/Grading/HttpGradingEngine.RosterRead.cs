@@ -25,25 +25,17 @@ public sealed partial class HttpGradingEngine
         using var encoded = crop.Encode(SKEncodedImageFormat.Jpeg, 90);
         var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
 
-        var payload = new
-        {
-            model = _options.Model,
-            messages = new object[]
+        var payload = BuildPayload(
+            new { role = "system", content = RosterMatchPrompt.System },
+            new
             {
-                new { role = "system", content = RosterMatchPrompt.System },
-                new
+                role = "user",
+                content = new object[]
                 {
-                    role = "user",
-                    content = new object[]
-                    {
-                        new { type = "text", text = RosterMatchPrompt.BuildUser() },
-                        new { type = "image_url", image_url = new { url = imageUrl } },
-                    },
+                    new { type = "text", text = RosterMatchPrompt.BuildUser() },
+                    new { type = "image_url", image_url = new { url = imageUrl } },
                 },
-            },
-            temperature = _options.Temperature,
-            max_tokens = MaxTokens,
-        };
+            });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 
         var raw = await PostChatAsync(body, "AI 匹配", token).ConfigureAwait(false);

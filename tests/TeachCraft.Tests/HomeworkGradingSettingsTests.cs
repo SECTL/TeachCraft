@@ -309,6 +309,59 @@ public sealed class HomeworkGradingSettingsTests : IDisposable
         Assert.Contains("MaxParallelism=8", text, StringComparison.Ordinal);
     }
 
+    // --------------------- effort 设置（todo 42） ---------------------
+
+    [Fact]
+    public void Effort_DefaultIsEmpty()
+    {
+        Assert.Equal("", HomeworkGradingSettings.Default.Effort);
+        Assert.Equal("", new HomeworkGradingSettings().Effort);
+    }
+
+    [Fact]
+    public void Effort_EnvelopeRoundTrip_PreservesValue()
+    {
+        var store = new FileHomeworkGradingSettingsStore(_directory, new FakeProtector());
+        var original = new HomeworkGradingSettings(Enabled: true, Effort: "high");
+
+        Assert.True(store.TrySave(original));
+        var loaded = store.Load();
+
+        Assert.Equal("high", loaded.Effort);
+        Assert.Null(store.LastError);
+    }
+
+    [Fact]
+    public void Effort_OldEnvelopeWithoutEffort_FallsBackToEmpty()
+    {
+        var protector = new FakeProtector();
+        var envelope = JsonSerializer.Serialize(new
+        {
+            V = 1,
+            Protector = protector.Name,
+            ApiKeyProtected = protector.Protect("synthetic-api-key-9f3c7a21"),
+            Enabled = true,
+            BaseUrl = "https://synthetic.invalid/v1",
+            Model = "synthetic-model",
+        });
+        File.WriteAllText(SettingsPath, envelope);
+        var store = new FileHomeworkGradingSettingsStore(_directory, protector);
+
+        var loaded = store.Load();
+
+        Assert.True(loaded.Enabled);
+        Assert.Equal("", loaded.Effort);
+        Assert.Null(store.LastError);
+    }
+
+    [Fact]
+    public void Effort_SettingsToString_ListsEffort()
+    {
+        var text = new HomeworkGradingSettings(Effort: "medium").ToString();
+
+        Assert.Contains("Effort=medium", text, StringComparison.Ordinal);
+    }
+
     /// <summary>可逆的假保护器：只做 base64 包装，不复制任何 DPAPI 实现。</summary>
     private sealed class FakeProtector : ITokenProtector
     {
