@@ -1199,5 +1199,26 @@
             <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
             <Setter Property="BorderThickness" Value="2" />
         </Style>
+        <!-- 人工审查队列行卡（todo 43）：透明底纸墨卡片，hover 走浅水洗底；窗口里只引用类名，不写局部样式。 -->
+        <Style Selector="Button.review-row">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.review-row /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.review-row:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+        </Style>
+        <Style Selector="Button.review-row:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource WashPressedBrush}" />
+        </Style>
     </Application.Styles>
 </Application>

@@ -185,7 +185,7 @@ public sealed class HomeworkWorkspaceViewModelTests : IDisposable
         Assert.Equal(2, vm.PendingCount);
         Assert.Equal(1, vm.MatchedCount);
         Assert.Equal(2, vm.VisiblePages.Count);
-        Assert.Equal("待处理 共2条", vm.LeftHeader);
+        Assert.Equal("待处理 · 共 2 页", vm.LeftHeader);
         Assert.Contains("共 3 张", vm.Title);
 
         vm.ShowAllPages = true;
