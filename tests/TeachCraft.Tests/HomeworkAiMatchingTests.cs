@@ -381,6 +381,80 @@ public sealed class HomeworkAiMatchingTests : IDisposable
         Assert.Contains("还没有作业页", ws.AiMatchingTip, StringComparison.Ordinal);
     }
 
+    // ----------------------------- 框选匹配区域入口（todo 40） -----------------------------
+
+    [Fact]
+    public void StartMatchRegionSelection_WithPagesAndNoSelection_SelectsFirstAndStarts()
+    {
+        // 复现用户反馈：导入页后默认不选页，直接点「框选匹配区域」要自动选中第一页（按
+        // Index）并进入框选，而不是写一句「请先选择一页」就没反应。
+        var (batch, p1, _, _, _) = NewBatch();
+        var vm = new BatchWorkspaceViewModel(batch);
+        Assert.Null(vm.SelectedPage);
+        Assert.True(vm.CanStartMatchRegion);
+        Assert.Contains("在预览上框出姓名", vm.MatchRegionTip, StringComparison.Ordinal);
+
+        vm.StartMatchRegionSelection();
+
+        Assert.NotNull(vm.SelectedPage);
+        Assert.Equal(p1.Id, vm.SelectedPage!.Id); // 第一页按 Index 排序
+        Assert.True(vm.IsSelectingMatchRegion);
+        Assert.Contains("框选", vm.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StartMatchRegionSelection_WithoutPages_DoesNotStart()
+    {
+        var shell = new HomeworkViewModel();
+        shell.BeginNewBatch();
+        var ws = shell.Workspace!;
+        Assert.False(ws.CanStartMatchRegion);
+        Assert.Contains("先导入作业页", ws.MatchRegionTip, StringComparison.Ordinal);
+
+        ws.StartMatchRegionSelection();
+
+        Assert.False(ws.IsSelectingMatchRegion);
+        Assert.Contains("先导入作业页", ws.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void StartMatchRegionSelection_CommittedBatch_DoesNotStart()
+    {
+        var (batch, p1, p2, a, b) = NewBatch();
+        batch.Match(p1.Id, a.Id);
+        batch.Match(p2.Id, b.Id);
+        batch.Commit();
+        var vm = new BatchWorkspaceViewModel(batch);
+        vm.SelectPage(vm.MatchedPages[0]); // 即使选了页，已提交也必须拒绝
+        Assert.False(vm.CanStartMatchRegion);
+        Assert.Contains("批次已结束编辑", vm.MatchRegionTip, StringComparison.Ordinal);
+
+        vm.StartMatchRegionSelection();
+
+        Assert.False(vm.IsSelectingMatchRegion);
+        Assert.Contains("已结束编辑", vm.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MatchRegion_WindowBindsGateAndTip_AutoSelectsPage()
+    {
+        // 源码扫描：按钮绑定 CanStartMatchRegion / MatchRegionTip，禁用时悬浮也能看到提示。
+        var axaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml"));
+        Assert.Contains("IsEnabled=\"{Binding CanStartMatchRegion}\"", axaml, StringComparison.Ordinal);
+        Assert.Contains("ToolTip.Tip=\"{Binding MatchRegionTip}\"", axaml, StringComparison.Ordinal);
+
+        // StartMatchRegionSelection 方法体：未选页时按 Index 自动选第一页；无页时提示先导入。
+        var source = RepoRoot.Read(Path.Combine("src", "Homework.App", "BatchWorkspaceViewModel.cs"));
+        var start = source.IndexOf("public void StartMatchRegionSelection()", StringComparison.Ordinal);
+        Assert.True(start >= 0, "找不到 StartMatchRegionSelection");
+        var end = source.IndexOf("把草稿写回批次级匹配区域", start, StringComparison.Ordinal);
+        Assert.True(end > start, "方法体边界定位失败");
+        var body = source[start..end];
+        Assert.Contains("SetSelectedPage", body, StringComparison.Ordinal);
+        Assert.Contains("OrderBy(p => p.Page.Index)", body, StringComparison.Ordinal);
+        Assert.Contains("先导入作业页", body, StringComparison.Ordinal);
+    }
+
     // ----------------------------- 徽标与确认 -----------------------------
 
     [Fact]

@@ -456,7 +456,9 @@
                                                     <Button Classes="mode" Content="清除区域" Click="OnClearRegion"
                                                             AutomationProperties.Name="清除填涂区域" />
                                                     <Button Classes="mode" Content="框选匹配区域" Click="OnStartMatchRegionSelection"
-                                                            ToolTip.Tip="在预览上框出姓名 / 学号的位置，AI 匹配只发送这一块裁片"
+                                                            IsEnabled="{Binding CanStartMatchRegion}"
+                                                            ToolTip.Tip="{Binding MatchRegionTip}"
+                                                            ToolTip.ShowOnDisabled="True"
                                                             AutomationProperties.Name="框选匹配区域" />
                                                     <Button Classes="mode" Content="AI 匹配" Click="OnRunAiMatching"
                                                             IsEnabled="{Binding CanRunAiMatching}"
