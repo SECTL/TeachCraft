@@ -41,6 +41,23 @@ public static class GradingTokenEstimator
             minCalls * TokensPerCall,
             maxCalls * TokensPerCall);
     }
+
+    /// <summary>
+    /// 按实际分组的批列表估算：<paramref name="batchImageCounts"/> 是每批的裁图数（见
+    /// <see cref="GradingBatchPlanner.PlanBatchSizes"/>）。下界按「每批一次调用、不重试」计，
+    /// 输入 token 随批内张数放大（每张 800）、输出按每次 700；上界再乘 <see cref="RetryCeiling"/>。
+    /// Page / Paper 分组时调用次数不再是页数 × 题数。
+    /// </summary>
+    public static GradingTokenEstimate Estimate(IReadOnlyList<int> batchImageCounts, bool doublePass)
+    {
+        ArgumentNullException.ThrowIfNull(batchImageCounts);
+        var passes = doublePass ? 2 : 1;
+        long minCalls = batchImageCounts.Count * passes;
+        var minTokens = 0L;
+        foreach (var images in batchImageCounts)
+            minTokens += (Math.Max(0, images) * (long)InputTokensPerCall + OutputTokensPerCall) * passes;
+        return new GradingTokenEstimate(minCalls, minCalls * RetryCeiling, minTokens, minTokens * RetryCeiling);
+    }
 }
 
 /// <summary>
@@ -52,9 +69,14 @@ public static class GradingTokenEstimator
 /// </summary>
 public static class GradingConfirmPlanner
 {
-    /// <summary>生成一句中文确认文案；页数非正时返回 null。</summary>
+    /// <summary>
+    /// 生成一句中文确认文案；页数非正时返回 null。
+    /// <paramref name="planNote"/> 是按实际分组生成的计划说明（如「每页 1 个 AI · 最高 8 并行」，
+    /// 见 <see cref="GradingBatchPlanner.DescribePlan"/>）；为空时文案保持原形态。
+    /// </summary>
     public static string? Describe(
-        int pageCount, int questionCount, int unansweredKeyCount, bool doublePass, GradingTokenEstimate estimate)
+        int pageCount, int questionCount, int unansweredKeyCount, bool doublePass, GradingTokenEstimate estimate,
+        string? planNote = null)
     {
         if (pageCount <= 0) return null;
 
@@ -62,9 +84,10 @@ public static class GradingConfirmPlanner
         var maxCalls = estimate.MaxCalls.ToString(CultureInfo.InvariantCulture);
         var minTokens = estimate.MinTokens.ToString(CultureInfo.InvariantCulture);
         var maxTokens = estimate.MaxTokens.ToString(CultureInfo.InvariantCulture);
+        var plan = string.IsNullOrWhiteSpace(planNote) ? string.Empty : $"{planNote}，";
 
         return $"本批 {pageCount} 页 · {questionCount} 道题（其中 {unansweredKeyCount} 题未填标准答案），"
-            + $"预计调用 {minCalls}–{maxCalls} 次、约 {minTokens}–{maxTokens} token（含重试上限），"
+            + $"{plan}预计调用 {minCalls}–{maxCalls} 次、约 {minTokens}–{maxTokens} token（含重试上限），"
             + "将产生费用，是否继续？";
     }
 }

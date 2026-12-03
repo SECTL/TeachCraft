@@ -91,6 +91,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private string? _selectedGradingQuestionId;
     private bool _isReviewPanelExpanded;
 
+    /// <summary>
+    /// 并行批改的界面更新串行闸：无应用环境（单元测试）就地执行会落到工作线程，
+    /// 用一把信号量把逐条更新排队，保证 ObservableCollection 与计数不被并发改写；
+    /// 有应用环境时 Dispatcher 本身串行，这把锁只是无竞争地通过。
+    /// </summary>
+    private readonly SemaphoreSlim _liveUpdateGate = new(1, 1);
+
     public BatchWorkspaceViewModel(HomeworkBatch batch, IFillInEngine? fillInEngine = null)
     {
         Batch = batch;
@@ -1687,6 +1694,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     /// <summary>批改服务拒绝（401/403）的固定文案，与 HttpGradingEngine 一致；命中即整批中止。</summary>
     private const string GradingAuthRejectedText = "批改服务拒绝";
 
+    /// <summary>批量批改的鉴权中止判定：与逐题路径的 catch 过滤器同一条口径。</summary>
+    private static bool IsGradingAuthRejection(HomeworkException exception) =>
+        exception.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal);
+
     // ----------------------------- 批改过程可视化 -----------------------------
 
     /// <summary>批改正在进行（横幅与实时标记的开关）；收尾一律翻回 false。</summary>
@@ -1924,6 +1935,20 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         return Dispatcher.UIThread.InvokeAsync(update).GetTask();
     }
 
+    /// <summary>并行批改的界面更新入口：先过串行闸再上 UI 线程，保证逐条更新互不交叠。</summary>
+    private async Task RunOnUiSerialAsync(Action update)
+    {
+        await _liveUpdateGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            await RunOnUiAsync(update).ConfigureAwait(false);
+        }
+        finally
+        {
+            _liveUpdateGate.Release();
+        }
+    }
+
     private void BeginLiveGrading(IReadOnlyList<HomeworkPage> targets, int questionCount)
     {
         RunOnUi(() =>
@@ -2054,10 +2079,29 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 逐页逐题批改已匹配页。先算后写：全部题目处理完且未取消、未遇鉴权拒绝才一次性写入，
-    /// 整次运行只记一步撤销。单题失败只记该题 Unreadable，不中断整批；取消一个字节都不写。
-    /// 答案来源由模板拥有，ShowScore 由模板的判分方式决定，均随结果走。
-    /// 复核模式（settings.DoublePass）下每题再调一次引擎互相印证，不一致保留第一次判定并置 Unstable。
+    /// 并行批改的运行态：取消与鉴权中止由任意工作批置位，主流程统一收口。
+    /// volatile 保证排队中的工作批能及时看到置位，不再向模型发请求。
+    /// </summary>
+    private sealed class GradingRunState
+    {
+        public volatile bool Cancelled;
+        public volatile string? AuthFailure;
+    }
+
+    /// <summary>并行批改的一个待批槽位：页身份 + 题目 + 裁片；裁片由整批收尾统一释放。</summary>
+    private sealed record GradingSlot(
+        Guid PageId, int PageOrdinal, GradingQuestion Question, int QuestionOrdinal, SKBitmap Crop);
+
+    /// <summary>
+    /// 并行批改已匹配页（todo 39）：先解码裁片，再按设置的请求单位与批大小分组成批
+    /// （每批超过 <see cref="GradingOptions.MaxImagesPerRequest"/> 张自动拆小，
+    /// 与确认弹窗共用 <see cref="GradingBatchPlanner"/> 一份口径），以
+    /// <see cref="SemaphoreSlim"/>(最高并行数) 并发调 <see cref="IGradingEngine.GradeBatchAsync"/>；
+    /// 复核模式下每批跑两次并按题合并 Unstable。
+    /// 先算后写：全部题目处理完且未取消、未遇鉴权拒绝才一次性写入，整次运行只记一步撤销；
+    /// 取消一个字节都不写；401/403 整批中止、排队中的批不再发；单题失败只记该题
+    /// Unreadable 不中断。实时日志 / 进度按完成项经 UI 线程串行追加；
+    /// 答案来源由模板拥有，ShowScore 由模板判分方式决定，均随结果走。
     /// </summary>
     public async Task RunGradingAsync(
         GradingTemplate template,
@@ -2086,179 +2130,382 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        settings = settings.Normalized();
         var showScore = template.ScoreMode == GradingScoreMode.Points;
-        var results = new List<(Guid PageId, Dictionary<string, GradingResult> Gradings)>();
-        var cancelled = false;
-        string? authFailure = null;
+        var questionCount = template.Questions.Count;
+        var parallelism = Math.Clamp(
+            settings.MaxParallelism,
+            HomeworkGradingSettings.MaxParallelismMin,
+            HomeworkGradingSettings.MaxParallelismMax);
+
+        var results = targets.ToDictionary(
+            p => p.Id, _ => new Dictionary<string, GradingResult>(StringComparer.Ordinal));
+        var runState = new GradingRunState();
+        var stateLock = new object();
+        var remainingPerPage = targets.ToDictionary(p => p.Id, _ => questionCount);
+        var completedPages = new HashSet<Guid>();
+        var pagesDone = 0;
         var runClock = Stopwatch.StartNew();
 
+        // 页完成即上报一次百分比；未完成页不重复上报，保持进度单调。
+        void MarkPageCompleted(Guid pageId)
+        {
+            var reported = false;
+            var percent = 0;
+            lock (stateLock)
+            {
+                if (completedPages.Add(pageId))
+                {
+                    pagesDone++;
+                    reported = true;
+                    percent = pagesDone * 100 / targets.Count;
+                }
+                remainingPerPage[pageId] = 0;
+            }
+            if (reported) progress?.Report(percent);
+        }
+
+        // 单题完成：该页全部题都完成才算页完成。
+        void MarkItemDone(Guid pageId)
+        {
+            lock (stateLock)
+            {
+                if (!remainingPerPage.TryGetValue(pageId, out var left) || left <= 0) return;
+                remainingPerPage[pageId] = left - 1;
+                if (left - 1 == 0) MarkPageCompleted(pageId);
+            }
+        }
+
+        var allCrops = new List<SKBitmap>();
         try
         {
-            BeginLiveGrading(targets, template.Questions.Count);
+            BeginLiveGrading(targets, questionCount);
 
             await Task.Run(async () =>
             {
+                // ---- 阶段一：解码 + 裁片。每页只解码一次；解码失败的页整页逐题记
+                // Unreadable，裁切失败的题单独记，都不进批、不影响其余题目。
+                var pageSlots = new List<(HomeworkPage Page, int PageOrdinal, List<GradingSlot> Slots)>();
                 for (var i = 0; i < targets.Count; i++)
                 {
-                    if (token.IsCancellationRequested) { cancelled = true; break; }
+                    if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
 
                     var page = targets[i];
                     var pageOrdinal = i + 1;
-                    var gradings = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+                    await RunOnUiSerialAsync(() => UpdateLivePage(page.Id, pageOrdinal)).ConfigureAwait(false);
 
-                    await RunOnUiAsync(() => UpdateLivePage(page.Id, pageOrdinal));
-
+                    var slots = new List<GradingSlot>();
                     try
                     {
                         using var decoded = PageImageDecoder.DecodePage(
                             page, settings.MaxEdge, GradingOptions.PdfDpi);
-
-                        var questionOrdinal = 0;
-                        foreach (var question in template.Questions)
+                        for (var qi = 0; qi < questionCount; qi++)
                         {
-                            questionOrdinal++;
-                            if (token.IsCancellationRequested) { cancelled = true; break; }
+                            if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
 
-                            var ordinal = questionOrdinal;
-                            await RunOnUiAsync(() => UpdateLiveQuestion(ordinal, question));
-
+                            var question = template.Questions[qi];
                             try
                             {
-                                using var crop = GradingRegionCropper.Crop(
+                                var crop = GradingRegionCropper.Crop(
                                     decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
-                                var graded = await GradeQuestionAsync(
-                                    engine, crop, question, template.AnswerSource, settings.DoublePass, token)
-                                    .ConfigureAwait(false);
-                                var result = graded with { ShowScore = showScore };
-                                gradings[question.Id] = result;
-                                await RunOnUiAsync(() => AppendLiveEntry(
-                                    page.Id, pageOrdinal, ordinal, question, result));
-                            }
-                            catch (OperationCanceledException) when (token.IsCancellationRequested)
-                            {
-                                cancelled = true;
-                                break;
-                            }
-                            catch (HomeworkException ex) when (
-                                ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
-                            {
-                                authFailure = ex.UserFacingMessage;
-                                break;
+                                allCrops.Add(crop);
+                                slots.Add(new GradingSlot(page.Id, pageOrdinal, question, qi + 1, crop));
                             }
                             catch (Exception ex)
                             {
                                 var unreadable = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
                                     with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
-                                gradings[question.Id] = unreadable;
-                                await RunOnUiAsync(() => AppendLiveEntry(
-                                    page.Id, pageOrdinal, ordinal, question, unreadable));
+                                lock (stateLock) results[page.Id][question.Id] = unreadable;
+                                var captured = unreadable;
+                                var ordinal = qi + 1;
+                                await RunOnUiSerialAsync(() =>
+                                {
+                                    UpdateLiveQuestion(ordinal, question);
+                                    AppendLiveEntry(page.Id, pageOrdinal, ordinal, question, captured);
+                                }).ConfigureAwait(false);
+                                MarkItemDone(page.Id);
                             }
                         }
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
-                        cancelled = true;
-                    }
-                    catch (HomeworkException ex) when (
-                        ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
-                    {
-                        authFailure = ex.UserFacingMessage;
+                        runState.Cancelled = true;
+                        return;
                     }
                     catch (Exception ex)
                     {
                         // 整页解码失败：逐题记 Unreadable，不中断整批。
-                        var questionOrdinal = 0;
-                        foreach (var question in template.Questions)
+                        var reason = ErrorText.Describe(ex, "批改");
+                        for (var qi = 0; qi < questionCount; qi++)
                         {
-                            questionOrdinal++;
-                            var unreadable = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
+                            var question = template.Questions[qi];
+                            var unreadable = GradingResult.Unreadable(reason)
                                 with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
-                            gradings[question.Id] = unreadable;
-                            var ordinal = questionOrdinal;
-                            await RunOnUiAsync(() =>
+                            lock (stateLock) results[page.Id][question.Id] = unreadable;
+                            var captured = unreadable;
+                            var ordinal = qi + 1;
+                            await RunOnUiSerialAsync(() =>
                             {
                                 UpdateLiveQuestion(ordinal, question);
-                                AppendLiveEntry(page.Id, pageOrdinal, ordinal, question, unreadable);
-                            });
+                                AppendLiveEntry(page.Id, pageOrdinal, ordinal, question, captured);
+                            }).ConfigureAwait(false);
+                        }
+                        MarkPageCompleted(page.Id);
+                    }
+
+                    pageSlots.Add((page, pageOrdinal, slots));
+                }
+
+                if (runState.Cancelled) return;
+
+                // 每页 0 题的模板没有可批项：照旧写入空结果并推进页进度。
+                if (questionCount == 0)
+                {
+                    foreach (var target in targets) MarkPageCompleted(target.Id);
+                    return;
+                }
+
+                // ---- 阶段二：按请求单位分成单元（Question=每道题 / Page=每页 /
+                // Paper=每份试卷），单元按批大小连续分组，组内拉平后按每请求上限拆小
+                // ——与确认弹窗的 GradingBatchPlanner.PlanBatchSizes 同一条切分逻辑。
+                List<List<GradingSlot>> unitSlots;
+                if (settings.BatchUnit == GradingBatchUnit.Page)
+                {
+                    unitSlots = pageSlots.Select(entry => entry.Slots).ToList();
+                }
+                else if (settings.BatchUnit == GradingBatchUnit.Paper)
+                {
+                    var slotsByPageId = pageSlots.ToDictionary(e => e.Page.Id, e => e.Slots);
+                    unitSlots = targets
+                        .GroupBy(p => p.StudentId!.Value)
+                        .Select(group => group.SelectMany(p => slotsByPageId[p.Id]).ToList())
+                        .ToList();
+                }
+                else
+                {
+                    unitSlots = pageSlots
+                        .SelectMany(entry => entry.Slots.Select(slot => new List<GradingSlot> { slot }))
+                        .ToList();
+                }
+
+                var batchSize = Math.Clamp(
+                    settings.BatchSize, HomeworkGradingSettings.BatchSizeMin, HomeworkGradingSettings.BatchSizeMax);
+                var subBatches = new List<List<GradingSlot>>();
+                for (var start = 0; start < unitSlots.Count; start += batchSize)
+                {
+                    var end = Math.Min(start + batchSize, unitSlots.Count);
+                    var current = new List<GradingSlot>();
+                    for (var unit = start; unit < end; unit++)
+                    {
+                        foreach (var slot in unitSlots[unit])
+                        {
+                            current.Add(slot);
+                            if (current.Count == GradingOptions.MaxImagesPerRequest)
+                            {
+                                subBatches.Add(current);
+                                current = [];
+                            }
+                        }
+                    }
+                    if (current.Count > 0) subBatches.Add(current);
+                }
+
+                async Task ProcessSubBatchAsync(IReadOnlyList<GradingSlot> batch, SemaphoreSlim? gate)
+                {
+                    if (gate is not null)
+                    {
+                        try
+                        {
+                            await gate.WaitAsync(token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            runState.Cancelled = true;
+                            return;
                         }
                     }
 
-                    if (cancelled || authFailure is not null) break;
+                    try
+                    {
+                        if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
+                        if (runState.AuthFailure is not null) return; // 已鉴权中止：排队的批不再发。
 
-                    results.Add((page.Id, gradings));
-                    progress?.Report((i + 1) * 100 / targets.Count);
+                        var first = batch[0];
+                        await RunOnUiSerialAsync(() =>
+                        {
+                            UpdateLivePage(first.PageId, first.PageOrdinal);
+                            UpdateLiveQuestion(first.QuestionOrdinal, first.Question);
+                        }).ConfigureAwait(false);
+
+                        var items = batch
+                            .Select(slot => new GradingBatchItem(slot.PageId, slot.PageOrdinal, slot.Question, slot.Crop))
+                            .ToList();
+
+                        IReadOnlyList<GradingBatchResult>? firstPass = null;
+                        Exception? batchFailure = null;
+                        try
+                        {
+                            firstPass = await engine
+                                .GradeBatchAsync(items, template.AnswerSource, token)
+                                .ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            runState.Cancelled = true;
+                            return;
+                        }
+                        catch (HomeworkException ex) when (IsGradingAuthRejection(ex))
+                        {
+                            runState.AuthFailure = ex.UserFacingMessage;
+                            return;
+                        }
+                        catch (Exception ex)
+                        {
+                            batchFailure = ex;
+                        }
+
+                        var firstByQuestion = new Dictionary<(Guid PageId, string QuestionId), GradingResult>();
+                        if (firstPass is not null)
+                        {
+                            foreach (var item in firstPass)
+                                firstByQuestion[(item.PageId, item.QuestionId)] = item.Result;
+                        }
+
+                        Dictionary<(Guid PageId, string QuestionId), GradingResult>? secondByQuestion = null;
+                        var secondFailed = false;
+                        if (batchFailure is null && settings.DoublePass)
+                        {
+                            try
+                            {
+                                var secondPass = await engine
+                                    .GradeBatchAsync(items, template.AnswerSource, token)
+                                    .ConfigureAwait(false);
+                                secondByQuestion = [];
+                                foreach (var item in secondPass)
+                                    secondByQuestion[(item.PageId, item.QuestionId)] = item.Result;
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested)
+                            {
+                                runState.Cancelled = true;
+                                return;
+                            }
+                            catch (HomeworkException ex) when (IsGradingAuthRejection(ex))
+                            {
+                                runState.AuthFailure = ex.UserFacingMessage;
+                                return;
+                            }
+                            catch (Exception)
+                            {
+                                // 第二遍没能完成印证：第一遍结论已可信，不推翻，只按不一致进人工复核。
+                                secondFailed = true;
+                            }
+                        }
+
+                        foreach (var slot in batch)
+                        {
+                            GradingResult result;
+                            if (batchFailure is not null)
+                            {
+                                result = GradingResult.Unreadable(ErrorText.Describe(batchFailure, "批改"))
+                                    with { Rect = slot.Question.Rect, Score = slot.Question.Score, ShowScore = showScore };
+                            }
+                            else if (!firstByQuestion.TryGetValue((slot.PageId, slot.Question.Id), out var graded))
+                            {
+                                result = GradingResult.Unreadable("模型未返回该题结果")
+                                    with { Rect = slot.Question.Rect, Score = slot.Question.Score, ShowScore = showScore };
+                            }
+                            else if (settings.DoublePass)
+                            {
+                                GradingResult? second = null;
+                                if (secondByQuestion is not null)
+                                    secondByQuestion.TryGetValue((slot.PageId, slot.Question.Id), out second);
+                                graded = secondFailed
+                                    ? graded with { Unstable = true }
+                                    : MergeDoublePass(graded, second);
+                                result = graded with { ShowScore = showScore };
+                            }
+                            else
+                            {
+                                result = graded with { ShowScore = showScore };
+                            }
+
+                            lock (stateLock) results[slot.PageId][slot.Question.Id] = result;
+                            var captured = result;
+                            await RunOnUiSerialAsync(() => AppendLiveEntry(
+                                slot.PageId, slot.PageOrdinal, slot.QuestionOrdinal, slot.Question, captured))
+                                .ConfigureAwait(false);
+                            MarkItemDone(slot.PageId);
+                        }
+                    }
+                    finally
+                    {
+                        gate?.Release();
+                    }
+                }
+
+                if (parallelism == 1)
+                {
+                    // 最高并行 1：严格按规划顺序执行，保持逐题实时日志与取消语义与单批改完全一致。
+                    foreach (var subBatch in subBatches)
+                    {
+                        if (runState.Cancelled || runState.AuthFailure is not null) break;
+                        if (token.IsCancellationRequested) { runState.Cancelled = true; break; }
+                        await ProcessSubBatchAsync(subBatch, null).ConfigureAwait(false);
+                    }
+                }
+                else
+                {
+                    using var gate = new SemaphoreSlim(parallelism, parallelism);
+                    try
+                    {
+                        await Task.WhenAll(subBatches.Select(batch => ProcessSubBatchAsync(batch, gate)))
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        runState.Cancelled = true;
+                    }
                 }
             });
 
-            if (cancelled || token.IsCancellationRequested)
+            if (runState.Cancelled || token.IsCancellationRequested)
             {
                 SetStatus("已取消，未改动。");
                 return;
             }
 
-            if (authFailure is not null)
+            if (runState.AuthFailure is not null)
             {
-                SetStatus(authFailure);
+                SetStatus(runState.AuthFailure);
                 return;
             }
 
             runClock.Stop();
-            var questionCount = results.Sum(r => r.Gradings.Count);
-            var summaryBreakdown = GradingVerdictBreakdown.FromResults(results.SelectMany(r => r.Gradings.Values));
+            var pageResults = targets.Select(t => (t.Id, results[t.Id])).ToList();
+            var questionTotal = pageResults.Sum(r => r.Item2.Count);
+            var summaryBreakdown = GradingVerdictBreakdown.FromResults(pageResults.SelectMany(r => r.Item2.Values));
             RecordChange("AI 批改", () =>
             {
-                foreach (var (pageId, gradings) in results)
+                foreach (var (pageId, gradings) in pageResults)
                     Batch.SetGrading(pageId, gradings);
             });
 
             LastGradingSummary = new GradingCompletionSummary(
-                results.Count, questionCount, runClock.Elapsed, summaryBreakdown);
-            SetStatus($"批改完成：{results.Count} 页、{questionCount} 题。");
+                targets.Count, questionTotal, runClock.Elapsed, summaryBreakdown);
+            SetStatus($"批改完成：{targets.Count} 页、{questionTotal} 题。");
         }
         finally
         {
+            foreach (var crop in allCrops) crop.Dispose();
             EndLiveGrading();
         }
     }
 
     // ----------------------------- 复核模式（两遍批改） -----------------------------
 
-    /// <summary>
-    /// 批改一道题。复核模式下同一裁切图再调一次引擎互相印证：判定或归一化作答不一致时
-    /// 保留第一次结论并置 Unstable 交人工复核，一致则原样取第一次。
-    /// 第二遍失败不推翻第一遍结论，只按不一致处理；取消与鉴权拒绝照常外抛，交由调用方统一收口。
-    /// </summary>
-    private static async Task<GradingResult> GradeQuestionAsync(
-        IGradingEngine engine,
-        SKBitmap crop,
-        GradingQuestion question,
-        GradingAnswerSource source,
-        bool doublePass,
-        CancellationToken token)
-    {
-        var first = await engine.GradeAsync(crop, question, source, token).ConfigureAwait(false);
-        if (!doublePass) return first;
-
-        GradingResult second;
-        try
-        {
-            second = await engine.GradeAsync(crop, question, source, token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (HomeworkException ex) when (
-            ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal)) { throw; }
-        catch (Exception)
-        {
-            // 第二遍没能完成印证：第一遍结论已经可信，不推翻它，只按不一致进人工复核。
-            return first with { Unstable = true };
-        }
-
-        return MergeDoublePass(first, second);
-    }
-
-    /// <summary>两遍合并：一致取第一次且 Unstable=false；不一致保留第一次判定与内容，仅置 Unstable=true。</summary>
-    private static GradingResult MergeDoublePass(GradingResult first, GradingResult second) =>
-        first.Verdict == second.Verdict && SameAnswer(first.StudentAnswer, second.StudentAnswer)
+    /// <summary>两遍合并：一致取第一次且 Unstable=false；不一致或第二遍缺失保留第一次判定与内容，仅置 Unstable=true。</summary>
+    private static GradingResult MergeDoublePass(GradingResult first, GradingResult? second) =>
+        second is not null && first.Verdict == second.Verdict && SameAnswer(first.StudentAnswer, second.StudentAnswer)
             ? first with { Unstable = false }
             : first with { Unstable = true };
 
