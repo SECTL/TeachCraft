@@ -34,13 +34,19 @@ public static class GradingOptions
     public const int PdfDpi = 200;
 }
 
-/// <summary>批改未启用时的默认引擎：恒返回可复核的 Unreadable，且尊重取消。</summary>
-public sealed class NoopGradingEngine : IGradingEngine
+/// <summary>批改未启用时的默认引擎：恒返回可复核的 Unreadable 与空读数，且尊重取消。</summary>
+public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader
 {
     public Task<GradingResult> GradeAsync(
         SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         return Task.FromResult(GradingResult.Unreadable("批改未启用"));
+    }
+
+    public Task<RosterMatchReading> ReadAsync(SKBitmap crop, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(RosterMatchReading.Empty(string.Empty));
     }
 }

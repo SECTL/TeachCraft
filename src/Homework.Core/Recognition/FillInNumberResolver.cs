@@ -63,8 +63,8 @@ public static class FillInNumberResolver
         return NoMatch(digits);
     }
 
-    /// <summary>去前导零；全零（TrimStart 后为空）归一为 "0"。</summary>
-    private static string StripLeadingZeros(string value)
+    /// <summary>去前导零；全零（TrimStart 后为空）归一为 "0"。学号匹配的唯一实现，AI 匹配复用。</summary>
+    internal static string StripLeadingZeros(string value)
     {
         var trimmed = value.TrimStart('0');
         return trimmed.Length == 0 ? "0" : trimmed;

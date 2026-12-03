@@ -20,7 +20,8 @@ public sealed record HomeworkGradingSettings(
     bool DoublePass = false,
     bool CloudArchiveEnabled = false,
     int CloudArchiveRetentionDays = 14,
-    bool MarksOnlyDefault = false)
+    bool MarksOnlyDefault = false,
+    bool AiMatchingEnabled = false)
 {
     public static HomeworkGradingSettings Default { get; } = new();
 
@@ -30,7 +31,7 @@ public sealed record HomeworkGradingSettings(
            + $"ApiKey={(string.IsNullOrEmpty(ApiKey) ? "" : "***")}, MaxEdge={MaxEdge}, "
            + $"RegionMargin={RegionMargin}, ConfirmBeforeRun={ConfirmBeforeRun}, DoublePass={DoublePass}, "
            + $"CloudArchiveEnabled={CloudArchiveEnabled}, CloudArchiveRetentionDays={CloudArchiveRetentionDays}, "
-           + $"MarksOnlyDefault={MarksOnlyDefault})";
+           + $"MarksOnlyDefault={MarksOnlyDefault}, AiMatchingEnabled={AiMatchingEnabled})";
 }
 
 /// <summary>批改设置的本机存储。走查路径注入 <see cref="NoopHomeworkGradingSettingsStore"/>。</summary>
@@ -143,7 +144,8 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 DoublePass: GetBool(root, "DoublePass"),
                 CloudArchiveEnabled: GetBool(root, "CloudArchiveEnabled"),
                 CloudArchiveRetentionDays: GetInt(root, "CloudArchiveRetentionDays", 14),
-                MarksOnlyDefault: GetBool(root, "MarksOnlyDefault"));
+                MarksOnlyDefault: GetBool(root, "MarksOnlyDefault"),
+                AiMatchingEnabled: GetBool(root, "AiMatchingEnabled"));
         }
         catch (Exception)
         {
@@ -178,6 +180,7 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 CloudArchiveEnabled = settings.CloudArchiveEnabled,
                 CloudArchiveRetentionDays = settings.CloudArchiveRetentionDays,
                 MarksOnlyDefault = settings.MarksOnlyDefault,
+                AiMatchingEnabled = settings.AiMatchingEnabled,
             }, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)

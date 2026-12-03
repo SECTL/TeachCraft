@@ -25,6 +25,12 @@ public sealed record HomeworkClass(Guid Id, string Name);
 public sealed record HomeworkStudent(Guid Id, Guid ClassId, string Number, string Name);
 
 /// <summary>
+/// AI 匹配的页级建议标记：NeedsConfirmation=true 表示「AI 建议 · 待确认」。
+/// 只有 AI 建议会写入；手动匹配 / 取消匹配 / 名单重导 / 删页复活都会清空。
+/// </summary>
+public sealed record PageMatchSuggestion(bool NeedsConfirmation, string? Reason);
+
+/// <summary>
 /// 一页已加入批次的作业。Index 是屏幕顺序（0 基、密集），StudentId 为 null 表示未匹配。
 /// UnknownLabel 在加入时分配且永不重编号——删页后剩下的页仍保留原来的「未知 N」。
 /// </summary>
@@ -45,6 +51,8 @@ public sealed class HomeworkPage
     public bool IsDuplicateHint { get; internal set; }
     /// <summary>本页的填涂识别结果；null 表示尚未识别。</summary>
     public PageRecognition? Recognition { get; internal set; }
+    /// <summary>AI 匹配建议标记；null 表示没有待确认的 AI 建议。只有 AI 建议与撤销会写入。</summary>
+    public PageMatchSuggestion? MatchSuggestion { get; internal set; }
     /// <summary>单页框选覆盖；非空时优先于批次级 FillInRegion。App 框选后需直接写入，故为 public set。</summary>
     public NormalizedRect? FillInRegionOverride { get; set; }
     /// <summary>本页逐题批改结果，按题目 id 键；null 表示尚未批改。写入时整份替换，不就地改内层字典。</summary>

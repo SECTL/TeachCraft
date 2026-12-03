@@ -315,6 +315,151 @@ public sealed class HttpGradingEngineTests
         Assert.Equal(TimeSpan.FromSeconds(4), HttpGradingEngine.RetryDelay(2, oneSecond));
     }
 
+    // ----------------------------- AI 匹配读取器 -----------------------------
+
+    private const string RosterJson =
+        """{"name":"苏晚晴","student_number":"07","confidence":0.9,"ambiguous":false,"reason":null}""";
+
+    private const string RosterFencedJson =
+        """
+        ```json
+        {"name":"苏晚晴","student_number":"07","confidence":0.9,"ambiguous":false,"reason":null}
+        ```
+        """;
+
+    [Fact]
+    public async Task ReadAsync_HappyJson_ParsesReadingAndSendsPromptAndCropOnly()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(RosterJson));
+        using var engine = Create(handler);
+
+        var reading = await engine.ReadAsync(crop, CancellationToken.None);
+
+        Assert.Equal("苏晚晴", reading.Name);
+        Assert.Equal("07", reading.StudentNumber);
+        Assert.Equal(0.9, reading.Confidence);
+        Assert.False(reading.Ambiguous);
+        Assert.Null(reading.Reason);
+        Assert.Equal("vision-test", reading.Model);
+        Assert.NotEqual(default, reading.ReadAt);
+
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal("https://example.invalid/v1/chat/completions", request.Uri?.ToString());
+        Assert.Equal($"Bearer {ApiKey}", request.Authorization);
+
+        using var body = JsonDocument.Parse(request.Body);
+        var messages = body.RootElement.GetProperty("messages");
+        Assert.Equal(2, messages.GetArrayLength());
+        Assert.Equal("system", messages[0].GetProperty("role").GetString());
+        Assert.Equal(RosterMatchPrompt.System, messages[0].GetProperty("content").GetString());
+        Assert.Equal("user", messages[1].GetProperty("role").GetString());
+        var parts = messages[1].GetProperty("content");
+        Assert.Equal(RosterMatchPrompt.BuildUser(), parts[0].GetProperty("text").GetString());
+        var url = parts[1].GetProperty("image_url").GetProperty("url").GetString();
+        Assert.NotNull(url);
+        Assert.StartsWith("data:image/jpeg;base64,", url!);
+    }
+
+    [Fact]
+    public async Task ReadAsync_FencedJson_Parses()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok(RosterFencedJson));
+        using var engine = Create(handler);
+
+        var reading = await engine.ReadAsync(crop, CancellationToken.None);
+
+        Assert.Equal("苏晚晴", reading.Name);
+        Assert.Equal("07", reading.StudentNumber);
+    }
+
+    [Fact]
+    public async Task ReadAsync_Two429Then200_ExactlyThreeRequestsAndParsed()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(
+            Status(HttpStatusCode.TooManyRequests),
+            Status(HttpStatusCode.TooManyRequests),
+            Ok(RosterJson));
+        using var engine = Create(handler);
+
+        var reading = await engine.ReadAsync(crop, CancellationToken.None);
+
+        Assert.Equal("苏晚晴", reading.Name);
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.Forbidden)]
+    public async Task ReadAsync_AuthFailure_NoRetry_ThrowsRejectionWithoutKey(HttpStatusCode code)
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Status(code));
+        using var engine = Create(handler);
+
+        var ex = await Assert.ThrowsAsync<HomeworkException>(
+            () => engine.ReadAsync(crop, CancellationToken.None));
+
+        Assert.Equal("AI 匹配服务拒绝：请检查 API key 或额度", ex.Message);
+        Assert.DoesNotContain(ApiKey, ex.Message, StringComparison.Ordinal);
+        Assert.Single(handler.Requests);
+    }
+
+    [Fact]
+    public async Task ReadAsync_TransientExhausted_ThrowsChineseHomeworkExceptionWithoutKey()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(
+            Status(HttpStatusCode.ServiceUnavailable),
+            Status(HttpStatusCode.ServiceUnavailable),
+            Status(HttpStatusCode.ServiceUnavailable));
+        using var engine = Create(handler);
+
+        var ex = await Assert.ThrowsAsync<HomeworkException>(
+            () => engine.ReadAsync(crop, CancellationToken.None));
+
+        Assert.Contains("AI 匹配服务", ex.Message);
+        Assert.DoesNotContain(ApiKey, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(3, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task ReadAsync_UnparseableContent_EmptyReadingWithoutThrow()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok("我看不清"));
+        using var engine = Create(handler);
+
+        var reading = await engine.ReadAsync(crop, CancellationToken.None);
+
+        Assert.Null(reading.Name);
+        Assert.Null(reading.StudentNumber);
+        Assert.Null(reading.Confidence);
+        Assert.False(reading.Ambiguous);
+        Assert.Null(reading.Reason);
+        Assert.Equal("vision-test", reading.Model);
+    }
+
+    [Fact]
+    public async Task ReadAsync_ContentMissingFields_EmptyReadingWithoutThrow()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(Ok("{}"));
+        using var engine = Create(handler);
+
+        var reading = await engine.ReadAsync(crop, CancellationToken.None);
+
+        Assert.Null(reading.Name);
+        Assert.Null(reading.StudentNumber);
+        Assert.Null(reading.Confidence);
+        Assert.False(reading.Ambiguous);
+        Assert.Null(reading.Reason);
+        Assert.Equal("vision-test", reading.Model);
+    }
+
     private sealed record RecordedRequest(
         HttpMethod Method, string? Uri, string? Authorization, string Body);
 
