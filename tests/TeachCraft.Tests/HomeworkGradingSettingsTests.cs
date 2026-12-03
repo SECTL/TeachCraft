@@ -43,6 +43,7 @@ public sealed class HomeworkGradingSettingsTests : IDisposable
         Assert.False(settings.CloudArchiveEnabled);
         Assert.Equal(14, settings.CloudArchiveRetentionDays);
         Assert.False(settings.MarksOnlyDefault);
+        Assert.False(settings.AiMatchingEnabled);
     }
 
     [Fact]
@@ -109,12 +110,14 @@ public sealed class HomeworkGradingSettingsTests : IDisposable
             DoublePass: true,
             CloudArchiveEnabled: true,
             CloudArchiveRetentionDays: 30,
-            MarksOnlyDefault: true);
+            MarksOnlyDefault: true,
+            AiMatchingEnabled: true);
 
         Assert.True(store.TrySave(original));
         var loaded = store.Load();
 
         Assert.Equal(original, loaded);
+        Assert.True(loaded.AiMatchingEnabled);
         Assert.Null(store.LastError);
     }
 

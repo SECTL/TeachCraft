@@ -44,6 +44,12 @@ public sealed class HomeworkBatch
     /// <summary>批次级填涂区域；null 表示尚未框选。</summary>
     public NormalizedRect? FillInRegion { get; private set; }
 
+    /// <summary>
+    /// 老师框选的姓名 / 学号区域（归一化），供 AI 匹配裁切用；null 表示尚未框选。
+    /// 位置由老师手动框选，Core 不写死；不参与撤销快照。
+    /// </summary>
+    public NormalizedRect? MatchRegion { get; private set; }
+
     /// <summary>填涂列数；null 表示按名单自动推断。</summary>
     public int? FillInColumns { get; private set; }
 
@@ -70,6 +76,7 @@ public sealed class HomeworkBatch
             page.StudentId = null;
             page.Recognition = null;
             page.Grading = null;
+            page.MatchSuggestion = null;
         }
 
         _warnings.Clear();
@@ -116,6 +123,7 @@ public sealed class HomeworkBatch
             resurrected.Recognition = null;
             resurrected.Grading = null;
             resurrected.FillInRegionOverride = null;
+            resurrected.MatchSuggestion = null;
             resurrected.Index = _pages.Count;
             _pages.Add(resurrected);
             page = resurrected;
@@ -144,7 +152,7 @@ public sealed class HomeworkBatch
         return true;
     }
 
-    /// <summary>把一页匹配给学生。</summary>
+    /// <summary>把一页匹配给学生。手动匹配是最终决定，清掉可能存在的 AI 建议标记。</summary>
     public void Match(Guid pageId, Guid studentId)
     {
         EnsureEditing();
@@ -152,14 +160,16 @@ public sealed class HomeworkBatch
         if (!_students.Any(s => s.Id == studentId))
             throw new HomeworkException("找不到该学生，无法匹配。");
         page.StudentId = studentId;
+        page.MatchSuggestion = null;
     }
 
-    /// <summary>清除一页的匹配。</summary>
+    /// <summary>清除一页的匹配，同时清掉 AI 建议标记。</summary>
     public void Unmatch(Guid pageId)
     {
         EnsureEditing();
         var page = FindPage(pageId) ?? throw new HomeworkException("找不到这一页，无法取消匹配。");
         page.StudentId = null;
+        page.MatchSuggestion = null;
     }
 
     /// <summary>删除一页并压紧 Index；UnknownLabel 不重编号。</summary>
@@ -260,6 +270,21 @@ public sealed class HomeworkBatch
         FillInRegion = region;
     }
 
+    /// <summary>设置老师框选的姓名 / 学号区域（AI 匹配裁切用）；传 null 表示清除。坐标越界夹回 0..1。</summary>
+    public void SetMatchRegion(NormalizedRect? region)
+    {
+        EnsureEditing();
+        MatchRegion = region?.Clamp();
+    }
+
+    /// <summary>记录 / 清除一页的 AI 匹配建议；传 null 表示清除。未知页拒绝。</summary>
+    public void SetMatchSuggestion(Guid pageId, PageMatchSuggestion? suggestion)
+    {
+        EnsureEditing();
+        var page = FindPage(pageId) ?? throw new HomeworkException("找不到这一页，无法记录 AI 匹配建议。");
+        page.MatchSuggestion = suggestion;
+    }
+
     /// <summary>设置填涂列数；null 表示自动，显式值必须在 1 到 12 之间。</summary>
     public void SetFillInColumns(int? columns)
     {
@@ -288,7 +313,7 @@ public sealed class HomeworkBatch
     }
 
     /// <summary>
-    /// 拍下当前页顺序、匹配、识别与批改结果，供撤销栈使用。
+    /// 拍下当前页顺序、匹配、识别、批改结果与 AI 匹配建议，供撤销栈使用。
     /// 外层字典每次新建；内层批改字典复用同一引用——快照按引用比较内层，深拷会产生假撤销步。
     /// </summary>
     public BatchEditSnapshot Capture()
@@ -297,18 +322,20 @@ public sealed class HomeworkBatch
         var matches = new Dictionary<Guid, Guid?>();
         var recognitions = new Dictionary<Guid, PageRecognition?>();
         var gradings = new Dictionary<Guid, IReadOnlyDictionary<string, GradingResult>?>();
+        var suggestions = new Dictionary<Guid, PageMatchSuggestion?>();
         foreach (var page in _pages)
         {
             matches[page.Id] = page.StudentId;
             recognitions[page.Id] = page.Recognition;
             gradings[page.Id] = page.Grading;
+            suggestions[page.Id] = page.MatchSuggestion;
         }
-        return new BatchEditSnapshot(order, matches, recognitions, gradings);
+        return new BatchEditSnapshot(order, matches, recognitions, gradings, suggestions);
     }
 
     /// <summary>
-    /// 恢复页顺序、匹配、识别与批改结果。快照里的页 / 学生 Id 必须都还存在于本批次，否则拒绝；
-    /// 已删除的页仍保留在批次内，因此删除也可以撤销。识别与批改结果按页写回（含 null）。
+    /// 恢复页顺序、匹配、识别、批改结果与 AI 匹配建议。快照里的页 / 学生 Id 必须都还存在于本批次，
+    /// 否则拒绝；已删除的页仍保留在批次内，因此删除也可以撤销。各维结果按页写回（含 null）。
     /// </summary>
     public void Restore(BatchEditSnapshot snapshot)
     {
@@ -325,6 +352,9 @@ public sealed class HomeworkBatch
             if (!pagesById.ContainsKey(pageId))
                 throw new HomeworkException("快照包含已不存在的页，无法恢复。");
         foreach (var pageId in snapshot.Gradings.Keys)
+            if (!pagesById.ContainsKey(pageId))
+                throw new HomeworkException("快照包含已不存在的页，无法恢复。");
+        foreach (var pageId in snapshot.MatchSuggestions.Keys)
             if (!pagesById.ContainsKey(pageId))
                 throw new HomeworkException("快照包含已不存在的页，无法恢复。");
 
@@ -346,6 +376,8 @@ public sealed class HomeworkBatch
             page.StudentId = snapshot.Matches.TryGetValue(page.Id, out var studentId) ? studentId : null;
             page.Recognition = snapshot.Recognitions.TryGetValue(page.Id, out var recognition) ? recognition : null;
             page.Grading = snapshot.Gradings.TryGetValue(page.Id, out var grading) ? grading : null;
+            page.MatchSuggestion =
+                snapshot.MatchSuggestions.TryGetValue(page.Id, out var suggestion) ? suggestion : null;
         }
         Compact();
     }
