@@ -672,13 +672,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     /// <summary>
     /// 批改模板编辑器入口（新）：每次打开都注入真实的答案卷导入回调，
+    /// 并把当前选中的页（或首个有预览的页）作为样例带进编辑器，框选才有的放矢；
     /// 回来后重读本机模板刷新下拉与各批改门槛。既有「模板…」（填涂模板）入口不动。
     /// </summary>
     private async void OnOpenGradingTemplate(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.IsBusy) return;
 
-        var editor = new GradingTemplateViewModel(_gradingTemplateStore);
+        var editor = new GradingTemplateViewModel(_gradingTemplateStore, BuildSamplePage());
         var flow = new GradingAnswerSheetImportFlow(
             _gradingSettingsStore, _isWalkthrough, PickAnswerSheetAsync, _gradingEngine);
         editor.ImportAnswerSheetAsync = () => flow.RunAsync(editor);
@@ -686,6 +687,13 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var window = new GradingTemplateWindow(editor);
         await window.ShowDialog<bool>(this);
         ReloadGradingOptions();
+    }
+
+    private GradingSamplePage? BuildSamplePage()
+    {
+        if (Workspace is not { } ws) return null;
+        return GradingSamplePage.From(
+            ws.SelectedPage, ws.VisiblePages, ws.PreviewImagePath, ws.PreviewPixelWidth, ws.PreviewPixelHeight);
     }
 
     private async Task<string?> PickAnswerSheetAsync()

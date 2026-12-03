@@ -150,13 +150,13 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private int _currentStep = 1;
     private Func<Task>? _importAnswerSheetAsync;
 
-    public GradingTemplateViewModel(IGradingTemplateStore store)
+    public GradingTemplateViewModel(IGradingTemplateStore store, GradingSamplePage? samplePage = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
+        SamplePage = samplePage;
         _id = Guid.NewGuid();
         _name = "新批改模板";
-        _pageWidth = 2480;
-        _pageHeight = 3508;
+        (_pageWidth, _pageHeight) = DefaultPageDims;
         _answerSource = GradingTemplate.DefaultAnswerSource;
         _answerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
         _scoreMode = GradingTemplate.DefaultScoreMode;
@@ -174,13 +174,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     public int PageWidth
     {
         get => _pageWidth;
-        set => SetProperty(ref _pageWidth, value);
+        set
+        {
+            if (!SetProperty(ref _pageWidth, value)) return;
+            OnPropertyChanged(nameof(SampleCanvasHeight));
+        }
     }
 
     public int PageHeight
     {
         get => _pageHeight;
-        set => SetProperty(ref _pageHeight, value);
+        set
+        {
+            if (!SetProperty(ref _pageHeight, value)) return;
+            OnPropertyChanged(nameof(SampleCanvasHeight));
+        }
     }
 
     public GradingAnswerSource AnswerSource
@@ -195,6 +203,32 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             RaiseDerivedProperties();
         }
     }
+
+    // ------------------------------ 样例页 ------------------------------
+
+    /// <summary>打开编辑器时带入的样例页（可空）；整个编辑会话不变。</summary>
+    public GradingSamplePage? SamplePage { get; }
+
+    /// <summary>有没有可用样例页决定画布形态：没有就显示空状态并禁用「开始框选」。</summary>
+    public bool HasSamplePage => SamplePage is not null;
+
+    /// <summary>「开始框选」的闸门：没有样例页老师看不到页面，框选无从谈起。</summary>
+    public bool CanSelectRegion => HasSamplePage;
+
+    public string SamplePageLabel => SamplePage?.Label ?? string.Empty;
+
+    /// <summary>样例页预览图路径；空串时界面显示占位。</summary>
+    public string SamplePageImagePath => SamplePage?.ImagePath ?? string.Empty;
+
+    /// <summary>画布逻辑面板高：宽固定 1000，高按样例页宽高比折算，
+    /// 让 Image、区域覆盖层与框选控件始终共用同一图像坐标系。</summary>
+    public double SampleCanvasHeight => PageWidth > 0 ? 1000d * PageHeight / PageWidth : 1000d;
+
+    /// <summary>新建模板时的页面尺寸：有样例页用样例页，没有则退回 A4 300 dpi。</summary>
+    private (int Width, int Height) DefaultPageDims =>
+        SamplePage is { PixelWidth: > 0, PixelHeight: > 0 } sample
+            ? (sample.PixelWidth, sample.PixelHeight)
+            : (2480, 3508);
 
     public GradingAnswerSheetForm AnswerSheetForm
     {
@@ -323,6 +357,12 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     /// <summary>至少一道题才能保存；按钮置灰与保存校验共用这一条。</summary>
     public bool CanSave => Questions.Count > 0;
 
+    /// <summary>保存被闸住时挨着保存按钮的可见原因；可保存时留空。</summary>
+    public string SaveHint => CanSave ? string.Empty : "先框选至少一题才能保存";
+
+    /// <summary>SaveHint 的可见性；与 CanSave 反向，避免空文案占位。</summary>
+    public bool ShowSaveHint => !CanSave;
+
     /// <summary>任一老师来源都给「导入答案卷…」入口；AI 解题不需要。</summary>
     public bool ShowImportAnswerSheet => _answerSource is GradingAnswerSource.TeacherOnPaper
         or GradingAnswerSource.TeacherAnswerSheet;
@@ -337,7 +377,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         GradingAnswerSource.TeacherAnswerSheet => "推荐打印答案卷；样卷须与学生答卷版式、张数、内容一致。",
         GradingAnswerSource.TeacherOnPaper => "答案直接写在学生作业上，按同版式逐题读取。",
-        _ => "没有标准答案，由模型自行解题；不导入答案卷。",
+        _ => "无需答案卷，批改时由模型自行解题；仍需先框选题目并保存模板。",
     };
 
     public IReadOnlyList<GradingAnswerSourceOption> AnswerSources { get; } =
@@ -370,8 +410,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         _id = Guid.NewGuid();
         _name = "新批改模板";
-        _pageWidth = 2480;
-        _pageHeight = 3508;
+        (_pageWidth, _pageHeight) = DefaultPageDims;
         _answerSource = GradingTemplate.DefaultAnswerSource;
         _answerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
         _scoreMode = GradingTemplate.DefaultScoreMode;
@@ -656,7 +695,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         Questions.Add(row);
         SortQuestionsById();
         SelectRegion(row);
-        OnPropertyChanged(nameof(CanSave));
+        NotifySaveGate();
         return row;
     }
 
@@ -684,7 +723,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         if (!Questions.Remove(row)) return;
         if (ReferenceEquals(_selectedQuestion, row)) SelectedQuestion = null;
-        OnPropertyChanged(nameof(CanSave));
+        NotifySaveGate();
     }
 
     public void RemoveSelectedRegion()
@@ -850,16 +889,25 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(IsPointsMode));
     }
 
+    /// <summary>保存闸门变化时同步刷新按钮与旁注提示。</summary>
+    private void NotifySaveGate()
+    {
+        OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(SaveHint));
+        OnPropertyChanged(nameof(ShowSaveHint));
+    }
+
     private void RaiseAllProperties()
     {
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(PageWidth));
         OnPropertyChanged(nameof(PageHeight));
+        OnPropertyChanged(nameof(SampleCanvasHeight));
         OnPropertyChanged(nameof(AnswerSource));
         OnPropertyChanged(nameof(AnswerSheetForm));
         OnPropertyChanged(nameof(ScoreMode));
         OnPropertyChanged(nameof(Questions));
-        OnPropertyChanged(nameof(CanSave));
+        NotifySaveGate();
         RaiseDerivedProperties();
     }
 }

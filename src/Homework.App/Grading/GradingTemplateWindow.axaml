@@ -1,5 +1,6 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Homework.App"
         xmlns:grading="using:Homework.App.Grading"
         xmlns:coreGrading="using:Homework.Core.Grading"
         xmlns:controls="using:Homework.App.Controls"
@@ -10,6 +11,9 @@
         MinWidth="1020" MinHeight="640"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource PaperBrush}">
+    <Window.Resources>
+        <app:PathToBitmapConverter x:Key="PathToBitmap" />
+    </Window.Resources>
     <Grid RowDefinitions="Auto,*,Auto">
         <!-- 顶栏 -->
         <Border Grid.Row="0" Classes="panel" Padding="14,12">
@@ -64,6 +68,8 @@
                             <TextBlock Text="样例页" Classes="section-title" />
                             <TextBlock Text="空白处拖动框选；矩形内拖动可移动，八个手柄可缩放；一次框选可连续画多个框。"
                                        Classes="helper" />
+                            <TextBlock Text="{Binding SamplePageLabel}" Classes="helper"
+                                       IsVisible="{Binding HasSamplePage}" TextTrimming="CharacterEllipsis" />
                         </StackPanel>
                         <TextBlock Grid.Column="1" Text="CANVAS" Classes="eyebrow" />
                     </Grid>
@@ -71,24 +77,37 @@
                     <Border Grid.Row="1" Classes="chart-card" ClipToBounds="True"
                             Background="{StaticResource PaperBrush}"
                             BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
-                        <Grid>
-                            <TextBlock Text="样例页预览 · 在此框选题目区域"
-                                       Classes="helper" HorizontalAlignment="Center"
-                                       VerticalAlignment="Center" />
-                            <controls:GradingRegionOverlay
-                                Regions="{Binding Questions}"
-                                IsHitTestVisible="False"
-                                AutomationProperties.Name="全部题目区域" />
-                            <controls:NormalizedRectSelector
-                                Rect="{Binding DraftRect, Mode=TwoWay}"
-                                IsSelectionEnabled="{Binding IsSelectingRegion}"
-                                AutomationProperties.Name="题目区域框选" />
-                        </Grid>
+                        <Panel>
+                            <!-- 样例页按宽高比折算成固定逻辑宽的画布：Image 与框选层共用同一图像坐标系。 -->
+                            <Viewbox Stretch="Uniform" IsVisible="{Binding HasSamplePage}">
+                                <Grid Width="1000" Height="{Binding SampleCanvasHeight}">
+                                    <Image Source="{Binding SamplePageImagePath, Converter={StaticResource PathToBitmap}}"
+                                           Stretch="Fill"
+                                           AutomationProperties.Name="样例页图片" />
+                                    <controls:GradingRegionOverlay
+                                        Regions="{Binding Questions}"
+                                        IsHitTestVisible="False"
+                                        AutomationProperties.Name="全部题目区域" />
+                                    <controls:NormalizedRectSelector
+                                        Rect="{Binding DraftRect, Mode=TwoWay}"
+                                        IsSelectionEnabled="{Binding IsSelectingRegion}"
+                                        AutomationProperties.Name="题目区域框选" />
+                                </Grid>
+                            </Viewbox>
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
+                                        IsVisible="{Binding !HasSamplePage}">
+                                <TextBlock Text="先在批次里选中一页作为样例" Classes="section-title"
+                                           TextAlignment="Center" />
+                                <TextBlock Text="回到工作区选中一页作业，再打开批改模板，这一页就会显示在这里供框选。"
+                                           Classes="helper" TextWrapping="Wrap" TextAlignment="Center" />
+                            </StackPanel>
+                        </Panel>
                     </Border>
 
                     <StackPanel Grid.Row="2" Spacing="8" Margin="0,10,0,0">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Button Classes="primary" Content="开始框选" Click="OnStartSelection"
+                                    IsEnabled="{Binding CanSelectRegion}"
                                     AutomationProperties.Name="开始框选" />
                             <Button Classes="ghost" Content="添加区域" Click="OnApplyRegion"
                                     AutomationProperties.Name="添加区域" />
@@ -97,6 +116,8 @@
                             <Button Classes="ghost" Content="取消" Click="OnCancelSelection"
                                     AutomationProperties.Name="取消框选" />
                         </StackPanel>
+                        <TextBlock Text="{Binding StatusText}" Classes="helper" TextWrapping="Wrap"
+                                   AutomationProperties.Name="画布状态" />
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <TextBlock Text="题号" Classes="field-label" VerticalAlignment="Center" />
                             <TextBox Classes="field" Width="110"
@@ -312,7 +333,7 @@
 
         <!-- 页脚 -->
         <Border Grid.Row="2" Classes="panel" Padding="12,10">
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
                 <TextBlock Text="模板只写本机；不会覆盖导入来源。" Classes="helper"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <Button Grid.Column="1" Classes="ghost" Content="新建" Click="OnNew"
@@ -323,9 +344,14 @@
                         AutomationProperties.Name="另存为模板" />
                 <Button Grid.Column="4" Classes="ghost" Content="删除" Click="OnDelete"
                         AutomationProperties.Name="删除模板" />
-                <Button Grid.Column="5" Classes="primary" Content="保存" Click="OnSave"
+                <TextBlock Grid.Column="5" Text="{Binding SaveHint}" Classes="helper"
+                           IsVisible="{Binding ShowSaveHint}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="6" Classes="primary" Content="保存" Click="OnSave"
                         IsEnabled="{Binding CanSave}" IsDefault="True"
                         AutomationProperties.Name="保存模板" />
+                <Button Grid.Column="7" Classes="accent-outline" Content="完成" Click="OnFinish"
+                        AutomationProperties.Name="完成并关闭编辑器" />
             </Grid>
         </Border>
     </Grid>
