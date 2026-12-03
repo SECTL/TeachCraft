@@ -549,14 +549,18 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void OnPreviewPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         // 人工批改模式优先：点中题目区域就选中并弹判定，没点中再走平移。
-        if (Workspace is { IsManualGrading: true, IsSelectingFillInRegion: false } manual &&
+        // 任一框选激活（填涂或匹配区域）都让路给选区控件，否则隧道处理会抢走指针。
+        if (Workspace is { IsManualGrading: true } manual &&
+            PreviewInteractionPolicy.CanSelectManualQuestion(
+                manual.IsSelectingFillInRegion, manual.IsSelectingMatchRegion) &&
             TrySelectManualQuestion(manual, e))
         {
             e.Handled = true;
             return;
         }
 
-        if (Workspace is not { IsSelectingFillInRegion: false } ws) return;
+        if (Workspace is not { } ws ||
+            !PreviewInteractionPolicy.CanPanPreview(ws.IsSelectingFillInRegion, ws.IsSelectingMatchRegion)) return;
         if (!e.GetCurrentPoint(PreviewScroll).Properties.IsLeftButtonPressed) return;
 
         // 开始拖动即停掉缩放弹簧，避免逐帧的偏移校正与 1:1 平移互相打架。
@@ -622,7 +626,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnPreviewPointerWheel(object? sender, PointerWheelEventArgs e)
     {
-        if (Workspace is not { IsSelectingFillInRegion: false } ws) return;
+        // 与平移同一个放行策略：框选填涂区或匹配区域时不缩放，选区控件优先收指针。
+        if (Workspace is not { } ws ||
+            !PreviewInteractionPolicy.CanPanPreview(ws.IsSelectingFillInRegion, ws.IsSelectingMatchRegion)) return;
         if (e.Delta.Y == 0) return;
 
         var scroll = PreviewScroll;
