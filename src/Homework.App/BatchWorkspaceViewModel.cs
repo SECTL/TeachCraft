@@ -1478,6 +1478,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(MatchRegionSummary));
         OnPropertyChanged(nameof(CanRunAiMatching));
         OnPropertyChanged(nameof(AiMatchingTip));
+        OnPropertyChanged(nameof(CanStartMatchRegion));
+        OnPropertyChanged(nameof(MatchRegionTip));
         OnPropertyChanged(nameof(PendingAiMatchSuggestionCount));
         OnPropertyChanged(nameof(ManualReviewQuestionCount));
         OnPropertyChanged(nameof(ManualReviewSummary));
@@ -2557,6 +2559,16 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 ? "先点「框选匹配区域」框出姓名 / 学号的位置。"
                 : "只发送老师框选的姓名 / 学号区域，不含题目与整页。";
 
+    /// <summary>「框选匹配区域」按钮门槛：批次还在编辑且有作业页。</summary>
+    public bool CanStartMatchRegion => Batch.State == HomeworkBatchState.Editing && HasPages;
+
+    /// <summary>按钮悬浮提示：不能点时说清原因，能点时说清怎么用、只送哪一块。</summary>
+    public string MatchRegionTip => Batch.State != HomeworkBatchState.Editing
+        ? "批次已结束编辑，不能修改匹配区域。"
+        : !HasPages
+            ? "先导入作业页，再框选匹配区域。"
+            : "在预览上框出姓名 / 学号的位置，AI 匹配只发送这一块裁片。";
+
     /// <summary>进入匹配区域框选：草稿预填当前区域方便微调；与填涂框选互斥（共用同一预览面）。</summary>
     public void StartMatchRegionSelection()
     {
@@ -2566,9 +2578,15 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        // 导入页后默认不选页；没选中但有页时自动选第一页，别让老师点了没反应。
+        if (SelectedPage is null && _allPages.Count > 0)
+        {
+            SetSelectedPage(_allPages.OrderBy(p => p.Page.Index).First());
+        }
+
         if (SelectedPage is null)
         {
-            SetStatus("请先选择一页作业，再框选匹配区域。");
+            SetStatus("先导入作业页，再框选匹配区域。");
             return;
         }
 
