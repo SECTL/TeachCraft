@@ -27,6 +27,11 @@ public sealed partial class BatchSummaryViewModel : ObservableObject
 
     public string Subtitle => $"{PageCount} 张页 · {StudentCount} 名学生";
 
+    /// <summary>最近一次本机归档时间；从未写过盘的批次显示「尚未保存」。</summary>
+    public string UpdatedText => Batch.UpdatedAt == default
+        ? "尚未保存"
+        : $"更新于 {Batch.UpdatedAt.ToLocalTime():MM-dd HH:mm}";
+
     /// <summary>批次在工作区里被改动后，通知绑定重新读取上面的派生属性。</summary>
     public void Refresh()
     {
@@ -35,5 +40,6 @@ public sealed partial class BatchSummaryViewModel : ObservableObject
         OnPropertyChanged(nameof(StudentCount));
         OnPropertyChanged(nameof(StateText));
         OnPropertyChanged(nameof(Subtitle));
+        OnPropertyChanged(nameof(UpdatedText));
     }
 }
