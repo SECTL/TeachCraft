@@ -382,6 +382,8 @@
                                        Foreground="{StaticResource InkBrush}" HorizontalAlignment="Center" />
                             <TextBlock Text="新建一个批次，导入扫描的作业页与班级名单，再逐张匹配学生。"
                                        Classes="helper" FontSize="11" TextAlignment="Center" HorizontalAlignment="Center" />
+                            <TextBlock Text="导入或扫描后会自动保存在本机，下次打开可从这里继续。"
+                                       Classes="helper" FontSize="11" TextAlignment="Center" HorizontalAlignment="Center" />
                             <StackPanel Orientation="Horizontal" Spacing="8"
                                         HorizontalAlignment="Center" Margin="0,6,0,0">
                                 <Button Classes="primary top" Content="新建批次" Click="OnNewBatch"
@@ -400,8 +402,8 @@
                                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="2,2,10,2">
                             <Grid ColumnDefinitions="*,Auto" Margin="2,0,2,12">
-                                <TextBlock Text="批次" Classes="section-title" FontSize="18" />
-                                <TextBlock Grid.Column="1" Text="BATCHES" Classes="eyebrow" />
+                                <TextBlock Text="作业归档" Classes="section-title" FontSize="18" />
+                                <TextBlock Grid.Column="1" Text="ARCHIVES" Classes="eyebrow" />
                             </Grid>
                             <ItemsControl ItemsSource="{Binding Batches}">
                                 <ItemsControl.ItemTemplate>
@@ -412,10 +414,18 @@
                                                     <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifFont}"
                                                                FontSize="16" Foreground="{StaticResource InkBrush}" />
                                                     <TextBlock Text="{Binding Subtitle}" Classes="helper" />
+                                                    <TextBlock Text="{Binding UpdatedText}" Classes="helper" />
                                                 </StackPanel>
-                                                <Border Classes="badge" Grid.Column="1" VerticalAlignment="Center">
-                                                    <TextBlock Text="{Binding StateText}" />
-                                                </Border>
+                                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                                            VerticalAlignment="Center">
+                                                    <Border Classes="badge" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding StateText}" />
+                                                    </Border>
+                                                    <Button Classes="ghost" Content="删除" Tag="{Binding}"
+                                                            Click="OnDeleteBatch"
+                                                            ToolTip.Tip="删除这个本机归档，源文件不受影响"
+                                                            AutomationProperties.Name="删除本机归档" />
+                                                </StackPanel>
                                             </Grid>
                                         </Border>
                                     </DataTemplate>

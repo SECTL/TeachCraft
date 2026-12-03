@@ -22,6 +22,7 @@ using Homework.Core;
 using Homework.Core.Export;
 using Homework.Core.Grading;
 using Homework.Core.Pages;
+using Homework.Core.Persistence;
 using Homework.Core.Recognition;
 using Homework.Core.Roster;
 using Homework.Core.Scanning;
@@ -66,6 +67,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private readonly bool _isWalkthrough;
     private readonly IHomeworkGradingSettingsStore _gradingSettingsStore;
     private readonly IGradingTemplateStore _gradingTemplateStore;
+    private readonly IHomeworkBatchStore _batchStore;
     private readonly IGradingEngine? _gradingEngine;
     private readonly GradingSettingsViewModel _gradingSettingsViewModel;
     private readonly List<PageThumbnailCache> _caches = [];
@@ -107,10 +109,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
         bool isWalkthrough = false,
         IHomeworkGradingSettingsStore? gradingSettingsStore = null,
         IGradingTemplateStore? gradingTemplateStore = null,
-        IGradingEngine? gradingEngine = null)
+        IGradingEngine? gradingEngine = null,
+        IHomeworkBatchStore? batchStore = null)
     {
         InitializeComponent();
         DataContext = viewModel;
+        // 走查注入 Noop，绝不读也不写真实归档；正常启动读写本机 batches 目录。
+        _batchStore = batchStore ?? (isWalkthrough ? new NoopHomeworkBatchStore() : new FileHomeworkBatchStore());
+        viewModel.AttachStore(_batchStore);
         _rosterBridge = bridge ?? NullHomeworkRosterBridge.Instance;
         _isWalkthrough = isWalkthrough;
         _gradingSettingsStore = gradingSettingsStore
@@ -434,6 +440,20 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (sender is Control { DataContext: BatchSummaryViewModel summary })
             ViewModel.OpenBatch(summary);
+    }
+
+    private async void OnDeleteBatch(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button { Tag: BatchSummaryViewModel summary }) return;
+
+        var confirmed = await ConfirmDialog.ShowAsync(
+            this, "删除作业归档？",
+            $"「{summary.Title}」的本机归档将被删除，源文件不会被删除。",
+            "删除", "取消", danger: true);
+        if (!confirmed) return;
+
+        ViewModel.DeleteBatch(summary);
     }
 
     // ----------------------------- 工作区筛选与选择 -----------------------------
@@ -1573,6 +1593,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
+        // 先落盘再走关窗确认：防抖没到点的改动在关窗前必须写进本机归档。
+        ViewModel.FlushAutosave();
         if (_closeConfirmed) return;
         if (!ViewModel.ShouldConfirmClose()) return;
 
@@ -1584,8 +1606,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
         {
             var confirmed = await ConfirmDialog.ShowAsync(
                 this, "关闭辑册？",
-                "当前批次还有未提交的作业页，关闭后本次匹配与导入不会保留。原始文件不会被删除。",
-                "放弃并关闭", "继续编辑", danger: true);
+                "关闭前会自动保存本机归档，下次打开可从首页继续处理；原始文件不会被删除。",
+                "保存并关闭", "继续编辑", danger: true);
             if (confirmed)
             {
                 _closeConfirmed = true;

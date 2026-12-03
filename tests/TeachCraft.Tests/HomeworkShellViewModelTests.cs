@@ -57,8 +57,9 @@ public sealed class HomeworkShellViewModelTests : IDisposable
         vm.BeginNewBatch();
 
         Assert.Equal(2, vm.Batches.Count);
-        Assert.Equal("批次1", vm.Batches[0].Title);
-        Assert.Equal("批次2", vm.Batches[1].Title);
+        // 新批次排在最前（与首页归档按最近更新排序一致）。
+        Assert.Equal("批次2", vm.Batches[0].Title);
+        Assert.Equal("批次1", vm.Batches[1].Title);
         Assert.Equal("批次2", vm.Workspace!.Batch.Name);
     }
 

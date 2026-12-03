@@ -467,6 +467,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public event EventHandler? AbandonRequested;
 
+    /// <summary>批次内容发生变化（导入 / 匹配 / 识别 / 批改 / 区域 / 应交页 / 提交 / 放弃）；
+    /// 外壳据此登记自动保存的脏批次。仅选中与筛选变化不触发。</summary>
+    public event EventHandler? ContentChanged;
+
     // ----------------------------- 选择与预览 -----------------------------
 
     public void SelectPage(PageItemViewModel page) => SetSelectedPage(page);
@@ -1316,6 +1320,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RefreshPreviewPixelDimensions();
         RaiseDerived();
         RaiseUndoRedo();
+        ContentChanged?.Invoke(this, EventArgs.Empty); // 放弃不走 Refresh，这里单独通知状态变化。
         AbandonRequested?.Invoke(this, EventArgs.Empty);
     }
 
@@ -1417,6 +1422,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RebuildProgressRows();
 
         RaiseDerived();
+        ContentChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void RefreshStudentPages()
