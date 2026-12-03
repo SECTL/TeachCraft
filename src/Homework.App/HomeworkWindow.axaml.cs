@@ -838,6 +838,76 @@ public partial class HomeworkWindow : Window, IScanImportSink
             this, "开始 AI 批改？", message, "开始批改", "取消", danger: false);
     }
 
+    // ----------------------------- AI 匹配 -----------------------------
+
+    private bool _aiMatchingGateOpen;
+
+    private async void OnRunAiMatching(object? sender, RoutedEventArgs e) => await RunAiMatchingAsync();
+
+    private async Task RunAiMatchingAsync()
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy) return;
+        if (_aiMatchingGateOpen) return;
+
+        var settings = _gradingSettingsStore.Load();
+        if (!settings.AiMatchingEnabled)
+        {
+            ws.SetStatus("未启用 AI 匹配，请先在「批改设置」里打开「启用 AI 匹配」开关。");
+            return;
+        }
+
+        var pageCount = ws.Batch.Pages.Count(p => p.StudentId is null);
+        if (pageCount == 0)
+        {
+            ws.SetStatus("没有待匹配的页。");
+            return;
+        }
+
+        _aiMatchingGateOpen = true;
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            // 花费拦截：发送边界、页数与预计调用次数一次说清；取消就不跑。
+            var proceed = await ConfirmDialog.ShowAsync(
+                this, "开始 AI 匹配？",
+                $"AI 匹配将只发送老师框选的姓名/学号区域，不含题目与整页；本批 {pageCount} 页，约 {pageCount} 次调用，将产生费用，继续？",
+                "开始匹配", "取消", danger: false);
+            if (!proceed) return;
+
+            _importCts = cts;
+            BeginBusy("AI 匹配…");
+            var reader = _gradingEngine as IRosterMatchReader
+                         ?? HomeworkGradingWiring.CreateRosterReader(_isWalkthrough, settings);
+            var progress = new Progress<int>(ReportProgress);
+            await ws.RunAiMatchingAsync(reader, settings, progress, cts.Token);
+        }
+        catch (Exception ex)
+        {
+            ws.SetStatus(ErrorText.Describe(ex, "AI 匹配"));
+        }
+        finally
+        {
+            _importCts = null;
+            _aiMatchingGateOpen = false;
+            EndBusy();
+        }
+    }
+
+    private void OnStartMatchRegionSelection(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        Workspace?.StartMatchRegionSelection();
+    }
+
+    private void OnApplyMatchRegion(object? sender, RoutedEventArgs e) => Workspace?.ApplyMatchRegion();
+
+    private void OnCancelMatchRegion(object? sender, RoutedEventArgs e) =>
+        Workspace?.CancelMatchRegionSelection();
+
+    private void OnConfirmAiMatchSuggestion(object? sender, RoutedEventArgs e) =>
+        Workspace?.ConfirmAiMatchSuggestion();
+
     private async void OnOpenTemplateDialog(object? sender, RoutedEventArgs e)
     {
         var ws = Workspace;
@@ -1277,6 +1347,15 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 this, "有学生未交齐",
                 $"名单里有 {ws.IncompleteStudentsCount} 位学生没有交齐（共缺 {ws.MissingPageCount} 页），导出时只按现有页生成。仍要提交吗？",
                 "仍要提交", "返回检查", danger: false);
+            if (!proceed) return;
+        }
+
+        if (ws.PendingAiMatchSuggestionCount > 0)
+        {
+            var proceed = await ConfirmDialog.ShowAsync(
+                this, "AI 匹配建议待确认",
+                $"有 {ws.PendingAiMatchSuggestionCount} 页 AI 建议匹配未确认，仍要提交吗？未确认的页将按 AI 建议归档，建议先逐页确认。",
+                "继续", "取消", danger: false);
             if (!proceed) return;
         }
 

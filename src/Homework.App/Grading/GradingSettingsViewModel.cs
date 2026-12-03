@@ -16,6 +16,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
     private readonly Action? _onSaved;
     private HomeworkGradingSettings _loaded = HomeworkGradingSettings.Default;
     private bool _enabled;
+    private bool _aiMatchingEnabled;
     private bool _cloudArchiveEnabled;
     private string _baseUrl = string.Empty;
     private string _model = string.Empty;
@@ -32,6 +33,14 @@ public sealed class GradingSettingsViewModel : ObservableObject
     {
         get => _enabled;
         set => SetProperty(ref _enabled, value);
+    }
+
+    /// <summary>AI 匹配开关：与 AI 批改共用接口地址 / 模型 / key，但默认独立关闭；
+    /// 开着也只发送老师框选的姓名 / 学号裁片，不发整页。</summary>
+    public bool AiMatchingEnabled
+    {
+        get => _aiMatchingEnabled;
+        set => SetProperty(ref _aiMatchingEnabled, value);
     }
 
     /// <summary>云存档开关：与 <see cref="CloudArchivePolicy.CanExport"/> 的设置位同源。</summary>
@@ -71,6 +80,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
     {
         _loaded = _store.Load();
         Enabled = _loaded.Enabled;
+        AiMatchingEnabled = _loaded.AiMatchingEnabled;
         CloudArchiveEnabled = _loaded.CloudArchiveEnabled;
         BaseUrl = _loaded.BaseUrl;
         Model = _loaded.Model;
@@ -89,6 +99,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
         var candidate = _loaded with
         {
             Enabled = Enabled,
+            AiMatchingEnabled = AiMatchingEnabled,
             CloudArchiveEnabled = CloudArchiveEnabled,
             BaseUrl = (BaseUrl ?? string.Empty).Trim(),
             Model = (Model ?? string.Empty).Trim(),

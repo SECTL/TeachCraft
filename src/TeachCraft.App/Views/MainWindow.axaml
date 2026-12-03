@@ -369,7 +369,7 @@
                         <TextBlock Text="LOCAL ONLY" FontFamily="{StaticResource MonoFont}" FontSize="9"
                                    LetterSpacing="1.6" Foreground="{StaticResource MossBrush}" />
                     </StackPanel>
-                    <TextBlock Text="文件都在本机处理。联网只有四处，且都由你明确开启：点「检查更新」读取版本号；在「账号与云同步」里主动登录 SECTL 后，由你选择字段并手动上传或拉取共享名单与座位表（云存档也在这一处：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，导出过程不经过网络）；主动开启「启用 SECTL 集控」后保持一条长连接接收大屏指令；使用 AI 批改时，模型只收裁剪后的题目区域，整页不会被上传。四处都默认关闭，关闭时不发送任何信息。" FontSize="10.5"
+                    <TextBlock Text="文件都在本机处理。联网只有四处，且都由你明确开启：点「检查更新」读取版本号；在「账号与云同步」里主动登录 SECTL 后，由你选择字段并手动上传或拉取共享名单与座位表（云存档也在这一处：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，导出过程不经过网络）；主动开启「启用 SECTL 集控」后保持一条长连接接收大屏指令；使用 AI 批改时，模型只收裁剪后的题目区域；使用 AI 匹配时，只发送老师框选的姓名/学号区域。整页都不会被上传，也不新增第五处联网。四处都默认关闭，关闭时不发送任何信息。" FontSize="10.5"
                                LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
                     <!-- 检查更新：放在联网说明与版本号之间（原在状态栏右侧） -->
                     <Button Classes="nav nav-action" Margin="-6,2,-6,0" Padding="6,7" HorizontalAlignment="Stretch"

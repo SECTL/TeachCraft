@@ -32,5 +32,28 @@ namespace Homework.App.Grading
                 DefaultTimeoutSeconds, DefaultTemperature);
             return new HttpGradingEngine(options, handler ?? SharedHandlers.Default);
         }
+
+        /// <summary>
+        /// AI 匹配读取器的唯一装配点：走查、开关关闭（AiMatchingEnabled）、
+        /// 地址 / 模型 / 凭据任一缺失，一律返回恒空读数的 Noop——一次截图也不能真的去连模型。
+        /// 与批改共用同一只引擎（HttpGradingEngine 同时实现两个读取口），不得在此之外自行构造。
+        /// </summary>
+        public static IRosterMatchReader CreateRosterReader(
+            bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+
+            if (isWalkthrough
+                || !settings.AiMatchingEnabled
+                || string.IsNullOrWhiteSpace(settings.BaseUrl)
+                || string.IsNullOrWhiteSpace(settings.Model)
+                || string.IsNullOrWhiteSpace(settings.ApiKey))
+                return new NoopGradingEngine();
+
+            var options = new GradingEngineOptions(
+                settings.BaseUrl, settings.Model, settings.ApiKey, settings.MaxEdge,
+                DefaultTimeoutSeconds, DefaultTemperature);
+            return new HttpGradingEngine(options, handler ?? SharedHandlers.Default);
+        }
     }
 }

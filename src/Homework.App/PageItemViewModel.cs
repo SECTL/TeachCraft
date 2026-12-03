@@ -69,6 +69,22 @@ public sealed partial class PageItemViewModel : ObservableObject
         }
     }
 
+    /// <summary>AI 匹配建议是否待确认：橙色徽标与右侧「确认 AI 建议」入口都由它驱动。</summary>
+    public bool HasAiMatchSuggestion => Page.MatchSuggestion is { NeedsConfirmation: true };
+
+    /// <summary>本页是否有 AI 匹配备注（待确认建议，或未命中 / 失败原因）。</summary>
+    public bool HasAiMatchNote => Page.MatchSuggestion is not null;
+
+    /// <summary>徽标文字：待确认显示「AI 建议：{姓名} · 待确认」，其余直接显示原因。</summary>
+    public string AiMatchSuggestionText => Page.MatchSuggestion is not { } suggestion
+        ? string.Empty
+        : suggestion.NeedsConfirmation
+            ? $"AI 建议：{Student?.Name ?? "?"} · 待确认"
+            : string.IsNullOrWhiteSpace(suggestion.Reason) ? "AI 匹配未命中" : suggestion.Reason;
+
+    /// <summary>徽标悬浮提示：AI 的读数与解析原因，供老师判断是否确认。</summary>
+    public string AiMatchSuggestionReason => Page.MatchSuggestion?.Reason ?? string.Empty;
+
     /// <summary>本页是否已有批改结果——空字典与 null 都按「未批改」处理。</summary>
     public bool HasGrading => Page.Grading is { Count: > 0 };
 
