@@ -36,6 +36,28 @@
                          Text="{Binding ApiKey, Mode=TwoWay}"
                          AutomationProperties.Name="API 密钥" />
             </StackPanel>
+            <StackPanel Spacing="4">
+                <TextBlock Text="请求单位" Classes="field-label" />
+                <ComboBox Classes="field" MinWidth="220"
+                          ItemsSource="{Binding BatchUnitOptions}"
+                          SelectedItem="{Binding SelectedUnit, Mode=TwoWay}"
+                          AutomationProperties.Name="请求单位" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+                <TextBlock Text="{Binding BatchSizeLabel}" Classes="field-label" />
+                <NumericUpDown Classes="field" Minimum="1" Maximum="50" Increment="1" FormatString="0"
+                               Value="{Binding BatchSize, Mode=TwoWay}"
+                               AutomationProperties.Name="每组请求数" />
+            </StackPanel>
+            <StackPanel Spacing="4">
+                <TextBlock Text="最高并行数（1–200，默认 1）" Classes="field-label" />
+                <NumericUpDown Classes="field" Minimum="1" Maximum="200" Increment="1" FormatString="0"
+                               Value="{Binding MaxParallelism, Mode=TwoWay}"
+                               AutomationProperties.Name="最高并行数" />
+                <Button Classes="ghost" HorizontalAlignment="Left" Content="自动检测并行上限（最多 200）" Click="OnProbe"
+                        ToolTip.Tip="逐级并发发送最小请求，找出模型能承受的最高并行数；会向模型发出请求并可能产生费用"
+                        AutomationProperties.Name="自动检测并行上限" />
+            </StackPanel>
             <StackPanel Orientation="Horizontal" Spacing="8">
                 <Button Classes="primary" Content="保存" Click="OnSave"
                         AutomationProperties.Name="保存批改设置" />

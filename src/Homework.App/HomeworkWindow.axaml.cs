@@ -121,6 +121,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _gradingSettingsViewModel = new GradingSettingsViewModel(_gradingSettingsStore, ReloadGradingOptions);
         GradingSettingsHost.DataContext = _gradingSettingsViewModel;
         GradingSettingsHost.CloseRequested += OnGradingSettingsClose;
+        GradingSettingsHost.ProbeRequested += OnProbeGradingParallelism;
         ReloadGradingOptions();
         Opened += (_, _) => WindowFit.Clamp(this);
         KeyDown += OnWindowKeyDown;
@@ -822,20 +823,91 @@ public partial class HomeworkWindow : Window, IScanImportSink
         }
     }
 
-    /// <summary>批改前花费拦截：页数、题数、未填答案数与最坏调用 / token 区间一次说清。</summary>
+    /// <summary>
+    /// 批改前花费拦截：页数、题数、未填答案数、按实际分组算出的调用 / token 区间
+    /// 与「每页 1 个 AI · 最高 8 并行」式的计划说明一次说清。
+    /// 估算与执行共用 <see cref="GradingBatchPlanner"/> 一份口径：Page / Paper 分组时
+    /// 调用次数不是页数 × 题数。
+    /// </summary>
     private async Task<bool> ConfirmGradingAsync(
         BatchWorkspaceViewModel ws, GradingTemplate template, HomeworkGradingSettings settings)
     {
-        var pageCount = ws.Batch.Pages.Count(p => p.StudentId is not null);
+        var targets = ws.Batch.Pages.Where(p => p.StudentId is not null).ToList();
+        var pageCount = targets.Count;
         var questionCount = template.Questions.Count;
         var unanswered = template.Questions.Count(q => q.Answer is null);
-        var estimate = GradingTokenEstimator.Estimate(pageCount, questionCount, settings.DoublePass);
+        var pagesPerPaper = targets
+            .GroupBy(p => p.StudentId!.Value)
+            .Select(group => group.Count())
+            .ToList();
+        var itemsPerUnit = GradingBatchPlanner.ItemsPerUnit(
+            pageCount, questionCount, pagesPerPaper, settings.BatchUnit);
+        var batchSizes = GradingBatchPlanner.PlanBatchSizes(itemsPerUnit, settings.BatchSize);
+        var estimate = GradingTokenEstimator.Estimate(batchSizes, settings.DoublePass);
+        var plan = GradingBatchPlanner.DescribePlan(settings.BatchUnit, settings.BatchSize, settings.MaxParallelism);
         var message = GradingConfirmPlanner.Describe(
-            pageCount, questionCount, unanswered, settings.DoublePass, estimate);
+            pageCount, questionCount, unanswered, settings.DoublePass, estimate, plan);
         if (message is null) return false;
 
         return await ConfirmDialog.ShowAsync(
             this, "开始 AI 批改？", message, "开始批改", "取消", danger: false);
+    }
+
+    // ----------------------------- 自动检测并行上限 -----------------------------
+
+    private async void OnProbeGradingParallelism(object? sender, EventArgs e) =>
+        await RunParallelismProbeAsync();
+
+    /// <summary>
+    /// 自动检测并行上限（todo 39）：门禁拒绝（走查 / 未启用 / 连接信息不全）零请求；
+    /// 点按钮先确认「将向模型发送最多 200 个最小请求，可能产生费用」；运行期间忙碌可取消；
+    /// 检测结果写回「最高并行数」并保存；401 如实报错。走查路径不装配联网引擎。
+    /// </summary>
+    private async Task RunParallelismProbeAsync()
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy) return;
+        if (_gradingGateOpen) return;
+
+        var preflight = GradingProbeGate.Refusal(_isWalkthrough, _gradingSettingsStore.Load());
+        if (preflight is not null)
+        {
+            _gradingSettingsViewModel.ShowStatus(preflight);
+            ws.SetStatus(preflight);
+            return;
+        }
+
+        _gradingGateOpen = true;
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            var proceed = await ConfirmDialog.ShowAsync(
+                this, "自动检测并行上限？",
+                "将向模型发送最多 200 个最小请求（每张 32×32 的占位图，不含任何真实页面），"
+                + "逐级找出模型能承受的最高并行数，可能产生费用，是否继续？",
+                "开始检测", "取消", danger: false);
+            if (!proceed) return;
+
+            _importCts = cts;
+            BeginBusy("正在检测并行上限…");
+            var outcome = await _gradingSettingsViewModel.RunProbeAsync(
+                () => _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, _gradingSettingsStore.Load()),
+                _isWalkthrough, cts.Token);
+            _gradingSettingsViewModel.ShowStatus(outcome.StatusText);
+            ws.SetStatus(outcome.StatusText);
+        }
+        catch (Exception ex)
+        {
+            var message = ErrorText.Describe(ex, "并行检测");
+            _gradingSettingsViewModel.ShowStatus(message);
+            ws.SetStatus(message);
+        }
+        finally
+        {
+            _importCts = null;
+            _gradingGateOpen = false;
+            EndBusy();
+        }
     }
 
     // ----------------------------- AI 匹配 -----------------------------
