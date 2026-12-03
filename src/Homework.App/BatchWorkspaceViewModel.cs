@@ -64,6 +64,19 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private bool _applyRegionPerPage;
     private bool _autoFitPending = true;
 
+    // 批改过程可视化：只在运行期间有效的实时状态；全部成员只在 UI 线程读写。
+    private const int LiveEntryCap = 50;
+    private bool _isGradingLive;
+    private HashSet<Guid>? _livePageIds;
+    private Dictionary<Guid, string> _livePageLabels = [];
+    private int _livePageCount;
+    private int _liveQuestionCount;
+    private int _livePageIndex;
+    private int _liveQuestionOrdinal;
+    private int _liveCompleted;
+    private readonly Dictionary<Guid, List<GradingResult>> _livePreviewMarks = [];
+    private IReadOnlyList<GradingResult> _previewGradingMarks = [];
+
     public BatchWorkspaceViewModel(HomeworkBatch batch, IFillInEngine? fillInEngine = null)
     {
         Batch = batch;
@@ -411,6 +424,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSelectedPageGrading));
         OnPropertyChanged(nameof(GradingEmptyText));
         RefreshGradingQuestions();
+        RebuildPreviewGradingMarks();
         PreviewImagePath = _selectedPage?.ThumbnailPath ?? string.Empty;
         RefreshPreviewPixelDimensions();
         TryAutoFit();
@@ -1576,6 +1590,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             if (!SetProperty(ref _isGradingWindowBusy, value)) return;
             OnPropertyChanged(nameof(CanOpenCloudArchive));
             OnPropertyChanged(nameof(CloudArchiveEntryTip));
+            OnPropertyChanged(nameof(ShowBusyOverlay));
         }
     }
 
@@ -1594,6 +1609,173 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     /// <summary>批改服务拒绝（401/403）的固定文案，与 HttpGradingEngine 一致；命中即整批中止。</summary>
     private const string GradingAuthRejectedText = "批改服务拒绝";
+
+    // ----------------------------- 批改过程可视化 -----------------------------
+
+    /// <summary>批改正在进行（横幅与实时标记的开关）；收尾一律翻回 false。</summary>
+    public bool IsGradingLive
+    {
+        get => _isGradingLive;
+        private set
+        {
+            if (!SetProperty(ref _isGradingLive, value)) return;
+            OnPropertyChanged(nameof(ShowBusyOverlay));
+        }
+    }
+
+    /// <summary>全屏忙碌遮罩只在「忙但不是批改」时出现：批改期间画布必须保持可见可缩放。</summary>
+    public bool ShowBusyOverlay => IsGradingWindowBusy && !IsGradingLive;
+
+    public ObservableCollection<GradingLiveEntry> LiveGradingEntries { get; } = [];
+
+    public int LivePageIndex => _livePageIndex;
+    public int LivePageCount => _livePageCount;
+    public int LiveQuestionIndex => _liveQuestionOrdinal;
+    public int LiveQuestionCount => _liveQuestionCount;
+
+    /// <summary>两级进度文案，如「第 3/25 页 · 第 2/16 题」；不在运行期为空。</summary>
+    public string LiveGradingProgressText => _livePageCount == 0
+        ? string.Empty
+        : $"第 {_livePageIndex}/{_livePageCount} 页 · 第 {_liveQuestionOrdinal}/{_liveQuestionCount} 题";
+
+    /// <summary>确定型进度：已完成题数 / 总题数（页数 × 每页题数）。</summary>
+    public int LiveGradingValue => _liveCompleted;
+    public int LiveGradingMaximum => _livePageCount * _liveQuestionCount;
+
+    /// <summary>
+    /// 当前预览页要叠在画布上的标记：空闲时是已提交结果，批改中是该页已算出的实时结果。
+    /// 每次变化都会通知，窗口据此重画透明标记层。
+    /// </summary>
+    public IReadOnlyList<GradingResult> PreviewGradingMarks => _previewGradingMarks;
+    public bool HasPreviewGradingMarks => _previewGradingMarks.Count > 0;
+
+    private static GradingResult[] CommittedPreviewMarks(PageItemViewModel? page) =>
+        page?.Page.Grading is { Count: > 0 } grading
+            ? grading.OrderBy(p => p.Key, QuestionIdOrder).Select(p => p.Value).ToArray()
+            : [];
+
+    /// <summary>按当前选中页重建画布标记；批改中切到本轮页就显示该页已累积的实时结果（还没有就清空从头累积），非本轮页维持已提交结果。</summary>
+    private void RebuildPreviewGradingMarks()
+    {
+        if (_isGradingLive && _selectedPage is not null && _livePageIds?.Contains(_selectedPage.Id) == true)
+        {
+            _previewGradingMarks = _livePreviewMarks.TryGetValue(_selectedPage.Id, out var bucket)
+                ? bucket.ToArray()
+                : [];
+        }
+        else
+        {
+            _previewGradingMarks = CommittedPreviewMarks(_selectedPage);
+        }
+        OnPropertyChanged(nameof(PreviewGradingMarks));
+        OnPropertyChanged(nameof(HasPreviewGradingMarks));
+    }
+
+    private void NotifyLiveProgress()
+    {
+        OnPropertyChanged(nameof(LivePageIndex));
+        OnPropertyChanged(nameof(LiveQuestionIndex));
+        OnPropertyChanged(nameof(LiveGradingProgressText));
+        OnPropertyChanged(nameof(LiveGradingValue));
+        OnPropertyChanged(nameof(LiveGradingMaximum));
+    }
+
+    /// <summary>
+    /// 批改循环里的界面更新：有 Avalonia 应用就投递到 UI 线程并等它执行完——
+    /// 保证逐题更新严格先于收尾清空；无应用环境（单元测试）就地执行。
+    /// </summary>
+    private static Task RunOnUiAsync(Action update)
+    {
+        if (Application.Current is null)
+        {
+            update();
+            return Task.CompletedTask;
+        }
+        return Dispatcher.UIThread.InvokeAsync(update).GetTask();
+    }
+
+    private void BeginLiveGrading(IReadOnlyList<HomeworkPage> targets, int questionCount)
+    {
+        RunOnUi(() =>
+        {
+            IsGradingLive = true;
+            _livePageIds = targets.Select(p => p.Id).ToHashSet();
+            _livePageLabels = targets.ToDictionary(
+                p => p.Id,
+                p => _allPages.FirstOrDefault(item => item.Id == p.Id)?.StatusText ?? p.UnknownLabel);
+            _livePageCount = targets.Count;
+            _liveQuestionCount = questionCount;
+            _livePageIndex = 0;
+            _liveQuestionOrdinal = 0;
+            _liveCompleted = 0;
+            _livePreviewMarks.Clear();
+            LiveGradingEntries.Clear();
+            OnPropertyChanged(nameof(LivePageCount));
+            OnPropertyChanged(nameof(LiveQuestionCount));
+            NotifyLiveProgress();
+            RebuildPreviewGradingMarks();
+        });
+    }
+
+    private void UpdateLivePage(int pageOrdinal)
+    {
+        if (!_isGradingLive) return;
+        _livePageIndex = pageOrdinal;
+        _liveQuestionOrdinal = 1;
+        NotifyLiveProgress();
+    }
+
+    private void UpdateLiveQuestion(int questionOrdinal)
+    {
+        if (!_isGradingLive) return;
+        _liveQuestionOrdinal = questionOrdinal;
+        NotifyLiveProgress();
+    }
+
+    private void AppendLiveEntry(
+        Guid pageId, int pageOrdinal, int questionOrdinal, string questionId, GradingResult result)
+    {
+        if (!_isGradingLive) return; // 收尾之后迟到的回调直接丢弃。
+        // 进度先走：日志行出现时进度条必须已经数到这一题。
+        _liveCompleted++;
+        NotifyLiveProgress();
+        LiveGradingEntries.Add(new GradingLiveEntry(
+            pageOrdinal, _livePageCount, questionOrdinal, _liveQuestionCount,
+            _livePageLabels.GetValueOrDefault(pageId, string.Empty), questionId,
+            result.Verdict, result.NeedsManualReview, result.Unstable));
+        if (LiveGradingEntries.Count > LiveEntryCap) LiveGradingEntries.RemoveAt(0);
+
+        // 实时标记按页分桶：不管该页是否正在预览都先记下，只有该页正被预览才叠上画布——
+        // 切换选中页后，别的页累积的标记不会漏到新页上。
+        if (!_livePreviewMarks.TryGetValue(pageId, out var bucket))
+            _livePreviewMarks[pageId] = bucket = [];
+        bucket.Add(result);
+        if (_selectedPage?.Id != pageId) return;
+        _previewGradingMarks = bucket.ToArray();
+        OnPropertyChanged(nameof(PreviewGradingMarks));
+        OnPropertyChanged(nameof(HasPreviewGradingMarks));
+    }
+
+    private void EndLiveGrading()
+    {
+        RunOnUi(() =>
+        {
+            IsGradingLive = false;
+            _livePageIds = null;
+            _livePageLabels = [];
+            _livePageCount = 0;
+            _liveQuestionCount = 0;
+            _livePageIndex = 0;
+            _liveQuestionOrdinal = 0;
+            _liveCompleted = 0;
+            _livePreviewMarks.Clear();
+            LiveGradingEntries.Clear();
+            OnPropertyChanged(nameof(LivePageCount));
+            OnPropertyChanged(nameof(LiveQuestionCount));
+            NotifyLiveProgress();
+            RebuildPreviewGradingMarks();
+        });
+    }
 
     /// <summary>
     /// 逐页逐题批改已匹配页。先算后写：全部题目处理完且未取消、未遇鉴权拒绝才一次性写入，
@@ -1633,95 +1815,129 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var cancelled = false;
         string? authFailure = null;
 
-        await Task.Run(async () =>
+        try
         {
-            for (var i = 0; i < targets.Count; i++)
+            BeginLiveGrading(targets, template.Questions.Count);
+
+            await Task.Run(async () =>
             {
-                if (token.IsCancellationRequested) { cancelled = true; break; }
-
-                var page = targets[i];
-                var gradings = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
-
-                try
+                for (var i = 0; i < targets.Count; i++)
                 {
-                    using var decoded = PageImageDecoder.DecodePage(
-                        page, settings.MaxEdge, GradingOptions.PdfDpi);
+                    if (token.IsCancellationRequested) { cancelled = true; break; }
 
-                    foreach (var question in template.Questions)
+                    var page = targets[i];
+                    var pageOrdinal = i + 1;
+                    var gradings = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+
+                    await RunOnUiAsync(() => UpdateLivePage(pageOrdinal));
+
+                    try
                     {
-                        if (token.IsCancellationRequested) { cancelled = true; break; }
+                        using var decoded = PageImageDecoder.DecodePage(
+                            page, settings.MaxEdge, GradingOptions.PdfDpi);
 
-                        try
+                        var questionOrdinal = 0;
+                        foreach (var question in template.Questions)
                         {
-                            using var crop = GradingRegionCropper.Crop(
-                                decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
-                            var graded = await GradeQuestionAsync(
-                                engine, crop, question, template.AnswerSource, settings.DoublePass, token)
-                                .ConfigureAwait(false);
-                            gradings[question.Id] = graded with { ShowScore = showScore };
-                        }
-                        catch (OperationCanceledException) when (token.IsCancellationRequested)
-                        {
-                            cancelled = true;
-                            break;
-                        }
-                        catch (HomeworkException ex) when (
-                            ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
-                        {
-                            authFailure = ex.UserFacingMessage;
-                            break;
-                        }
-                        catch (Exception ex)
-                        {
-                            gradings[question.Id] = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
-                                with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
+                            questionOrdinal++;
+                            if (token.IsCancellationRequested) { cancelled = true; break; }
+
+                            var ordinal = questionOrdinal;
+                            await RunOnUiAsync(() => UpdateLiveQuestion(ordinal));
+
+                            try
+                            {
+                                using var crop = GradingRegionCropper.Crop(
+                                    decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
+                                var graded = await GradeQuestionAsync(
+                                    engine, crop, question, template.AnswerSource, settings.DoublePass, token)
+                                    .ConfigureAwait(false);
+                                var result = graded with { ShowScore = showScore };
+                                gradings[question.Id] = result;
+                                await RunOnUiAsync(() => AppendLiveEntry(
+                                    page.Id, pageOrdinal, ordinal, question.Id, result));
+                            }
+                            catch (OperationCanceledException) when (token.IsCancellationRequested)
+                            {
+                                cancelled = true;
+                                break;
+                            }
+                            catch (HomeworkException ex) when (
+                                ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
+                            {
+                                authFailure = ex.UserFacingMessage;
+                                break;
+                            }
+                            catch (Exception ex)
+                            {
+                                var unreadable = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
+                                    with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
+                                gradings[question.Id] = unreadable;
+                                await RunOnUiAsync(() => AppendLiveEntry(
+                                    page.Id, pageOrdinal, ordinal, question.Id, unreadable));
+                            }
                         }
                     }
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested)
-                {
-                    cancelled = true;
-                }
-                catch (HomeworkException ex) when (
-                    ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
-                {
-                    authFailure = ex.UserFacingMessage;
-                }
-                catch (Exception ex)
-                {
-                    // 整页解码失败：逐题记 Unreadable，不中断整批。
-                    foreach (var question in template.Questions)
-                        gradings[question.Id] = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
-                            with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
-                }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        cancelled = true;
+                    }
+                    catch (HomeworkException ex) when (
+                        ex.Message.Contains(GradingAuthRejectedText, StringComparison.Ordinal))
+                    {
+                        authFailure = ex.UserFacingMessage;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 整页解码失败：逐题记 Unreadable，不中断整批。
+                        var questionOrdinal = 0;
+                        foreach (var question in template.Questions)
+                        {
+                            questionOrdinal++;
+                            var unreadable = GradingResult.Unreadable(ErrorText.Describe(ex, "批改"))
+                                with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
+                            gradings[question.Id] = unreadable;
+                            var ordinal = questionOrdinal;
+                            await RunOnUiAsync(() =>
+                            {
+                                UpdateLiveQuestion(ordinal);
+                                AppendLiveEntry(page.Id, pageOrdinal, ordinal, question.Id, unreadable);
+                            });
+                        }
+                    }
 
-                if (cancelled || authFailure is not null) break;
+                    if (cancelled || authFailure is not null) break;
 
-                results.Add((page.Id, gradings));
-                progress?.Report((i + 1) * 100 / targets.Count);
+                    results.Add((page.Id, gradings));
+                    progress?.Report((i + 1) * 100 / targets.Count);
+                }
+            });
+
+            if (cancelled || token.IsCancellationRequested)
+            {
+                SetStatus("已取消，未改动。");
+                return;
             }
-        }).ConfigureAwait(false);
 
-        if (cancelled || token.IsCancellationRequested)
-        {
-            SetStatus("已取消，未改动。");
-            return;
+            if (authFailure is not null)
+            {
+                SetStatus(authFailure);
+                return;
+            }
+
+            var questionCount = results.Sum(r => r.Gradings.Count);
+            RecordChange("AI 批改", () =>
+            {
+                foreach (var (pageId, gradings) in results)
+                    Batch.SetGrading(pageId, gradings);
+            });
+
+            SetStatus($"批改完成：{results.Count} 页、{questionCount} 题。");
         }
-
-        if (authFailure is not null)
+        finally
         {
-            SetStatus(authFailure);
-            return;
+            EndLiveGrading();
         }
-
-        var questionCount = results.Sum(r => r.Gradings.Count);
-        RecordChange("AI 批改", () =>
-        {
-            foreach (var (pageId, gradings) in results)
-                Batch.SetGrading(pageId, gradings);
-        });
-
-        SetStatus($"批改完成：{results.Count} 页、{questionCount} 题。");
     }
 
     // ----------------------------- 复核模式（两遍批改） -----------------------------

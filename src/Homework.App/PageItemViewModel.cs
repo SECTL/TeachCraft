@@ -250,3 +250,23 @@ public sealed record ManualVerdictChoiceViewModel(GradingVerdict Value, string L
 /// <summary>「只看待人工审查」队列的一行：页 + 题号，点击跳过去逐题处理。</summary>
 public sealed record ManualReviewQueueItemViewModel(
     Guid PageId, string QuestionId, string Display, string? Reason);
+
+/// <summary>
+/// 批改进程横幅里的一行逐题日志：第几页 / 第几题 / 判定，带「待人工审查」「待复核」标记。
+/// 只在批改运行期间存在，由 <see cref="BatchWorkspaceViewModel"/> 在每题算完后追加。
+/// </summary>
+public sealed record GradingLiveEntry(
+    int PageIndex,
+    int PageCount,
+    int QuestionIndex,
+    int QuestionCount,
+    string PageLabel,
+    string QuestionId,
+    GradingVerdict Verdict,
+    bool NeedsManualReview,
+    bool Unstable)
+{
+    public string Display =>
+        $"第 {PageIndex} 页 · {PageLabel} · 第 {QuestionId} 题 · {GradingVerdictOption.LabelFor(Verdict)}" +
+        (NeedsManualReview ? " · 待人工审查" : Unstable ? " · 待复核" : string.Empty);
+}
