@@ -201,6 +201,114 @@ public sealed class HomeworkGradingSettingsTests : IDisposable
         Assert.Equal("", store.Path);
     }
 
+    // --------------------- 批改并发设置（todo 38） ---------------------
+
+    [Fact]
+    public void Default_BatchFields_QuestionUnit_SizeOne_ParallelismOne()
+    {
+        var settings = HomeworkGradingSettings.Default;
+
+        Assert.Equal(GradingBatchUnit.Question, settings.BatchUnit);
+        Assert.Equal(1, settings.BatchSize);
+        Assert.Equal(1, settings.MaxParallelism);
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1, 1)]
+    [InlineData(-5, 999, 1, 200)]
+    [InlineData(999, 999, 50, 200)]
+    [InlineData(7, 8, 7, 8)]
+    [InlineData(50, 200, 50, 200)]
+    public void Normalized_ClampsBatchSizeAndMaxParallelism(
+        int batchSize, int maxParallelism, int expectedSize, int expectedParallelism)
+    {
+        var normalized = new HomeworkGradingSettings(
+            BatchSize: batchSize, MaxParallelism: maxParallelism).Normalized();
+
+        Assert.Equal(expectedSize, normalized.BatchSize);
+        Assert.Equal(expectedParallelism, normalized.MaxParallelism);
+    }
+
+    [Fact]
+    public void TrySave_RoundTrips_BatchFields()
+    {
+        var store = new FileHomeworkGradingSettingsStore(_directory, new FakeProtector());
+        var original = new HomeworkGradingSettings(
+            Enabled: true,
+            Model: "synthetic-model",
+            BatchUnit: GradingBatchUnit.Page,
+            BatchSize: 7,
+            MaxParallelism: 8);
+
+        Assert.True(store.TrySave(original));
+        var loaded = store.Load();
+
+        Assert.Equal(original, loaded);
+        Assert.Equal(GradingBatchUnit.Page, loaded.BatchUnit);
+        Assert.Equal(7, loaded.BatchSize);
+        Assert.Equal(8, loaded.MaxParallelism);
+        Assert.Null(store.LastError);
+    }
+
+    [Fact]
+    public void Load_ClampsOutOfRangeBatchFields_BackToSafeRange()
+    {
+        var store = new FileHomeworkGradingSettingsStore(_directory, new FakeProtector());
+        Assert.True(store.TrySave(new HomeworkGradingSettings(BatchSize: 999, MaxParallelism: 0)));
+
+        var loaded = store.Load();
+
+        Assert.Equal(50, loaded.BatchSize);
+        Assert.Equal(1, loaded.MaxParallelism);
+    }
+
+    [Fact]
+    public void Load_OldEnvelopeWithoutBatchFields_FallsBackToBatchDefaults()
+    {
+        var protector = new FakeProtector();
+        var envelope = JsonSerializer.Serialize(new
+        {
+            V = 1,
+            Protector = protector.Name,
+            ApiKeyProtected = protector.Protect("synthetic-api-key-9f3c7a21"),
+            Enabled = true,
+            BaseUrl = "https://synthetic.invalid/v1",
+            Model = "synthetic-model",
+            MaxEdge = 2400,
+            RegionMargin = 0.006,
+            ConfirmBeforeRun = true,
+            DoublePass = false,
+            CloudArchiveEnabled = false,
+            CloudArchiveRetentionDays = 14,
+            MarksOnlyDefault = false,
+            AiMatchingEnabled = true,
+        });
+        File.WriteAllText(SettingsPath, envelope);
+        var store = new FileHomeworkGradingSettingsStore(_directory, protector);
+
+        var loaded = store.Load();
+
+        Assert.True(loaded.Enabled);
+        Assert.True(loaded.AiMatchingEnabled);
+        Assert.Equal(GradingBatchUnit.Question, loaded.BatchUnit);
+        Assert.Equal(1, loaded.BatchSize);
+        Assert.Equal(1, loaded.MaxParallelism);
+        Assert.Null(store.LastError);
+    }
+
+    [Fact]
+    public void ToString_ListsBatchFields()
+    {
+        var settings = new HomeworkGradingSettings(
+            BatchUnit: GradingBatchUnit.Paper, BatchSize: 7, MaxParallelism: 8);
+
+        var text = settings.ToString();
+
+        Assert.Contains("BatchUnit=Paper", text, StringComparison.Ordinal);
+        Assert.Contains("BatchSize=7", text, StringComparison.Ordinal);
+        Assert.Contains("MaxParallelism=8", text, StringComparison.Ordinal);
+    }
+
     /// <summary>可逆的假保护器：只做 base64 包装，不复制任何 DPAPI 实现。</summary>
     private sealed class FakeProtector : ITokenProtector
     {

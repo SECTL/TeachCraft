@@ -14,11 +14,13 @@ namespace Homework.Core.Grading;
 /// 便于测试桩接管、绝不自行建默认 handler。
 /// <para>API key 只进 Authorization 头，不进任何异常消息、日志或 ToString。</para>
 /// </summary>
-public sealed class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IDisposable
+public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IDisposable
 {
     /// <summary>与原型一致：初次请求 + 2 次重试，总共最多 3 次。</summary>
     private const int MaxAttempts = 3;
     private const int MaxTokens = 400;
+    private const int BatchTokensPerItem = 400;
+    private const int BatchTokensMax = 4000;
     private const string DataUrlPrefix = "data:image/jpeg;base64,";
     private static readonly TimeSpan DefaultRetryBaseDelay = TimeSpan.FromSeconds(1);
 
@@ -63,6 +65,49 @@ public sealed class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IDis
     internal static TimeSpan RetryDelay(int attempt, TimeSpan baseDelay) =>
         TimeSpan.FromTicks(baseDelay.Ticks * (1L << Math.Clamp(attempt, 0, 30)));
 
+    /// <summary>
+    /// 批量批改：一次请求携带每项的裁图。文本按 <see cref="GradingBatchPrompt"/> 列出每一项，
+    /// 后面按同样顺序附一个 image_url；Core 只处理给定的项，绝不发送整页。
+    /// 重试 / 401 / 密钥规则与 <see cref="GradeAsync"/> 完全一致。
+    /// </summary>
+    public async Task<IReadOnlyList<GradingBatchResult>> GradeBatchAsync(
+        IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(items);
+        token.ThrowIfCancellationRequested();
+        if (items.Count == 0) return [];
+
+        var parts = new List<object>(items.Count + 1)
+        {
+            new { type = "text", text = GradingBatchPrompt.BuildUser(items, source) },
+        };
+        foreach (var item in items)
+        {
+            ArgumentNullException.ThrowIfNull(item.Crop);
+            ArgumentNullException.ThrowIfNull(item.Question);
+            using var encoded = item.Crop.Encode(SKEncodedImageFormat.Jpeg, 90);
+            var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
+            parts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
+        }
+
+        var payload = new
+        {
+            model = _options.Model,
+            messages = new object[]
+            {
+                new { role = "system", content = GradingBatchPrompt.System },
+                new { role = "user", content = parts.ToArray() },
+            },
+            temperature = _options.Temperature,
+            max_tokens = Math.Clamp(BatchTokensPerItem * items.Count, BatchTokensPerItem, BatchTokensMax),
+        };
+        var body = JsonSerializer.Serialize(payload, WireOptions);
+
+        var raw = await PostChatAsync(body, "批改", token).ConfigureAwait(false);
+        var content = ReadMessageContent(raw);
+        return GradingBatchPrompt.ParseResults(content, items);
+    }
+
     public async Task<GradingResult> GradeAsync(
         SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
     {
@@ -102,44 +147,6 @@ public sealed class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IDis
 
         // 判定 JSON 只有 FromJson 一个解析器；这里只负责取出信封里的 content。
         return GradingResult.FromJson(content) with { Rect = question.Rect, Score = question.Score };
-    }
-
-    /// <summary>
-    /// 读取老师框选区域里的姓名 / 学号。裁切图由调用方按 <see cref="RosterMatchOptions"/> 传入，
-    /// 本方法不知道整页；提示词只允许模型读姓名与学号。
-    /// 读不出或返回不可解析时给出空读数，绝不抛错（网络 / 鉴权失败除外）。
-    /// </summary>
-    public async Task<RosterMatchReading> ReadAsync(SKBitmap crop, CancellationToken token)
-    {
-        ArgumentNullException.ThrowIfNull(crop);
-        token.ThrowIfCancellationRequested();
-
-        using var encoded = crop.Encode(SKEncodedImageFormat.Jpeg, 90);
-        var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
-
-        var payload = new
-        {
-            model = _options.Model,
-            messages = new object[]
-            {
-                new { role = "system", content = RosterMatchPrompt.System },
-                new
-                {
-                    role = "user",
-                    content = new object[]
-                    {
-                        new { type = "text", text = RosterMatchPrompt.BuildUser() },
-                        new { type = "image_url", image_url = new { url = imageUrl } },
-                    },
-                },
-            },
-            temperature = _options.Temperature,
-            max_tokens = MaxTokens,
-        };
-        var body = JsonSerializer.Serialize(payload, WireOptions);
-
-        var raw = await PostChatAsync(body, "AI 匹配", token).ConfigureAwait(false);
-        return ParseRosterReading(ReadMessageContent(raw));
     }
 
     /// <summary>
@@ -204,53 +211,6 @@ public sealed class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IDis
             }
         }
     }
-
-    /// <summary>
-    /// 从 choices[0].message.content 的 JSON 里取姓名 / 学号读数；取不到信封、JSON 不完整
-    /// 或字段缺失时一律返回空读数，绝不抛错。
-    /// </summary>
-    private RosterMatchReading ParseRosterReading(string? content)
-    {
-        if (content is null) return RosterMatchReading.Empty(_options.Model);
-
-        var first = content.IndexOf('{');
-        var last = content.LastIndexOf('}');
-        if (first < 0 || last <= first) return RosterMatchReading.Empty(_options.Model);
-
-        try
-        {
-            using var document = JsonDocument.Parse(content[first..(last + 1)]);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-                return RosterMatchReading.Empty(_options.Model);
-
-            return new RosterMatchReading(
-                GetStringOrNull(root, "name"),
-                GetStringOrNull(root, "student_number"),
-                GetDoubleOrNull(root, "confidence"),
-                GetBoolOrFalse(root, "ambiguous"),
-                GetStringOrNull(root, "reason"),
-                _options.Model,
-                DateTimeOffset.UtcNow);
-        }
-        catch (JsonException)
-        {
-            return RosterMatchReading.Empty(_options.Model);
-        }
-    }
-
-    private static string? GetStringOrNull(JsonElement obj, string name) =>
-        obj.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String
-            ? e.GetString() : null;
-
-    private static double? GetDoubleOrNull(JsonElement obj, string name) =>
-        obj.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.Number
-            && e.TryGetDouble(out var v) ? v : null;
-
-    private static bool GetBoolOrFalse(JsonElement obj, string name) =>
-        obj.TryGetProperty(name, out var e)
-        && (e.ValueKind == JsonValueKind.True || e.ValueKind == JsonValueKind.False)
-            ? e.GetBoolean() : false;
 
     /// <summary>只取 choices[0].message.content；字符串或 text 片段数组都接受，结构异常返回 null。</summary>
     private static string? ReadMessageContent(string raw)

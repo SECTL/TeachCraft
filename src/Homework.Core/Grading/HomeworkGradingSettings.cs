@@ -8,6 +8,10 @@ namespace Homework.Core.Grading;
 /// <summary>
 /// AI 批改设置。默认全关：不启用、不联网、不归档；只有用户显式打开开关才会构造联网引擎。
 /// <para>答案来源由模板拥有（<see cref="GradingTemplate.AnswerSource"/>），这里刻意不存第二份。</para>
+/// <para>
+/// 批量参数：请求单位（题 / 页 / 份）、每 X 个单位合一个请求、最高并行数。
+/// 越界值经 <see cref="Normalized"/> 夹回 1–50 / 1–200，读盘与构造后都必须归一。
+/// </para>
 /// </summary>
 public sealed record HomeworkGradingSettings(
     bool Enabled = false,
@@ -21,9 +25,24 @@ public sealed record HomeworkGradingSettings(
     bool CloudArchiveEnabled = false,
     int CloudArchiveRetentionDays = 14,
     bool MarksOnlyDefault = false,
-    bool AiMatchingEnabled = false)
+    bool AiMatchingEnabled = false,
+    GradingBatchUnit BatchUnit = GradingBatchUnit.Question,
+    int BatchSize = 1,
+    int MaxParallelism = 1)
 {
+    public const int BatchSizeMin = 1;
+    public const int BatchSizeMax = 50;
+    public const int MaxParallelismMin = 1;
+    public const int MaxParallelismMax = 200;
+
     public static HomeworkGradingSettings Default { get; } = new();
+
+    /// <summary>把越界的批量参数夹回安全范围：BatchSize 1–50、MaxParallelism 1–200。</summary>
+    public HomeworkGradingSettings Normalized() => this with
+    {
+        BatchSize = Math.Clamp(BatchSize, BatchSizeMin, BatchSizeMax),
+        MaxParallelism = Math.Clamp(MaxParallelism, MaxParallelismMin, MaxParallelismMax),
+    };
 
     /// <summary>record 自动生成的 ToString 会明文打印 ApiKey，这里必须自己写一份脱敏的。</summary>
     public override string ToString()
@@ -31,7 +50,8 @@ public sealed record HomeworkGradingSettings(
            + $"ApiKey={(string.IsNullOrEmpty(ApiKey) ? "" : "***")}, MaxEdge={MaxEdge}, "
            + $"RegionMargin={RegionMargin}, ConfirmBeforeRun={ConfirmBeforeRun}, DoublePass={DoublePass}, "
            + $"CloudArchiveEnabled={CloudArchiveEnabled}, CloudArchiveRetentionDays={CloudArchiveRetentionDays}, "
-           + $"MarksOnlyDefault={MarksOnlyDefault}, AiMatchingEnabled={AiMatchingEnabled})";
+           + $"MarksOnlyDefault={MarksOnlyDefault}, AiMatchingEnabled={AiMatchingEnabled}, "
+           + $"BatchUnit={BatchUnit}, BatchSize={BatchSize}, MaxParallelism={MaxParallelism})";
 }
 
 /// <summary>批改设置的本机存储。走查路径注入 <see cref="NoopHomeworkGradingSettingsStore"/>。</summary>
@@ -145,7 +165,10 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 CloudArchiveEnabled: GetBool(root, "CloudArchiveEnabled"),
                 CloudArchiveRetentionDays: GetInt(root, "CloudArchiveRetentionDays", 14),
                 MarksOnlyDefault: GetBool(root, "MarksOnlyDefault"),
-                AiMatchingEnabled: GetBool(root, "AiMatchingEnabled"));
+                AiMatchingEnabled: GetBool(root, "AiMatchingEnabled"),
+                BatchUnit: ParseBatchUnit(GetString(root, "BatchUnit")),
+                BatchSize: GetInt(root, "BatchSize", 1),
+                MaxParallelism: GetInt(root, "MaxParallelism", 1)).Normalized();
         }
         catch (Exception)
         {
@@ -181,6 +204,9 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 CloudArchiveRetentionDays = settings.CloudArchiveRetentionDays,
                 MarksOnlyDefault = settings.MarksOnlyDefault,
                 AiMatchingEnabled = settings.AiMatchingEnabled,
+                BatchUnit = settings.BatchUnit.ToString(),
+                BatchSize = settings.BatchSize,
+                MaxParallelism = settings.MaxParallelism,
             }, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)
@@ -227,5 +253,10 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
 
     private static string GetString(JsonElement obj, string name)
         => obj.TryGetProperty(name, out var e) && e.ValueKind == JsonValueKind.String
-            ? e.GetString() ?? "" : "";
+           ? e.GetString() ?? "" : "";
+
+    /// <summary>旧信封没有 BatchUnit 字段或写法不认识时，一律回落到默认的按题。</summary>
+    private static GradingBatchUnit ParseBatchUnit(string text)
+        => Enum.TryParse<GradingBatchUnit>(text, ignoreCase: true, out var unit)
+           && Enum.IsDefined(unit) ? unit : GradingBatchUnit.Question;
 }
