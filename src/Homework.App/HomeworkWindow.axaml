@@ -538,7 +538,7 @@
                                 <StackPanel Grid.Row="2" Spacing="8" Margin="14,12,14,8">
                                     <Grid ColumnDefinitions="*,Auto">
                                         <TextBlock Text="{Binding LeftHeader}" Classes="section-title" />
-                                        <TextBlock Grid.Column="1" Text="PAGES" Classes="eyebrow" />
+                                        <TextBlock Grid.Column="1" Text="{Binding LeftHeaderEyebrow}" Classes="eyebrow" />
                                     </Grid>
                                     <Border Classes="segmented">
                                         <Grid ColumnDefinitions="*,*">
@@ -554,21 +554,44 @@
                                     <CheckBox Content="只看待人工审查" FontSize="11.5"
                                               IsChecked="{Binding ShowOnlyNeedsManualReview, Mode=TwoWay}"
                                               AutomationProperties.Name="只看待人工审查" />
-                                    <TextBlock Text="{Binding ManualReviewSummary}" Classes="helper"
-                                               IsVisible="{Binding ShowOnlyNeedsManualReview}" />
+                                    <!-- 筛选后队列上方的小节标题 + 计数徽标，取代原来的孤行 helper。 -->
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
+                                          IsVisible="{Binding ShowOnlyNeedsManualReview}">
+                                        <TextBlock Text="待人工审查" Classes="section-title" />
+                                        <Border Grid.Column="1" Classes="badge review">
+                                            <TextBlock Text="{Binding ManualReviewSummary}" />
+                                        </Border>
+                                    </Grid>
                                     <TextBlock Text="{Binding ManualGradingProgress}" Classes="helper"
                                                IsVisible="{Binding IsManualGrading}"
                                                Foreground="{StaticResource InkSoftBrush}" />
-                                    <ScrollViewer MaxHeight="140" VerticalScrollBarVisibility="Auto"
+                                    <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto"
+                                                  Padding="0,0,2,0"
                                                   IsVisible="{Binding HasManualReviewQueue}">
                                         <ItemsControl ItemsSource="{Binding ManualReviewQueue}" Margin="0,2,0,0">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="app:ManualReviewQueueItemViewModel">
-                                                    <Button Classes="question-cell" Content="{Binding Display}" Tag="{Binding}"
+                                                    <Button Classes="review-row" Tag="{Binding}"
                                                             Click="OnJumpManualReview" HorizontalAlignment="Stretch"
-                                                            HorizontalContentAlignment="Left" Padding="8,4" Margin="0,1"
+                                                            Margin="0,0,6,0"
                                                             ToolTip.Tip="{Binding Reason}"
-                                                            AutomationProperties.Name="{Binding Display}" />
+                                                            AutomationProperties.Name="{Binding Display}">
+                                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                            <Border Classes="badge">
+                                                                <TextBlock Text="{Binding QuestionId}" />
+                                                            </Border>
+                                                            <StackPanel Grid.Column="1" Spacing="1"
+                                                                        VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Owner}" FontSize="12"
+                                                                           FontWeight="SemiBold"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{Binding QuestionLabel}"
+                                                                           Classes="helper" />
+                                                            </StackPanel>
+                                                            <TextBlock Grid.Column="2" Text="›"
+                                                                       Classes="helper" VerticalAlignment="Center" />
+                                                        </Grid>
+                                                    </Button>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>

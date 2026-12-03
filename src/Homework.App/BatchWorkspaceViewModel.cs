@@ -116,7 +116,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public ObservableCollection<GradingQuestionRowViewModel> GradingQuestions { get; } = [];
 
     public string Title => $"{Batch.Name} · 共 {Batch.Pages.Count} 张";
-    public string LeftHeader => $"待处理 共{PendingPages.Count}条";
+
+    /// <summary>待处理区头部标题：未筛选「待处理 · 共 N 页」，筛选后「待人工审查 · 共 N 题」。</summary>
+    public string LeftHeader => _showOnlyNeedsManualReview
+        ? $"待人工审查 · 共 {ManualReviewQuestionCount} 题"
+        : $"待处理 · 共 {PendingPages.Count} 页";
+
+    /// <summary>头部右上小标：页列表 PAGES，人工审查队列 REVIEW。</summary>
+    public string LeftHeaderEyebrow => _showOnlyNeedsManualReview ? "REVIEW" : "PAGES";
 
     public bool HasPages => Batch.Pages.Count > 0;
 
@@ -1461,6 +1468,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(LeftHeader));
+        OnPropertyChanged(nameof(LeftHeaderEyebrow));
         OnPropertyChanged(nameof(HasPages));
         OnPropertyChanged(nameof(PendingCount));
         OnPropertyChanged(nameof(MatchedCount));
@@ -3150,10 +3158,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 if (!result.NeedsManualReview) continue;
                 var owner = page.Student?.Name ?? page.Label;
                 ManualReviewQueue.Add(new ManualReviewQueueItemViewModel(
-                    page.Id, questionId, $"{owner} · 第 {questionId} 题", result.ReviewReason));
+                    page.Id, questionId, owner, $"第 {questionId} 题",
+                    $"{owner} · 第 {questionId} 题", result.ReviewReason));
             }
         }
         OnPropertyChanged(nameof(HasManualReviewQueue));
+        OnPropertyChanged(nameof(LeftHeader));
+        OnPropertyChanged(nameof(LeftHeaderEyebrow));
     }
 
     // ----------------------------- 按题批（同一题、全班一起批） -----------------------------

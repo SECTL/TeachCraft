@@ -338,9 +338,9 @@ public sealed record ManualQuestionRegionViewModel(string QuestionId, string Lab
 /// <summary>人工批改弹窗里的判定按钮；IsSelected 驱动 question-cell.selected 高亮。</summary>
 public sealed record ManualVerdictChoiceViewModel(GradingVerdict Value, string Label, bool IsSelected);
 
-/// <summary>「只看待人工审查」队列的一行：页 + 题号，点击跳过去逐题处理。</summary>
+/// <summary>「只看待人工审查」队列的一行：页 + 题号，点击跳过去逐题处理。Owner / QuestionLabel 供卡片行分栏展示，Display 留给自动化名称与状态。</summary>
 public sealed record ManualReviewQueueItemViewModel(
-    Guid PageId, string QuestionId, string Display, string? Reason);
+    Guid PageId, string QuestionId, string Owner, string QuestionLabel, string Display, string? Reason);
 
 /// <summary>
 /// 批改进程横幅里的一行逐题日志：第几页 / 第几题 / 判定，带「待人工审查」「待复核」标记与答案/置信度提示。
