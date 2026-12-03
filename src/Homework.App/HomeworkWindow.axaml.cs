@@ -14,6 +14,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Homework.App.Cloud;
 using Homework.App.Grading;
 using Homework.App.Scanning;
@@ -21,6 +22,7 @@ using Homework.Core;
 using Homework.Core.Export;
 using Homework.Core.Grading;
 using Homework.Core.Pages;
+using Homework.Core.Recognition;
 using Homework.Core.Roster;
 using Homework.Core.Scanning;
 using TeachCraft.Shared;
@@ -75,6 +77,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private bool _closeConfirmed;
     private bool _closingHandled;
     private bool _isPanning;
+    private bool _panMoved;
+    private bool _canvasPanClickEligible;
+    private string? _pendingCanvasClickQuestionId;
     private Point _panStart;
     private Vector _panStartOffset;
 
@@ -197,6 +202,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         ws.PropertyChanged += OnWorkspacePropertyChanged;
         ws.LiveGradingEntries.CollectionChanged += OnLiveGradingEntriesChanged;
         UpdateGradingPreviewOverlay();
+        ApplyReviewPanelExpansionLayout();
     }
 
     private void UnsubscribeLiveWorkspace()
@@ -213,7 +219,161 @@ public partial class HomeworkWindow : Window, IScanImportSink
         if (e.PropertyName is nameof(BatchWorkspaceViewModel.PreviewGradingMarks)
             or nameof(BatchWorkspaceViewModel.PreviewDisplayWidth)
             or nameof(BatchWorkspaceViewModel.PreviewDisplayHeight))
+        {
             UpdateGradingPreviewOverlay();
+            return;
+        }
+
+        if (e.PropertyName == nameof(BatchWorkspaceViewModel.SelectedGradingQuestionId))
+        {
+            OnSelectedGradingQuestionChanged();
+            return;
+        }
+
+        if (e.PropertyName == nameof(BatchWorkspaceViewModel.IsReviewPanelExpanded))
+        {
+            ApplyReviewPanelExpansionLayout();
+            return;
+        }
+
+        if (e.PropertyName == nameof(BatchWorkspaceViewModel.ActiveLiveCanvasQuestion) &&
+            Workspace?.ActiveLiveCanvasQuestion is { } active)
+        {
+            EnsureNormRectVisibleInPreview(active.Rect);
+        }
+    }
+
+    private void ApplyReviewPanelExpansionLayout()
+    {
+        var expanded = Workspace?.IsReviewPanelExpanded == true;
+        if (RightColumnGrid is not null)
+        {
+            RightColumnGrid.RowDefinitions = expanded
+                ? new RowDefinitions("Auto,*")
+                : new RowDefinitions("*,Auto");
+        }
+        if (ReviewSectionBorder is not null)
+        {
+            ReviewSectionBorder.MaxHeight = expanded ? double.PositiveInfinity : 280d;
+            ReviewSectionBorder.BorderThickness = expanded ? new Thickness(0) : new Thickness(0, 1, 0, 0);
+        }
+    }
+
+    private void OnSelectedGradingQuestionChanged()
+    {
+        var ws = Workspace;
+        if (ws?.SelectedGradingQuestionId is not { } qid) return;
+
+        var item = ws.CanvasGradingItems.FirstOrDefault(i => string.Equals(i.QuestionId, qid, StringComparison.Ordinal));
+        if (item is not null) EnsureNormRectVisibleInPreview(item.Result.Rect);
+        BringQuestionCardIntoView(qid);
+    }
+
+    private void EnsureNormRectVisibleInPreview(NormalizedRect rect)
+    {
+        if (Workspace is not { } ws || PreviewScroll is not { } scroll) return;
+        var extent = scroll.Extent;
+        var viewport = scroll.Viewport;
+        if (viewport.Width <= 0 || viewport.Height <= 0) return;
+        if (extent.Width <= viewport.Width && extent.Height <= viewport.Height) return;
+
+        var w = ws.PreviewDisplayWidth;
+        var h = ws.PreviewDisplayHeight;
+        if (w <= 0 || h <= 0) return;
+
+        var ox = Math.Max(0d, (extent.Width - w) * 0.5);
+        var oy = Math.Max(0d, (extent.Height - h) * 0.5);
+        var left = ox + rect.X * w;
+        var top = oy + rect.Y * h;
+        var right = ox + (rect.X + rect.Width) * w;
+        var bottom = oy + (rect.Y + rect.Height) * h;
+
+        const double pad = 28d;
+        var cur = scroll.Offset;
+        if (left >= cur.X + pad && right <= cur.X + viewport.Width - pad &&
+            top >= cur.Y + pad && bottom <= cur.Y + viewport.Height - pad)
+            return;
+
+        var cx = (left + right) * 0.5;
+        var cy = (top + bottom) * 0.5;
+        var maxX = Math.Max(0d, extent.Width - viewport.Width);
+        var maxY = Math.Max(0d, extent.Height - viewport.Height);
+        var targetX = Math.Clamp(cx - viewport.Width * 0.5, 0d, maxX);
+        var targetY = Math.Clamp(cy - viewport.Height * 0.5, 0d, maxY);
+        scroll.Offset = new Vector(targetX, targetY);
+    }
+
+    private void BringQuestionCardIntoView(string questionId)
+    {
+        if (ReviewQuestionsScroll is null) return;
+        Dispatcher.UIThread.Post(() =>
+        {
+            var card = ReviewQuestionsScroll.GetVisualDescendants()
+                .OfType<Border>()
+                .FirstOrDefault(b => b.DataContext is GradingQuestionRowViewModel row &&
+                                     string.Equals(row.QuestionId, questionId, StringComparison.Ordinal));
+            card?.BringIntoView();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void HandleCanvasQuestionClick(string questionId)
+    {
+        if (Workspace is not { } ws) return;
+        var next = string.Equals(ws.SelectedGradingQuestionId, questionId, StringComparison.Ordinal)
+            ? null
+            : questionId;
+        ws.SelectGradingQuestion(next);
+    }
+
+    private void OnCanvasQuestionClicked(object? sender, string questionId) =>
+        HandleCanvasQuestionClick(questionId);
+
+    private void OnSelectReviewQuestion(object? sender, TappedEventArgs e)
+    {
+        if (e.Source is Visual v &&
+            (v.FindAncestorOfType<Button>() is not null || v.FindAncestorOfType<ComboBox>() is not null))
+            return;
+        if (sender is Control { DataContext: GradingQuestionRowViewModel row } && Workspace is { } ws)
+        {
+            if (string.Equals(ws.SelectedGradingQuestionId, row.QuestionId, StringComparison.Ordinal))
+                OnSelectedGradingQuestionChanged();
+            else
+                ws.SelectGradingQuestion(row.QuestionId);
+        }
+    }
+
+    private void OnQuickVerdict(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: GradingQuestionRowViewModel row, Tag: string tag } &&
+            Enum.TryParse<GradingVerdict>(tag, out var verdict))
+        {
+            Workspace?.SelectGradingQuestion(row.QuestionId);
+            row.ApplyQuickVerdict(verdict);
+        }
+    }
+
+    private void OnToggleGradingFrames(object? sender, RoutedEventArgs e) =>
+        Workspace?.ToggleShowGradingRegionFrames();
+
+    private void OnToggleLiveLogExpanded(object? sender, RoutedEventArgs e) =>
+        Workspace?.ToggleLiveLogExpanded();
+
+    private void OnJumpToLiveActivePage(object? sender, RoutedEventArgs e) =>
+        Workspace?.JumpToLiveActivePage();
+
+    private void OnDismissGradingSummary(object? sender, RoutedEventArgs e) =>
+        Workspace?.DismissGradingSummary();
+
+    private void OnReviewNeedsManualFromSummary(object? sender, RoutedEventArgs e) =>
+        Workspace?.ReviewNeedsManualFromSummary();
+
+    private void OnToggleReviewExpanded(object? sender, RoutedEventArgs e) =>
+        Workspace?.ToggleReviewPanelExpanded();
+
+    private void OnOpenBatchHotspot(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: BatchHotspotViewModel hotspot })
+            Workspace?.OpenHotspotInQuestionMajor(hotspot);
     }
 
     private void OnLiveGradingEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
@@ -395,16 +555,20 @@ public partial class HomeworkWindow : Window, IScanImportSink
             return;
         }
 
-        if (Workspace is not { IsSelectingFillInRegion: false }) return;
+        if (Workspace is not { IsSelectingFillInRegion: false } ws) return;
         if (!e.GetCurrentPoint(PreviewScroll).Properties.IsLeftButtonPressed) return;
 
         // 开始拖动即停掉缩放弹簧，避免逐帧的偏移校正与 1:1 平移互相打架。
         _zoomSpringRunning = false;
         _isPanning = true;
+        _panMoved = false;
+        _canvasPanClickEligible = ws.ShowCanvasInspectionOverlay && GradingCanvasOverlay is not null;
+        _pendingCanvasClickQuestionId = _canvasPanClickEligible
+            ? GradingCanvasOverlay!.HitTestQuestion(e.GetPosition(GradingCanvasOverlay))
+            : null;
         _panStart = e.GetPosition(PreviewScroll);
         _panStartOffset = PreviewScroll.Offset;
         e.Pointer.Capture(PreviewScroll);
-        PreviewScroll.Cursor = PanCursor;
         e.Handled = true;
     }
 
@@ -412,6 +576,11 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (!_isPanning) return;
         var delta = e.GetPosition(PreviewScroll) - _panStart;
+        if (!_panMoved && (Math.Abs(delta.X) > 4d || Math.Abs(delta.Y) > 4d))
+        {
+            _panMoved = true;
+            PreviewScroll.Cursor = PanCursor;
+        }
         // 同步写 Offset：拖动方向与内容移动一致，不排队到 Dispatcher，避免每帧卡顿。
         PreviewScroll.Offset = new Vector(_panStartOffset.X - delta.X, _panStartOffset.Y - delta.Y);
         e.Handled = true;
@@ -420,18 +589,33 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void OnPreviewPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
         if (!_isPanning) return;
+        var clickedQuestion = _canvasPanClickEligible && !_panMoved ? _pendingCanvasClickQuestionId : null;
+        var shouldClear = _canvasPanClickEligible && !_panMoved && clickedQuestion is null
+                          && Workspace?.SelectedGradingQuestionId is not null;
+        _canvasPanClickEligible = false;
+        _pendingCanvasClickQuestionId = null;
         EndPreviewPan();
         e.Pointer.Capture(null);
         e.Handled = true;
+
+        if (clickedQuestion is not null)
+            HandleCanvasQuestionClick(clickedQuestion);
+        else if (shouldClear)
+            Workspace?.SelectGradingQuestion(null);
     }
 
-    private void OnPreviewPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e) =>
+    private void OnPreviewPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        _canvasPanClickEligible = false;
+        _pendingCanvasClickQuestionId = null;
         EndPreviewPan();
+    }
 
     private void EndPreviewPan()
     {
         if (!_isPanning) return;
         _isPanning = false;
+        _panMoved = false;
         PreviewScroll.Cursor = ArrowCursor;
     }
 

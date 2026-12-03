@@ -1,5 +1,6 @@
 using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Homework.App.Grading;
 using Homework.Core.Grading;
 using Homework.Core.Models;
 using Homework.Core.Recognition;
@@ -7,7 +8,7 @@ using Homework.Core.Recognition;
 namespace Homework.App;
 
 /// <summary>左侧页列表的一行。只读字段来自 Core 的 <see cref="HomeworkPage"/>，
-/// 只有选中态与缩略图路径由界面维护。</summary>
+/// 只有选中态、批改进行中态与缩略图路径由界面维护。</summary>
 public sealed partial class PageItemViewModel : ObservableObject
 {
     public PageItemViewModel(HomeworkPage page, HomeworkStudent? student, string thumbnailPath = "")
@@ -71,6 +72,9 @@ public sealed partial class PageItemViewModel : ObservableObject
     /// <summary>本页是否已有批改结果——空字典与 null 都按「未批改」处理。</summary>
     public bool HasGrading => Page.Grading is { Count: > 0 };
 
+    public GradingVerdictBreakdown GradingBreakdown =>
+        HasGrading ? GradingVerdictBreakdown.FromResults(Page.Grading!.Values) : GradingVerdictBreakdown.Empty;
+
     public int GradingQuestionCount => Page.Grading?.Count ?? 0;
 
     /// <summary>非「全对」的题数；待人工审查的题也算问题，但徽标会优先显示待审查数。</summary>
@@ -81,6 +85,24 @@ public sealed partial class PageItemViewModel : ObservableObject
         Page.Grading?.Values.Count(r => r.NeedsManualReview) ?? 0;
 
     public bool GradingNeedsManualReview => HasGrading && ManualReviewQuestionCount > 0;
+
+    public bool IsGradingAllCorrect => HasGrading && !GradingNeedsManualReview && GradingProblemCount == 0;
+
+    public bool IsGradingProblem => HasGrading && !GradingNeedsManualReview && GradingProblemCount > 0;
+
+    public int GradingOtherCount => GradingBreakdown.Blank + GradingBreakdown.Unreadable;
+
+    public string GradingMetricText
+    {
+        get
+        {
+            if (!HasGrading) return string.Empty;
+            var b = GradingBreakdown;
+            return b.HasScore
+                ? $"{b.CorrectScore:0.##}/{b.TotalScore:0.##}分"
+                : b.AccuracyText;
+        }
+    }
 
     /// <summary>页行批改徽标：全对 / N 处问题 / N 题待人工审查 / 未批改。</summary>
     public string GradingBadge => !HasGrading
@@ -110,6 +132,7 @@ public sealed partial class PageItemViewModel : ObservableObject
 
     [ObservableProperty] private string _thumbnailPath = string.Empty;
     [ObservableProperty] private bool _isSelected;
+    [ObservableProperty] private bool _isLiveGradingTarget;
 }
 
 /// <summary>改判下拉的一项；界面直接显示中文标签，值仍用 Core 的枚举。</summary>
@@ -144,22 +167,25 @@ public enum GradingHighlightKind
 /// 右侧逐题复核的一行。只读展示模型结果，改动判定时经回调交给批次视图模型，
 /// 由它复制字典、替换该题并走 RecordChange，绝不在这里原地改 page.Grading。
 /// </summary>
-public sealed class GradingQuestionRowViewModel : ObservableObject
+public sealed partial class GradingQuestionRowViewModel : ObservableObject
 {
-    private static readonly IBrush PaperBrush = new SolidColorBrush(Color.Parse("#FAF9F5"));
-    private static readonly IBrush WarningBrush = new SolidColorBrush(Color.Parse("#FFF2CC"));
-    private static readonly IBrush ManualReviewBrush = new SolidColorBrush(Color.Parse("#F8CBAD"));
+    private static readonly IBrush NormalCardBrush = GradingPalette.CardBrush;
+    private static readonly IBrush WarningCardBrush = new SolidColorBrush(Color.Parse("#FFFDF7"));
+    private static readonly IBrush ManualReviewCardBrush = new SolidColorBrush(Color.Parse("#FFF6EE"));
 
     private readonly Action<GradingVerdict> _overrideVerdict;
     private GradingVerdictOption _selectedVerdict;
 
+    [ObservableProperty] private bool _isSelected;
+
     public GradingQuestionRowViewModel(
-        string questionId, GradingResult result, Action<GradingVerdict> overrideVerdict)
+        string questionId, GradingResult result, Action<GradingVerdict> overrideVerdict, bool isSelected = false)
     {
         QuestionId = questionId;
         Result = result;
         _overrideVerdict = overrideVerdict;
         _selectedVerdict = GradingVerdictOption.From(result.Verdict);
+        _isSelected = isSelected;
     }
 
     public string QuestionId { get; }
@@ -199,11 +225,28 @@ public sealed class GradingQuestionRowViewModel : ObservableObject
     public string ReviewReasonText => Display(ReviewReason);
     public string TeacherNoteText => Display(TeacherNote);
 
+    public bool HasStudentAnswer => !string.IsNullOrWhiteSpace(StudentAnswer);
+    public bool HasCorrectAnswer => !string.IsNullOrWhiteSpace(CorrectAnswer);
+    public bool HasModelSolvedAnswer => !string.IsNullOrWhiteSpace(ModelSolvedAnswer);
+    public bool HasReason => !string.IsNullOrWhiteSpace(Reason);
+    public bool HasReviewReason => !string.IsNullOrWhiteSpace(ReviewReason);
+    public bool HasTeacherNote => !string.IsNullOrWhiteSpace(TeacherNote);
+    public bool HasScore => Result.ShowScore;
+    public bool IsManualConfirmed => Result.IsManual;
+
+    public bool IsCorrectVerdict => Verdict == GradingVerdict.Correct;
+    public bool IsPartialVerdict => Verdict == GradingVerdict.Partial;
+    public bool IsIncorrectVerdict => Verdict == GradingVerdict.Incorrect;
+
+    public bool HasConfidence => Result.Confidence.HasValue;
+    public double ConfidenceRatio => Result.Confidence is double c ? Math.Clamp(c, 0d, 1d) : 0d;
+    public IBrush ConfidenceFillBrush => GradingPalette.ConfidenceBrush(Result.Confidence ?? 0d);
+
     public string ConfidenceText => Result.Confidence is double confidence
         ? $"置信度 {confidence * 100d:0}%"
         : "置信度未知";
 
-    public string ScoreText => Result.ShowScore ? $"分值 {Result.Score:0.##}" : string.Empty;
+    public string ScoreText => Result.ShowScore ? $"{Result.Score:0.##} 分" : string.Empty;
 
     /// <summary>低置信度：与 GradingResult.FromJson 的 0.6 阈值保持一致。</summary>
     public bool IsLowConfidence => Result.Confidence is < 0.6d;
@@ -226,10 +269,42 @@ public sealed class GradingQuestionRowViewModel : ObservableObject
 
     public IBrush HighlightBrush => HighlightKind switch
     {
-        GradingHighlightKind.ManualReview => ManualReviewBrush,
-        GradingHighlightKind.Warning => WarningBrush,
-        _ => PaperBrush,
+        GradingHighlightKind.ManualReview => ManualReviewCardBrush,
+        GradingHighlightKind.Warning => WarningCardBrush,
+        _ => NormalCardBrush,
     };
+
+    public IBrush AccentStripeBrush =>
+        GradingPalette.VerdictSolidBrush(Result.Verdict, NeedsManualReview, IsUnstable);
+
+    public IBrush VerdictPillBackground =>
+        GradingPalette.VerdictPillBackground(Result.Verdict, NeedsManualReview, IsUnstable);
+
+    public IBrush VerdictPillForeground =>
+        GradingPalette.VerdictPillForeground(Result.Verdict, NeedsManualReview, IsUnstable);
+
+    public string StatusFlagText => NeedsManualReview
+        ? "待人工审查"
+        : IsUnstable
+            ? "两次不一致"
+            : ModelAnswerDiffers
+                ? "自解有差异"
+                : IsLowConfidence
+                    ? "置信度偏低"
+                    : IsManualConfirmed
+                        ? "已人工确认"
+                        : string.Empty;
+
+    public bool HasStatusFlag => !string.IsNullOrEmpty(StatusFlagText);
+
+    /// <summary>用于快捷改判按钮：即使判定值相同，待人工审查或未确认状态也触发确认。</summary>
+    public void ApplyQuickVerdict(GradingVerdict verdict)
+    {
+        if (_selectedVerdict.Value != verdict)
+            SelectedVerdict = GradingVerdictOption.From(verdict);
+        else if (NeedsManualReview || IsUnstable || !IsManualConfirmed)
+            _overrideVerdict(verdict);
+    }
 
     private static string Display(string? value) => string.IsNullOrWhiteSpace(value) ? "—" : value;
 
@@ -252,7 +327,7 @@ public sealed record ManualReviewQueueItemViewModel(
     Guid PageId, string QuestionId, string Display, string? Reason);
 
 /// <summary>
-/// 批改进程横幅里的一行逐题日志：第几页 / 第几题 / 判定，带「待人工审查」「待复核」标记。
+/// 批改进程横幅里的一行逐题日志：第几页 / 第几题 / 判定，带「待人工审查」「待复核」标记与答案/置信度提示。
 /// 只在批改运行期间存在，由 <see cref="BatchWorkspaceViewModel"/> 在每题算完后追加。
 /// </summary>
 public sealed record GradingLiveEntry(
@@ -264,9 +339,41 @@ public sealed record GradingLiveEntry(
     string QuestionId,
     GradingVerdict Verdict,
     bool NeedsManualReview,
-    bool Unstable)
+    bool Unstable,
+    string? StudentAnswer = null,
+    double? Confidence = null)
 {
     public string Display =>
         $"第 {PageIndex} 页 · {PageLabel} · 第 {QuestionId} 题 · {GradingVerdictOption.LabelFor(Verdict)}" +
         (NeedsManualReview ? " · 待人工审查" : Unstable ? " · 待复核" : string.Empty);
+
+    public string LocationTag => $"P{PageIndex} · Q{QuestionId}";
+
+    public string VerdictLabel => GradingVerdictOption.LabelFor(Verdict);
+
+    public IBrush VerdictDotBrush => GradingPalette.VerdictSolidBrush(Verdict, NeedsManualReview, Unstable);
+
+    public IBrush VerdictPillBackground => GradingPalette.VerdictPillBackground(Verdict, NeedsManualReview, Unstable);
+
+    public IBrush VerdictPillForeground => GradingPalette.VerdictPillForeground(Verdict, NeedsManualReview, Unstable);
+
+    public string ConfidenceLabel => Confidence is double c ? $"{c * 100d:0}%" : string.Empty;
+
+    public bool HasConfidence => Confidence.HasValue;
+
+    public string AnswerHint
+    {
+        get
+        {
+            if (string.IsNullOrWhiteSpace(StudentAnswer)) return string.Empty;
+            var trimmed = StudentAnswer.ReplaceLineEndings(" ").Trim();
+            return trimmed.Length <= 14 ? trimmed : trimmed[..14] + "…";
+        }
+    }
+
+    public bool HasAnswerHint => !string.IsNullOrEmpty(AnswerHint);
+
+    public string FlagLabel => NeedsManualReview ? "待人工审查" : Unstable ? "待复核" : string.Empty;
+
+    public bool HasFlag => NeedsManualReview || Unstable;
 }

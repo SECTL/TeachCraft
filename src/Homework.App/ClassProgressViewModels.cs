@@ -10,13 +10,18 @@ namespace Homework.App;
 /// </summary>
 public sealed class ClassProgressRowViewModel : ObservableObject
 {
-    public ClassProgressRowViewModel(ClassProgressRow row, bool exported)
+    public ClassProgressRowViewModel(
+        ClassProgressRow row,
+        bool exported,
+        GradingVerdictBreakdown? breakdown = null)
     {
         Row = row;
         Exported = exported;
+        Breakdown = breakdown ?? GradingVerdictBreakdown.Empty;
     }
 
     public ClassProgressRow Row { get; }
+    public GradingVerdictBreakdown Breakdown { get; }
 
     public Guid StudentId => Row.StudentId;
     public Guid ClassId => Row.ClassId;
@@ -29,6 +34,13 @@ public sealed class ClassProgressRowViewModel : ObservableObject
     public int TotalCount => Row.TotalCount;
     public int ErrorCount => Row.ErrorCount;
     public int ManualReviewCount => Row.ManualReviewCount;
+
+    public int CorrectCount => Breakdown.Correct;
+    public int PartialCount => Breakdown.Partial;
+    public int IncorrectCount => Breakdown.Incorrect;
+    public int OtherCount => Breakdown.Blank + Breakdown.Unreadable;
+    public int PendingQuestionCount => Math.Max(0, TotalCount - GradedCount);
+    public string AccuracyText => Breakdown.Total == 0 ? "—" : Breakdown.AccuracyText;
 
     /// <summary>提交情况：还没匹配页是「未匹配」，缺页给差额，交齐给「已交齐」。</summary>
     public string SubmissionText => PageCount == 0 ? "未匹配"

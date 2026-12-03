@@ -126,19 +126,20 @@ public sealed class GradingRegionOverlay : Control
                 context.DrawRectangle(IdlePen, pixel);
             }
 
-            DrawBadge(context, row.Id, pixel);
+            DrawBadge(context, row.Id, pixel, row.IsSelected);
         }
     }
 
     /// <summary>题号徽标贴在区域上沿；超出画布顶时落回框内，保证始终可见。</summary>
-    private static void DrawBadge(DrawingContext context, string id, Rect pixel)
+    private static void DrawBadge(DrawingContext context, string id, Rect pixel, bool isSelected)
     {
         var text = new FormattedText(
             id, CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
             BadgeTypeface, BadgeFontSize, BadgeForeground);
         var badge = new Rect(pixel.Left, pixel.Top - text.Height - BadgePadding, text.Width + BadgePadding * 2, text.Height + BadgePadding * 2);
         if (badge.Top < 0) badge = new Rect(badge.X, pixel.Top + 2, badge.Width, badge.Height);
-        context.FillRectangle(BadgeFill, badge);
+        var fill = isSelected ? BadgeFill : new SolidColorBrush(Color.FromArgb(0xCC, 0x3D, 0x3B, 0x36));
+        context.DrawRectangle(fill, null, badge, 4, 4);
         context.DrawText(text, new Point(badge.Left + BadgePadding, badge.Top + BadgePadding));
     }
 }

@@ -1,7 +1,9 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using Avalonia;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Homework.App.Grading;
 using Homework.Core;
 using Homework.Core.Export;
 using Homework.Core.Grading;
@@ -41,8 +43,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private StudentFilter _studentFilter = StudentFilter.Unmatched;
     private string _searchText = string.Empty;
 
-    private static readonly IComparer<string> QuestionIdOrder =
-        Comparer<string>.Create(CompareQuestionIds);
+    private static readonly IComparer<string> QuestionIdOrder = GradingStatistics.QuestionIdComparer;
 
     private enum StudentFilter
     {
@@ -74,8 +75,21 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private int _livePageIndex;
     private int _liveQuestionOrdinal;
     private int _liveCompleted;
-    private readonly Dictionary<Guid, List<GradingResult>> _livePreviewMarks = [];
+    private Guid? _liveActivePageId;
+    private string? _liveActiveQuestionId;
+    private string _liveActiveQuestionLabel = string.Empty;
+    private NormalizedRect? _liveActiveQuestionRect;
+    private string _liveElapsedText = "00:00";
+    private Stopwatch? _liveStopwatch;
+    private GradingVerdictBreakdown _liveVerdictBreakdown = GradingVerdictBreakdown.Empty;
+    private GradingCompletionSummary? _lastGradingSummary;
+    private readonly Dictionary<Guid, List<GradingCanvasItem>> _livePreviewMarks = [];
     private IReadOnlyList<GradingResult> _previewGradingMarks = [];
+    private IReadOnlyList<GradingCanvasItem> _canvasGradingItems = [];
+    private bool _showGradingRegionFrames = true;
+    private bool _isLiveLogExpanded = true;
+    private string? _selectedGradingQuestionId;
+    private bool _isReviewPanelExpanded;
 
     public BatchWorkspaceViewModel(HomeworkBatch batch, IFillInEngine? fillInEngine = null)
     {
@@ -127,6 +141,36 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public string ManualReviewSummary => $"共 {ManualReviewQuestionCount} 题待审查";
 
     public string SelectedPageManualReviewSummary => $"共 {SelectedPageManualReviewCount} 题待审查";
+
+    public GradingVerdictBreakdown SelectedPageGradingBreakdown =>
+        _selectedPage?.GradingBreakdown ?? GradingVerdictBreakdown.Empty;
+
+    public int SelectedPageOtherCount =>
+        SelectedPageGradingBreakdown.Blank + SelectedPageGradingBreakdown.Unreadable;
+
+    public string SelectedPageGradingHeadline
+    {
+        get
+        {
+            if (_selectedPage is null || !_selectedPage.HasGrading) return string.Empty;
+            var b = SelectedPageGradingBreakdown;
+            return b.HasScore
+                ? $"全对 {b.CorrectScore:0.##} / {b.TotalScore:0.##} 分 · 正确率 {b.AccuracyText}"
+                : $"全对 {b.Correct} / {b.Total} 题 · 正确率 {b.AccuracyText}";
+        }
+    }
+
+    public string? SelectedGradingQuestionId
+    {
+        get => _selectedGradingQuestionId;
+        private set => SetProperty(ref _selectedGradingQuestionId, value);
+    }
+
+    public bool IsReviewPanelExpanded
+    {
+        get => _isReviewPanelExpanded;
+        set => SetProperty(ref _isReviewPanelExpanded, value);
+    }
 
     public bool HasSelectedPage => _selectedPage is not null;
 
@@ -384,7 +428,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public bool IsSelectingFillInRegion
     {
         get => _isSelectingFillInRegion;
-        set => SetProperty(ref _isSelectingFillInRegion, value);
+        set
+        {
+            if (!SetProperty(ref _isSelectingFillInRegion, value)) return;
+            OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+        }
     }
 
     /// <summary>框选控件双向绑定的草稿矩形；只有点「应用」才写回批次或单页。</summary>
@@ -412,17 +460,26 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private void SetSelectedPage(PageItemViewModel? page)
     {
         var resolved = page is null ? null : _allPages.FirstOrDefault(p => p.Id == page.Id) ?? page;
+        var pageChanged = _selectedPage?.Id != resolved?.Id;
         if (!ReferenceEquals(_selectedPage, resolved))
         {
             foreach (var item in _allPages) item.IsSelected = false;
             _selectedPage = resolved;
             if (resolved is not null) resolved.IsSelected = true;
+            if (pageChanged)
+            {
+                _selectedGradingQuestionId = null;
+                OnPropertyChanged(nameof(SelectedGradingQuestionId));
+            }
             OnPropertyChanged(nameof(SelectedPage));
             OnPropertyChanged(nameof(CanApplyPerPage));
         }
         OnPropertyChanged(nameof(HasSelectedPage));
         OnPropertyChanged(nameof(HasSelectedPageGrading));
         OnPropertyChanged(nameof(GradingEmptyText));
+        OnPropertyChanged(nameof(IsViewingLiveActivePage));
+        OnPropertyChanged(nameof(ShowJumpToLivePage));
+        OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
         RefreshGradingQuestions();
         RebuildPreviewGradingMarks();
         PreviewImagePath = _selectedPage?.ThumbnailPath ?? string.Empty;
@@ -676,9 +733,17 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             {
                 if (_showOnlyNeedsManualReview && !pair.Value.NeedsManualReview) continue;
                 var questionId = pair.Key;
+                var selected = string.Equals(questionId, _selectedGradingQuestionId, StringComparison.Ordinal);
                 GradingQuestions.Add(new GradingQuestionRowViewModel(
-                    questionId, pair.Value, verdict => OverrideVerdict(questionId, verdict)));
+                    questionId, pair.Value, verdict => OverrideVerdict(questionId, verdict), selected));
             }
+        }
+
+        if (_selectedGradingQuestionId is not null &&
+            GradingQuestions.All(q => !string.Equals(q.QuestionId, _selectedGradingQuestionId, StringComparison.Ordinal)))
+        {
+            _selectedGradingQuestionId = null;
+            OnPropertyChanged(nameof(SelectedGradingQuestionId));
         }
 
         OnPropertyChanged(nameof(HasGradingQuestions));
@@ -687,30 +752,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowManualReviewEmptyState));
         OnPropertyChanged(nameof(SelectedPageManualReviewCount));
         OnPropertyChanged(nameof(SelectedPageManualReviewSummary));
+        OnPropertyChanged(nameof(SelectedPageGradingBreakdown));
+        OnPropertyChanged(nameof(SelectedPageOtherCount));
+        OnPropertyChanged(nameof(SelectedPageGradingHeadline));
         OnPropertyChanged(nameof(ManualReviewQuestionCount));
         OnPropertyChanged(nameof(ManualReviewSummary));
         OnPropertyChanged(nameof(HasSelectedPageGrading));
         RebuildManualReviewQueue();
         OnPropertyChanged(nameof(PendingManualQuestionHint));
-    }
-
-    private static int CompareQuestionIds(string x, string y)
-    {
-        var left = x.Split('.');
-        var right = y.Split('.');
-        for (var i = 0; i < Math.Min(left.Length, right.Length); i++)
-        {
-            if (int.TryParse(left[i], out var a) && int.TryParse(right[i], out var b))
-            {
-                if (a != b) return a.CompareTo(b);
-            }
-            else
-            {
-                var text = string.CompareOrdinal(left[i], right[i]);
-                if (text != 0) return text;
-            }
-        }
-        return left.Length.CompareTo(right.Length);
     }
 
     public void MatchStudent(StudentRowViewModel student)
@@ -1214,6 +1263,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _selectedPage = null;
         _selectedStudent = null;
         _selectedClassFilter = null;
+        _selectedGradingQuestionId = null;
+        _isReviewPanelExpanded = false;
+        _lastGradingSummary = null;
+        _canvasGradingItems = [];
+        BatchHotspots.Clear();
         ProgressRows.Clear();
         ProgressClassFilters.Clear();
         _progressAllRows.Clear();
@@ -1223,6 +1277,15 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(SelectedPage));
         OnPropertyChanged(nameof(SelectedStudent));
         OnPropertyChanged(nameof(SelectedClassFilter));
+        OnPropertyChanged(nameof(SelectedGradingQuestionId));
+        OnPropertyChanged(nameof(IsReviewPanelExpanded));
+        OnPropertyChanged(nameof(LastGradingSummary));
+        OnPropertyChanged(nameof(HasGradingCompletionSummary));
+        OnPropertyChanged(nameof(CanvasGradingItems));
+        OnPropertyChanged(nameof(HasBatchHotspots));
+        OnPropertyChanged(nameof(BatchGradingBreakdown));
+        OnPropertyChanged(nameof(BatchOtherCount));
+        OnPropertyChanged(nameof(BatchAccuracyText));
         OnPropertyChanged(nameof(IsProgressView));
         OnPropertyChanged(nameof(ProgressClassFilter));
         OnPropertyChanged(nameof(ProgressSearchText));
@@ -1620,6 +1683,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             if (!SetProperty(ref _isGradingLive, value)) return;
             OnPropertyChanged(nameof(ShowBusyOverlay));
+            OnPropertyChanged(nameof(IsViewingLiveActivePage));
+            OnPropertyChanged(nameof(ShowJumpToLivePage));
+            OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
+            OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
         }
     }
 
@@ -1642,6 +1709,94 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public int LiveGradingValue => _liveCompleted;
     public int LiveGradingMaximum => _livePageCount * _liveQuestionCount;
 
+    public string LivePercentText => LiveGradingMaximum <= 0
+        ? "0%"
+        : $"{Math.Round(100d * _liveCompleted / LiveGradingMaximum):0}%";
+
+    public string LiveElapsedText => _liveElapsedText;
+
+    public string LiveCurrentFocusText
+    {
+        get
+        {
+            if (_livePageCount == 0 || _liveActivePageId is not { } pageId) return string.Empty;
+            var owner = _livePageLabels.GetValueOrDefault(pageId, string.Empty);
+            return string.IsNullOrEmpty(_liveActiveQuestionId)
+                ? owner
+                : $"{owner} · 第 {_liveActiveQuestionId} 题";
+        }
+    }
+
+    public GradingVerdictBreakdown LiveVerdictBreakdown => _liveVerdictBreakdown;
+    public int LiveOtherCount => _liveVerdictBreakdown.Blank + _liveVerdictBreakdown.Unreadable;
+    public int LivePendingCount => Math.Max(0, LiveGradingMaximum - _liveCompleted);
+
+    public bool IsViewingLiveActivePage =>
+        _isGradingLive && _selectedPage is not null && _liveActivePageId == _selectedPage.Id;
+
+    public bool ShowJumpToLivePage =>
+        _isGradingLive && _liveActivePageId is not null && !IsViewingLiveActivePage;
+
+    public GradingCanvasActiveQuestion? ActiveLiveCanvasQuestion =>
+        IsViewingLiveActivePage && _liveActiveQuestionRect is { } rect && _liveActiveQuestionId is { } qid
+            ? new GradingCanvasActiveQuestion(
+                qid,
+                _liveActiveQuestionLabel,
+                rect,
+                _livePageIndex,
+                _livePageCount,
+                _liveQuestionOrdinal,
+                _liveQuestionCount)
+            : null;
+
+    public bool IsLiveLogExpanded
+    {
+        get => _isLiveLogExpanded;
+        set => SetProperty(ref _isLiveLogExpanded, value);
+    }
+
+    public void ToggleLiveLogExpanded() => IsLiveLogExpanded = !IsLiveLogExpanded;
+
+    public void ToggleReviewPanelExpanded() => IsReviewPanelExpanded = !IsReviewPanelExpanded;
+
+    public void ToggleShowGradingRegionFrames() => ShowGradingRegionFrames = !ShowGradingRegionFrames;
+
+    public GradingCompletionSummary? LastGradingSummary
+    {
+        get => _lastGradingSummary;
+        private set
+        {
+            if (!SetProperty(ref _lastGradingSummary, value)) return;
+            OnPropertyChanged(nameof(HasGradingCompletionSummary));
+            OnPropertyChanged(nameof(LastGradingOtherCount));
+        }
+    }
+
+    public bool HasGradingCompletionSummary => _lastGradingSummary is not null;
+
+    public int LastGradingOtherCount => _lastGradingSummary is { } s
+        ? s.Breakdown.Blank + s.Breakdown.Unreadable
+        : 0;
+
+    public void DismissGradingSummary() => LastGradingSummary = null;
+
+    /// <summary>批改完成后一键筛出所有待人工审查的页并跳到第一题。</summary>
+    public void ReviewNeedsManualFromSummary()
+    {
+        LastGradingSummary = null;
+        ShowOnlyNeedsManualReview = true;
+        if (ManualReviewQueue.Count > 0)
+            JumpToManualReview(ManualReviewQueue[0]);
+    }
+
+    /// <summary>批改进行中若用户切走看别的页，可点横幅里的跳转按钮回到正在批改的页。</summary>
+    public void JumpToLiveActivePage()
+    {
+        if (_liveActivePageId is not { } pageId) return;
+        var page = _allPages.FirstOrDefault(p => p.Id == pageId);
+        if (page is not null) SetSelectedPage(page);
+    }
+
     /// <summary>
     /// 当前预览页要叠在画布上的标记：空闲时是已提交结果，批改中是该页已算出的实时结果。
     /// 每次变化都会通知，窗口据此重画透明标记层。
@@ -1649,26 +1804,78 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public IReadOnlyList<GradingResult> PreviewGradingMarks => _previewGradingMarks;
     public bool HasPreviewGradingMarks => _previewGradingMarks.Count > 0;
 
+    /// <summary>画布矢量交互叠加层使用的题目条目（带题号与标签）。</summary>
+    public IReadOnlyList<GradingCanvasItem> CanvasGradingItems => _canvasGradingItems;
+
+    public bool ShowGradingRegionFrames
+    {
+        get => _showGradingRegionFrames;
+        set
+        {
+            if (!SetProperty(ref _showGradingRegionFrames, value)) return;
+            OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+        }
+    }
+
+    /// <summary>只要画布上有已批结果或正在批改当前页（且未进填涂框选 / 人工点框模式），就显示矢量交互层。</summary>
+    public bool ShowCanvasInspectionOverlay =>
+        !_isSelectingFillInRegion && !_isManualGrading &&
+        (_canvasGradingItems.Count > 0 || ActiveLiveCanvasQuestion is not null);
+
+    /// <summary>画布点击或右侧卡片点击共用：同步选中某道题并在两侧高亮。</summary>
+    public void SelectGradingQuestion(string? questionId)
+    {
+        var normalized = string.IsNullOrWhiteSpace(questionId) ? null : questionId;
+        if (string.Equals(_selectedGradingQuestionId, normalized, StringComparison.Ordinal)) return;
+        _selectedGradingQuestionId = normalized;
+        foreach (var row in GradingQuestions)
+            row.IsSelected = normalized is not null && string.Equals(row.QuestionId, normalized, StringComparison.Ordinal);
+        OnPropertyChanged(nameof(SelectedGradingQuestionId));
+    }
+
     private static GradingResult[] CommittedPreviewMarks(PageItemViewModel? page) =>
         page?.Page.Grading is { Count: > 0 } grading
             ? grading.OrderBy(p => p.Key, QuestionIdOrder).Select(p => p.Value).ToArray()
             : [];
+
+    private IReadOnlyList<GradingCanvasItem> CommittedCanvasItems(PageItemViewModel? page)
+    {
+        if (page?.Page.Grading is not { Count: > 0 } grading) return [];
+        var labels = _selectedGradingTemplate?.Questions.ToDictionary(q => q.Id, q => q.Label, StringComparer.Ordinal);
+        return grading
+            .OrderBy(p => p.Key, QuestionIdOrder)
+            .Select(p => new GradingCanvasItem(
+                p.Key,
+                labels is not null && labels.TryGetValue(p.Key, out var label) ? label : $"第 {p.Key} 题",
+                p.Value))
+            .ToArray();
+    }
 
     /// <summary>按当前选中页重建画布标记；批改中切到本轮页就显示该页已累积的实时结果（还没有就清空从头累积），非本轮页维持已提交结果。</summary>
     private void RebuildPreviewGradingMarks()
     {
         if (_isGradingLive && _selectedPage is not null && _livePageIds?.Contains(_selectedPage.Id) == true)
         {
-            _previewGradingMarks = _livePreviewMarks.TryGetValue(_selectedPage.Id, out var bucket)
-                ? bucket.ToArray()
-                : [];
+            if (_livePreviewMarks.TryGetValue(_selectedPage.Id, out var bucket))
+            {
+                _canvasGradingItems = bucket.ToArray();
+                _previewGradingMarks = bucket.Select(i => i.Result).ToArray();
+            }
+            else
+            {
+                _canvasGradingItems = [];
+                _previewGradingMarks = [];
+            }
         }
         else
         {
+            _canvasGradingItems = CommittedCanvasItems(_selectedPage);
             _previewGradingMarks = CommittedPreviewMarks(_selectedPage);
         }
         OnPropertyChanged(nameof(PreviewGradingMarks));
         OnPropertyChanged(nameof(HasPreviewGradingMarks));
+        OnPropertyChanged(nameof(CanvasGradingItems));
+        OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
     }
 
     private void NotifyLiveProgress()
@@ -1678,7 +1885,16 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(LiveGradingProgressText));
         OnPropertyChanged(nameof(LiveGradingValue));
         OnPropertyChanged(nameof(LiveGradingMaximum));
+        OnPropertyChanged(nameof(LivePercentText));
+        OnPropertyChanged(nameof(LiveElapsedText));
+        OnPropertyChanged(nameof(LiveCurrentFocusText));
+        OnPropertyChanged(nameof(LiveVerdictBreakdown));
+        OnPropertyChanged(nameof(LiveOtherCount));
+        OnPropertyChanged(nameof(LivePendingCount));
     }
+
+    private static string FormatElapsed(TimeSpan elapsed) =>
+        $"{(int)elapsed.TotalMinutes:00}:{elapsed.Seconds:00}";
 
     /// <summary>
     /// 批改循环里的界面更新：有 Avalonia 应用就投递到 UI 线程并等它执行完——
@@ -1698,6 +1914,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     {
         RunOnUi(() =>
         {
+            LastGradingSummary = null;
             IsGradingLive = true;
             _livePageIds = targets.Select(p => p.Id).ToHashSet();
             _livePageLabels = targets.ToDictionary(
@@ -1708,52 +1925,85 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             _livePageIndex = 0;
             _liveQuestionOrdinal = 0;
             _liveCompleted = 0;
+            _liveActivePageId = null;
+            _liveActiveQuestionId = null;
+            _liveActiveQuestionLabel = string.Empty;
+            _liveActiveQuestionRect = null;
+            _liveElapsedText = "00:00";
+            _liveStopwatch = Stopwatch.StartNew();
+            _liveVerdictBreakdown = GradingVerdictBreakdown.Empty;
+            foreach (var p in _allPages) p.IsLiveGradingTarget = false;
             _livePreviewMarks.Clear();
             LiveGradingEntries.Clear();
             OnPropertyChanged(nameof(LivePageCount));
             OnPropertyChanged(nameof(LiveQuestionCount));
+            OnPropertyChanged(nameof(IsViewingLiveActivePage));
+            OnPropertyChanged(nameof(ShowJumpToLivePage));
+            OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
             NotifyLiveProgress();
             RebuildPreviewGradingMarks();
         });
     }
 
-    private void UpdateLivePage(int pageOrdinal)
+    private void UpdateLivePage(Guid pageId, int pageOrdinal)
     {
         if (!_isGradingLive) return;
         _livePageIndex = pageOrdinal;
         _liveQuestionOrdinal = 1;
+        _liveActivePageId = pageId;
+        _liveActiveQuestionId = null;
+        _liveActiveQuestionLabel = string.Empty;
+        _liveActiveQuestionRect = null;
+        if (_liveStopwatch is not null) _liveElapsedText = FormatElapsed(_liveStopwatch.Elapsed);
+        foreach (var p in _allPages) p.IsLiveGradingTarget = p.Id == pageId;
+        OnPropertyChanged(nameof(IsViewingLiveActivePage));
+        OnPropertyChanged(nameof(ShowJumpToLivePage));
+        OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
+        OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
         NotifyLiveProgress();
     }
 
-    private void UpdateLiveQuestion(int questionOrdinal)
+    private void UpdateLiveQuestion(int questionOrdinal, GradingQuestion question)
     {
         if (!_isGradingLive) return;
         _liveQuestionOrdinal = questionOrdinal;
+        _liveActiveQuestionId = question.Id;
+        _liveActiveQuestionLabel = question.Label;
+        _liveActiveQuestionRect = question.Rect;
+        if (_liveStopwatch is not null) _liveElapsedText = FormatElapsed(_liveStopwatch.Elapsed);
+        OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
+        OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
         NotifyLiveProgress();
     }
 
     private void AppendLiveEntry(
-        Guid pageId, int pageOrdinal, int questionOrdinal, string questionId, GradingResult result)
+        Guid pageId, int pageOrdinal, int questionOrdinal, GradingQuestion question, GradingResult result)
     {
         if (!_isGradingLive) return; // 收尾之后迟到的回调直接丢弃。
         // 进度先走：日志行出现时进度条必须已经数到这一题。
         _liveCompleted++;
+        _liveVerdictBreakdown = _liveVerdictBreakdown.Add(result);
+        if (_liveStopwatch is not null) _liveElapsedText = FormatElapsed(_liveStopwatch.Elapsed);
         NotifyLiveProgress();
         LiveGradingEntries.Add(new GradingLiveEntry(
             pageOrdinal, _livePageCount, questionOrdinal, _liveQuestionCount,
-            _livePageLabels.GetValueOrDefault(pageId, string.Empty), questionId,
-            result.Verdict, result.NeedsManualReview, result.Unstable));
+            _livePageLabels.GetValueOrDefault(pageId, string.Empty), question.Id,
+            result.Verdict, result.NeedsManualReview, result.Unstable,
+            result.StudentAnswer, result.Confidence));
         if (LiveGradingEntries.Count > LiveEntryCap) LiveGradingEntries.RemoveAt(0);
 
         // 实时标记按页分桶：不管该页是否正在预览都先记下，只有该页正被预览才叠上画布——
         // 切换选中页后，别的页累积的标记不会漏到新页上。
         if (!_livePreviewMarks.TryGetValue(pageId, out var bucket))
             _livePreviewMarks[pageId] = bucket = [];
-        bucket.Add(result);
+        bucket.Add(new GradingCanvasItem(question.Id, question.Label, result));
         if (_selectedPage?.Id != pageId) return;
-        _previewGradingMarks = bucket.ToArray();
+        _canvasGradingItems = bucket.ToArray();
+        _previewGradingMarks = bucket.Select(i => i.Result).ToArray();
         OnPropertyChanged(nameof(PreviewGradingMarks));
         OnPropertyChanged(nameof(HasPreviewGradingMarks));
+        OnPropertyChanged(nameof(CanvasGradingItems));
+        OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
     }
 
     private void EndLiveGrading()
@@ -1768,10 +2018,22 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             _livePageIndex = 0;
             _liveQuestionOrdinal = 0;
             _liveCompleted = 0;
+            _liveActivePageId = null;
+            _liveActiveQuestionId = null;
+            _liveActiveQuestionLabel = string.Empty;
+            _liveActiveQuestionRect = null;
+            _liveElapsedText = "00:00";
+            _liveStopwatch?.Stop();
+            _liveStopwatch = null;
+            _liveVerdictBreakdown = GradingVerdictBreakdown.Empty;
+            foreach (var p in _allPages) p.IsLiveGradingTarget = false;
             _livePreviewMarks.Clear();
             LiveGradingEntries.Clear();
             OnPropertyChanged(nameof(LivePageCount));
             OnPropertyChanged(nameof(LiveQuestionCount));
+            OnPropertyChanged(nameof(IsViewingLiveActivePage));
+            OnPropertyChanged(nameof(ShowJumpToLivePage));
+            OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
             NotifyLiveProgress();
             RebuildPreviewGradingMarks();
         });
@@ -1814,6 +2076,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var results = new List<(Guid PageId, Dictionary<string, GradingResult> Gradings)>();
         var cancelled = false;
         string? authFailure = null;
+        var runClock = Stopwatch.StartNew();
 
         try
         {
@@ -1829,7 +2092,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                     var pageOrdinal = i + 1;
                     var gradings = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
 
-                    await RunOnUiAsync(() => UpdateLivePage(pageOrdinal));
+                    await RunOnUiAsync(() => UpdateLivePage(page.Id, pageOrdinal));
 
                     try
                     {
@@ -1843,7 +2106,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                             if (token.IsCancellationRequested) { cancelled = true; break; }
 
                             var ordinal = questionOrdinal;
-                            await RunOnUiAsync(() => UpdateLiveQuestion(ordinal));
+                            await RunOnUiAsync(() => UpdateLiveQuestion(ordinal, question));
 
                             try
                             {
@@ -1855,7 +2118,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                                 var result = graded with { ShowScore = showScore };
                                 gradings[question.Id] = result;
                                 await RunOnUiAsync(() => AppendLiveEntry(
-                                    page.Id, pageOrdinal, ordinal, question.Id, result));
+                                    page.Id, pageOrdinal, ordinal, question, result));
                             }
                             catch (OperationCanceledException) when (token.IsCancellationRequested)
                             {
@@ -1874,7 +2137,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                                     with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
                                 gradings[question.Id] = unreadable;
                                 await RunOnUiAsync(() => AppendLiveEntry(
-                                    page.Id, pageOrdinal, ordinal, question.Id, unreadable));
+                                    page.Id, pageOrdinal, ordinal, question, unreadable));
                             }
                         }
                     }
@@ -1900,8 +2163,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                             var ordinal = questionOrdinal;
                             await RunOnUiAsync(() =>
                             {
-                                UpdateLiveQuestion(ordinal);
-                                AppendLiveEntry(page.Id, pageOrdinal, ordinal, question.Id, unreadable);
+                                UpdateLiveQuestion(ordinal, question);
+                                AppendLiveEntry(page.Id, pageOrdinal, ordinal, question, unreadable);
                             });
                         }
                     }
@@ -1925,13 +2188,17 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 return;
             }
 
+            runClock.Stop();
             var questionCount = results.Sum(r => r.Gradings.Count);
+            var summaryBreakdown = GradingVerdictBreakdown.FromResults(results.SelectMany(r => r.Gradings.Values));
             RecordChange("AI 批改", () =>
             {
                 foreach (var (pageId, gradings) in results)
                     Batch.SetGrading(pageId, gradings);
             });
 
+            LastGradingSummary = new GradingCompletionSummary(
+                results.Count, questionCount, runClock.Elapsed, summaryBreakdown);
             SetStatus($"批改完成：{results.Count} 页、{questionCount} 题。");
         }
         finally
@@ -2017,6 +2284,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _isManualGrading, value)) return;
+            OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
             if (value && _isQuestionMajor)
             {
                 // 两个批改界面互斥：进人工批改就退出按题批，避免两套叠加层同时生效。
@@ -2869,6 +3137,18 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
     }
 
+    private GradingVerdictBreakdown _batchGradingBreakdown = GradingVerdictBreakdown.Empty;
+
+    public ObservableCollection<BatchHotspotViewModel> BatchHotspots { get; } = [];
+
+    public bool HasBatchHotspots => BatchHotspots.Count > 0;
+
+    public GradingVerdictBreakdown BatchGradingBreakdown => _batchGradingBreakdown;
+
+    public int BatchOtherCount => _batchGradingBreakdown.Blank + _batchGradingBreakdown.Unreadable;
+
+    public string BatchAccuracyText => _batchGradingBreakdown.AccuracyText;
+
     private bool BatchHasAnyGrading => Batch.Pages.Any(p => p.Grading is { Count: > 0 });
 
     private void RebuildProgressRows()
@@ -2878,7 +3158,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var rows = ClassProgressIndex.Build(Batch, _selectedGradingTemplate);
 
         _progressAllRows.Clear();
-        _progressAllRows.AddRange(rows.Select(r => new ClassProgressRowViewModel(r, exported)));
+        _progressAllRows.AddRange(rows.Select(r => new ClassProgressRowViewModel(
+            r, exported, GradingStatistics.ForStudent(Batch, r.StudentId, _selectedGradingTemplate))));
+
+        _batchGradingBreakdown = GradingStatistics.ForBatch(Batch);
+        BatchHotspots.Clear();
+        foreach (var h in GradingStatistics.TopHotspots(Batch, _selectedGradingTemplate, 3))
+            BatchHotspots.Add(new BatchHotspotViewModel(
+                h.QuestionId, h.Label, h.GradedCount, h.IncorrectCount, h.PartialCount, h.ManualReviewCount));
 
         ProgressClassFilters.Clear();
         ProgressClassFilters.Add(new ClassFilterItemViewModel(null));
@@ -2886,8 +3173,29 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _progressClassFilter = ProgressClassFilters.FirstOrDefault(f => f.ClassId == oldFilterId)
                                ?? ProgressClassFilters[0];
         OnPropertyChanged(nameof(ProgressClassFilter));
+        OnPropertyChanged(nameof(BatchGradingBreakdown));
+        OnPropertyChanged(nameof(BatchOtherCount));
+        OnPropertyChanged(nameof(BatchAccuracyText));
+        OnPropertyChanged(nameof(HasBatchHotspots));
+        OnPropertyChanged(nameof(ShowProgressEmptyState));
+        OnPropertyChanged(nameof(ShowProgressNotGradedState));
 
         ApplyProgressFilter();
+    }
+
+    /// <summary>点击进度表顶部高频错题芯片：直接切进按题批并选中该题。</summary>
+    public void OpenHotspotInQuestionMajor(BatchHotspotViewModel? hotspot)
+    {
+        if (hotspot is null) return;
+        if (_selectedGradingTemplate is null)
+        {
+            SetStatus("还没有批改模板，无法进入按题批。");
+            return;
+        }
+        if (!_isQuestionMajor) IsQuestionMajor = true;
+        var row = QuestionMajorQuestions.FirstOrDefault(q => q.QuestionId == hotspot.QuestionId);
+        if (row is not null) SelectQuestionMajorQuestion(row);
+        SetStatus($"已进入按题批「第 {hotspot.QuestionId} 题」。");
     }
 
     private void ApplyProgressFilter()
