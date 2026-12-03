@@ -12,6 +12,9 @@
             <CheckBox Content="启用 AI 批改（默认关闭；只在显式发起批改时连接模型）"
                       IsChecked="{Binding Enabled, Mode=TwoWay}"
                       AutomationProperties.Name="批改开关" />
+            <CheckBox Content="启用 AI 匹配（只发送老师框选的姓名/学号区域，默认关闭）"
+                      IsChecked="{Binding AiMatchingEnabled, Mode=TwoWay}"
+                      AutomationProperties.Name="AI 匹配开关" />
             <CheckBox Content="云存档（导出到老师选定的本机文件夹，不经过网络）"
                       IsChecked="{Binding CloudArchiveEnabled, Mode=TwoWay}"
                       AutomationProperties.Name="云存档开关" />

@@ -422,6 +422,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(HasSelectedPage));
         OnPropertyChanged(nameof(HasSelectedPageGrading));
+        OnPropertyChanged(nameof(HasSelectedPageAiMatchSuggestion));
+        OnPropertyChanged(nameof(SelectedPageAiMatchSuggestionReason));
         OnPropertyChanged(nameof(GradingEmptyText));
         RefreshGradingQuestions();
         RebuildPreviewGradingMarks();
@@ -957,6 +959,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        DraftMatchRegion = null; // 两套框选共用同一个预览面，进填涂框选就退出匹配框选。
+        IsSelectingMatchRegion = false;
         DraftFillInRegion = SelectedPage is null ? null : Batch.EffectiveFillInRegion(SelectedPage.Page);
         ApplyRegionPerPage = false;
         IsSelectingFillInRegion = true;
@@ -1399,6 +1403,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(FillInRegion));
         OnPropertyChanged(nameof(FillInColumns));
         OnPropertyChanged(nameof(FillInRegionSummary));
+        OnPropertyChanged(nameof(MatchRegion));
+        OnPropertyChanged(nameof(HasMatchRegion));
+        OnPropertyChanged(nameof(MatchRegionSummary));
+        OnPropertyChanged(nameof(CanRunAiMatching));
+        OnPropertyChanged(nameof(AiMatchingTip));
+        OnPropertyChanged(nameof(PendingAiMatchSuggestionCount));
         OnPropertyChanged(nameof(ManualReviewQuestionCount));
         OnPropertyChanged(nameof(ManualReviewSummary));
         OnPropertyChanged(nameof(ShowPageFilterEmptyState));
@@ -1492,6 +1502,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private IReadOnlyList<GradingTemplate> _gradingTemplates = Array.Empty<GradingTemplate>();
     private GradingTemplate? _selectedGradingTemplate;
     private bool _gradingEnabled;
+    private bool _aiMatchingEnabled;
     private HomeworkGradingSettings _gradingSettings = HomeworkGradingSettings.Default;
     private bool _isGradingSettingsOpen;
     private bool _isGradingWindowBusy;
@@ -1548,6 +1559,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
         _gradingSettings = settings;
         _gradingEnabled = settings.Enabled;
+        _aiMatchingEnabled = settings.AiMatchingEnabled;
         GradingTemplates = templates;
 
         var keep = _selectedGradingTemplate is not null
@@ -1560,6 +1572,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RebuildProgressRows();
         OnPropertyChanged(nameof(CanRunGrading));
         OnPropertyChanged(nameof(GradingButtonTip));
+        OnPropertyChanged(nameof(CanRunAiMatching));
+        OnPropertyChanged(nameof(AiMatchingTip));
         OnPropertyChanged(nameof(CanEnterManualGrading));
         OnPropertyChanged(nameof(ManualGradingTip));
         OnPropertyChanged(nameof(CanEnterQuestionMajor));
@@ -1985,6 +1999,273 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private static bool SameAnswer(string? left, string? right) =>
         string.Equals(left?.Trim() ?? string.Empty, right?.Trim() ?? string.Empty,
             StringComparison.OrdinalIgnoreCase);
+
+    // ----------------------------- AI 匹配（姓名 / 学号区域框选 + 读取） -----------------------------
+
+    private NormalizedRect? _draftMatchRegion;
+    private bool _isSelectingMatchRegion;
+
+    /// <summary>AI 匹配服务拒绝（401/403）的固定文案标记，与 HttpGradingEngine 的「{label}服务拒绝」一致；命中即整批中止。</summary>
+    private const string MatchAuthRejectedText = "匹配服务拒绝";
+
+    /// <summary>
+    /// 批次级匹配区域：老师框选的姓名 / 学号位置，供 AI 匹配裁切；与填涂区一样不进撤销快照。
+    /// </summary>
+    public NormalizedRect? MatchRegion => Batch.MatchRegion;
+
+    public bool HasMatchRegion => Batch.MatchRegion is not null;
+
+    public string MatchRegionSummary =>
+        Batch.MatchRegion is null ? "匹配区域：未框选" : "匹配区域：已框选";
+
+    public bool IsSelectingMatchRegion
+    {
+        get => _isSelectingMatchRegion;
+        private set => SetProperty(ref _isSelectingMatchRegion, value);
+    }
+
+    /// <summary>框选控件双向绑定的草稿矩形；只有点「应用」才写回批次。</summary>
+    public NormalizedRect? DraftMatchRegion
+    {
+        get => _draftMatchRegion;
+        set => SetProperty(ref _draftMatchRegion, value);
+    }
+
+    /// <summary>有页、开了「启用 AI 匹配」且已框选区域，按钮才放开。</summary>
+    public bool CanRunAiMatching => HasPages && _aiMatchingEnabled && HasMatchRegion;
+
+    /// <summary>按钮悬浮提示：先说清为什么不能点，再说清发送边界（只送框选裁片）。</summary>
+    public string AiMatchingTip => !_aiMatchingEnabled
+        ? "未启用 AI 匹配。请先在「批改设置」里打开「启用 AI 匹配」开关。"
+        : !HasPages
+            ? "还没有作业页，导入后才能匹配。"
+            : !HasMatchRegion
+                ? "先点「框选匹配区域」框出姓名 / 学号的位置。"
+                : "只发送老师框选的姓名 / 学号区域，不含题目与整页。";
+
+    /// <summary>进入匹配区域框选：草稿预填当前区域方便微调；与填涂框选互斥（共用同一预览面）。</summary>
+    public void StartMatchRegionSelection()
+    {
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改匹配区域。");
+            return;
+        }
+
+        if (SelectedPage is null)
+        {
+            SetStatus("请先选择一页作业，再框选匹配区域。");
+            return;
+        }
+
+        IsSelectingFillInRegion = false;
+        DraftFillInRegion = null;
+        DraftMatchRegion = Batch.MatchRegion;
+        IsSelectingMatchRegion = true;
+        SetStatus("在预览上拖动框选姓名 / 学号的位置，完成后点「应用」。");
+    }
+
+    /// <summary>把草稿写回批次级匹配区域；与填涂区一样不进撤销快照，不记撤销步。</summary>
+    public void ApplyMatchRegion()
+    {
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改匹配区域。");
+            return;
+        }
+
+        if (DraftMatchRegion is null || !DraftMatchRegion.IsUsable)
+        {
+            SetStatus("请先框选一个有效的姓名 / 学号区域。");
+            return;
+        }
+
+        try
+        {
+            Batch.SetMatchRegion(DraftMatchRegion.Clamp());
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "应用匹配区域"));
+            return;
+        }
+
+        IsSelectingMatchRegion = false;
+        OnPropertyChanged(nameof(MatchRegion));
+        OnPropertyChanged(nameof(HasMatchRegion));
+        OnPropertyChanged(nameof(MatchRegionSummary));
+        OnPropertyChanged(nameof(CanRunAiMatching));
+        OnPropertyChanged(nameof(AiMatchingTip));
+        SetStatus("匹配区域已保存：AI 匹配只会发送这一块裁片。");
+    }
+
+    public void CancelMatchRegionSelection()
+    {
+        DraftMatchRegion = null;
+        IsSelectingMatchRegion = false;
+        SetStatus("已取消框选。");
+    }
+
+    /// <summary>
+    /// AI 匹配主流程：只处理未匹配页，先解码整页、按批次匹配区域裁出姓名 / 学号裁片，
+    /// 交给读取器（它只看得见裁片，不知道整页），再按名单解析。先算后写：全部页处理完且
+    /// 未取消、未遇鉴权拒绝才一次性写入，整次运行只记一步撤销；取消一个字节都不写。
+    /// 直接命中直接匹配；模糊命中先匹配再置「待确认」建议；未命中 / 歧义 / 超应交页数 /
+    /// 单页失败留待人工，原因写在页级备注（NeedsConfirmation=false，不计入待确认数）。
+    /// </summary>
+    public async Task RunAiMatchingAsync(
+        IRosterMatchReader reader,
+        HomeworkGradingSettings settings,
+        IProgress<int>? progress,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能匹配。");
+            return;
+        }
+
+        if (Batch.MatchRegion is not { } region || !region.IsUsable)
+        {
+            SetStatus("请先点「框选匹配区域」框出姓名 / 学号的位置。");
+            return;
+        }
+
+        var targets = Batch.Pages
+            .Where(p => p.StudentId is null)
+            .OrderBy(p => p.Index)
+            .ToList();
+        if (targets.Count == 0)
+        {
+            SetStatus("没有待匹配的页。");
+            return;
+        }
+
+        var expected = Batch.ExpectedPagesPerStudent;
+        var results = new List<(Guid PageId, RosterMatchDecision Decision)>();
+        var cancelled = false;
+        string? authFailure = null;
+
+        await Task.Run(async () =>
+        {
+            for (var i = 0; i < targets.Count; i++)
+            {
+                if (token.IsCancellationRequested) { cancelled = true; break; }
+
+                var page = targets[i];
+                try
+                {
+                    using var decoded = PageImageDecoder.DecodePage(
+                        page, RosterMatchOptions.MaxEdge, RosterMatchOptions.PdfDpi);
+                    using var crop = GradingRegionCropper.Crop(
+                        decoded.Bitmap, region, RosterMatchOptions.MarginRatio, RosterMatchOptions.MaxEdge);
+                    var reading = await reader.ReadAsync(crop, token).ConfigureAwait(false);
+                    var decision = RosterMatchResolver.Resolve(
+                        reading, Batch.Students, id => Batch.PagesOf(id).Count, expected);
+                    results.Add((page.Id, decision));
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    cancelled = true;
+                    break;
+                }
+                catch (HomeworkException ex) when (
+                    ex.Message.Contains(MatchAuthRejectedText, StringComparison.Ordinal))
+                {
+                    authFailure = ex.UserFacingMessage;
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    // 单页失败只记该页未匹配与原因，不中断整批。
+                    results.Add((page.Id, new RosterMatchDecision(
+                        null, RosterMatchStatus.Unmatched, false, ErrorText.Describe(ex, "AI 匹配"))));
+                }
+
+                progress?.Report((i + 1) * 100 / targets.Count);
+            }
+        });
+
+        if (cancelled || token.IsCancellationRequested)
+        {
+            SetStatus("已取消，未改动。");
+            return;
+        }
+
+        if (authFailure is not null)
+        {
+            SetStatus(authFailure);
+            return;
+        }
+
+        var matched = 0;
+        var suggested = 0;
+        RecordChange("AI 匹配", () =>
+        {
+            foreach (var (pageId, decision) in results)
+            {
+                if (decision.StudentId is not { } studentId)
+                {
+                    Batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(false, decision.Reason));
+                    continue;
+                }
+
+                // 双保险：绝不覆盖已有匹配，也不给已交齐的学生加页。
+                var page = Batch.Pages.FirstOrDefault(p => p.Id == pageId);
+                if (page is null || page.StudentId is not null) continue;
+                if (Batch.PagesOf(studentId).Count >= expected) continue;
+
+                // Batch.Match 会清掉建议标记，模糊命中必须在匹配之后重新写入待确认标记。
+                Batch.Match(pageId, studentId);
+                if (decision.Status == RosterMatchStatus.Suggested)
+                {
+                    Batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(true, decision.Reason));
+                    suggested++;
+                }
+                else
+                {
+                    matched++;
+                }
+            }
+        });
+
+        var unmatched = results.Count - matched - suggested;
+        SetStatus($"AI 匹配完成：直接匹配 {matched} 页 · 待确认 {suggested} 页 · 未匹配 {unmatched} 页。");
+    }
+
+    /// <summary>仍待老师确认的 AI 匹配建议页数；提交前用它拦截提醒（直接读批次，单一事实来源）。</summary>
+    public int PendingAiMatchSuggestionCount =>
+        Batch.Pages.Count(p => p.MatchSuggestion is { NeedsConfirmation: true });
+
+    public bool HasSelectedPageAiMatchSuggestion => SelectedPage?.HasAiMatchSuggestion == true;
+
+    public string SelectedPageAiMatchSuggestionReason =>
+        SelectedPage?.AiMatchSuggestionReason ?? string.Empty;
+
+    /// <summary>确认选中页的 AI 建议：保留匹配、清掉待确认标记，走 RecordChange 可撤销。</summary>
+    public void ConfirmAiMatchSuggestion()
+    {
+        if (SelectedPage is null)
+        {
+            SetStatus("请先选择一页作业。");
+            return;
+        }
+
+        if (SelectedPage.Page.MatchSuggestion is not { NeedsConfirmation: true })
+        {
+            SetStatus("本页没有待确认的 AI 匹配建议。");
+            return;
+        }
+
+        var pageId = SelectedPage.Id;
+        var pageName = SelectedPage.Student?.Name ?? SelectedPage.Label;
+        RecordChange("确认 AI 匹配建议", () => Batch.SetMatchSuggestion(pageId, null));
+        if (Batch.State != HomeworkBatchState.Editing) return;
+        SetStatus($"已确认「{pageName}」的 AI 匹配建议。");
+    }
 
     // ----------------------------- 人工批改（不依赖 AI） -----------------------------
 

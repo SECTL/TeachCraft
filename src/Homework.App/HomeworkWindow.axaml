@@ -324,6 +324,14 @@
                                                             AutomationProperties.Name="生成填涂模板" />
                                                     <Button Classes="mode" Content="清除区域" Click="OnClearRegion"
                                                             AutomationProperties.Name="清除填涂区域" />
+                                                    <Button Classes="mode" Content="框选匹配区域" Click="OnStartMatchRegionSelection"
+                                                            ToolTip.Tip="在预览上框出姓名 / 学号的位置，AI 匹配只发送这一块裁片"
+                                                            AutomationProperties.Name="框选匹配区域" />
+                                                    <Button Classes="mode" Content="AI 匹配" Click="OnRunAiMatching"
+                                                            IsEnabled="{Binding CanRunAiMatching}"
+                                                            ToolTip.Tip="{Binding AiMatchingTip}"
+                                                            ToolTip.ShowOnDisabled="True"
+                                                            AutomationProperties.Name="AI 匹配" />
                                                     <ComboBox Width="148" Classes="field"
                                                               ItemsSource="{Binding GradingTemplates}"
                                                               SelectedItem="{Binding SelectedGradingTemplate, Mode=TwoWay}"
@@ -350,6 +358,8 @@
                                                             AutomationProperties.Name="班级进度表" />
                                                 </WrapPanel>
                                                 <TextBlock Text="{Binding FillInRegionSummary}" Classes="helper"
+                                                           Foreground="{StaticResource InkSoftBrush}" />
+                                                <TextBlock Text="{Binding MatchRegionSummary}" Classes="helper"
                                                            Foreground="{StaticResource InkSoftBrush}" />
                                             </StackPanel>
                                             <!-- 批改三条入口：不随 HasPages 置灰——建模板 / 改设置不需要先有页；
@@ -456,6 +466,13 @@
                                                                 <TextBlock Classes="recognition-badge"
                                                                            Text="{Binding RecognitionBadge}" />
                                                             </Border>
+                                                            <!-- AI 匹配徽标：待确认建议用强调色（橙），未命中 / 失败原因同款展示。 -->
+                                                            <Border Classes="recognition-badge"
+                                                                    IsVisible="{Binding HasAiMatchNote}"
+                                                                    ToolTip.Tip="{Binding AiMatchSuggestionReason}">
+                                                                <TextBlock Classes="recognition-badge"
+                                                                           Text="{Binding AiMatchSuggestionText}" />
+                                                            </Border>
                                                             <Border Classes="badge" HorizontalAlignment="Left"
                                                                     ToolTip.Tip="{Binding GradingBadgeReason}">
                                                                 <TextBlock Text="{Binding GradingBadge}" />
@@ -530,6 +547,18 @@
                                                     IsVisible="{Binding IsSelectingFillInRegion}"
                                                     IsSelectionEnabled="{Binding IsSelectingFillInRegion}"
                                                     Rect="{Binding DraftFillInRegion, Mode=TwoWay}" />
+                                                <!-- AI 匹配区域（只读展示）：老师框选的姓名 / 学号位置，
+                                                     随批次保存、常驻显示，命中穿透交给页面图像。 -->
+                                                <controls:NormalizedRectSelector
+                                                    IsVisible="{Binding HasMatchRegion}"
+                                                    IsHitTestVisible="False"
+                                                    IsSelectionEnabled="False"
+                                                    Rect="{Binding MatchRegion}" />
+                                                <!-- AI 匹配区域框选：草稿矩形，松手即回传，点「应用」写回批次。 -->
+                                                <controls:NormalizedRectSelector
+                                                    IsVisible="{Binding IsSelectingMatchRegion}"
+                                                    IsSelectionEnabled="{Binding IsSelectingMatchRegion}"
+                                                    Rect="{Binding DraftMatchRegion, Mode=TwoWay}" />
                                                 <!-- 人工批改：模板题目区域提示层。只画框提示可点，不参与命中；
                                                      点击命中在代码后置按归一化坐标完成。 -->
                                                 <ItemsControl IsVisible="{Binding IsManualGrading}"
@@ -566,6 +595,19 @@
                                                         Padding="12,5" AutomationProperties.Name="应用填涂区" />
                                                 <Button Classes="ghost top" Content="取消" Click="OnCancelRegion"
                                                         Padding="12,5" AutomationProperties.Name="取消框选" />
+                                            </StackPanel>
+                                        </Border>
+                                        <!-- 匹配区域框选操作条：应用写回批次级区域，取消丢弃草稿。 -->
+                                        <Border Grid.Row="0" ZIndex="10" IsVisible="{Binding IsSelectingMatchRegion}"
+                                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                                Background="{StaticResource CardBrush}"
+                                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                                CornerRadius="8" Padding="8,6" Margin="0,0,0,12">
+                                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                                <Button Classes="primary top" Content="应用" Click="OnApplyMatchRegion"
+                                                        Padding="12,5" AutomationProperties.Name="应用匹配区域" />
+                                                <Button Classes="ghost top" Content="取消" Click="OnCancelMatchRegion"
+                                                        Padding="12,5" AutomationProperties.Name="取消匹配区域框选" />
                                             </StackPanel>
                                         </Border>
                                         <!-- 批改进程横幅：批改期间画布保持可见可缩放，只在预览区顶部叠一条
@@ -821,6 +863,14 @@
                                                 <TextBlock Text="逐题复核" Classes="section-title" />
                                                 <TextBlock Grid.Column="1" Text="REVIEW" Classes="eyebrow" />
                                             </Grid>
+                                            <!-- AI 匹配建议确认：选中页有待确认建议时出现；确认清标记、保留匹配、可撤销。 -->
+                                            <Button Classes="ghost tool" Content="确认 AI 建议" Click="OnConfirmAiMatchSuggestion"
+                                                    IsVisible="{Binding HasSelectedPageAiMatchSuggestion}"
+                                                    ToolTip.Tip="{Binding SelectedPageAiMatchSuggestionReason}"
+                                                    AutomationProperties.Name="确认 AI 建议" />
+                                            <TextBlock Text="{Binding SelectedPageAiMatchSuggestionReason}" Classes="helper"
+                                                       TextWrapping="Wrap"
+                                                       IsVisible="{Binding HasSelectedPageAiMatchSuggestion}" />
                                             <TextBlock Text="{Binding SelectedPageManualReviewSummary}" Classes="helper" />
                                             <TextBlock Text="{Binding GradingEmptyText}" Classes="helper"
                                                        TextWrapping="Wrap"
