@@ -1,5 +1,6 @@
 using Homework.Core;
 using Homework.Core.Grading;
+using Homework.Core.Persistence;
 using Homework.Core.Recognition;
 
 namespace Homework.Core.Models;
@@ -20,18 +21,22 @@ public sealed class HomeworkBatch
     private readonly List<string> _warnings = [];
     private int _unknownCounter;
 
-    private HomeworkBatch(string name)
+    private HomeworkBatch(Guid id, string name, HomeworkBatchState state)
     {
-        Id = Guid.NewGuid();
+        Id = id;
         Name = name;
-        State = HomeworkBatchState.Editing;
+        State = state;
     }
 
-    public static HomeworkBatch Create(string name) => new(name);
+    public static HomeworkBatch Create(string name) =>
+        new(Guid.NewGuid(), name, HomeworkBatchState.Editing);
 
     public Guid Id { get; }
     public string Name { get; }
     public HomeworkBatchState State { get; private set; }
+
+    /// <summary>本机归档最近一次落盘时间；只用于首页排序与展示。</summary>
+    public DateTimeOffset UpdatedAt { get; internal set; } = DateTimeOffset.Now;
 
     /// <summary>每人应交页数，用于判断谁还缺页；默认 1 页。</summary>
     public int ExpectedPagesPerStudent { get; private set; } = 1;
@@ -383,6 +388,124 @@ public sealed class HomeworkBatch
     }
 
     /// <summary>提交：必须至少一页且全部已匹配。</summary>
+    /// <summary>
+    /// 生成可持久化的本机归档快照。只读数据，不改变撤销栈；UpdatedAt 由调用方给出，
+    /// 便于存储层与首页按同一时间排序。
+    /// </summary>
+    public HomeworkBatchSnapshot Snapshot(DateTimeOffset updatedAt)
+    {
+        UpdatedAt = updatedAt;
+        return new HomeworkBatchSnapshot(
+            HomeworkBatchSnapshot.CurrentFormatVersion,
+            Id,
+            Name,
+            State,
+            ExpectedPagesPerStudent,
+            FillInRegion,
+            MatchRegion,
+            FillInColumns,
+            _unknownCounter,
+            updatedAt,
+            _classes.ToArray(),
+            _students.ToArray(),
+            _pages
+                .OrderBy(p => p.Index)
+                .Select(p => new HomeworkPageSnapshot(
+                    p.Id,
+                    p.SourcePath,
+                    p.Kind,
+                    p.SourcePageNumber,
+                    p.Index,
+                    p.StudentId,
+                    p.UnknownLabel,
+                    p.ContentHash,
+                    p.PixelWidth,
+                    p.PixelHeight,
+                    p.IsDuplicateHint,
+                    p.Recognition,
+                    p.MatchSuggestion,
+                    p.FillInRegionOverride,
+                    p.Grading is null ? null : new Dictionary<string, GradingResult>(p.Grading)))
+                .ToArray());
+    }
+
+    /// <summary>
+    /// 从本机归档快照恢复批次。页面 Id 与名单 Id 原样保留，撤销栈由调用方重建；
+    /// 源文件缺失只写警告，不丢页，避免老师打开归档时整批消失。
+    /// </summary>
+    public static HomeworkBatch Restore(HomeworkBatchSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.FormatVersion != HomeworkBatchSnapshot.CurrentFormatVersion)
+            throw new HomeworkException("作业归档版本不受支持，请升级知微后再打开。");
+
+        if (snapshot.Classes.Select(c => c.Id).Distinct().Count() != snapshot.Classes.Count)
+            throw new HomeworkException("作业归档中存在重复班级，已拒绝加载。");
+        if (snapshot.Students.Select(s => s.Id).Distinct().Count() != snapshot.Students.Count)
+            throw new HomeworkException("作业归档中存在重复学生，已拒绝加载。");
+        if (snapshot.Pages.Select(p => p.Id).Distinct().Count() != snapshot.Pages.Count)
+            throw new HomeworkException("作业归档中存在重复页面，已拒绝加载。");
+
+        var batch = new HomeworkBatch(snapshot.Id, snapshot.Name, snapshot.State)
+        {
+            ExpectedPagesPerStudent = Math.Max(1, snapshot.ExpectedPagesPerStudent),
+            FillInRegion = snapshot.FillInRegion,
+            MatchRegion = snapshot.MatchRegion,
+            FillInColumns = snapshot.FillInColumns,
+            UpdatedAt = snapshot.UpdatedAt,
+        };
+        batch._unknownCounter = Math.Max(0, snapshot.UnknownCounter);
+        batch._classes.AddRange(snapshot.Classes);
+        batch._students.AddRange(snapshot.Students);
+
+        var classIds = batch._classes.Select(c => c.Id).ToHashSet();
+        foreach (var student in batch._students)
+            if (!classIds.Contains(student.ClassId))
+                throw new HomeworkException("作业归档中的学生引用了不存在的班级，已拒绝加载。");
+
+        var studentIds = batch._students.Select(s => s.Id).ToHashSet();
+        foreach (var page in snapshot.Pages.OrderBy(p => p.Index))
+        {
+            if (page.StudentId is { } studentId && !studentIds.Contains(studentId))
+                throw new HomeworkException("作业归档中的页面引用了不存在的学生，已拒绝加载。");
+
+            var restored = new HomeworkPage
+            {
+                Id = page.Id,
+                SourcePath = page.SourcePath,
+                Kind = page.Kind,
+                SourcePageNumber = page.SourcePageNumber,
+                UnknownLabel = page.UnknownLabel,
+                ContentHash = page.ContentHash,
+                PixelWidth = page.PixelWidth,
+                PixelHeight = page.PixelHeight,
+            };
+            restored.Index = page.Index;
+            restored.StudentId = page.StudentId;
+            restored.IsDuplicateHint = page.IsDuplicateHint;
+            restored.Recognition = page.Recognition;
+            restored.MatchSuggestion = page.MatchSuggestion;
+            restored.FillInRegionOverride = page.FillInRegionOverride;
+            restored.Grading = page.Grading;
+            batch._pages.Add(restored);
+        }
+
+        batch.Compact();
+        batch.RebuildWarnings();
+        return batch;
+    }
+
+    private void RebuildWarnings()
+    {
+        _warnings.Clear();
+        foreach (var group in _students.GroupBy(s => (s.ClassId, s.Name)).Where(g => g.Count() > 1))
+            _warnings.Add($"班级内存在同名学生：{group.Key.Name}，请核对。");
+
+        var missing = _pages.Count(p => !File.Exists(p.SourcePath));
+        if (missing > 0)
+            _warnings.Add($"{missing} 页的源文件已不存在，预览或导出可能失败；请重新导入这些页。");
+    }
+
     public void Commit()
     {
         EnsureEditing();
