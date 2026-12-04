@@ -7,6 +7,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using TeachCraft.App.Cloud;
 using TeachCraft.App.ControlCenter;
 using TeachCraft.Core.Control;
+using TeachCraft.Core.Integrations;
 using TeachCraft.Core.Oobe;
 using TeachCraft.Core.Tools;
 using TeachCraft.Core.Updating;
@@ -125,7 +126,8 @@ private readonly List<ToolItemViewModel> _teachTools;
         bool? showOobe = null,
         CloudRuntime? cloudRuntime = null,
         IPendingChangelogStore? pendingChangelogStore = null,
-        ControlRuntime? controlRuntime = null)
+        ControlRuntime? controlRuntime = null,
+        WorkBuddyIntegrator? workBuddyIntegrator = null)
     {
         _identity = identity ?? BuildIdentity.Current(typeof(MainViewModel));
         _checkService = checkService;
@@ -163,6 +165,8 @@ private readonly List<ToolItemViewModel> _teachTools;
         ControlCenter = new ControlViewModel(Control, Cloud);
         if (Cloud.Account is { } acct)
             acct.StateChanged += (_, _) => ControlCenter.Refresh();
+
+        WorkBuddy = new WorkBuddyViewModel(workBuddyIntegrator);
 
         // showOobe：null = 按状态自行判断（默认）；true = 强制打开；false = 强制不打开。
         // 判定本身是只读的——不管打开与否都算一遍，这样 --oobe-metrics 能如实反映「该不该弹」。
@@ -252,6 +256,9 @@ private readonly List<ToolItemViewModel> _teachTools;
     /// <summary>集控面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
     [ObservableProperty] private bool _isControlPanelOpen;
 
+    /// <summary>WorkBuddy 一键接入面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
+    [ObservableProperty] private bool _isWorkBuddyPanelOpen;
+
     /// <summary>本进程唯一的云端装配结果。宿主窗口据此给各应用构造只读桥。</summary>
     public CloudRuntime Cloud { get; }
 
@@ -263,6 +270,9 @@ private readonly List<ToolItemViewModel> _teachTools;
 
     /// <summary>集控中心面板状态机。</summary>
     public ControlViewModel ControlCenter { get; }
+
+    /// <summary>WorkBuddy 一键接入面板状态机。</summary>
+    public WorkBuddyViewModel WorkBuddy { get; }
 
     /// <summary>更新面板里显示的当前构建身份（含预览序号与部署形态）。</summary>
     [ObservableProperty] private string _installDescription = "";
@@ -368,7 +378,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     [ObservableProperty] private bool _isTeachActive;
     [ObservableProperty] private bool _isProjectActive;
 
-    public bool IsPanelOpen => IsToolPanelOpen || IsProjectPanelOpen || IsUpdatePanelOpen || IsAccountPanelOpen || IsControlPanelOpen;
+    public bool IsPanelOpen => IsToolPanelOpen || IsProjectPanelOpen || IsUpdatePanelOpen || IsAccountPanelOpen || IsControlPanelOpen || IsWorkBuddyPanelOpen;
     public double PanelWidth { get; private set; } = 452;
     private double _windowWidth = 1200;
     public bool IsExamPaperLayoutPanelOpen => IsToolPanelOpen && SelectedTool?.Kind == ToolKind.ExamPaperLayout;
@@ -408,6 +418,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsUpdatePanelOpen = false;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
+        IsWorkBuddyPanelOpen = false;
         IsProjectActive = false;
         IsToolPanelOpen = true;
         OnPropertyChanged(nameof(IsExamPaperLayoutPanelOpen));
@@ -434,6 +445,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsUpdatePanelOpen = false;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
+        IsWorkBuddyPanelOpen = false;
         IsProjectPanelOpen = true;
         IsProjectActive = true;
         SetStatus("正在查看 分晓 · GradeStrip");
@@ -447,6 +459,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsUpdatePanelOpen = false;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
+        IsWorkBuddyPanelOpen = false;
         IsProjectActive = false;
         SetStatus(DefaultStatusText);
         NotifyPanelChanged();
@@ -477,6 +490,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsProjectPanelOpen = false;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
+        IsWorkBuddyPanelOpen = false;
         IsProjectActive = false;
         IsUpdatePanelOpen = true;
 
@@ -503,6 +517,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsProjectPanelOpen = false;
         IsUpdatePanelOpen = false;
         IsControlPanelOpen = false;
+        IsWorkBuddyPanelOpen = false;
         IsProjectActive = false;
         IsAccountPanelOpen = true;
 
@@ -520,10 +535,29 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsProjectPanelOpen = false;
         IsUpdatePanelOpen = false;
         IsAccountPanelOpen = false;
+        IsWorkBuddyPanelOpen = false;
         IsProjectActive = false;
         IsControlPanelOpen = true;
 
         SetStatus("正在查看 SECTL 集控中心");
+        NotifyPanelChanged();
+    }
+
+    /// <summary>
+    /// 打开 WorkBuddy 一键接入面板。只读探测安装与配置现状，不写磁盘、不唤起外部程序、不联网。
+    /// </summary>
+    public void OpenWorkBuddyPanel()
+    {
+        WorkBuddy.Refresh();
+        IsToolPanelOpen = false;
+        IsProjectPanelOpen = false;
+        IsUpdatePanelOpen = false;
+        IsAccountPanelOpen = false;
+        IsControlPanelOpen = false;
+        IsProjectActive = false;
+        IsWorkBuddyPanelOpen = true;
+
+        SetStatus("正在查看 WorkBuddy 一键接入");
         NotifyPanelChanged();
     }
 
@@ -1018,6 +1052,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     partial void OnIsProjectPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
     partial void OnIsAccountPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
     partial void OnIsControlPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
+    partial void OnIsWorkBuddyPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
 
     private void ApplyFilter()
     {

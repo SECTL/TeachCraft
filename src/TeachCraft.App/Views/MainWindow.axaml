@@ -30,8 +30,7 @@
         <Border Grid.Column="0" Background="{StaticResource SidebarBrush}"
                 BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0">
             <Grid RowDefinitions="Auto,*,Auto" Margin="16,24,16,14">
-                <StackPanel Grid.Row="0">
-                    <StackPanel Orientation="Horizontal" Spacing="11" Margin="4,0,0,0">
+                <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="11" Margin="4,0,0,18">
                         <Viewbox Width="36" Height="36">
                             <Canvas Width="120" Height="120">
                                 <Rectangle Canvas.Left="10" Canvas.Top="10" Width="100" Height="100"
@@ -69,14 +68,16 @@
                             <TextBlock Text="TEACHCRAFT" FontFamily="{StaticResource MonoFont}" FontSize="8"
                                        LetterSpacing="2.4" Foreground="{StaticResource MutedBrush}" />
                         </StackPanel>
-                    </StackPanel>
+                </StackPanel>
 
-                    <Grid ColumnDefinitions="Auto,*" Margin="6,26,6,8">
-                        <TextBlock Grid.Column="0" Text="工作台" FontSize="10" LetterSpacing="1.6"
-                                   Foreground="{StaticResource MutedBrush}" />
-                        <Border Grid.Column="1" Height="1" Background="{StaticResource LineBrush}"
-                                Margin="9,0,0,0" VerticalAlignment="Center" />
-                    </Grid>
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <Grid ColumnDefinitions="Auto,*" Margin="6,6,6,8">
+                            <TextBlock Grid.Column="0" Text="工作台" FontSize="10" LetterSpacing="1.6"
+                                       Foreground="{StaticResource MutedBrush}" />
+                            <Border Grid.Column="1" Height="1" Background="{StaticResource LineBrush}"
+                                    Margin="9,0,0,0" VerticalAlignment="Center" />
+                        </Grid>
 
                     <StackPanel Spacing="2">
                         <Button Classes="nav" Classes.active="{Binding IsAllActive}" Click="OnNavAll" AutomationProperties.Name="全部工具"
@@ -359,20 +360,45 @@
                             </Grid>
                         </Button>
                     </StackPanel>
-                </StackPanel>
 
-                <StackPanel Grid.Row="2" Spacing="7" Margin="6,0">
-                    <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,0,0,8" />
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <Ellipse Width="5" Height="5" Fill="{StaticResource MossBrush}"
-                                 VerticalAlignment="Center" />
-                        <TextBlock Text="LOCAL ONLY" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                                   LetterSpacing="1.6" Foreground="{StaticResource MossBrush}" />
+                    <StackPanel Spacing="7" Margin="6,18,6,8">
+                        <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Ellipse Width="5" Height="5" Fill="{StaticResource MossBrush}"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="LOCAL ONLY" FontFamily="{StaticResource MonoFont}" FontSize="9"
+                                       LetterSpacing="1.6" Foreground="{StaticResource MossBrush}" />
+                        </StackPanel>
+                        <TextBlock Text="文件都在本机处理。联网只有四处，且都由你明确开启：点「检查更新」读取版本号；在「账号与云同步」里主动登录 SECTL 后，由你选择字段并手动上传或拉取共享名单与座位表（云存档也在这一处：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，导出过程不经过网络）；主动开启「启用 SECTL 集控」后保持一条长连接接收大屏指令；使用 AI 批改时，模型只收裁剪后的题目区域；使用 AI 匹配时，只发送老师框选的姓名/学号区域。整页都不会被上传，也不新增第五处联网。四处都默认关闭，关闭时不发送任何信息。" FontSize="10.5"
+                                   LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
                     </StackPanel>
-                    <TextBlock Text="文件都在本机处理。联网只有四处，且都由你明确开启：点「检查更新」读取版本号；在「账号与云同步」里主动登录 SECTL 后，由你选择字段并手动上传或拉取共享名单与座位表（云存档也在这一处：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，导出过程不经过网络）；主动开启「启用 SECTL 集控」后保持一条长连接接收大屏指令；使用 AI 批改时，模型只收裁剪后的题目区域；使用 AI 匹配时，只发送老师框选的姓名/学号区域。整页都不会被上传，也不新增第五处联网。四处都默认关闭，关闭时不发送任何信息。" FontSize="10.5"
-                               LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                </StackPanel>
+                </ScrollViewer>
+
+                <StackPanel Grid.Row="2" Spacing="2" Margin="6,8,6,0">
+                    <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,0,0,6" />
+                    <!-- WorkBuddy 一键接入：纯本机配置与跳转，优先露出便于新手教师查找，并实时映射 Agent 活动态 -->
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
+                            Click="OnWorkBuddyClick" AutomationProperties.Name="WorkBuddy 一键接入">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Path Grid.Column="0" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"
+                                  Data="M 6.2,9.8 L 9.8,6.2 M 4.8,6.8 L 3.3,8.3 A 3,3 0 0 0 7.5,12.5 L 9,11 M 11.2,9.2 L 12.7,7.7 A 3,3 0 0 0 8.5,3.5 L 7,5"
+                                  Stroke="{StaticResource AccentDeepBrush}" StrokeThickness="1.35"
+                                  StrokeLineCap="Round" StrokeJoin="Round" />
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <Ellipse Width="6" Height="6" Fill="{Binding WorkBuddy.AgentStatusDotBrush}"
+                                         IsVisible="{Binding WorkBuddy.HasLiveActivity}" VerticalAlignment="Center" />
+                                <TextBlock Text="WorkBuddy" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Border Grid.Column="2" BorderBrush="#46C6613F" BorderThickness="1"
+                                    CornerRadius="3" Background="#0DD97757" Padding="5,1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding WorkBuddy.SidebarBadgeText}" FontFamily="{StaticResource MonoFont}" FontSize="8.5"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </Border>
+                        </Grid>
+                    </Button>
                     <!-- 检查更新：放在联网说明与版本号之间（原在状态栏右侧） -->
-                    <Button Classes="nav nav-action" Margin="-6,2,-6,0" Padding="6,7" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
                             Click="OnCheckUpdateClick" AutomationProperties.Name="检查更新">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -383,7 +409,7 @@
                         </StackPanel>
                     </Button>
                     <!-- 账号：与「检查更新」并列的另一条可选通道，点开只摆本机状态 -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,7" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
                             Click="OnAccountClick" AutomationProperties.Name="账号与共享名单">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -394,7 +420,7 @@
                         </StackPanel>
                     </Button>
                     <!-- 集控中心：可选第三通道，默认关闭 -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,7" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
                             Click="OnControlClick" AutomationProperties.Name="SECTL 集控中心">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -405,7 +431,7 @@
                         </StackPanel>
                     </Button>
                     <!-- 首次引导：与「检查更新」同属「关于这只盒子」的操作，不占主区版面 -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,7" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
                             Click="OnOpenOobeClick" AutomationProperties.Name="首次引导">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -422,7 +448,7 @@
         </Border>
 
         <!-- ==================== 主区 ==================== -->
-        <Grid Grid.Column="1" RowDefinitions="*,Auto">
+        <Grid Grid.Column="1" RowDefinitions="*,Auto,Auto">
             <ScrollViewer x:Name="MainScroll" Grid.Row="0" VerticalScrollBarVisibility="Auto">
                 <Border MaxWidth="1104" Margin="40,30,40,36" HorizontalAlignment="Center">
                     <StackPanel Spacing="0">
@@ -1092,8 +1118,104 @@
                 </Border>
             </ScrollViewer>
 
+            <!-- WorkBuddy Agent 实时活动条：无需切换窗口，即可看到 Agent 当前步骤、并行路数、进度与最近动作 -->
+            <Border Grid.Row="1" IsVisible="{Binding WorkBuddy.HasLiveActivity}"
+                    Background="#FFFDF9"
+                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="0,1,0,0"
+                    Padding="40,10">
+                <StackPanel Spacing="7">
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Ellipse Width="7" Height="7" Fill="{Binding WorkBuddy.AgentStatusDotBrush}"
+                                     VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding WorkBuddy.AgentStepTitle}"
+                                       FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                            <Border IsVisible="{Binding WorkBuddy.HasParallelBadge}"
+                                    CornerRadius="4" Padding="6,2"
+                                    Background="{StaticResource AccentWashBrush}"
+                                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding WorkBuddy.AgentParallelBadge}"
+                                           FontSize="9.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </Border>
+                            <Border IsVisible="{Binding WorkBuddy.HasAgentFocusLabel}"
+                                    CornerRadius="4" Padding="6,2"
+                                    Background="#F3F0E8" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding WorkBuddy.AgentFocusLabel}"
+                                           FontSize="10" Foreground="{StaticResource InkSoftBrush}" />
+                            </Border>
+                        </StackPanel>
+
+                        <TextBlock Grid.Column="1" Text="{Binding WorkBuddy.AgentSummaryText}"
+                                   FontSize="11" Foreground="{StaticResource MutedBrush}"
+                                   TextTrimming="CharacterEllipsis"
+                                   ToolTip.Tip="{Binding WorkBuddy.AgentSummaryText}"
+                                   VerticalAlignment="Center" />
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding WorkBuddy.AgentProgressText}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                       Foreground="{StaticResource AccentDeepBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding WorkBuddy.AgentUpdatedTimeText}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <Button Content="打开辑册查看" Classes="card-open"
+                                    Padding="9,3" FontSize="10.5"
+                                    IsVisible="{Binding WorkBuddy.AgentHasHomeworkBatch}"
+                                    Click="OnLaunchHomework"
+                                    AutomationProperties.Name="打开辑册查看 WorkBuddy 进度" />
+                            <Button Content="活动详情" Classes="card-open"
+                                    Padding="9,3" FontSize="10.5"
+                                    Click="OnWorkBuddyClick"
+                                    AutomationProperties.Name="查看 WorkBuddy 实时活动详情" />
+                            <Button Content="×" Classes="mini"
+                                    Click="OnDismissWorkBuddyActivity"
+                                    AutomationProperties.Name="关闭 WorkBuddy 活动提示" />
+                        </StackPanel>
+                    </Grid>
+
+                    <ProgressBar IsVisible="{Binding WorkBuddy.IsAgentRunning}"
+                                 IsIndeterminate="{Binding WorkBuddy.IsAgentIndeterminate}"
+                                 Minimum="0" Maximum="100"
+                                 Value="{Binding WorkBuddy.AgentProgressPercent}"
+                                 Height="3" />
+
+                    <ItemsControl ItemsSource="{Binding WorkBuddy.CompactAgentTimeline}"
+                                  IsVisible="{Binding WorkBuddy.HasAgentTimeline}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:WorkBuddyActivityRowViewModel">
+                                <Border Background="{Binding PillBackground}" CornerRadius="4"
+                                        Padding="7,3" Margin="0,2,8,0">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <TextBlock Text="{Binding TimeLabel}"
+                                                   FontFamily="{StaticResource MonoFont}" FontSize="9"
+                                                   Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding Tag}" FontSize="9.5" FontWeight="SemiBold"
+                                                   Foreground="{Binding PillForeground}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding TargetLabel}" FontSize="9.5"
+                                                   Foreground="{StaticResource InkSoftBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding OutcomeText}" FontSize="9.5"
+                                                   Foreground="{StaticResource MutedBrush}"
+                                                   MaxWidth="210" TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+            </Border>
+
             <!-- 状态栏 -->
-            <Border Grid.Row="1" Height="36" Background="{StaticResource PaperBrush}"
+            <Border Grid.Row="2" Height="36" Background="{StaticResource PaperBrush}"
                     BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="40,0">
                 <Grid ColumnDefinitions="Auto,*,Auto">
                     <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8"
@@ -1174,6 +1296,9 @@
                             <views:ControlPanelView x:Name="ControlPanel" DataContext="{Binding ControlCenter}"
                                                     IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsControlPanelOpen}"
                                                     CloseRequested="OnClosePanel" />
+                            <views:WorkBuddyPanelView x:Name="WorkBuddyPanel" DataContext="{Binding WorkBuddy}"
+                                                      IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsWorkBuddyPanelOpen}"
+                                                      CloseRequested="OnClosePanel" />
                         </StackPanel>
                     </ScrollViewer>
                     <views:ExamPaperLayoutPanelView x:Name="ExamLayoutPanel" DataContext="{Binding SelectedTool}"

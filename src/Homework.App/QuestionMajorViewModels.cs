@@ -1,4 +1,6 @@
+using Avalonia.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Homework.App.Grading;
 using Homework.Core.Grading;
 
 namespace Homework.App;
@@ -62,6 +64,40 @@ public sealed partial class QuestionMajorCardViewModel : ObservableObject
     public bool IsCorrect => Verdict == GradingVerdict.Correct;
     public bool IsIncorrect => Verdict == GradingVerdict.Incorrect;
     public bool IsPartial => Verdict == GradingVerdict.Partial;
+
+    public bool IsNeedsReview => Card.Result?.NeedsManualReview == true;
+    public bool IsUnstable => Card.Result?.Unstable == true;
+
+    public IBrush AccentStripeBrush => Card.Result is { } r
+        ? GradingPalette.VerdictSolidBrush(r.Verdict, r.NeedsManualReview, r.Unstable)
+        : GradingPalette.LineBrush;
+
+    public IBrush VerdictPillBackground => Card.Result is { } r
+        ? GradingPalette.VerdictPillBackground(r.Verdict, r.NeedsManualReview, r.Unstable)
+        : GradingPalette.PaperDeepBrush;
+
+    public IBrush VerdictPillForeground => Card.Result is { } r
+        ? GradingPalette.VerdictPillForeground(r.Verdict, r.NeedsManualReview, r.Unstable)
+        : GradingPalette.InkSoftBrush;
+
+    public string StudentAnswerHint
+    {
+        get
+        {
+            var raw = Card.Result?.StudentAnswer;
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+            var singleLine = raw.ReplaceLineEndings(" ").Trim();
+            return singleLine.Length <= 22 ? singleLine : singleLine[..22] + "…";
+        }
+    }
+
+    public bool HasStudentAnswerHint => !string.IsNullOrEmpty(StudentAnswerHint);
+
+    public string ConfidenceText => Card.Result?.Confidence is double c
+        ? $"{c * 100d:0}%"
+        : string.Empty;
+
+    public bool HasConfidence => Card.Result?.Confidence is not null;
 
     [ObservableProperty] private bool _isSelected;
 }

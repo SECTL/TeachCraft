@@ -32,7 +32,7 @@ public sealed class HomeworkBatch
         new(Guid.NewGuid(), name, HomeworkBatchState.Editing);
 
     public Guid Id { get; }
-    public string Name { get; }
+    public string Name { get; private set; }
     public HomeworkBatchState State { get; private set; }
 
     /// <summary>本机归档最近一次落盘时间；只用于首页排序与展示。</summary>
@@ -493,6 +493,38 @@ public sealed class HomeworkBatch
         batch.Compact();
         batch.RebuildWarnings();
         return batch;
+    }
+
+    /// <summary>
+    /// 从外部协同进程（如 TeachCraft.Mcp / WorkBuddy）写入的完整归档快照就地同步本批次，
+    /// 保持现有实例引用不变以便打开的窗口列表与工作区同步刷新。
+    /// </summary>
+    public void ApplyExternalSnapshot(HomeworkBatchSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Id != Id)
+            throw new HomeworkException("外部归档快照与当前批次 Id 不一致，已拒绝同步。");
+
+        var validated = Restore(snapshot);
+        Name = validated.Name;
+        State = validated.State;
+        ExpectedPagesPerStudent = validated.ExpectedPagesPerStudent;
+        FillInRegion = validated.FillInRegion;
+        MatchRegion = validated.MatchRegion;
+        FillInColumns = validated.FillInColumns;
+        UpdatedAt = validated.UpdatedAt;
+        _unknownCounter = validated._unknownCounter;
+
+        _classes.Clear();
+        _classes.AddRange(validated._classes);
+        _students.Clear();
+        _students.AddRange(validated._students);
+        _removedPages.Clear();
+        _pages.Clear();
+        _pages.AddRange(validated._pages);
+
+        Compact();
+        RebuildWarnings();
     }
 
     private void RebuildWarnings()

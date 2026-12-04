@@ -26,6 +26,7 @@ using Homework.Core.Persistence;
 using Homework.Core.Recognition;
 using Homework.Core.Roster;
 using Homework.Core.Scanning;
+using TeachCraft.Core.Integrations;
 using TeachCraft.Shared;
 
 namespace Homework.App;
@@ -69,8 +70,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private readonly IGradingTemplateStore _gradingTemplateStore;
     private readonly IHomeworkBatchStore _batchStore;
     private readonly IGradingEngine? _gradingEngine;
+    private readonly WorkBuddyIntegrator? _workBuddyIntegrator;
     private readonly GradingSettingsViewModel _gradingSettingsViewModel;
-    private readonly List<PageThumbnailCache> _caches = [];
     private ScanTaskWindow? _scanWindow;
     private CancellationTokenSource? _importCts;
     private bool _gradingGateOpen;
@@ -110,7 +111,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
         IHomeworkGradingSettingsStore? gradingSettingsStore = null,
         IGradingTemplateStore? gradingTemplateStore = null,
         IGradingEngine? gradingEngine = null,
-        IHomeworkBatchStore? batchStore = null)
+        IHomeworkBatchStore? batchStore = null,
+        WorkBuddyIntegrator? workBuddyIntegrator = null)
     {
         InitializeComponent();
         DataContext = viewModel;
@@ -124,6 +126,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _gradingTemplateStore = gradingTemplateStore
             ?? (isWalkthrough ? new NoopGradingTemplateStore() : new FileGradingTemplateStore());
         _gradingEngine = gradingEngine;
+        _workBuddyIntegrator = workBuddyIntegrator;
         _gradingSettingsViewModel = new GradingSettingsViewModel(_gradingSettingsStore, ReloadGradingOptions);
         GradingSettingsHost.DataContext = _gradingSettingsViewModel;
         GradingSettingsHost.CloseRequested += OnGradingSettingsClose;
@@ -134,6 +137,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
         Closing += OnWindowClosing;
         ViewModel.PropertyChanged += OnShellPropertyChanged;
         HookLiveWorkspace();
+        if (!isWalkthrough && _batchStore is FileHomeworkBatchStore)
+            viewModel.StartExternalSyncWatcher();
 
         // 滚轮走隧道阶段：先于 ScrollViewer 自身的滚轮滚动，Handled 后只缩放不滚动。
         PreviewScroll.AddHandler(PointerWheelChangedEvent, OnPreviewPointerWheel, RoutingStrategies.Tunnel);
@@ -237,9 +242,20 @@ public partial class HomeworkWindow : Window, IScanImportSink
             return;
         }
 
-        if (e.PropertyName == nameof(BatchWorkspaceViewModel.IsReviewPanelExpanded))
+        if (e.PropertyName is nameof(BatchWorkspaceViewModel.IsReviewPanelExpanded)
+            or nameof(BatchWorkspaceViewModel.HasSelectedPage)
+            or nameof(BatchWorkspaceViewModel.HasSelectedPageGrading)
+            or nameof(BatchWorkspaceViewModel.HasSelectedPageAiMatchSuggestion)
+            or nameof(BatchWorkspaceViewModel.HasSelectedPageAiMatchNote))
         {
             ApplyReviewPanelExpansionLayout();
+            return;
+        }
+
+        if (e.PropertyName == nameof(BatchWorkspaceViewModel.IsGradingSettingsOpen) &&
+            Workspace?.IsGradingSettingsOpen == true)
+        {
+            Dispatcher.UIThread.Post(() => GradingSettingsHost?.BringIntoView(), DispatcherPriority.Loaded);
             return;
         }
 
@@ -253,15 +269,27 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void ApplyReviewPanelExpansionLayout()
     {
         var expanded = Workspace?.IsReviewPanelExpanded == true;
-        if (RightColumnGrid is not null)
+        var hasReviewContent = Workspace is { HasSelectedPage: true } ws &&
+            (ws.HasSelectedPageGrading || ws.HasSelectedPageAiMatchNote);
+        if (RightColumnGrid is { RowDefinitions.Count: >= 2 })
         {
-            RightColumnGrid.RowDefinitions = expanded
-                ? new RowDefinitions("Auto,*")
-                : new RowDefinitions("*,Auto");
+            RightColumnGrid.RowDefinitions[0].Height = expanded
+                ? new GridLength(0, GridUnitType.Pixel)
+                : hasReviewContent
+                    ? new GridLength(47, GridUnitType.Star)
+                    : new GridLength(1, GridUnitType.Star);
+            RightColumnGrid.RowDefinitions[1].Height = expanded
+                ? new GridLength(1, GridUnitType.Star)
+                : hasReviewContent
+                    ? new GridLength(53, GridUnitType.Star)
+                    : GridLength.Auto;
+            RightColumnGrid.InvalidateMeasure();
         }
         if (ReviewSectionBorder is not null)
         {
-            ReviewSectionBorder.MaxHeight = expanded ? double.PositiveInfinity : 280d;
+            ReviewSectionBorder.MaxHeight = expanded || hasReviewContent
+                ? double.PositiveInfinity
+                : 280d;
             ReviewSectionBorder.BorderThickness = expanded ? new Thickness(0) : new Thickness(0, 1, 0, 0);
         }
     }
@@ -412,6 +440,40 @@ public partial class HomeworkWindow : Window, IScanImportSink
     }
 
     // ----------------------------- 导航 -----------------------------
+
+    private async void OnConnectWorkBuddy(object? sender, RoutedEventArgs e)
+    {
+        var integrator = _workBuddyIntegrator ?? new WorkBuddyIntegrator(
+            launcher: _isWalkthrough ? new NoopWorkBuddyLauncher() : new ShellWorkBuddyLauncher());
+        var before = integrator.InspectStatus();
+
+        var confirmTitle = before.IsWorkBuddyDetected
+            ? "一键接入并打开 WorkBuddy？"
+            : "写入本机 WorkBuddy 配置？";
+
+        var clientLine = before.IsWorkBuddyDetected
+            ? "已检测到本机 WorkBuddy；写入后将直接帮你打开 WorkBuddy。"
+            : "当前未检测到已安装的 WorkBuddy，但仍可先把配置写入本机，装好后打开即用。";
+
+        var message =
+            $"将向本机目录写入两项内容（保留其他既有配置）：\n" +
+            $"• {before.McpJsonPath}（合并 \"teachcraft\" MCP 连接）\n" +
+            $"• {before.SkillPath}（教学助手技能包）\n\n" +
+            clientLine;
+
+        var confirmButton = before.IsWorkBuddyDetected ? "接入并打开 WorkBuddy" : "写入配置";
+        if (!await ConfirmDialog.ShowAsync(this, confirmTitle, message, confirmButton, "取消"))
+            return;
+
+        var outcome = integrator.InstallAndLaunch();
+        ViewModel.SetStatus(outcome.Message);
+
+        if (!outcome.Success || !outcome.Launched)
+        {
+            var resultTitle = outcome.Success ? "已完成本机 WorkBuddy 配置" : "接入 WorkBuddy 未完成";
+            await ConfirmDialog.ShowAsync(this, resultTitle, outcome.Message, "知道了", "关闭");
+        }
+    }
 
     private void OnNewBatch(object? sender, RoutedEventArgs e) => ViewModel.BeginNewBatch();
 
@@ -916,9 +978,15 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
             _importCts = cts;
             BeginBusy("正在检测并行上限…");
-            var outcome = await _gradingSettingsViewModel.RunProbeAsync(
-                () => _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, _gradingSettingsStore.Load()),
-                _isWalkthrough, cts.Token);
+            var probeSettings = _gradingSettingsStore.Load();
+            var outcome = probeSettings.Enabled
+                ? await _gradingSettingsViewModel.RunProbeAsync(
+                    () => _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, probeSettings),
+                    _isWalkthrough, cts.Token)
+                : await _gradingSettingsViewModel.RunProbeAsync(
+                    () => _gradingEngine as IRosterMatchReader
+                          ?? HomeworkGradingWiring.CreateRosterReader(_isWalkthrough, probeSettings),
+                    _isWalkthrough, cts.Token);
             _gradingSettingsViewModel.ShowStatus(outcome.StatusText);
             ws.SetStatus(outcome.StatusText);
         }
@@ -966,10 +1034,12 @@ public partial class HomeworkWindow : Window, IScanImportSink
         using var cts = new CancellationTokenSource();
         try
         {
-            // 花费拦截：发送边界、页数与预计调用次数一次说清；取消就不跑。
+            // 花费拦截：发送边界、页数、并行计划与预计调用次数一次说清；取消就不跑。
+            var plan = GradingBatchPlanner.DescribePlan(
+                GradingBatchUnit.Page, 1, settings.MaxParallelism);
             var proceed = await ConfirmDialog.ShowAsync(
                 this, "开始 AI 匹配？",
-                $"AI 匹配将只发送老师框选的姓名/学号区域，不含题目与整页；本批 {pageCount} 页，约 {pageCount} 次调用，将产生费用，继续？",
+                $"AI 匹配将只发送老师框选的姓名/学号区域，不含题目与整页；本批 {pageCount} 页（{plan}），约 {pageCount} 次调用，将产生费用，继续？",
                 "开始匹配", "取消", danger: false);
             if (!proceed) return;
 
@@ -1005,6 +1075,107 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnConfirmAiMatchSuggestion(object? sender, RoutedEventArgs e) =>
         Workspace?.ConfirmAiMatchSuggestion();
+
+    private void OnJumpNextAiMatchNote(object? sender, RoutedEventArgs e) =>
+        Workspace?.JumpToNextAiSuggestion();
+
+    private void OnDismissExternalSyncBanner(object? sender, RoutedEventArgs e) =>
+        Workspace?.DismissExternalSyncBanner();
+
+    private void OnToggleExternalSyncLog(object? sender, RoutedEventArgs e) =>
+        Workspace?.ToggleExternalSyncLogExpanded();
+
+    private void OnJumpExternalEntryPage(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: ExternalAgentLogItem entry } && entry.PageId is { } pageId)
+            Workspace?.SelectExternalLogPage(pageId);
+    }
+
+    private async void OnCleanBlankPages(object? sender, RoutedEventArgs e)
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy) return;
+
+        IReadOnlyList<BlankPageCandidate> candidates = Array.Empty<BlankPageCandidate>();
+        var cancelled = false;
+        using var cts = new CancellationTokenSource();
+        try
+        {
+            _importCts = cts;
+            BeginBusy("正在扫描空白页…");
+            var progress = new Progress<int>(ReportProgress);
+            candidates = await ws.DetectBlankUnmatchedPagesAsync(progress, cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            cancelled = true;
+            ws.SetStatus("已取消扫描空白页。");
+        }
+        catch (Exception ex)
+        {
+            ws.SetStatus(ErrorText.Describe(ex, "扫描空白页"));
+            return;
+        }
+        finally
+        {
+            _importCts = null;
+            EndBusy();
+        }
+
+        if (cancelled) return;
+        if (candidates.Count == 0)
+        {
+            ws.SetStatus("未检测到空白未匹配页。");
+            return;
+        }
+
+        var sample = string.Join("、", candidates.Take(6).Select(c => c.Label));
+        if (candidates.Count > 6) sample += " 等";
+        var proceed = await ConfirmDialog.ShowAsync(
+            this,
+            "清理空白未匹配页？",
+            $"检测到 {candidates.Count} 张空白未匹配页（{sample}），是否从当前批次移除？\n（原始文件保留在原处，移除后可用 Ctrl+Z 一步撤销。）",
+            $"移除 {candidates.Count} 张",
+            "取消",
+            danger: false);
+        if (!proceed)
+        {
+            ws.SetStatus("已取消清理，未删除任何页。");
+            return;
+        }
+
+        ws.RemovePages(candidates.Select(c => c.PageId).ToList());
+    }
+
+    private async void OnPairSequentialPages(object? sender, RoutedEventArgs e)
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy) return;
+
+        if (ws.ExpectedPagesPerStudent < 2)
+        {
+            var preview = ws.PlanSequentialContinuation(2);
+            if (preview.Assignments.Count == 0)
+            {
+                ws.ApplySequentialContinuation(expandExpectedToTwoIfNeeded: false);
+                return;
+            }
+
+            var proceed = await ConfirmDialog.ShowAsync(
+                this,
+                "顺延匹配背面？",
+                $"当前「每人应交页数」为 1 页。顺延背面将把「每人应交页数」调整为 2，并把紧跟在已匹配页后的 {preview.Assignments.Count} 张未匹配页归给上一位学生。\n\n（如果这些背面是单面扫描留下的空白废页，建议改点「清理空白页」。）",
+                "设为 2 页并顺延",
+                "取消",
+                danger: false);
+            if (!proceed) return;
+
+            ws.ApplySequentialContinuation(expandExpectedToTwoIfNeeded: true);
+            return;
+        }
+
+        ws.ApplySequentialContinuation(expandExpectedToTwoIfNeeded: false);
+    }
 
     private async void OnOpenTemplateDialog(object? sender, RoutedEventArgs e)
     {
@@ -1245,8 +1416,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
             .ToList();
         if (paths.Count == 0) return;
 
-        var cache = new PageThumbnailCache();
-        _caches.Add(cache);
+        var cache = ViewModel.GetOrCreateCache(ws.Batch.Id);
         var cts = new CancellationTokenSource();
         _importCts = cts;
         BeginBusy("正在导入作业页…");
@@ -1288,8 +1458,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var path = files[0].TryGetLocalPath();
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        var cache = new PageThumbnailCache();
-        _caches.Add(cache);
+        var cache = ViewModel.GetOrCreateCache(ws.Batch.Id);
         var cts = new CancellationTokenSource();
         _importCts = cts;
         BeginBusy("正在导入 PDF…");
@@ -1333,8 +1502,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         if (workspace is null)
             return ScanImportOutcome.Failed("无法创建作业批次。");
 
-        var cache = new PageThumbnailCache();
-        _caches.Add(cache);
+        var cache = ViewModel.GetOrCreateCache(workspace.Batch.Id);
         var before = workspace.Batch.Pages.Count;
 
         try
@@ -1626,8 +1794,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _scanWindow = null;
 
         // 缩略图临时夹只在窗口关闭时回收：预览与缩略图在整个会话里都可能被引用。
-        foreach (var cache in _caches) cache.Dispose();
-        _caches.Clear();
+        ViewModel.DisposeCaches();
         base.OnClosed(e);
     }
 }

@@ -1,8 +1,10 @@
 using Avalonia.Media;
+using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Homework.App.Grading;
 using Homework.Core.Grading;
 using Homework.Core.Models;
+using Homework.Core.Persistence;
 using Homework.Core.Recognition;
 
 namespace Homework.App;
@@ -149,6 +151,7 @@ public sealed partial class PageItemViewModel : ObservableObject
     [ObservableProperty] private string _thumbnailPath = string.Empty;
     [ObservableProperty] private bool _isSelected;
     [ObservableProperty] private bool _isLiveGradingTarget;
+    [ObservableProperty] private bool _isExternalAgentActive;
 }
 
 /// <summary>改判下拉的一项；界面直接显示中文标签，值仍用 Core 的枚举。</summary>
@@ -253,6 +256,7 @@ public sealed partial class GradingQuestionRowViewModel : ObservableObject
     public bool IsCorrectVerdict => Verdict == GradingVerdict.Correct;
     public bool IsPartialVerdict => Verdict == GradingVerdict.Partial;
     public bool IsIncorrectVerdict => Verdict == GradingVerdict.Incorrect;
+    public bool IsOtherVerdict => Verdict is GradingVerdict.Blank or GradingVerdict.Unreadable;
 
     public bool HasConfidence => Result.Confidence.HasValue;
     public double ConfidenceRatio => Result.Confidence is double c ? Math.Clamp(c, 0d, 1d) : 0d;
@@ -261,6 +265,10 @@ public sealed partial class GradingQuestionRowViewModel : ObservableObject
     public string ConfidenceText => Result.Confidence is double confidence
         ? $"置信度 {confidence * 100d:0}%"
         : "置信度未知";
+
+    public string ConfidencePercentText => Result.Confidence is double confidence
+        ? $"{confidence * 100d:0}%"
+        : "—";
 
     public string ScoreText => Result.ShowScore ? $"{Result.Score:0.##} 分" : string.Empty;
 
@@ -392,4 +400,47 @@ public sealed record GradingLiveEntry(
     public string FlagLabel => NeedsManualReview ? "待人工审查" : Unstable ? "待复核" : string.Empty;
 
     public bool HasFlag => NeedsManualReview || Unstable;
+}
+
+/// <summary>WorkBuddy Agent 实时活动台中的单条流水胶囊：支持在辑册顶部 HUD 展示与点击定位对应页。</summary>
+public sealed record ExternalAgentLogItem(
+    string TimeLabel,
+    string Tag,
+    string TargetLabel,
+    string OutcomeText,
+    IBrush PillBackground,
+    IBrush PillForeground,
+    Guid? PageId = null)
+{
+    private static readonly IBrush NeutralBg = new ImmutableSolidColorBrush(Color.Parse("#F3F0E8"));
+    private static readonly IBrush NeutralFg = new ImmutableSolidColorBrush(Color.Parse("#3D3B36"));
+    private static readonly IBrush SuccessBg = new ImmutableSolidColorBrush(Color.Parse("#EFF4EC"));
+    private static readonly IBrush SuccessFg = new ImmutableSolidColorBrush(Color.Parse("#446038"));
+    private static readonly IBrush WarningBg = new ImmutableSolidColorBrush(Color.Parse("#FBF0EA"));
+    private static readonly IBrush WarningFg = new ImmutableSolidColorBrush(Color.Parse("#8F3F2E"));
+    private static readonly IBrush ErrorBg = new ImmutableSolidColorBrush(Color.Parse("#F7E8E5"));
+    private static readonly IBrush ErrorFg = new ImmutableSolidColorBrush(Color.Parse("#A34A36"));
+
+    public string Display => $"{TimeLabel} · [{Tag}] {TargetLabel} · {OutcomeText}";
+
+    public bool HasPageId => PageId.HasValue;
+
+    public static ExternalAgentLogItem FromEntry(ExternalActivityEntry entry)
+    {
+        var (bg, fg) = entry.Tone switch
+        {
+            "success" => (SuccessBg, SuccessFg),
+            "warning" => (WarningBg, WarningFg),
+            "error" => (ErrorBg, ErrorFg),
+            _ => (NeutralBg, NeutralFg),
+        };
+        return new ExternalAgentLogItem(
+            entry.TimeLabel,
+            entry.Tag,
+            entry.TargetLabel,
+            entry.OutcomeText,
+            bg,
+            fg,
+            entry.PageId);
+    }
 }

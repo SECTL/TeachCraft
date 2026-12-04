@@ -217,7 +217,46 @@ public sealed class GradingSettingsViewModel : ObservableObject
         Func<IGradingEngine> engineFactory, bool isWalkthrough, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(engineFactory);
+        return await RunProbeCoreAsync(
+            isWalkthrough,
+            () =>
+            {
+                var engine = engineFactory();
+                var question = new GradingQuestion(
+                    "0", "并行探测", new NormalizedRect(0, 0, 1, 1), null, 0d);
+                return (_, probeToken) =>
+                {
+                    using var crop = new SKBitmap(ProbeImageSize, ProbeImageSize);
+                    return engine.GradeAsync(crop, question, GradingAnswerSource.AiSolved, probeToken);
+                };
+            },
+            token).ConfigureAwait(false);
+    }
 
+    /// <summary>仅启用了「启用 AI 匹配」而未打开「启用 AI 批改」时，通过名单读取口执行同一并行上限探测。</summary>
+    public async Task<GradingProbeOutcome> RunProbeAsync(
+        Func<IRosterMatchReader> readerFactory, bool isWalkthrough, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(readerFactory);
+        return await RunProbeCoreAsync(
+            isWalkthrough,
+            () =>
+            {
+                var reader = readerFactory();
+                return (_, probeToken) =>
+                {
+                    using var crop = new SKBitmap(ProbeImageSize, ProbeImageSize);
+                    return reader.ReadAsync(crop, probeToken);
+                };
+            },
+            token).ConfigureAwait(false);
+    }
+
+    private async Task<GradingProbeOutcome> RunProbeCoreAsync(
+        bool isWalkthrough,
+        Func<Func<int, CancellationToken, Task>> buildSendLevel,
+        CancellationToken token)
+    {
         var refusal = GradingProbeGate.Refusal(isWalkthrough, _store.Load());
         if (refusal is not null)
         {
@@ -225,16 +264,9 @@ public sealed class GradingSettingsViewModel : ObservableObject
             return new GradingProbeOutcome(null, refusal, refusal, Saved: false);
         }
 
-        var engine = engineFactory();
-        var question = new GradingQuestion(
-            "0", "并行探测", new NormalizedRect(0, 0, 1, 1), null, 0d);
+        var sendLevel = buildSendLevel();
         var result = await GradingParallelismProbe.ProbeAsync(
-            (_, probeToken) =>
-            {
-                using var crop = new SKBitmap(ProbeImageSize, ProbeImageSize);
-                return engine.GradeAsync(crop, question, GradingAnswerSource.AiSolved, probeToken);
-            },
-            GradingParallelismProbe.DefaultMax, token).ConfigureAwait(false);
+            sendLevel, GradingParallelismProbe.DefaultMax, token).ConfigureAwait(false);
 
         MaxParallelism = result.MaxWorking;
         var saved = Save();

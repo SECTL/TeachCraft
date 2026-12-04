@@ -1,0 +1,10 @@
+{
+  "mcpServers": {
+    "teachcraft": {
+      "command": "C:\\Program Files\\TeachCraft\\TeachCraft.exe",
+      "args": [
+        "--mcp"
+      ]
+    }
+  }
+}

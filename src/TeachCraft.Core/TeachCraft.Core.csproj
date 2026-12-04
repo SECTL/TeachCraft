@@ -25,6 +25,8 @@
 
   <ItemGroup>
     <EmbeddedResource Include="..\..\CHANGELOG.md" LogicalName="TeachCraft.Core.CHANGELOG.md" />
+    <EmbeddedResource Include="..\..\integrations\workbuddy\teachcraft-assistant\SKILL.md"
+                      LogicalName="TeachCraft.Core.teachcraft-assistant.SKILL.md" />
   </ItemGroup>
 
 </Project>

@@ -14,6 +14,7 @@
     <Project Path="src/SeatGrid.Core/SeatGrid.Core.csproj" />
     <Project Path="src/TeachCraft.App/TeachCraft.App.csproj" />
     <Project Path="src/TeachCraft.Core/TeachCraft.Core.csproj" />
+    <Project Path="src/TeachCraft.Mcp/TeachCraft.Mcp.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/GradeStrip.Tests/GradeStrip.Tests.csproj" />

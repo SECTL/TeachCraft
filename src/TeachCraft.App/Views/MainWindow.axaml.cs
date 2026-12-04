@@ -9,6 +9,7 @@ using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
@@ -72,6 +73,15 @@ public partial class MainWindow : Window
         ControlPanel.OccupyClassRequested += (_, _) => _ = ViewModel.ControlCenter.OccupySelectedClassAsync();
         ControlPanel.ReleaseClassRequested += (_, _) => _ = ViewModel.ControlCenter.ReleaseClassAsync();
         ControlPanel.PreviewSeatsRequested += (_, _) => _ = ViewModel.ControlCenter.PreviewDeviceSeatsSummaryAsync();
+
+        WorkBuddyPanel.InstallAndLaunchRequested += OnWorkBuddyInstallAndLaunch;
+        WorkBuddyPanel.InstallOnlyRequested += OnWorkBuddyInstallOnly;
+        WorkBuddyPanel.LaunchOnlyRequested += OnWorkBuddyLaunchOnly;
+        WorkBuddyPanel.OpenConfigFolderRequested += OnWorkBuddyOpenConfigFolder;
+        WorkBuddyPanel.RemoveRequested += OnWorkBuddyRemove;
+        WorkBuddyPanel.CopySnippetRequested += OnWorkBuddyCopySnippet;
+        WorkBuddyPanel.OpenHomeworkRequested += (_, _) => OnLaunchHomework(this, new RoutedEventArgs());
+        WorkBuddyPanel.DismissLiveActivityRequested += (_, _) => ViewModel.WorkBuddy.DismissLiveActivity();
 
         // 仓库里其余 16 个窗口都在 Opened 时把自己钳进工作区，唯独主窗口一直没做：
         // 1366×768 @125% 下工作区只有约 590 DIP 高，而窗口固定 840，底栏会落在屏幕外。
@@ -301,6 +311,77 @@ public partial class MainWindow : Window
         await ShowPanelAsync(wasOpen);
     }
 
+    /// <summary>侧栏底部「WorkBuddy」：打开 WorkBuddy 一键接入页（纯本机操作，不修改磁盘、不唤起客户端）。</summary>
+    private async void OnWorkBuddyClick(object? sender, RoutedEventArgs e)
+    {
+        var wasOpen = ViewModel.IsPanelOpen;
+        ViewModel.OpenWorkBuddyPanel();
+        await ShowPanelAsync(wasOpen);
+    }
+
+    private void OnWorkBuddyInstallAndLaunch(object? sender, EventArgs e)
+    {
+        var outcome = ViewModel.WorkBuddy.InstallAndLaunch();
+        ViewModel.SetStatus(outcome.Message, !outcome.Success);
+    }
+
+    private void OnWorkBuddyInstallOnly(object? sender, EventArgs e)
+    {
+        var outcome = ViewModel.WorkBuddy.InstallOnly();
+        ViewModel.SetStatus(outcome.Message, !outcome.Success);
+    }
+
+    private void OnWorkBuddyLaunchOnly(object? sender, EventArgs e)
+    {
+        var outcome = ViewModel.WorkBuddy.LaunchOnly();
+        ViewModel.SetStatus(outcome.Message, !outcome.Success);
+    }
+
+    private void OnWorkBuddyRemove(object? sender, EventArgs e)
+    {
+        var outcome = ViewModel.WorkBuddy.RemoveIntegration();
+        ViewModel.SetStatus(outcome.Message, !outcome.Success);
+    }
+
+    private void OnWorkBuddyOpenConfigFolder(object? sender, EventArgs e)
+    {
+        try
+        {
+            var folder = ViewModel.WorkBuddy.Status?.ConfigRoot
+                ?? TeachCraft.Core.Integrations.WorkBuddyIntegrator.ResolveDefaultConfigRoot();
+            Directory.CreateDirectory(folder);
+            Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true });
+            ViewModel.SetStatus("已打开 WorkBuddy 配置目录：" + folder);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "打开 WorkBuddy 配置目录"), true);
+        }
+    }
+
+    private async void OnWorkBuddyCopySnippet(object? sender, EventArgs e)
+    {
+        try
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            if (clipboard is null)
+            {
+                ViewModel.SetStatus("当前环境无法访问剪贴板。", true);
+                return;
+            }
+
+            await clipboard.SetValueAsync(DataFormat.Text, ViewModel.WorkBuddy.McpSnippet);
+            ViewModel.SetStatus("已复制 WorkBuddy MCP 配置片段，可直接粘贴进 mcp.json。");
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "复制 MCP 配置片段"), true);
+        }
+    }
+
+    private void OnDismissWorkBuddyActivity(object? sender, RoutedEventArgs e) =>
+        ViewModel.WorkBuddy.DismissLiveActivity();
+
     /// <summary>侧栏底部「首次引导」：从第一页重新看一遍。</summary>
     private void OnOpenOobeClick(object? sender, RoutedEventArgs e)
     {
@@ -343,6 +424,10 @@ public partial class MainWindow : Window
         else if (target == "account")
         {
             ViewModel.OpenAccountPanel();
+        }
+        else if (target == "workbuddy")
+        {
+            ViewModel.OpenWorkBuddyPanel();
         }
         else
         {

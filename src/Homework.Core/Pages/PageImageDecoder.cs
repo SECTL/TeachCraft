@@ -19,6 +19,7 @@ public static class PageImageDecoder
 {
     /// <summary>内容哈希所用的灰度缩略图边长。</summary>
     private const int HashEdge = 64;
+    private static readonly object PdfRenderGate = new();
 
     /// <summary>
     /// 缩放解码一张图片。maxEdge 限制解码后较长的一边（EXIF 摆正前按原始比例缩放，
@@ -268,7 +269,10 @@ public static class PageImageDecoder
     internal static SKBitmap RenderPdfPage(Stream stream, int pageIndex, PDFtoImage.RenderOptions options)
     {
         if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
-            return PDFtoImage.Conversion.ToImage(stream, pageIndex, leaveOpen: true, password: null, options: options);
+        {
+            lock (PdfRenderGate)
+                return PDFtoImage.Conversion.ToImage(stream, pageIndex, leaveOpen: true, password: null, options: options);
+        }
         throw new PlatformNotSupportedException("当前系统不支持 PDF 页面渲染。");
     }
 }

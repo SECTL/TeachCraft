@@ -10,6 +10,7 @@ using Homework.Core.Grading;
 using Homework.Core.Matching;
 using Homework.Core.Models;
 using Homework.Core.Pages;
+using Homework.Core.Persistence;
 using Homework.Core.Recognition;
 using Homework.Core.Roster;
 using SkiaSharp;
@@ -35,11 +36,27 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private List<PageItemViewModel> _allPages = [];
     private List<StudentRowViewModel> _allStudents = [];
     private PageThumbnailCache? _cache;
+    private CancellationTokenSource? _hydrationCts;
+    private Task _hydrationTask = Task.CompletedTask;
     private PageItemViewModel? _selectedPage;
     private StudentRowViewModel? _selectedStudent;
     private ClassFilterItemViewModel? _selectedClassFilter;
     private bool _showAllPages;
     private bool _showOnlyNeedsManualReview;
+    private bool _showOnlyAiMatchNotes;
+    private bool _suppressContentChanged;
+    private bool _showExternalSyncBanner;
+    private bool _isExternalSyncRunning;
+    private bool _externalSyncIndeterminate;
+    private int _externalSyncPercent;
+    private string _externalSyncTitle = string.Empty;
+    private string _externalSyncDetail = string.Empty;
+    private string _externalSyncParallelBadge = string.Empty;
+    private string _externalSyncFocusText = string.Empty;
+    private string _externalSyncCountText = string.Empty;
+    private string _externalSyncBreakdownText = string.Empty;
+    private bool _followExternalAgentFocus = true;
+    private bool _isExternalSyncLogExpanded = true;
     private StudentFilter _studentFilter = StudentFilter.Unmatched;
     private string _searchText = string.Empty;
 
@@ -53,6 +70,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     }
     private string _previewImagePath = string.Empty;
     private CancellationTokenSource? _previewCts;
+    private Task _previewTask = Task.CompletedTask;
     private int _previewEdge;
     private double _zoomPercent = 100;
     private int _previewPixelWidth;
@@ -114,6 +132,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public ObservableCollection<ClassFilterItemViewModel> ClassFilters { get; } = [];
     public ObservableCollection<PageItemViewModel> StudentPages { get; } = [];
     public ObservableCollection<GradingQuestionRowViewModel> GradingQuestions { get; } = [];
+    public ObservableCollection<ExternalAgentLogItem> ExternalSyncEntries { get; } = [];
 
     public string Title => $"{Batch.Name} · 共 {Batch.Pages.Count} 张";
 
@@ -143,10 +162,154 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         set
         {
             if (!SetProperty(ref _showOnlyNeedsManualReview, value)) return;
+            if (value && _showOnlyAiMatchNotes)
+            {
+                _showOnlyAiMatchNotes = false;
+                OnPropertyChanged(nameof(ShowOnlyAiMatchNotes));
+            }
             ApplyPageFilter();
             RefreshGradingQuestions();
         }
     }
+
+    /// <summary>只看包含 AI 匹配建议或 AI 未命中原因备注的页，方便快速核对。</summary>
+    public bool ShowOnlyAiMatchNotes
+    {
+        get => _showOnlyAiMatchNotes;
+        set
+        {
+            if (!SetProperty(ref _showOnlyAiMatchNotes, value)) return;
+            if (value && _showOnlyNeedsManualReview)
+            {
+                _showOnlyNeedsManualReview = false;
+                OnPropertyChanged(nameof(ShowOnlyNeedsManualReview));
+                RefreshGradingQuestions();
+            }
+            ApplyPageFilter();
+        }
+    }
+
+    public bool HasAnyAiMatchNotes => Batch.Pages.Any(p => p.MatchSuggestion is not null);
+
+    public string AiMatchNotesSummary =>
+        PendingAiMatchSuggestionCount > 0
+            ? $"查看待确认 ({PendingAiMatchSuggestionCount})"
+            : "查看 AI 说明";
+
+    public bool ShowExternalSyncBanner
+    {
+        get => _showExternalSyncBanner;
+        private set => SetProperty(ref _showExternalSyncBanner, value);
+    }
+
+    public bool IsExternalSyncRunning
+    {
+        get => _isExternalSyncRunning;
+        private set
+        {
+            if (SetProperty(ref _isExternalSyncRunning, value))
+                OnPropertyChanged(nameof(ShowExternalSyncActionButton));
+        }
+    }
+
+    public bool ExternalSyncIndeterminate
+    {
+        get => _externalSyncIndeterminate;
+        private set => SetProperty(ref _externalSyncIndeterminate, value);
+    }
+
+    public int ExternalSyncPercent
+    {
+        get => _externalSyncPercent;
+        private set => SetProperty(ref _externalSyncPercent, value);
+    }
+
+    public string ExternalSyncTitle
+    {
+        get => _externalSyncTitle;
+        private set => SetProperty(ref _externalSyncTitle, value);
+    }
+
+    public string ExternalSyncDetail
+    {
+        get => _externalSyncDetail;
+        private set => SetProperty(ref _externalSyncDetail, value);
+    }
+
+    public string ExternalSyncParallelBadge
+    {
+        get => _externalSyncParallelBadge;
+        private set
+        {
+            if (SetProperty(ref _externalSyncParallelBadge, value))
+                OnPropertyChanged(nameof(HasExternalSyncParallelBadge));
+        }
+    }
+
+    public bool HasExternalSyncParallelBadge => !string.IsNullOrEmpty(_externalSyncParallelBadge);
+
+    public string ExternalSyncFocusText
+    {
+        get => _externalSyncFocusText;
+        private set
+        {
+            if (SetProperty(ref _externalSyncFocusText, value))
+                OnPropertyChanged(nameof(HasExternalSyncFocusText));
+        }
+    }
+
+    public bool HasExternalSyncFocusText => !string.IsNullOrEmpty(_externalSyncFocusText);
+
+    public string ExternalSyncCountText
+    {
+        get => _externalSyncCountText;
+        private set
+        {
+            if (SetProperty(ref _externalSyncCountText, value))
+                OnPropertyChanged(nameof(HasExternalSyncCountText));
+        }
+    }
+
+    public bool HasExternalSyncCountText => !string.IsNullOrEmpty(_externalSyncCountText);
+
+    public string ExternalSyncBreakdownText
+    {
+        get => _externalSyncBreakdownText;
+        private set
+        {
+            if (SetProperty(ref _externalSyncBreakdownText, value))
+                OnPropertyChanged(nameof(HasExternalSyncBreakdownText));
+        }
+    }
+
+    public bool HasExternalSyncBreakdownText => !string.IsNullOrEmpty(_externalSyncBreakdownText);
+
+    public bool FollowExternalAgentFocus
+    {
+        get => _followExternalAgentFocus;
+        set => SetProperty(ref _followExternalAgentFocus, value);
+    }
+
+    public bool IsExternalSyncLogExpanded
+    {
+        get => _isExternalSyncLogExpanded;
+        set
+        {
+            if (SetProperty(ref _isExternalSyncLogExpanded, value))
+            {
+                OnPropertyChanged(nameof(ShowExternalSyncLogPanel));
+                OnPropertyChanged(nameof(ExternalSyncLogToggleText));
+            }
+        }
+    }
+
+    public bool HasExternalSyncEntries => ExternalSyncEntries.Count > 0;
+
+    public bool ShowExternalSyncLogPanel => HasExternalSyncEntries && IsExternalSyncLogExpanded;
+
+    public string ExternalSyncLogToggleText => IsExternalSyncLogExpanded ? "收起流水 ▴" : "展开流水 ▾";
+
+    public bool ShowExternalSyncActionButton => !_isExternalSyncRunning && HasAnyAiMatchNotes;
 
     public int ManualReviewQuestionCount => _allPages.Sum(p => p.ManualReviewQuestionCount);
 
@@ -201,7 +364,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _selectedPage is not null && _selectedPage.HasGrading &&
         _showOnlyNeedsManualReview && GradingQuestions.Count == 0;
 
-    public bool ShowPageFilterEmptyState => _showOnlyNeedsManualReview && VisiblePages.Count == 0;
+    public bool ShowPageFilterEmptyState =>
+        (_showOnlyNeedsManualReview || _showOnlyAiMatchNotes) && VisiblePages.Count == 0;
 
     public PageItemViewModel? SelectedPage
     {
@@ -495,6 +659,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(HasSelectedPage));
         OnPropertyChanged(nameof(HasSelectedPageGrading));
         OnPropertyChanged(nameof(HasSelectedPageAiMatchSuggestion));
+        OnPropertyChanged(nameof(HasSelectedPageAiMatchNote));
+        OnPropertyChanged(nameof(SelectedPageAiMatchBannerTitle));
+        OnPropertyChanged(nameof(SelectedPageAiMatchCanvasHeadline));
         OnPropertyChanged(nameof(SelectedPageAiMatchSuggestionReason));
         OnPropertyChanged(nameof(GradingEmptyText));
         OnPropertyChanged(nameof(IsViewingLiveActivePage));
@@ -502,7 +669,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
         RefreshGradingQuestions();
         RebuildPreviewGradingMarks();
-        PreviewImagePath = _selectedPage?.ThumbnailPath ?? string.Empty;
+        if (pageChanged || string.IsNullOrEmpty(PreviewImagePath) || !File.Exists(PreviewImagePath))
+            PreviewImagePath = _selectedPage?.ThumbnailPath ?? string.Empty;
         RefreshPreviewPixelDimensions();
         TryAutoFit();
         RequestHighResPreview();
@@ -518,36 +686,179 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var cache = _cache;
         if (page is null || cache is null) return;
 
+        var pageId = page.Id;
         var edge = (int)Math.Clamp(
             Math.Max(PreviewPixelWidth, PreviewDisplayWidth) * 2,
             2000, 6000);
         var cts = new CancellationTokenSource();
         _previewCts = cts;
+        var token = cts.Token;
         _previewEdge = edge;
 
-        _ = Task.Run(async () =>
+        _previewTask = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(120, cts.Token);
+                await Task.Delay(120, token);
                 var cached = cache.FindPreview(page, edge);
                 var path = string.IsNullOrEmpty(cached)
-                    ? PageImporter.RenderPreview(page, cache, edge, cts.Token)
+                    ? PageImporter.RenderPreview(page, cache, edge, token)
                     : cached;
-                cts.Token.ThrowIfCancellationRequested();
-                Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                token.ThrowIfCancellationRequested();
+                RunOnUi(() =>
                 {
-                    if (!cts.IsCancellationRequested) PreviewImagePath = path;
+                    if (!token.IsCancellationRequested && ReferenceEquals(_previewCts, cts)
+                        && _selectedPage?.Id == pageId)
+                    {
+                        PreviewImagePath = path;
+                    }
                 });
             }
             catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
             {
             }
             catch (Exception)
             {
                 // 高清渲染失败时继续显示已有缩略图。
             }
-        }, cts.Token);
+        }, token);
+    }
+
+    /// <summary>
+    /// 挂载本批次共用的缩略图 / 预览缓存。重开批次或从本机归档恢复时先复用目录里已有的
+    /// 缩略图；本机原图还在但尚未生成当前会话缩略图的页在后台补渲，再回填胶片条与主预览。
+    /// 绝不触发 <see cref="ContentChanged"/>，以免只打开浏览历史归档就误写回磁盘。
+    /// </summary>
+    public void AttachThumbnailCache(PageThumbnailCache cache)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        _hydrationCts?.Cancel();
+        _hydrationCts?.Dispose();
+        _hydrationCts = null;
+        _cache = cache;
+
+        var missing = new List<PageItemViewModel>();
+        foreach (var item in _allPages)
+        {
+            if (!string.IsNullOrEmpty(item.ThumbnailPath) && File.Exists(item.ThumbnailPath))
+                continue;
+
+            var cached = FindThumbnail(cache, item.Page);
+            if (!string.IsNullOrEmpty(cached))
+                item.ThumbnailPath = cached;
+            else
+                missing.Add(item);
+        }
+
+        if (_selectedPage is { } selected)
+        {
+            if (string.IsNullOrEmpty(PreviewImagePath) || !File.Exists(PreviewImagePath))
+            {
+                PreviewImagePath = selected.ThumbnailPath;
+                RefreshPreviewPixelDimensions();
+                TryAutoFit();
+            }
+            RequestHighResPreview();
+        }
+
+        if (missing.Count > 0)
+            HydrateMissingThumbnails(cache, missing);
+    }
+
+    /// <summary>返回首页或关闭工作区时中止尚未完成的后台缩略图与高清预览任务。</summary>
+    public void CancelBackgroundWork()
+    {
+        _previewCts?.Cancel();
+        _previewCts?.Dispose();
+        _previewCts = null;
+
+        _hydrationCts?.Cancel();
+        _hydrationCts?.Dispose();
+        _hydrationCts = null;
+    }
+
+    internal async Task WaitForBackgroundWorkAsync()
+    {
+        try
+        {
+            await Task.WhenAll(_hydrationTask, _previewTask).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    private void HydrateMissingThumbnails(PageThumbnailCache cache, List<PageItemViewModel> missing)
+    {
+        _hydrationCts?.Cancel();
+        _hydrationCts?.Dispose();
+        var cts = new CancellationTokenSource();
+        _hydrationCts = cts;
+        var token = cts.Token;
+
+        var selectedId = _selectedPage?.Id;
+        var ordered = missing
+            .Select(item => (item.Id, item.Page))
+            .OrderByDescending(entry => entry.Id == selectedId)
+            .ToList();
+
+        _hydrationTask = Task.Run(() =>
+        {
+            foreach (var (pageId, page) in ordered)
+            {
+                if (token.IsCancellationRequested) break;
+                if (string.IsNullOrWhiteSpace(page.SourcePath) || !File.Exists(page.SourcePath))
+                    continue;
+
+                try
+                {
+                    var thumbPath = FindThumbnail(cache, page);
+                    if (string.IsNullOrEmpty(thumbPath))
+                    {
+                        using var decoded = PageImageDecoder.DecodePage(
+                            page, 1600, GradingOptions.PdfDpi);
+                        token.ThrowIfCancellationRequested();
+                        thumbPath = cache.SaveThumbnail(
+                            page.SourcePath, page.SourcePageNumber, decoded.Bitmap);
+                    }
+
+                    var resolvedPath = thumbPath;
+                    RunOnUi(() =>
+                    {
+                        if (token.IsCancellationRequested || !ReferenceEquals(_hydrationCts, cts)) return;
+                        var current = _allPages.FirstOrDefault(p => p.Id == pageId);
+                        if (current is not null &&
+                            (string.IsNullOrEmpty(current.ThumbnailPath) || !File.Exists(current.ThumbnailPath)))
+                        {
+                            current.ThumbnailPath = resolvedPath;
+                        }
+
+                        if (_selectedPage?.Id == pageId &&
+                            (string.IsNullOrEmpty(PreviewImagePath) || !File.Exists(PreviewImagePath)))
+                        {
+                            PreviewImagePath = resolvedPath;
+                            RefreshPreviewPixelDimensions();
+                            TryAutoFit();
+                        }
+                    });
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (ObjectDisposedException)
+                {
+                    break;
+                }
+                catch (Exception)
+                {
+                    // 单页源文件失效或解码失败只保留占位，不影响其余页。
+                }
+            }
+        }, token);
     }
 
     private void RefreshPreviewPixelDimensions()
@@ -1316,6 +1627,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowProgressTable));
         OnPropertyChanged(nameof(ShowProgressFilterEmptyState));
         OnPropertyChanged(nameof(ProgressSummary));
+        CancelBackgroundWork();
         PreviewImagePath = string.Empty;
         RefreshPreviewPixelDimensions();
         RaiseDerived();
@@ -1344,8 +1656,15 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     // ----------------------------- 刷新与筛选 -----------------------------
 
-    private static void RunOnUi(Action action)
+    internal Action<Action>? DispatchToUiOverride { get; set; }
+
+    private void RunOnUi(Action action)
     {
+        if (DispatchToUiOverride is { } overrideDispatch)
+        {
+            overrideDispatch(action);
+            return;
+        }
         if (Application.Current is not null && !Dispatcher.UIThread.CheckAccess())
             Dispatcher.UIThread.Post(action);
         else
@@ -1372,12 +1691,22 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             .Select(g => g.Key)
             .ToHashSet();
 
+        var existingThumbs = _allPages
+            .Where(p => !string.IsNullOrEmpty(p.ThumbnailPath) && File.Exists(p.ThumbnailPath))
+            .ToDictionary(p => p.Id, p => p.ThumbnailPath);
+
         _allPages = Batch.Pages
             .OrderBy(p => p.Index)
-            .Select(p => new PageItemViewModel(
-                p,
-                p.StudentId.HasValue && studentById.TryGetValue(p.StudentId.Value, out var s) ? s : null,
-                FindThumbnail(_cache, p)))
+            .Select(p =>
+            {
+                var thumb = FindThumbnail(_cache, p);
+                if (string.IsNullOrEmpty(thumb) && existingThumbs.TryGetValue(p.Id, out var preserved))
+                    thumb = preserved;
+                return new PageItemViewModel(
+                    p,
+                    p.StudentId.HasValue && studentById.TryGetValue(p.StudentId.Value, out var s) ? s : null,
+                    thumb);
+            })
             .ToList();
 
         _allStudents = Batch.Students
@@ -1422,7 +1751,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RebuildProgressRows();
 
         RaiseDerived();
-        ContentChanged?.Invoke(this, EventArgs.Empty);
+        if (!_suppressContentChanged)
+            ContentChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void RefreshStudentPages()
@@ -1438,9 +1768,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         VisiblePages.Clear();
         var source = _showOnlyNeedsManualReview
             ? _allPages.Where(p => p.ManualReviewQuestionCount > 0)
-            : ShowAllPages
-                ? _allPages
-                : _allPages.Where(p => p.Page.StudentId is null);
+            : _showOnlyAiMatchNotes
+                ? _allPages.Where(p => p.HasAiMatchNote)
+                : ShowAllPages
+                    ? _allPages
+                    : _allPages.Where(p => p.Page.StudentId is null);
         foreach (var page in source.DistinctBy(p => p.Page.Id)) VisiblePages.Add(page);
         OnPropertyChanged(nameof(ShowPageFilterEmptyState));
     }
@@ -1495,6 +1827,18 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(CanStartMatchRegion));
         OnPropertyChanged(nameof(MatchRegionTip));
         OnPropertyChanged(nameof(PendingAiMatchSuggestionCount));
+        OnPropertyChanged(nameof(HasAnyAiMatchNotes));
+        OnPropertyChanged(nameof(AiMatchNotesSummary));
+        OnPropertyChanged(nameof(ShowExternalSyncActionButton));
+        OnPropertyChanged(nameof(HasSelectedPageAiMatchSuggestion));
+        OnPropertyChanged(nameof(HasSelectedPageAiMatchNote));
+        OnPropertyChanged(nameof(SelectedPageAiMatchBannerTitle));
+        OnPropertyChanged(nameof(SelectedPageAiMatchCanvasHeadline));
+        OnPropertyChanged(nameof(SelectedPageAiMatchSuggestionReason));
+        OnPropertyChanged(nameof(CanCleanBlankPages));
+        OnPropertyChanged(nameof(CleanBlankPagesTip));
+        OnPropertyChanged(nameof(CanPairSequentialPages));
+        OnPropertyChanged(nameof(PairSequentialPagesTip));
         OnPropertyChanged(nameof(ManualReviewQuestionCount));
         OnPropertyChanged(nameof(ManualReviewSummary));
         OnPropertyChanged(nameof(ShowPageFilterEmptyState));
@@ -2534,6 +2878,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     private NormalizedRect? _draftMatchRegion;
     private bool _isSelectingMatchRegion;
+    private bool _autoPairContinuationAfterAiMatch;
 
     /// <summary>AI 匹配服务拒绝（401/403）的固定文案标记，与 HttpGradingEngine 的「{label}服务拒绝」一致；命中即整批中止。</summary>
     private const string MatchAuthRejectedText = "匹配服务拒绝";
@@ -2653,9 +2998,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     }
 
     /// <summary>
-    /// AI 匹配主流程：只处理未匹配页，先解码整页、按批次匹配区域裁出姓名 / 学号裁片，
+    /// AI 匹配主流程：只处理未匹配页，按 <see cref="HomeworkGradingSettings.MaxParallelism"/>
+    /// 与批改共用同一套 <see cref="SemaphoreSlim"/> 并发调度；先解码并按批次匹配区域裁出姓名 / 学号裁片
     /// 交给读取器（它只看得见裁片，不知道整页），再按名单解析。先算后写：全部页处理完且
-    /// 未取消、未遇鉴权拒绝才一次性写入，整次运行只记一步撤销；取消一个字节都不写。
+    /// 未取消、未遇鉴权拒绝才按页序号确定性一次性写入，整次运行只记一步撤销；取消一个字节都不写；
+    /// 401/403 立即中止并取消排队请求；单页失败只记该页未匹配与原因不中断整批。
     /// 直接命中直接匹配；模糊命中先匹配再置「待确认」建议；未命中 / 歧义 / 超应交页数 /
     /// 单页失败留待人工，原因写在页级备注（NeedsConfirmation=false，不计入待确认数）。
     /// </summary>
@@ -2690,48 +3037,140 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        settings = settings.Normalized();
+        var parallelism = Math.Clamp(
+            settings.MaxParallelism,
+            HomeworkGradingSettings.MaxParallelismMin,
+            HomeworkGradingSettings.MaxParallelismMax);
         var expected = Batch.ExpectedPagesPerStudent;
-        var results = new List<(Guid PageId, RosterMatchDecision Decision)>();
+        var roster = Batch.Students.ToList();
+        var existingCounts = Batch.Pages
+            .Where(p => p.StudentId is not null)
+            .GroupBy(p => p.StudentId!.Value)
+            .ToDictionary(g => g.Key, g => g.Count());
+        var decisions = new RosterMatchDecision?[targets.Count];
         var cancelled = false;
         string? authFailure = null;
 
         await Task.Run(async () =>
         {
-            for (var i = 0; i < targets.Count; i++)
-            {
-                if (token.IsCancellationRequested) { cancelled = true; break; }
+            var stateLock = new object();
+            var pdfDecodeLock = new object();
+            var progressLock = new object();
+            var completedCount = 0;
+            using var runCts = CancellationTokenSource.CreateLinkedTokenSource(token);
 
-                var page = targets[i];
+            bool HasAborted()
+            {
+                lock (stateLock) return cancelled || authFailure is not null;
+            }
+
+            void MarkCancelled()
+            {
+                lock (stateLock) cancelled = true;
+            }
+
+            void RecordAuthFailure(string message)
+            {
+                lock (stateLock) authFailure ??= message;
+                try { runCts.Cancel(); }
+                catch (ObjectDisposedException) { }
+            }
+
+            void ReportItemCompleted()
+            {
+                lock (progressLock)
+                {
+                    completedCount++;
+                    progress?.Report(completedCount * 100 / targets.Count);
+                }
+            }
+
+            async Task ProcessPageAsync(int index, SemaphoreSlim? gate)
+            {
+                if (gate is not null)
+                {
+                    try
+                    {
+                        await gate.WaitAsync(runCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        MarkCancelled();
+                        return;
+                    }
+                    catch (OperationCanceledException) when (runCts.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                }
+
                 try
                 {
-                    using var decoded = PageImageDecoder.DecodePage(
-                        page, RosterMatchOptions.MaxEdge, RosterMatchOptions.PdfDpi);
-                    using var crop = GradingRegionCropper.Crop(
-                        decoded.Bitmap, region, RosterMatchOptions.MarginRatio, RosterMatchOptions.MaxEdge);
-                    var reading = await reader.ReadAsync(crop, token).ConfigureAwait(false);
-                    var decision = RosterMatchResolver.Resolve(
-                        reading, Batch.Students, id => Batch.PagesOf(id).Count, expected);
-                    results.Add((page.Id, decision));
+                    if (token.IsCancellationRequested) { MarkCancelled(); return; }
+                    if (HasAborted()) return;
+
+                    var page = targets[index];
+                    try
+                    {
+                        using var crop = CropMatchRegionForPage(page, region, pdfDecodeLock, runCts.Token);
+                        var reading = await reader.ReadAsync(crop, runCts.Token).ConfigureAwait(false);
+                        decisions[index] = RosterMatchResolver.Resolve(
+                            reading, roster, id => existingCounts.GetValueOrDefault(id), expected);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        MarkCancelled();
+                        return;
+                    }
+                    catch (OperationCanceledException) when (runCts.IsCancellationRequested)
+                    {
+                        return;
+                    }
+                    catch (HomeworkException ex) when (
+                        ex.Message.Contains(MatchAuthRejectedText, StringComparison.Ordinal))
+                    {
+                        RecordAuthFailure(ex.UserFacingMessage);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        // 单页失败只记该页未匹配与原因，不中断整批。
+                        decisions[index] = new RosterMatchDecision(
+                            null, RosterMatchStatus.Unmatched, false, ErrorText.Describe(ex, "AI 匹配"));
+                    }
+
+                    if (!HasAborted() && !token.IsCancellationRequested)
+                        ReportItemCompleted();
+                }
+                finally
+                {
+                    gate?.Release();
+                }
+            }
+
+            if (parallelism == 1)
+            {
+                // 最高并行 1：严格按页序号顺序执行，保持取消与鉴权中断语义完全确定。
+                for (var i = 0; i < targets.Count; i++)
+                {
+                    if (HasAborted()) break;
+                    if (token.IsCancellationRequested) { MarkCancelled(); break; }
+                    await ProcessPageAsync(i, null).ConfigureAwait(false);
+                }
+            }
+            else
+            {
+                using var gate = new SemaphoreSlim(parallelism, parallelism);
+                try
+                {
+                    await Task.WhenAll(Enumerable.Range(0, targets.Count).Select(i => ProcessPageAsync(i, gate)))
+                        .ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (token.IsCancellationRequested)
                 {
-                    cancelled = true;
-                    break;
+                    MarkCancelled();
                 }
-                catch (HomeworkException ex) when (
-                    ex.Message.Contains(MatchAuthRejectedText, StringComparison.Ordinal))
-                {
-                    authFailure = ex.UserFacingMessage;
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    // 单页失败只记该页未匹配与原因，不中断整批。
-                    results.Add((page.Id, new RosterMatchDecision(
-                        null, RosterMatchStatus.Unmatched, false, ErrorText.Describe(ex, "AI 匹配"))));
-                }
-
-                progress?.Report((i + 1) * 100 / targets.Count);
             }
         });
 
@@ -2749,10 +3188,16 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
         var matched = 0;
         var suggested = 0;
+        var autoPaired = 0;
+        var pairAfter = _autoPairContinuationAfterAiMatch && expected >= 2;
         RecordChange("AI 匹配", () =>
         {
-            foreach (var (pageId, decision) in results)
+            for (var i = 0; i < targets.Count; i++)
             {
+                var decision = decisions[i];
+                if (decision is null) continue;
+                var pageId = targets[i].Id;
+
                 if (decision.StudentId is not { } studentId)
                 {
                     Batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(false, decision.Reason));
@@ -2762,7 +3207,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 // 双保险：绝不覆盖已有匹配，也不给已交齐的学生加页。
                 var page = Batch.Pages.FirstOrDefault(p => p.Id == pageId);
                 if (page is null || page.StudentId is not null) continue;
-                if (Batch.PagesOf(studentId).Count >= expected) continue;
+                if (Batch.PagesOf(studentId).Count >= expected)
+                {
+                    Batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(
+                        false, "AI 读到的学生已达应交页数上限，请人工匹配。"));
+                    continue;
+                }
 
                 // Batch.Match 会清掉建议标记，模糊命中必须在匹配之后重新写入待确认标记。
                 Batch.Match(pageId, studentId);
@@ -2776,10 +3226,82 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                     matched++;
                 }
             }
+
+            if (pairAfter)
+            {
+                var plan = SequentialContinuationPlanner.Plan(Batch, expected);
+                foreach (var item in plan.Assignments)
+                {
+                    Batch.Match(item.PageId, item.StudentId);
+                    autoPaired++;
+                }
+            }
         });
 
-        var unmatched = results.Count - matched - suggested;
-        SetStatus($"AI 匹配完成：直接匹配 {matched} 页 · 待确认 {suggested} 页 · 未匹配 {unmatched} 页。");
+        var unmatched = Math.Max(0, targets.Count - matched - suggested - autoPaired);
+        var pairSuffix = autoPaired > 0 ? $" · 顺延 {autoPaired} 页" : string.Empty;
+        var summaryMsg = $"AI 匹配完成：直接匹配 {matched} 页 · 待确认 {suggested} 页{pairSuffix} · 未匹配 {unmatched} 页。";
+        SetStatus(summaryMsg);
+
+        if (PendingPages.Count == 0 && !ShowAllPages && _allPages.Count > 0)
+            ShowAllPages = true;
+
+        ClearExternalActivePages();
+        ExternalSyncEntries.Clear();
+        OnPropertyChanged(nameof(HasExternalSyncEntries));
+        OnPropertyChanged(nameof(ShowExternalSyncLogPanel));
+        ExternalSyncIndeterminate = false;
+        ExternalSyncParallelBadge = string.Empty;
+        ExternalSyncFocusText = string.Empty;
+        ExternalSyncCountText = string.Empty;
+        ExternalSyncBreakdownText = string.Empty;
+        ExternalSyncPercent = 100;
+        IsExternalSyncRunning = false;
+        ExternalSyncTitle = "AI 匹配完成";
+        ExternalSyncDetail = $"直接匹配 {matched} 页 · 待确认 {suggested} 页{pairSuffix} · 未匹配 {unmatched} 页";
+        ShowExternalSyncBanner = true;
+        OnPropertyChanged(nameof(ShowExternalSyncActionButton));
+
+        if (suggested > 0 && _allPages.FirstOrDefault(p => p.HasAiMatchSuggestion) is { } firstSuggested)
+        {
+            EnsurePageVisibleInFilter(firstSuggested);
+            SetSelectedPage(firstSuggested);
+        }
+    }
+
+    /// <summary>解锁单页并裁出姓名 / 学号区域位图；PDF 页渲染经专用锁进入以免并发调用 PDFium 产生原生竞争。</summary>
+    private static SKBitmap CropMatchRegionForPage(
+        HomeworkPage page, NormalizedRect region, object pdfDecodeLock, CancellationToken token)
+    {
+        DecodedPageImage decoded;
+        if (page.Kind == HomeworkPageKind.PdfPage)
+        {
+            lock (pdfDecodeLock)
+            {
+                token.ThrowIfCancellationRequested();
+                decoded = PageImageDecoder.DecodePage(
+                    page, RosterMatchOptions.MaxEdge, RosterMatchOptions.PdfDpi);
+            }
+        }
+        else
+        {
+            token.ThrowIfCancellationRequested();
+            decoded = PageImageDecoder.DecodePage(
+                page, RosterMatchOptions.MaxEdge, RosterMatchOptions.PdfDpi);
+        }
+
+        using (decoded)
+        {
+            return GradingRegionCropper.Crop(
+                decoded.Bitmap, region, RosterMatchOptions.MarginRatio, RosterMatchOptions.MaxEdge);
+        }
+    }
+
+    /// <summary>是否开启「AI 匹配后自动将紧随的未匹配背面顺延给上一位学生」（仅在每人应交 ≥ 2 页时生效）。</summary>
+    public bool AutoPairContinuationAfterAiMatch
+    {
+        get => _autoPairContinuationAfterAiMatch;
+        set => SetProperty(ref _autoPairContinuationAfterAiMatch, value);
     }
 
     /// <summary>仍待老师确认的 AI 匹配建议页数；提交前用它拦截提醒（直接读批次，单一事实来源）。</summary>
@@ -2788,8 +3310,247 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public bool HasSelectedPageAiMatchSuggestion => SelectedPage?.HasAiMatchSuggestion == true;
 
+    /// <summary>选中页是否有任何 AI 匹配备注（含待确认建议，以及 AI 未命中 / 超限说明）。</summary>
+    public bool HasSelectedPageAiMatchNote => SelectedPage?.HasAiMatchNote == true;
+
+    public string SelectedPageAiMatchBannerTitle =>
+        HasSelectedPageAiMatchSuggestion ? "AI 匹配建议" : "AI 匹配说明";
+
+    public string SelectedPageAiMatchCanvasHeadline =>
+        SelectedPage is { HasAiMatchSuggestion: true } row
+            ? $"AI 建议 · {row.Student?.Name ?? row.Label}"
+            : "AI 匹配说明";
+
     public string SelectedPageAiMatchSuggestionReason =>
         SelectedPage?.AiMatchSuggestionReason ?? string.Empty;
+
+    /// <summary>从画布预览或左栏跳转查看下一条需要确认（优先）或带 AI 说明的页面。</summary>
+    public void JumpToNextAiSuggestion()
+    {
+        var candidates = _allPages
+            .Where(p => p.HasAiMatchNote)
+            .OrderByDescending(p => p.HasAiMatchSuggestion)
+            .ThenBy(p => p.Page.Index)
+            .ToList();
+
+        if (candidates.Count == 0)
+        {
+            SetStatus("当前批次没有待确认或带 AI 备注的页面。");
+            return;
+        }
+
+        var currentIndex = _selectedPage is null
+            ? -1
+            : candidates.FindIndex(p => p.Id == _selectedPage.Id);
+        var next = candidates[(currentIndex + 1) % candidates.Count];
+        EnsurePageVisibleInFilter(next);
+        SetSelectedPage(next);
+    }
+
+    public void DismissExternalSyncBanner()
+    {
+        ClearExternalActivePages();
+        ShowExternalSyncBanner = false;
+        IsExternalSyncRunning = false;
+        ExternalSyncIndeterminate = false;
+        OnPropertyChanged(nameof(ShowExternalSyncActionButton));
+    }
+
+    public void ToggleExternalSyncLogExpanded() =>
+        IsExternalSyncLogExpanded = !IsExternalSyncLogExpanded;
+
+    public void SelectExternalLogPage(Guid? pageId)
+    {
+        if (pageId is not { } pid) return;
+        var target = _allPages.FirstOrDefault(p => p.Id == pid);
+        if (target is null) return;
+        EnsurePageVisibleInFilter(target);
+        SetSelectedPage(target);
+    }
+
+    /// <summary>接收 WorkBuddy MCP 子代理实时上报的进度与步骤（不改写批次快照）。</summary>
+    public void ApplyExternalProgressSignal(ExternalBatchSyncSignal signal)
+    {
+        ArgumentNullException.ThrowIfNull(signal);
+        if (signal.BatchId != Batch.Id) return;
+
+        ApplyExternalSignalTelemetry(signal);
+
+        if (IsExternalSyncRunning && FollowExternalAgentFocus)
+        {
+            var focusId = signal.HighlightPageId ?? signal.ActivePageIds?.FirstOrDefault();
+            if (focusId is { } fid &&
+                _allPages.FirstOrDefault(p => p.Id == fid) is { } focusTarget &&
+                !ReferenceEquals(_selectedPage, focusTarget))
+            {
+                EnsurePageVisibleInFilter(focusTarget);
+                SetSelectedPage(focusTarget);
+            }
+        }
+
+        SetStatus(signal.SummaryText);
+    }
+
+    /// <summary>
+    /// 把外部进程（如 TeachCraft.Mcp / WorkBuddy）写入本机的最新快照实时同步到已打开的工作区，
+    /// 不触发 <see cref="ContentChanged"/>，避免 2 秒自动保存计时器覆写外部更新。
+    /// </summary>
+    public void RefreshFromExternalSnapshot(HomeworkBatchSnapshot snapshot, ExternalBatchSyncSignal? signal = null)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot.Id != Batch.Id) return;
+
+        _suppressContentChanged = true;
+        try
+        {
+            Batch.ApplyExternalSnapshot(snapshot);
+            RefreshCore();
+
+            if (_allPages.Count > 0 && PendingPages.Count == 0 && !ShowAllPages)
+                ShowAllPages = true;
+
+            PageItemViewModel? focusTarget = null;
+            if (signal?.HighlightPageId is { } highlightId)
+                focusTarget = _allPages.FirstOrDefault(p => p.Id == highlightId);
+            focusTarget ??= _allPages.FirstOrDefault(p => p.HasAiMatchSuggestion);
+            if (_selectedPage is null)
+                focusTarget ??= VisiblePages.FirstOrDefault();
+
+            if (focusTarget is not null)
+            {
+                EnsurePageVisibleInFilter(focusTarget);
+                SetSelectedPage(focusTarget);
+            }
+            else if (_selectedPage is { } current)
+            {
+                SetSelectedPage(current);
+            }
+        }
+        finally
+        {
+            _suppressContentChanged = false;
+        }
+
+        if (_cache is { } cache)
+        {
+            var missing = _allPages
+                .Where(p => string.IsNullOrEmpty(p.ThumbnailPath) || !File.Exists(p.ThumbnailPath))
+                .ToList();
+            if (missing.Count > 0)
+                HydrateMissingThumbnails(cache, missing);
+        }
+
+        if (signal is not null)
+        {
+            ApplyExternalSignalTelemetry(signal);
+            SetStatus(signal.SummaryText);
+        }
+        else
+        {
+            SetStatus("已自动同步本机最新归档变更。");
+        }
+    }
+
+    private void ApplyExternalSignalTelemetry(ExternalBatchSyncSignal signal)
+    {
+        var isRunning = signal.IsRunning || signal.Action is "match-progress" or "grade-progress" or "tool-progress";
+        IsExternalSyncRunning = isRunning;
+        ExternalSyncIndeterminate = isRunning && signal.TotalCount <= 0;
+        ExternalSyncPercent = signal.TotalCount > 0
+            ? Math.Clamp((int)Math.Round(signal.CompletedCount * 100.0 / signal.TotalCount), 0, 100)
+            : (isRunning ? 0 : 100);
+
+        ExternalSyncTitle = !string.IsNullOrWhiteSpace(signal.CurrentStepTitle)
+            ? signal.CurrentStepTitle
+            : signal.Action switch
+            {
+                "match-progress" => "WorkBuddy 正在并行匹配姓名",
+                "grade-progress" => "WorkBuddy 正在并行 AI 批改",
+                "tool-progress" => "WorkBuddy 正在读取或准备本机数据",
+                "match" => "WorkBuddy AI 匹配已实时同步",
+                "grade" => "WorkBuddy AI 批改已实时同步",
+                _ => "WorkBuddy 协同处理",
+            };
+        ExternalSyncDetail = signal.SummaryText;
+        ExternalSyncParallelBadge = signal.ParallelAgentCount > 0
+            ? $"{signal.ParallelAgentCount} 路子代理并行"
+            : string.Empty;
+        ExternalSyncFocusText = signal.CurrentFocusLabel?.Trim() ?? string.Empty;
+        ExternalSyncCountText = signal.TotalCount > 0
+            ? $"{Math.Clamp(signal.CompletedCount, 0, signal.TotalCount)} / {signal.TotalCount}"
+            : string.Empty;
+        ExternalSyncBreakdownText = BuildExternalBreakdownText(signal);
+
+        HashSet<Guid>? activeSet = null;
+        if (isRunning)
+        {
+            if (signal.ActivePageIds is { Count: > 0 } activeIds)
+                activeSet = activeIds.ToHashSet();
+            else if (signal.HighlightPageId is { } hid)
+                activeSet = [hid];
+        }
+        foreach (var page in _allPages)
+            page.IsExternalAgentActive = activeSet is not null && activeSet.Contains(page.Id);
+
+        ExternalSyncEntries.Clear();
+        if (signal.RecentEntries is { Count: > 0 } entries)
+        {
+            foreach (var entry in entries)
+            {
+                if (entry is not null)
+                    ExternalSyncEntries.Add(ExternalAgentLogItem.FromEntry(entry));
+            }
+        }
+        OnPropertyChanged(nameof(HasExternalSyncEntries));
+        OnPropertyChanged(nameof(ShowExternalSyncLogPanel));
+        ShowExternalSyncBanner = true;
+        OnPropertyChanged(nameof(ShowExternalSyncActionButton));
+    }
+
+    private static string BuildExternalBreakdownText(ExternalBatchSyncSignal signal)
+    {
+        var parts = new List<string>(4);
+        if (signal.MatchedCount > 0 || signal.SuggestedCount > 0 || signal.UnmatchedCount > 0 ||
+            signal.Action is "match" or "match-progress")
+        {
+            parts.Add($"直接匹配 {signal.MatchedCount}");
+            parts.Add($"待确认 {signal.SuggestedCount}");
+            parts.Add($"未匹配 {signal.UnmatchedCount}");
+        }
+        if (signal.GradedCount > 0 || signal.Action is "grade" or "grade-progress")
+        {
+            parts.Add($"已批改 {signal.GradedCount} 页");
+        }
+        return string.Join(" · ", parts);
+    }
+
+    private void ClearExternalActivePages()
+    {
+        foreach (var page in _allPages)
+            page.IsExternalAgentActive = false;
+    }
+
+    private void EnsurePageVisibleInFilter(PageItemViewModel page)
+    {
+        if (VisiblePages.Any(p => p.Id == page.Id)) return;
+        if (_showOnlyNeedsManualReview && page.ManualReviewQuestionCount == 0)
+        {
+            _showOnlyNeedsManualReview = false;
+            OnPropertyChanged(nameof(ShowOnlyNeedsManualReview));
+            RefreshGradingQuestions();
+        }
+        if (_showOnlyAiMatchNotes && !page.HasAiMatchNote)
+        {
+            _showOnlyAiMatchNotes = false;
+            OnPropertyChanged(nameof(ShowOnlyAiMatchNotes));
+        }
+        if (page.Page.StudentId is not null && !ShowAllPages)
+        {
+            _showAllPages = true;
+            OnPropertyChanged(nameof(ShowAllPages));
+        }
+        ApplyPageFilter();
+    }
 
     /// <summary>确认选中页的 AI 建议：保留匹配、清掉待确认标记，走 RecordChange 可撤销。</summary>
     public void ConfirmAiMatchSuggestion()
@@ -2811,6 +3572,120 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RecordChange("确认 AI 匹配建议", () => Batch.SetMatchSuggestion(pageId, null));
         if (Batch.State != HomeworkBatchState.Editing) return;
         SetStatus($"已确认「{pageName}」的 AI 匹配建议。");
+    }
+
+    // ----------------------------- 空白页清理与正反顺延匹配（纯本机） -----------------------------
+
+    public bool CanCleanBlankPages =>
+        Batch.State == HomeworkBatchState.Editing &&
+        Batch.Pages.Any(p => p.StudentId is null);
+
+    public string CleanBlankPagesTip => Batch.State != HomeworkBatchState.Editing
+        ? "当前批次已结束编辑，不能清理空白页。"
+        : !CanCleanBlankPages
+            ? "当前没有待匹配的页可检查。"
+            : "在本机检测并移除未匹配的空白背面页，原文件保留在原处，支持 Ctrl+Z 撤销。";
+
+    public bool CanPairSequentialPages =>
+        Batch.State == HomeworkBatchState.Editing &&
+        Batch.Pages.Any(p => p.StudentId is null) &&
+        Batch.Pages.Any(p => p.StudentId is not null);
+
+    public string PairSequentialPagesTip => Batch.State != HomeworkBatchState.Editing
+        ? "当前批次已结束编辑，不能顺延匹配。"
+        : !HasPages
+            ? "先导入作业页，再顺延匹配背面。"
+            : !CanPairSequentialPages
+                ? "需要既有已匹配正面页、又有紧跟其后的未匹配页才能顺延。"
+                : "把紧跟在已匹配正面后的未匹配背面顺延归给上一位学生（适合正反都有作答、仅首页写了姓名）。";
+
+    /// <summary>在后台线程执行纯像素级空白页检测；零网络请求，可随时取消。</summary>
+    public Task<IReadOnlyList<BlankPageCandidate>> DetectBlankUnmatchedPagesAsync(
+        IProgress<int>? progress,
+        CancellationToken token) =>
+        Task.Run(() => BlankPageDetector.FindUnmatchedBlankPages(Batch.Pages, progress, token), token);
+
+    /// <summary>将指定页从当前批次一次性移除并压紧序号，整个批记为一步撤销。</summary>
+    public int RemovePages(IReadOnlyList<Guid> pageIds, string undoLabel = "清理空白页")
+    {
+        ArgumentNullException.ThrowIfNull(pageIds);
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能移除页面。");
+            return 0;
+        }
+
+        var existingIds = pageIds
+            .Where(id => Batch.Pages.Any(p => p.Id == id))
+            .Distinct()
+            .ToList();
+        if (existingIds.Count == 0)
+        {
+            SetStatus("没有可移除的页面。");
+            return 0;
+        }
+
+        var selectedId = SelectedPage?.Id;
+        RecordChange(undoLabel, () =>
+        {
+            foreach (var id in existingIds)
+                Batch.DeletePage(id);
+        });
+        if (Batch.State != HomeworkBatchState.Editing) return 0;
+
+        if (selectedId is not { } sid || _allPages.All(p => p.Id != sid))
+            SetSelectedPage(_allPages.FirstOrDefault());
+
+        SetStatus($"已从本批次移除 {existingIds.Count} 张空白页（可用 Ctrl+Z 撤销）。");
+        return existingIds.Count;
+    }
+
+    public SequentialPairResult PlanSequentialContinuation(int? expectedOverride = null) =>
+        SequentialContinuationPlanner.Plan(Batch, expectedOverride);
+
+    /// <summary>
+    /// 把紧跟在已匹配页后的未匹配背面顺延归给同一位学生。
+    /// 若此前每人应交页数为 1 且调用方允许扩容，会先把每人应交页数设为 2，再一次性写入撤销栈。
+    /// </summary>
+    public int ApplySequentialContinuation(bool expandExpectedToTwoIfNeeded = false)
+    {
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能顺延匹配。");
+            return 0;
+        }
+
+        var targetExpected = Batch.ExpectedPagesPerStudent;
+        if (targetExpected < 2 && expandExpectedToTwoIfNeeded)
+            targetExpected = 2;
+
+        var plan = SequentialContinuationPlanner.Plan(Batch, targetExpected);
+        if (plan.Assignments.Count == 0)
+        {
+            if (Batch.ExpectedPagesPerStudent < 2 && plan.SkippedStudentFull > 0)
+                SetStatus("所有已匹配学生都已交齐当前 1 页；如需顺延背面，请将「每人应交页数」调为 2 或允许自动设为 2。");
+            else if (plan.SkippedWithoutAnchor > 0)
+                SetStatus("未匹配页前面还没有已匹配的正面页，请先匹配至少一页正面再顺延。");
+            else
+                SetStatus("没有可顺延归属的未匹配页。");
+            return 0;
+        }
+
+        if (targetExpected != Batch.ExpectedPagesPerStudent)
+        {
+            Batch.SetExpectedPages(targetExpected);
+            OnPropertyChanged(nameof(ExpectedPagesPerStudent));
+        }
+
+        RecordChange("顺延匹配", () =>
+        {
+            foreach (var item in plan.Assignments)
+                Batch.Match(item.PageId, item.StudentId);
+        });
+        if (Batch.State != HomeworkBatchState.Editing) return 0;
+
+        SetStatus($"已顺延归属 {plan.Assignments.Count} 页给上一位学生（可用 Ctrl+Z 撤销）。");
+        return plan.Assignments.Count;
     }
 
     // ----------------------------- 人工批改（不依赖 AI） -----------------------------

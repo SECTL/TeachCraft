@@ -1,0 +1,1076 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Homework.Core;
+using Homework.Core.Export;
+using Homework.Core.Grading;
+using Homework.Core.Models;
+using Homework.Core.Persistence;
+using Homework.Core.Recognition;
+using Homework.Core.Scanning;
+using TeachCraft.Core.Tools;
+using TeachCraft.Shared;
+
+namespace TeachCraft.Mcp;
+
+/// <summary>
+/// 向 WorkBuddy 暴露的 8 项本地知微工具（只读教学进度与统计、扫描收件投递、A4 填涂卡生成、
+/// 作业归档导出，以及 14 件本地文档/图片/表格/排版/奖状工具统一入口）。全程在本机存储目录与指定路径运行。
+/// </summary>
+public static class TeachCraftMcpTools
+{
+    public static IReadOnlyList<McpToolDefinition> BuildAll(TeachCraftMcpEnvironment env)
+    {
+        ArgumentNullException.ThrowIfNull(env);
+        var tracker = new McpActivityTracker(env);
+
+        McpToolDefinition[] definitions =
+        [
+            new(
+                "teachcraft_overview",
+                "查看本机「知微 · TeachCraft」版本、工作目录、已保存作业批次数量、批改模板数量及扫描收件箱概况（只读，不含学生姓名与凭据）。",
+                Schema([], required: []),
+                (args, _) => Task.FromResult(RunOverview(env))),
+
+            new(
+                "homework_list_batches",
+                "列出本机辑册已保存的作业批次（按更新时间倒序），返回页数、已匹配/未匹配数、批改正确率与待审查统计。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["state"] = StringEnumProp("按批次状态过滤", ["all", "Editing", "Committed"]),
+                    ["limit"] = IntProp("最多返回条数（1–100，默认 20）", 1, 100),
+                }, required: []),
+                (args, _) => Task.FromResult(RunListBatches(env, args))),
+
+            new(
+                "homework_get_batch_report",
+                "查看指定作业批次的详细报告：全班应交/实交/缺交名单、待确认 AI 匹配页、全班按题错题分布以及每位学生的批改统计。若后续需要智能体协同做姓名匹配或 AI 批改，应使用最多子代理跑并行，并在执行最高并行前先询问用户是否继续；若子代理未开启，提醒用户在「WorkBuddy 设置 > 智能体 > 智能体团队管理」打开。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
+                    ["batchName"] = StringProp("批次名称（精确或包含匹配）"),
+                    ["includeStudentNames"] = BoolProp("是否包含学生姓名与学号明细（默认 true；设 false 可脱敏只看汇总）"),
+                    ["includeQuestionBreakdown"] = BoolProp("是否返回按题错题与待人工审查分布（默认 true）"),
+                    ["templateId"] = StringProp("可选，关联的批改模板 GUID；省略时自动按题目编号匹配已有模板"),
+                }, required: []),
+                (args, _) => Task.FromResult(RunBatchReport(env, args))),
+
+            new(
+                "homework_scan_inbox_status",
+                "读取辑册扫描收件箱配置及当前等待导入的图片 / PDF 文件列表（只读）。",
+                Schema([], required: []),
+                (args, _) => Task.FromResult(RunScanInboxStatus(env))),
+
+            new(
+                "homework_deliver_to_scan_inbox",
+                "把本机下载或收到的学生作业图片 / PDF（png/jpg/jpeg/bmp/pdf）原子复制到辑册扫描收件箱；源件不会被删除或改名，辑册打开「扫描任务 → 收件文件夹」监听时会自动吸入批次。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["filePaths"] = StringArrayProp("待投递的源文件完整路径列表"),
+                    ["inboxDirectory"] = StringProp("可选目标收件文件夹路径；不传则使用辑册已配置的扫描收件箱"),
+                }, required: ["filePaths"]),
+                (args, _) => Task.FromResult(RunDeliverToScanInbox(env, args))),
+
+            new(
+                "homework_create_fillin_sheet",
+                "使用辑册排版管线生成可打印的 300 DPI A4 学号填涂答题卡（PDF 或 PNG，支持 1–12 位学号列）。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["outputPath"] = StringProp("输出文件路径（推荐以 .pdf 或 .png 结尾）"),
+                    ["columns"] = IntProp("学号位数 / 填涂列数（1–12）", 1, 12),
+                    ["title"] = StringProp("页眉标题（默认「学号填涂答题卡」）"),
+                    ["className"] = StringProp("可选班级副标题（如「八年级1班」）"),
+                    ["format"] = StringEnumProp("输出格式（不传则按输出扩展名推断，默认 pdf）", ["pdf", "png"]),
+                    ["overwrite"] = BoolProp("目标已存在时是否允许覆盖（默认 false）"),
+                }, required: ["outputPath", "columns"]),
+                (args, _) => Task.FromResult(RunCreateFillInSheet(args))),
+
+            new(
+                "homework_export_batch",
+                "按辑册导出引擎把已保存批次无损导出到指定目录（重命名归档、按学生合并 PDF、带索引工作簿、分文件夹、带批改标记图或纯标记层），绝不修改原件。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["outputDirectory"] = StringProp("导出目标文件夹完整路径"),
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["mode"] = StringEnumProp("导出形态（默认 ArchiveWithIndex）",
+                    [
+                        "RenameArchive",
+                        "MergePdf",
+                        "ArchiveWithIndex",
+                        "CopyToFolders",
+                        "GradedArchive",
+                        "MarksOnly",
+                    ]),
+                    ["overwriteExisting"] = BoolProp("目标文件已存在时是否允许覆盖（默认 false）"),
+                }, required: ["outputDirectory"]),
+                (args, token) => Task.FromResult(RunExportBatch(env, args, token))),
+
+            new(
+                "teachcraft_run_tool",
+                "调用知微内置 14 件本地文档/教学处理工具之一：图片转格式/缩放/压缩/水印、PDF转Word/Word转PDF/图合PDF/PDF转图/PDF合并/PDF拆分、名单核对、Excel按班拆分、试卷拼版、奖状批量生成。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["kind"] = StringEnumProp("工具类型", Enum.GetNames<ToolKind>()),
+                    ["inputs"] = StringArrayProp("输入文件路径列表（名单核对依次为应交、已交；奖状生成依次为底图、Excel 名单）"),
+                    ["output"] = StringProp("输出文件或输出目录路径（不能与任一输入路径相同）"),
+                    ["format"] = StringProp("图片转换目标格式：png / jpg / webp"),
+                    ["width"] = IntProp("图片缩放目标宽度（像素）", 1, 20000),
+                    ["height"] = IntProp("图片缩放目标高度（像素）", 1, 20000),
+                    ["percent"] = NumberProp("图片缩放百分比（如 50）"),
+                    ["keepAspect"] = BoolProp("图片缩放是否等比（默认 true）"),
+                    ["quality"] = IntProp("图片编码质量 1–100（默认 85）", 1, 100),
+                    ["maxEdge"] = IntProp("图片压缩长边上限（像素）", 16, 20000),
+                    ["watermarkText"] = StringProp("图片水印文字"),
+                    ["watermarkPosition"] = StringEnumProp("水印位置（默认 BottomRight）", Enum.GetNames<WatermarkPosition>()),
+                    ["watermarkOpacity"] = NumberProp("水印透明度 0.05–1.0（默认 0.8）"),
+                    ["watermarkScale"] = NumberProp("水印相对字号倍率 0.3–3.0（默认 1.0）"),
+                    ["pageRange"] = StringProp("PDF 拆分页码范围（如 \"1-3,5\"）"),
+                    ["keepLayout"] = BoolProp("PDF 转 Word 是否保留版式图片模式（默认 false 提取文本）"),
+                    ["dpi"] = IntProp("渲染 DPI（默认 150）", 72, 600),
+                    ["layoutMode"] = StringEnumProp("试卷拼版模式（two-up 或 booklet，默认 two-up）", ["two-up", "booklet"]),
+                    ["examPaperDpi"] = IntProp("试卷拼版输出 DPI（默认 600）", 150, 1200),
+                    ["certificateWorksheet"] = StringProp("奖状生成指定工作表名（留空取首表）"),
+                    ["certificateHeaderRow"] = IntProp("奖状名单表头行号（1 基，默认 1）", 1, 1000),
+                    ["certificateNameColumn"] = IntProp("奖状姓名列下标（0 基，-1 自动匹配）", -1, 1000),
+                    ["certificateAwardColumn"] = IntProp("奖状奖项列下标（0 基，-1 自动匹配）", -1, 1000),
+                }, required: ["kind", "inputs", "output"]),
+                (args, token) => Task.FromResult(RunTool(args, token))),
+
+            new(
+                "homework_get_batch_details",
+                "读取指定作业批次的完整数据明细：包含批次元数据、已框选 MatchRegion/FillInRegion 坐标、全班学生 roster（studentId/班/学号/姓名/剩余可匹配页数）、逐页 pageId/原图路径/现有 AI 匹配建议与原因（matchSuggestion）、以及已保存的批改模板与题框坐标。严禁直接读取或手改 batches/*.json 原始文件。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
+                    ["batchName"] = StringProp("批次名称（精确或包含匹配）"),
+                    ["onlyUnmatched"] = BoolProp("是否只返回未匹配学生的页（默认 false）"),
+                    ["includeGradingDetails"] = BoolProp("是否附带每页逐题批改结果明细（默认 false）"),
+                }, required: []),
+                (args, _) => Task.FromResult(TeachCraftMcpHomeworkSync.RunGetBatchDetails(env, args))),
+
+            new(
+                "homework_prepare_page_crops",
+                "安全解码图片或多页 PDF 作业页并按归一化坐标裁剪输出高清 PNG（支持 matchRegion 姓名框裁剪、fullPage 整页渲染、templateQuestions 按模板逐题裁剪），供 WorkBuddy / 子代理视觉识别使用。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["pageIds"] = StringArrayProp("指定要裁剪的页 GUID 列表；省略时 matchRegion 默认取未匹配页，其余模式取全部页"),
+                    ["mode"] = StringEnumProp("裁剪模式：matchRegion（姓名/学号框）、fullPage（整页）、templateQuestions（按模板逐题）", ["matchRegion", "fullPage", "templateQuestions"]),
+                    ["templateId"] = StringProp("当 mode=templateQuestions 时使用的批改模板 GUID"),
+                    ["maxEdge"] = IntProp("输出 PNG 长边上限（200–3000，默认 1400）", 200, 3000),
+                    ["outputDirectory"] = StringProp("可选输出文件夹；省略时放到本机临时目录 TeachCraft/WorkBuddyCrops 下"),
+                }, required: []),
+                (args, token) => Task.FromResult(TeachCraftMcpHomeworkSync.RunPreparePageCrops(env, args, token, tracker))),
+
+            new(
+                "homework_report_external_progress",
+                "向知微与辑册窗口实时推送 WorkBuddy Agent 与并行子代理正在做什么（并行路数、正在处理的 pageId、实时流水），让老师不用切窗口也能直观看见进度。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["action"] = StringEnumProp("进度类型", ["match-progress", "grade-progress"]),
+                    ["phase"] = StringEnumProp("阶段标识（默认自动推断）", ["reading", "cropping", "matching", "grading", "tool", "done"]),
+                    ["parallelAgents"] = IntProp("当前并发执行的子代理数量（0–64）", 0, 64),
+                    ["completedCount"] = IntProp("已完成页数或条数", 0, 100000),
+                    ["totalCount"] = IntProp("总页数或总条数", 0, 100000),
+                    ["summaryText"] = StringProp("状态摘要文案（如：WorkBuddy 8 子代理并行匹配中 6/12）"),
+                    ["matchedCount"] = IntProp("已直接匹配数", 0, 100000),
+                    ["suggestedCount"] = IntProp("待确认建议数", 0, 100000),
+                    ["unmatchedCount"] = IntProp("未匹配数", 0, 100000),
+                    ["gradedCount"] = IntProp("已批改页数", 0, 100000),
+                    ["highlightPageId"] = StringProp("可选，当前焦点页 GUID（辑册可自动切换预览跟随焦点）"),
+                    ["activePageIds"] = StringArrayProp("可选，当前多子代理正在同时处理的页 GUID 列表（界面标出「Agent 处理中」）"),
+                    ["entries"] = ObjectArrayProp(
+                        "可选，最近一批完成记录胶囊，用于展示到实时流水",
+                        new Dictionary<string, JsonObject>
+                        {
+                            ["tag"] = StringProp("短标签，如 匹配 / AI建议 / 批改"),
+                            ["targetLabel"] = StringProp("对象，如 第3页 · 陈屿"),
+                            ["outcomeText"] = StringProp("结论，如 疑似陈屿，请确认"),
+                            ["tone"] = StringEnumProp("色彩语义", ["neutral", "success", "warning", "error"]),
+                            ["pageId"] = StringProp("关联页 GUID"),
+                        },
+                        required: ["targetLabel", "outcomeText"]),
+                }, required: ["action", "completedCount", "totalCount"]),
+                (args, _) => Task.FromResult(TeachCraftMcpHomeworkSync.RunReportExternalProgress(env, args, tracker))),
+
+            new(
+                "homework_apply_ai_matches",
+                "把 WorkBuddy AI 匹配结论通过辑册领域引擎原子写回批次，并通知已打开的辑册窗口实时刷新可视化（支持 Matched / Suggested 待确认橙标 / Unmatched 失败原因、MatchSuggestion.Reason 以及背面页顺延匹配 SequentialContinuationPlanner）。严禁直接改写批次 JSON 文件。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["autoPairContinuation"] = BoolProp("当每人应交 >= 2 页时，是否紧接着按顺序将背面未匹配页自动顺延配对给前页学生（默认 false）"),
+                    ["matchRegion"] = RectProp("可选，若由 AI 定位到了统一姓名区域则同步写入归一化坐标 {x,y,width,height}"),
+                    ["summaryText"] = StringProp("可选，写入实时同步提示条的摘要文案"),
+                    ["matches"] = ObjectArrayProp(
+                        "每页匹配结果数组：包含 pageId、studentId（未匹配可省略）、status（Matched|Suggested|Unmatched）、reason（AI 读数/依据/待确认原因）",
+                        new Dictionary<string, JsonObject>
+                        {
+                            ["pageId"] = StringProp("作业页 GUID"),
+                            ["studentId"] = StringProp("匹配到的学生 GUID；Unmatched 时留空或不传"),
+                            ["status"] = StringEnumProp("匹配结论状态", ["Matched", "Suggested", "Unmatched"]),
+                            ["needsConfirmation"] = BoolProp("是否需要老师人工确认（Suggested 建议设为 true）"),
+                            ["reason"] = StringProp("AI 识别到的姓名/学号原文及判断或失败原因（将展示在辑册面板和徽标中）"),
+                            ["overwriteExisting"] = BoolProp("是否允许覆盖该页原有匹配（默认 false）"),
+                        },
+                        required: ["pageId"]),
+                }, required: ["matches"]),
+                (args, _) => Task.FromResult(TeachCraftMcpHomeworkSync.RunApplyAiMatches(env, args, tracker))),
+
+            new(
+                "homework_apply_ai_gradings",
+                "把 WorkBuddy AI 批改结论通过辑册领域引擎原子写回批次（含 Verdict、StudentAnswer、CorrectAnswer、Reason、Confidence、NeedsManualReview、模板题框坐标 Rect 等），并实时同步到已打开的辑册窗口画布与逐题复核栏。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["templateId"] = StringProp("可选，关联批改模板 GUID（将自动补齐题框归一化坐标与满分值）"),
+                    ["modelName"] = StringProp("可选，记录的模型标识（默认 WorkBuddy）"),
+                    ["preserveManualGrades"] = BoolProp("是否保留老师已人工确认的题目结论（默认 true）"),
+                    ["summaryText"] = StringProp("可选，实时同步摘要文案"),
+                    ["gradings"] = ObjectArrayProp(
+                        "按页写入的批改结论数组",
+                        new Dictionary<string, JsonObject>
+                        {
+                            ["pageId"] = StringProp("作业页 GUID"),
+                            ["results"] = ObjectArrayProp(
+                                "该页各题批改条目",
+                                new Dictionary<string, JsonObject>
+                                {
+                                    ["questionId"] = StringProp("题号（如 1、15.2）"),
+                                    ["verdict"] = StringEnumProp("判定", ["Correct", "Partial", "Incorrect", "Blank", "Unreadable"]),
+                                    ["readAnswer"] = StringProp("识别到的学生作答内容"),
+                                    ["expectedAnswer"] = StringProp("标准答案（省略时自动从模板继承）"),
+                                    ["errorReason"] = StringProp("错因或批改评语"),
+                                    ["summary"] = StringProp("简要评语（当未传 errorReason 时使用）"),
+                                    ["confidence"] = NumberProp("0..1 置信度"),
+                                    ["score"] = NumberProp("得分（省略时按模板满分与判定自动计算）"),
+                                    ["needsManualReview"] = BoolProp("是否标记为待人工复核"),
+                                    ["reviewReason"] = StringProp("待复核说明"),
+                                    ["region"] = RectProp("可选自定义归一化题框 {x,y,width,height}"),
+                                },
+                                required: ["questionId", "verdict"]),
+                        },
+                        required: ["pageId", "results"]),
+                }, required: ["gradings"]),
+                (args, _) => Task.FromResult(TeachCraftMcpHomeworkSync.RunApplyAiGradings(env, args, tracker))),
+        ];
+
+        return definitions.Select(tracker.WrapTool).ToArray();
+    }
+
+    // ----------------------------- 工具实现 -----------------------------
+
+    private static McpToolCallResult RunOverview(TeachCraftMcpEnvironment env)
+    {
+        var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
+        var templateStore = new FileGradingTemplateStore(env.TemplatesDirectory);
+        var scanPrefs = new ScanTaskPreferencesStore(env.ScanPreferencesPath).Load().Normalized();
+
+        var batchSnapshots = SafeListSnapshots(batchStore);
+        var templates = SafeListTemplates(templateStore);
+        var waitingFiles = EnumerateInboxFiles(scanPrefs.InboxFolder);
+
+        return McpToolCallResult.Json(new
+        {
+            product = "知微 · TeachCraft",
+            version = TeachCraftMcpEnvironment.ServerVersion,
+            operatingSystem = Environment.OSVersion.ToString(),
+            batchesDirectory = batchStore.RootDirectory,
+            savedBatchCount = batchSnapshots.Count,
+            templatesDirectory = templateStore.RootDirectory,
+            gradingTemplateCount = templates.Count,
+            scanInboxDirectory = scanPrefs.InboxFolder,
+            scanInboxExists = Directory.Exists(scanPrefs.InboxFolder),
+            scanInboxWaitingCount = waitingFiles.Count,
+        });
+    }
+
+    private static McpToolCallResult RunListBatches(TeachCraftMcpEnvironment env, JsonObject args)
+    {
+        var stateFilter = GetString(args, "state") ?? "all";
+        if (!string.Equals(stateFilter, "all", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(stateFilter, "Editing", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(stateFilter, "Committed", StringComparison.OrdinalIgnoreCase))
+        {
+            return McpToolCallResult.Fail("参数 state 只能是 all、Editing 或 Committed。");
+        }
+
+        var limit = Math.Clamp(GetInt(args, "limit") ?? 20, 1, 100);
+        var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
+        var snapshots = SafeListSnapshots(batchStore);
+
+        var items = new List<object>();
+        var skippedCount = 0;
+
+        foreach (var snapshot in snapshots)
+        {
+            HomeworkBatch batch;
+            try
+            {
+                batch = HomeworkBatch.Restore(snapshot);
+            }
+            catch (HomeworkException)
+            {
+                skippedCount++;
+                continue;
+            }
+
+            if (!string.Equals(stateFilter, "all", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(batch.State.ToString(), stateFilter, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            var breakdown = GradingStatistics.ForBatch(batch);
+            var matchedPages = batch.Pages.Count(p => p.StudentId is not null);
+            var gradedPages = batch.Pages.Count(p => p.Grading is { Count: > 0 });
+            var pendingAiSuggestions = batch.Pages.Count(p => p.MatchSuggestion is { NeedsConfirmation: true });
+
+            items.Add(new
+            {
+                id = batch.Id,
+                name = batch.Name,
+                state = batch.State.ToString(),
+                updatedAt = batch.UpdatedAt,
+                expectedPagesPerStudent = batch.ExpectedPagesPerStudent,
+                pageCount = batch.Pages.Count,
+                matchedPageCount = matchedPages,
+                unmatchedPageCount = batch.UnmatchedCount,
+                pendingAiSuggestionCount = pendingAiSuggestions,
+                studentCount = batch.Students.Count,
+                classNames = batch.Classes.Select(c => c.Name).ToArray(),
+                gradedPageCount = gradedPages,
+                accuracyText = breakdown.AccuracyText,
+                manualReviewCount = breakdown.ManualReviewCount,
+                hasFillInRegion = batch.FillInRegion is not null,
+                hasMatchRegion = batch.MatchRegion is not null,
+            });
+
+            if (items.Count >= limit) break;
+        }
+
+        return McpToolCallResult.Json(new
+        {
+            totalSaved = snapshots.Count,
+            returned = items.Count,
+            skippedBroken = skippedCount,
+            batches = items,
+        });
+    }
+
+    private static McpToolCallResult RunBatchReport(TeachCraftMcpEnvironment env, JsonObject args)
+    {
+        var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
+        var resolved = ResolveBatch(batchStore, GetString(args, "batchId"), GetString(args, "batchName"));
+        if (resolved is null)
+            return McpToolCallResult.Fail("找不到指定的作业批次（请先确认批次名称或编号，或确认本机已有保存的作业归档）。");
+
+        var batch = resolved;
+        var includeStudentNames = GetBool(args, "includeStudentNames") ?? true;
+        var includeQuestionBreakdown = GetBool(args, "includeQuestionBreakdown") ?? true;
+
+        var templateStore = new FileGradingTemplateStore(env.TemplatesDirectory);
+        var template = ResolveTemplate(templateStore, batch, GetString(args, "templateId"));
+
+        var overall = GradingStatistics.ForBatch(batch);
+        var rows = ClassProgressIndex.Build(batch, template);
+
+        var missingStudents = rows
+            .Where(r => r.PageCount == 0)
+            .Select((r, idx) => new
+            {
+                className = r.ClassName,
+                number = includeStudentNames ? r.Number : string.Empty,
+                name = includeStudentNames ? r.StudentName : $"缺交学生{idx + 1}",
+                expectedPages = r.ExpectedPages,
+            })
+            .ToArray();
+
+        var incompleteStudents = rows
+            .Where(r => r.PageCount > 0 && r.PageCount < r.ExpectedPages)
+            .Select((r, idx) => new
+            {
+                className = r.ClassName,
+                number = includeStudentNames ? r.Number : string.Empty,
+                name = includeStudentNames ? r.StudentName : $"未齐学生{idx + 1}",
+                submittedPages = r.PageCount,
+                expectedPages = r.ExpectedPages,
+                missingPages = r.ExpectedPages - r.PageCount,
+            })
+            .ToArray();
+
+        var completeStudentCount = rows.Count(r => r.PageCount >= r.ExpectedPages);
+
+        var studentById = batch.Students.ToDictionary(s => s.Id);
+        var unconfirmedAiMatchPages = batch.Pages
+            .Where(p => p.MatchSuggestion is { NeedsConfirmation: true })
+            .OrderBy(p => p.Index)
+            .Select(p => new
+            {
+                pageLabel = p.UnknownLabel,
+                index = p.Index + 1,
+                suggestedStudent = includeStudentNames && p.StudentId is { } sid && studentById.TryGetValue(sid, out var st)
+                    ? st.Name
+                    : (p.StudentId.HasValue ? "(已隐藏姓名)" : string.Empty),
+                reason = p.MatchSuggestion?.Reason ?? string.Empty,
+            })
+            .ToArray();
+
+        var questionBreakdown = includeQuestionBreakdown
+            ? BuildQuestionBreakdown(batch, template)
+            : Array.Empty<object>();
+
+        var studentSummaries = rows
+            .Select((r, idx) =>
+            {
+                var stBreakdown = GradingStatistics.ForStudent(batch, r.StudentId, template);
+                return new
+                {
+                    className = r.ClassName,
+                    number = includeStudentNames ? r.Number : string.Empty,
+                    name = includeStudentNames ? r.StudentName : $"学生{idx + 1}",
+                    pageCount = r.PageCount,
+                    expectedPages = r.ExpectedPages,
+                    gradedCount = r.GradedCount,
+                    totalCount = r.TotalCount,
+                    correctCount = stBreakdown.Correct,
+                    partialCount = stBreakdown.Partial,
+                    incorrectCount = stBreakdown.Incorrect,
+                    manualReviewCount = stBreakdown.ManualReviewCount,
+                    accuracyText = stBreakdown.AccuracyText,
+                    scoreText = stBreakdown.HasScore ? $"{stBreakdown.CorrectScore:0.##}/{stBreakdown.TotalScore:0.##}" : string.Empty,
+                };
+            })
+            .ToArray();
+
+        return McpToolCallResult.Json(new
+        {
+            batch = new
+            {
+                id = batch.Id,
+                name = batch.Name,
+                state = batch.State.ToString(),
+                updatedAt = batch.UpdatedAt,
+                pageCount = batch.Pages.Count,
+                matchedPageCount = batch.Pages.Count(p => p.StudentId is not null),
+                unmatchedPageCount = batch.UnmatchedCount,
+                expectedPagesPerStudent = batch.ExpectedPagesPerStudent,
+                studentCount = batch.Students.Count,
+                templateName = template?.Name ?? string.Empty,
+                warnings = batch.Warnings,
+            },
+            gradingSummary = new
+            {
+                gradedCount = overall.Total,
+                correct = overall.Correct,
+                partial = overall.Partial,
+                incorrect = overall.Incorrect,
+                blank = overall.Blank,
+                unreadable = overall.Unreadable,
+                manualReviewCount = overall.ManualReviewCount,
+                accuracyText = overall.AccuracyText,
+                hasScore = overall.HasScore,
+                correctScore = overall.CorrectScore,
+                totalScore = overall.TotalScore,
+            },
+            submissionSummary = new
+            {
+                completeStudentCount,
+                incompleteStudentCount = incompleteStudents.Length,
+                missingStudentCount = missingStudents.Length,
+                missingStudents,
+                incompleteStudents,
+            },
+            unconfirmedAiMatchPages,
+            questionBreakdown,
+            students = studentSummaries,
+        });
+    }
+
+    private static McpToolCallResult RunScanInboxStatus(TeachCraftMcpEnvironment env)
+    {
+        var prefs = new ScanTaskPreferencesStore(env.ScanPreferencesPath).Load().Normalized();
+        var waiting = EnumerateInboxFiles(prefs.InboxFolder);
+
+        return McpToolCallResult.Json(new
+        {
+            inboxDirectory = prefs.InboxFolder,
+            exists = Directory.Exists(prefs.InboxFolder),
+            importToCurrentBatch = prefs.ImportToCurrent,
+            preferredDpi = prefs.ResolutionDpi,
+            preferredColorMode = prefs.ColorMode.ToString(),
+            waitingFileCount = waiting.Count,
+            waitingFiles = waiting,
+        });
+    }
+
+    private static McpToolCallResult RunDeliverToScanInbox(TeachCraftMcpEnvironment env, JsonObject args)
+    {
+        var filePaths = GetStringArray(args, "filePaths");
+        if (filePaths.Count == 0)
+            return McpToolCallResult.Fail("请提供至少一个要投递的作业图片或 PDF 文件路径（filePaths）。");
+
+        var prefs = new ScanTaskPreferencesStore(env.ScanPreferencesPath).Load().Normalized();
+        var rawInbox = GetString(args, "inboxDirectory");
+        var inboxDir = Path.GetFullPath(string.IsNullOrWhiteSpace(rawInbox) ? prefs.InboxFolder : rawInbox);
+        Directory.CreateDirectory(inboxDir);
+
+        var delivered = new List<object>();
+        var skipped = new List<object>();
+
+        foreach (var rawPath in filePaths)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) continue;
+            string sourceFull;
+            try
+            {
+                sourceFull = Path.GetFullPath(rawPath);
+            }
+            catch (Exception ex)
+            {
+                skipped.Add(new { source = rawPath, reason = ErrorText.Describe(ex, "解析源路径") });
+                continue;
+            }
+
+            if (!File.Exists(sourceFull))
+            {
+                skipped.Add(new { source = sourceFull, reason = "找不到源文件。" });
+                continue;
+            }
+
+            if (ScanFileClassifier.IsTemporary(sourceFull) || !ScanFileClassifier.IsSupported(sourceFull))
+            {
+                skipped.Add(new { source = sourceFull, reason = "仅支持投递 png / jpg / jpeg / bmp / pdf 正式文件。" });
+                continue;
+            }
+
+            var targetName = Path.GetFileName(sourceFull);
+            var candidateDest = Path.GetFullPath(Path.Combine(inboxDir, targetName));
+            if (string.Equals(sourceFull, candidateDest, StringComparison.OrdinalIgnoreCase))
+            {
+                skipped.Add(new { source = sourceFull, reason = "该文件已在扫描收件箱内。" });
+                continue;
+            }
+
+            var finalDest = UniqueDestinationPath(inboxDir, targetName);
+            var tmpDest = finalDest + ".tmp";
+            try
+            {
+                File.Copy(sourceFull, tmpDest, overwrite: true);
+                File.Move(tmpDest, finalDest, overwrite: false);
+                delivered.Add(new
+                {
+                    source = sourceFull,
+                    destination = finalDest,
+                    kind = ScanFileClassifier.KindOf(sourceFull).ToString(),
+                });
+            }
+            catch (Exception ex)
+            {
+                try { if (File.Exists(tmpDest)) File.Delete(tmpDest); }
+                catch { /* 清理临时文件失败不影响返回错误说明 */ }
+                skipped.Add(new { source = sourceFull, reason = ErrorText.Describe(ex, "投递文件到收件箱") });
+            }
+        }
+
+        if (delivered.Count == 0 && skipped.Count > 0)
+        {
+            return new McpToolCallResult(
+                JsonSerializer.Serialize(new
+                {
+                    inboxDirectory = inboxDir,
+                    deliveredCount = 0,
+                    skippedCount = skipped.Count,
+                    skipped,
+                }, McpStdioServer.PrettyOptions),
+                IsError: true);
+        }
+
+        return McpToolCallResult.Json(new
+        {
+            inboxDirectory = inboxDir,
+            deliveredCount = delivered.Count,
+            skippedCount = skipped.Count,
+            delivered,
+            skipped,
+        });
+    }
+
+    private static McpToolCallResult RunCreateFillInSheet(JsonObject args)
+    {
+        var rawOutput = GetString(args, "outputPath");
+        var columns = GetInt(args, "columns") ?? 0;
+        if (string.IsNullOrWhiteSpace(rawOutput))
+            return McpToolCallResult.Fail("请提供输出文件路径（outputPath）。");
+        if (columns < FillInOptions.MinColumns || columns > FillInOptions.MaxColumns)
+            return McpToolCallResult.Fail($"填涂列数必须在 {FillInOptions.MinColumns}–{FillInOptions.MaxColumns} 之间。");
+
+        var title = GetString(args, "title");
+        if (string.IsNullOrWhiteSpace(title)) title = "学号填涂答题卡";
+        var className = GetString(args, "className");
+        var overwrite = GetBool(args, "overwrite") ?? false;
+
+        var format = (GetString(args, "format") ?? string.Empty).Trim().ToLowerInvariant();
+        var fullOutput = Path.GetFullPath(rawOutput);
+        if (string.IsNullOrEmpty(format))
+            format = string.Equals(Path.GetExtension(fullOutput), ".png", StringComparison.OrdinalIgnoreCase)
+                ? "png"
+                : "pdf";
+
+        if (format != "pdf" && format != "png")
+            return McpToolCallResult.Fail("输出格式仅支持 pdf 或 png。");
+
+        var expectedExt = "." + format;
+        if (!string.Equals(Path.GetExtension(fullOutput), expectedExt, StringComparison.OrdinalIgnoreCase))
+            fullOutput += expectedExt;
+
+        if (!overwrite && File.Exists(fullOutput))
+            return McpToolCallResult.Fail($"目标文件已存在：{Path.GetFileName(fullOutput)}（如需覆盖请显式设置 overwrite=true）。");
+
+        var options = new FillInTemplateOptions(title.Trim(), string.IsNullOrWhiteSpace(className) ? null : className.Trim(), columns);
+        byte[] bytes = format == "png"
+            ? FillInTemplateRenderer.RenderPng(options)
+            : FillInTemplateRenderer.RenderPdf(options);
+
+        var parent = Path.GetDirectoryName(fullOutput);
+        if (!string.IsNullOrEmpty(parent)) Directory.CreateDirectory(parent);
+        var tmpPath = fullOutput + ".tmp";
+        try
+        {
+            File.WriteAllBytes(tmpPath, bytes);
+            File.Move(tmpPath, fullOutput, overwrite);
+        }
+        finally
+        {
+            if (File.Exists(tmpPath)) File.Delete(tmpPath);
+        }
+
+        var pageWidth = (int)Math.Round(210d / 25.4 * options.Dpi);
+        var pageHeight = (int)Math.Round(297d / 25.4 * options.Dpi);
+        return McpToolCallResult.Json(new
+        {
+            outputPath = fullOutput,
+            format,
+            columns,
+            title = options.Title,
+            className = options.ClassName ?? string.Empty,
+            pixelWidth = pageWidth,
+            pixelHeight = pageHeight,
+            dpi = options.Dpi,
+            bytesWritten = bytes.LongLength,
+        });
+    }
+
+    private static McpToolCallResult RunExportBatch(
+        TeachCraftMcpEnvironment env, JsonObject args, CancellationToken cancellationToken)
+    {
+        var rawOutDir = GetString(args, "outputDirectory");
+        if (string.IsNullOrWhiteSpace(rawOutDir))
+            return McpToolCallResult.Fail("请提供导出目标文件夹路径（outputDirectory）。");
+
+        var modeText = GetString(args, "mode") ?? nameof(HomeworkExportMode.ArchiveWithIndex);
+        if (int.TryParse(modeText, out _) ||
+            !Enum.TryParse<HomeworkExportMode>(modeText, ignoreCase: true, out var mode) ||
+            !Enum.IsDefined(mode))
+        {
+            return McpToolCallResult.Fail("未知的导出形态，请从 RenameArchive / MergePdf / ArchiveWithIndex / CopyToFolders / GradedArchive / MarksOnly 中选择。");
+        }
+
+        var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
+        var batch = ResolveBatch(batchStore, GetString(args, "batchId"), GetString(args, "batchName"));
+        if (batch is null)
+            return McpToolCallResult.Fail("找不到要导出的作业批次，请确认批次名称或编号。");
+
+        var overwriteExisting = GetBool(args, "overwriteExisting") ?? false;
+        var outDir = Path.GetFullPath(rawOutDir);
+        var options = new HomeworkExportOptions(outDir, mode, overwriteExisting);
+        var plan = HomeworkExportPlanner.Build(batch, options, new PhysicalFileProbe());
+        var result = HomeworkExporter.Execute(batch, options, plan, cancellationToken: cancellationToken);
+
+        return McpToolCallResult.Json(new
+        {
+            batchId = batch.Id,
+            batchName = batch.Name,
+            outputDirectory = outDir,
+            mode = mode.ToString(),
+            filesWritten = result.FilesWritten,
+            studentsWritten = result.StudentsWritten,
+            indexPath = result.IndexPath ?? string.Empty,
+            warnings = result.Warnings,
+        });
+    }
+
+    private static McpToolCallResult RunTool(JsonObject args, CancellationToken cancellationToken)
+    {
+        var kindText = GetString(args, "kind");
+        if (string.IsNullOrWhiteSpace(kindText) ||
+            int.TryParse(kindText, out _) ||
+            !Enum.TryParse<ToolKind>(kindText, ignoreCase: true, out var kind) ||
+            !Enum.IsDefined(kind))
+        {
+            return McpToolCallResult.Fail("未知的工具类型（kind）。请查看工具说明枚举值。");
+        }
+
+        var inputs = GetStringArray(args, "inputs");
+        var output = GetString(args, "output") ?? string.Empty;
+
+        var watermarkPosText = GetString(args, "watermarkPosition") ?? nameof(WatermarkPosition.BottomRight);
+        if (int.TryParse(watermarkPosText, out _) ||
+            !Enum.TryParse<WatermarkPosition>(watermarkPosText, ignoreCase: true, out var watermarkPos) ||
+            !Enum.IsDefined(watermarkPos))
+        {
+            return McpToolCallResult.Fail("无效的 watermarkPosition 参数。");
+        }
+
+        var request = new ToolRequest
+        {
+            Kind = kind,
+            Inputs = inputs.Select(Path.GetFullPath).ToList(),
+            Output = string.IsNullOrWhiteSpace(output) ? string.Empty : Path.GetFullPath(output),
+            Format = GetString(args, "format"),
+            Width = GetInt(args, "width"),
+            Height = GetInt(args, "height"),
+            Percent = GetDouble(args, "percent"),
+            KeepAspect = GetBool(args, "keepAspect") ?? true,
+            Quality = GetInt(args, "quality") ?? 85,
+            MaxEdge = GetInt(args, "maxEdge"),
+            WatermarkText = GetString(args, "watermarkText"),
+            WatermarkPosition = watermarkPos,
+            WatermarkOpacity = GetDouble(args, "watermarkOpacity") ?? 0.8d,
+            WatermarkScale = GetDouble(args, "watermarkScale") ?? 1.0d,
+            PageRange = GetString(args, "pageRange"),
+            KeepLayout = GetBool(args, "keepLayout") ?? false,
+            Dpi = GetInt(args, "dpi") ?? 150,
+            LayoutMode = GetString(args, "layoutMode") ?? "two-up",
+            ExamPaperDpi = GetInt(args, "examPaperDpi") ?? 600,
+            CertificateWorksheet = GetString(args, "certificateWorksheet"),
+            CertificateHeaderRow = GetInt(args, "certificateHeaderRow") ?? 1,
+            CertificateNameColumn = GetInt(args, "certificateNameColumn") ?? -1,
+            CertificateAwardColumn = GetInt(args, "certificateAwardColumn") ?? -1,
+        };
+
+        var summary = ToolDispatcher.Run(request, progress: null, cancellationToken);
+        return McpToolCallResult.Json(new
+        {
+            kind = kind.ToString(),
+            output = request.Output,
+            summary,
+        });
+    }
+
+    // ----------------------------- 内部辅助与 Schema 构建 -----------------------------
+
+    private static IReadOnlyList<HomeworkBatchSnapshot> SafeListSnapshots(FileHomeworkBatchStore store)
+    {
+        try { return store.List(); }
+        catch { return Array.Empty<HomeworkBatchSnapshot>(); }
+    }
+
+    internal static IReadOnlyList<GradingTemplate> SafeListTemplates(FileGradingTemplateStore store)
+    {
+        try { return store.List(); }
+        catch { return Array.Empty<GradingTemplate>(); }
+    }
+
+    internal static HomeworkBatch? ResolveBatch(FileHomeworkBatchStore store, string? batchIdText, string? batchName)
+    {
+        if (!string.IsNullOrWhiteSpace(batchIdText))
+        {
+            if (!Guid.TryParse(batchIdText.Trim(), out var id))
+                throw new HomeworkException("批次编号格式不是有效的 GUID。");
+            var loaded = store.Load(id);
+            return loaded is null ? null : HomeworkBatch.Restore(loaded);
+        }
+
+        var snapshots = SafeListSnapshots(store);
+        if (string.IsNullOrWhiteSpace(batchName))
+        {
+            foreach (var s in snapshots)
+            {
+                try { return HomeworkBatch.Restore(s); }
+                catch (HomeworkException) { }
+            }
+            return null;
+        }
+
+        var query = batchName.Trim();
+        var batches = new List<HomeworkBatch>();
+        foreach (var s in snapshots)
+        {
+            try { batches.Add(HomeworkBatch.Restore(s)); }
+            catch (HomeworkException) { }
+        }
+
+        return batches.FirstOrDefault(b => string.Equals(b.Name, query, StringComparison.OrdinalIgnoreCase))
+            ?? batches.FirstOrDefault(b => b.Name.Contains(query, StringComparison.OrdinalIgnoreCase));
+    }
+
+    internal static GradingTemplate? ResolveTemplate(
+        FileGradingTemplateStore store, HomeworkBatch batch, string? templateIdText)
+    {
+        if (!string.IsNullOrWhiteSpace(templateIdText))
+        {
+            if (!Guid.TryParse(templateIdText.Trim(), out var id))
+                throw new HomeworkException("批改模板编号格式不是有效的 GUID。");
+            return store.Load(id);
+        }
+
+        var templates = SafeListTemplates(store);
+        if (templates.Count == 0) return null;
+
+        var gradedQuestionIds = batch.Pages
+            .Where(p => p.Grading is { Count: > 0 })
+            .SelectMany(p => p.Grading!.Keys)
+            .ToHashSet(StringComparer.Ordinal);
+        if (gradedQuestionIds.Count == 0) return null;
+
+        return templates
+            .Select(t => (Template: t, Overlap: t.Questions.Count(q => gradedQuestionIds.Contains(q.Id))))
+            .Where(x => x.Overlap > 0)
+            .OrderByDescending(x => x.Overlap)
+            .ThenBy(x => Math.Abs(x.Template.Questions.Count - gradedQuestionIds.Count))
+            .Select(x => x.Template)
+            .FirstOrDefault();
+    }
+
+    private static object[] BuildQuestionBreakdown(HomeworkBatch batch, GradingTemplate? template)
+    {
+        var labels = template?.Questions.ToDictionary(q => q.Id, q => q.Label, StringComparer.Ordinal)
+            ?? new Dictionary<string, string>(StringComparer.Ordinal);
+
+        var stats = new Dictionary<string, (int Graded, int Correct, int Partial, int Incorrect, int Blank, int Unreadable, int ManualReview)>(
+            StringComparer.Ordinal);
+
+        foreach (var page in batch.Pages)
+        {
+            if (page.StudentId is null || page.Grading is null) continue;
+            foreach (var (qid, res) in page.Grading)
+            {
+                var cur = stats.GetValueOrDefault(qid);
+                stats[qid] = (
+                    cur.Graded + 1,
+                    cur.Correct + (res.Verdict == GradingVerdict.Correct ? 1 : 0),
+                    cur.Partial + (res.Verdict == GradingVerdict.Partial ? 1 : 0),
+                    cur.Incorrect + (res.Verdict == GradingVerdict.Incorrect ? 1 : 0),
+                    cur.Blank + (res.Verdict == GradingVerdict.Blank ? 1 : 0),
+                    cur.Unreadable + (res.Verdict == GradingVerdict.Unreadable ? 1 : 0),
+                    cur.ManualReview + (res.NeedsManualReview ? 1 : 0));
+            }
+        }
+
+        return stats
+            .OrderBy(kv => kv.Key, GradingStatistics.QuestionIdComparer)
+            .Select(kv => new
+            {
+                questionId = kv.Key,
+                label = labels.TryGetValue(kv.Key, out var lbl) && !string.IsNullOrWhiteSpace(lbl)
+                    ? lbl
+                    : $"第 {kv.Key} 题",
+                gradedCount = kv.Value.Graded,
+                correctCount = kv.Value.Correct,
+                partialCount = kv.Value.Partial,
+                incorrectCount = kv.Value.Incorrect,
+                blankCount = kv.Value.Blank,
+                unreadableCount = kv.Value.Unreadable,
+                manualReviewCount = kv.Value.ManualReview,
+                accuracyPercent = kv.Value.Graded == 0
+                    ? 0
+                    : (int)Math.Round(kv.Value.Correct * 100d / kv.Value.Graded),
+            })
+            .ToArray<object>();
+    }
+
+    private static IReadOnlyList<object> EnumerateInboxFiles(string inboxDir)
+    {
+        if (string.IsNullOrWhiteSpace(inboxDir) || !Directory.Exists(inboxDir))
+            return Array.Empty<object>();
+
+        try
+        {
+            return Directory.EnumerateFiles(inboxDir)
+                .Where(p => !ScanFileClassifier.IsTemporary(p) && ScanFileClassifier.IsSupported(p))
+                .OrderBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase)
+                .Select(p =>
+                {
+                    var info = new FileInfo(p);
+                    return (object)new
+                    {
+                        fileName = info.Name,
+                        fullPath = info.FullName,
+                        kind = ScanFileClassifier.KindOf(p).ToString(),
+                        sizeBytes = info.Length,
+                        lastWriteTimeLocal = info.LastWriteTime,
+                    };
+                })
+                .ToList();
+        }
+        catch
+        {
+            return Array.Empty<object>();
+        }
+    }
+
+    private static string UniqueDestinationPath(string directory, string fileName)
+    {
+        var stem = Path.GetFileNameWithoutExtension(fileName);
+        var ext = Path.GetExtension(fileName);
+        var candidate = Path.Combine(directory, fileName);
+        for (var i = 2; File.Exists(candidate); i++)
+            candidate = Path.Combine(directory, $"{stem}_{i}{ext}");
+        return candidate;
+    }
+
+    private sealed class PhysicalFileProbe : IFileProbe
+    {
+        public bool FileExists(string path) => File.Exists(path);
+        public bool DirectoryExists(string path) => Directory.Exists(path);
+    }
+
+    internal static string? GetString(JsonObject obj, string key)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null) return null;
+        return node is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
+    }
+
+    internal static int? GetInt(JsonObject obj, string key)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null) return null;
+        return node is JsonValue v && v.TryGetValue<int>(out var val) ? val : null;
+    }
+
+    internal static double? GetDouble(JsonObject obj, string key)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null) return null;
+        if (node is JsonValue v)
+        {
+            if (v.TryGetValue<double>(out var d)) return d;
+            if (v.TryGetValue<int>(out var i)) return i;
+        }
+        return null;
+    }
+
+    internal static bool? GetBool(JsonObject obj, string key)
+    {
+        if (!obj.TryGetPropertyValue(key, out var node) || node is null) return null;
+        return node is JsonValue v && v.TryGetValue<bool>(out var b) ? b : null;
+    }
+
+    internal static List<string> GetStringArray(JsonObject obj, string key)
+    {
+        var result = new List<string>();
+        if (!obj.TryGetPropertyValue(key, out var node) || node is not JsonArray arr) return result;
+        foreach (var item in arr)
+        {
+            if (item is JsonValue v && v.TryGetValue<string>(out var s) && !string.IsNullOrWhiteSpace(s))
+                result.Add(s);
+        }
+        return result;
+    }
+
+    private static JsonObject Schema(Dictionary<string, JsonObject> properties, string[] required)
+    {
+        var props = new JsonObject();
+        foreach (var (k, v) in properties) props[k] = v;
+
+        var req = new JsonArray();
+        foreach (var r in required) req.Add(r);
+
+        return new JsonObject
+        {
+            ["type"] = "object",
+            ["properties"] = props,
+            ["required"] = req,
+            ["additionalProperties"] = false,
+        };
+    }
+
+    private static JsonObject StringProp(string description) => new()
+    {
+        ["type"] = "string",
+        ["description"] = description,
+    };
+
+    private static JsonObject StringEnumProp(string description, string[] choices)
+    {
+        var arr = new JsonArray();
+        foreach (var c in choices) arr.Add(c);
+        return new JsonObject
+        {
+            ["type"] = "string",
+            ["description"] = description,
+            ["enum"] = arr,
+        };
+    }
+
+    private static JsonObject IntProp(string description, int min, int max) => new()
+    {
+        ["type"] = "integer",
+        ["description"] = description,
+        ["minimum"] = min,
+        ["maximum"] = max,
+    };
+
+    private static JsonObject NumberProp(string description) => new()
+    {
+        ["type"] = "number",
+        ["description"] = description,
+    };
+
+    private static JsonObject BoolProp(string description) => new()
+    {
+        ["type"] = "boolean",
+        ["description"] = description,
+    };
+
+    private static JsonObject StringArrayProp(string description) => new()
+    {
+        ["type"] = "array",
+        ["description"] = description,
+        ["items"] = new JsonObject { ["type"] = "string" },
+    };
+
+    private static JsonObject RectProp(string description) => new()
+    {
+        ["type"] = "object",
+        ["description"] = description,
+        ["properties"] = new JsonObject
+        {
+            ["x"] = NumberProp("归一化左坐标 0..1"),
+            ["y"] = NumberProp("归一化上坐标 0..1"),
+            ["width"] = NumberProp("归一化宽度 0..1"),
+            ["height"] = NumberProp("归一化高度 0..1"),
+        },
+        ["required"] = new JsonArray("x", "y", "width", "height"),
+        ["additionalProperties"] = false,
+    };
+
+    private static JsonObject ObjectArrayProp(
+        string description,
+        Dictionary<string, JsonObject> itemProperties,
+        string[] required)
+    {
+        var props = new JsonObject();
+        foreach (var (k, v) in itemProperties) props[k] = v;
+
+        var req = new JsonArray();
+        foreach (var r in required) req.Add(r);
+
+        return new JsonObject
+        {
+            ["type"] = "array",
+            ["description"] = description,
+            ["items"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = props,
+                ["required"] = req,
+                ["additionalProperties"] = false,
+            },
+        };
+    }
+}

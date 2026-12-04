@@ -64,7 +64,7 @@ public sealed class HomeworkShellViewModelTests : IDisposable
     }
 
     [Fact]
-    public void OpenBatch_AndBackToHome_RefreshesSummary()
+    public async Task OpenBatch_AndBackToHome_RefreshesSummary()
     {
         var vm = new HomeworkViewModel();
         vm.BeginNewBatch();
@@ -81,9 +81,15 @@ public sealed class HomeworkShellViewModelTests : IDisposable
 
         vm.OpenBatch(first);
         Assert.NotNull(vm.Workspace);
-        Assert.Equal(first.Batch.Id, vm.Workspace!.Batch.Id);
+        var reopened = vm.Workspace!;
+        Assert.Equal(first.Batch.Id, reopened.Batch.Id);
         Assert.True(vm.IsWorkspaceOpen);
         Assert.False(vm.IsHomeVisible);
+
+        // 等待后台补图 / 预览任务在取消后彻底收束再删临时文件，避免 Windows 句柄占用。
+        vm.BackToHome();
+        await reopened.WaitForBackgroundWorkAsync();
+        vm.DisposeCaches();
     }
 
     [Fact]

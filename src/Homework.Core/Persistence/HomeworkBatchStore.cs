@@ -72,7 +72,7 @@ public sealed class FileHomeworkBatchStore : IHomeworkBatchStore
         {
             Directory.CreateDirectory(RootDirectory);
             var path = PathFor(snapshot.Id);
-            var temporary = path + ".tmp";
+            var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot, JsonOptions));
             File.Move(temporary, path, overwrite: true);
             if (File.Exists(temporary)) File.Delete(temporary);
@@ -104,30 +104,42 @@ public sealed class FileHomeworkBatchStore : IHomeworkBatchStore
 
     private HomeworkBatchSnapshot? ReadOne(string path)
     {
-        try
+        for (var attempt = 0; attempt < 3; attempt++)
         {
-            var json = File.ReadAllText(path);
-            if (string.IsNullOrWhiteSpace(json))
+            try
             {
-                LastError = $"读取作业归档失败：{Path.GetFileName(path)} 文件为空。";
+                using var stream = new FileStream(
+                    path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                using var reader = new StreamReader(stream);
+                var json = reader.ReadToEnd();
+                if (string.IsNullOrWhiteSpace(json))
+                {
+                    LastError = $"读取作业归档失败：{Path.GetFileName(path)} 文件为空。";
+                    return null;
+                }
+
+                var snapshot = JsonSerializer.Deserialize<HomeworkBatchSnapshot>(json, JsonOptions);
+                if (snapshot is null || snapshot.FormatVersion != HomeworkBatchSnapshot.CurrentFormatVersion)
+                {
+                    LastError = $"读取作业归档失败：{Path.GetFileName(path)} 版本不受支持。";
+                    return null;
+                }
+
+                return snapshot;
+            }
+            catch (IOException) when (attempt < 2)
+            {
+                Thread.Sleep(10);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+                                          or NotSupportedException or JsonException)
+            {
+                LastError = $"读取作业归档失败：{Path.GetFileName(path)} 文件可能已损坏。";
                 return null;
             }
-
-            var snapshot = JsonSerializer.Deserialize<HomeworkBatchSnapshot>(json, JsonOptions);
-            if (snapshot is null || snapshot.FormatVersion != HomeworkBatchSnapshot.CurrentFormatVersion)
-            {
-                LastError = $"读取作业归档失败：{Path.GetFileName(path)} 版本不受支持。";
-                return null;
-            }
-
-            return snapshot;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
-                                      or NotSupportedException or JsonException)
-        {
-            LastError = $"读取作业归档失败：{Path.GetFileName(path)} 文件可能已损坏。";
-            return null;
-        }
+
+        return null;
     }
 
     private string PathFor(Guid id) => Path.Combine(RootDirectory, id.ToString("D") + ".json");

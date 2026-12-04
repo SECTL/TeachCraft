@@ -133,9 +133,19 @@ public partial class App : Application
                 : new PendingChangelogStore();
             var viewModel = new MainViewModel(
                 oobeStateStore: oobeStore, showOobe: oobeOverride, cloudRuntime: cloudRuntime,
-                pendingChangelogStore: pendingChangelogStore, controlRuntime: controlRuntime);
+                pendingChangelogStore: pendingChangelogStore, controlRuntime: controlRuntime,
+                workBuddyIntegrator: isWalkthrough
+                    ? new TeachCraft.Core.Integrations.WorkBuddyIntegrator(
+                        launcher: new TeachCraft.Core.Integrations.NoopWorkBuddyLauncher())
+                    : null);
             var window = new MainWindow { DataContext = viewModel };
             desktop.MainWindow = window;
+
+            if (!isWalkthrough)
+            {
+                viewModel.WorkBuddy.StartActivityWatcher();
+                desktop.ShutdownRequested += (_, _) => viewModel.WorkBuddy.StopActivityWatcher();
+            }
 
             if (!isWalkthrough && controlRuntime.Service is { } controlService)
             {
@@ -1978,60 +1988,102 @@ public partial class App : Application
                     homeworkWindow.Show();
                     await Task.Delay(500);
                     var viewModel = (Homework.App.HomeworkViewModel)homeworkWindow.DataContext!;
-                    viewModel.BeginNewBatch();
-                    await Task.Delay(500);
-                    var workspace = viewModel.Workspace!;
-                    using var homeworkCache = new Homework.Core.Pages.PageThumbnailCache();
-                    if (args.Contains("--homework-demo"))
+                    if (!args.Contains("--home"))
                     {
-                        var (demoImages, demoPdf) = CreateHomeworkDemoInputs(
-                            args.Contains("--homework-stress") ? 40 : 2);
-                        workspace.ApplyPaste(Homework.Core.Roster.RosterPasteParser.Parse(
-                            "八年级1班,01,苏晚晴\n八年级1班,02,陈屿\n八年级2班,01,许砚", "八年级1班"));
-                        workspace.ImportImages(demoImages, homeworkCache, null, CancellationToken.None);
-                        workspace.ImportPdf(demoPdf, homeworkCache, 150, null, CancellationToken.None);
-                        if (workspace.VisiblePages.Count > 0)
+                        viewModel.BeginNewBatch();
+                        await Task.Delay(500);
+                        var workspace = viewModel.Workspace!;
+                        using var homeworkCache = new Homework.Core.Pages.PageThumbnailCache();
+                        if (args.Contains("--homework-demo"))
                         {
-                            workspace.SelectPage(workspace.VisiblePages[0]);
-                            if (workspace.Students.Count > 0) workspace.MatchStudent(workspace.Students[0]);
-                        }
-                        workspace.ShowOnlyMatchedStudents = true;
-                        workspace.SelectedStudent = workspace.Students.FirstOrDefault();
-                        await Task.Delay(800);
-                        if (args.Contains("--homework-dialogs"))
-                        {
-                            var optionsViewModel = new Homework.App.ExportOptionsViewModel
+                            var (demoImages, demoPdf) = CreateHomeworkDemoInputs(
+                                args.Contains("--homework-stress") ? 40 : 2);
+                            workspace.ApplyPaste(Homework.Core.Roster.RosterPasteParser.Parse(
+                                "八年级1班,01,苏晚晴\n八年级1班,02,陈屿\n八年级2班,01,许砚", "八年级1班"));
+                            workspace.ImportImages(demoImages, homeworkCache, null, CancellationToken.None);
+                            workspace.ImportPdf(demoPdf, homeworkCache, 150, null, CancellationToken.None);
+                            if (workspace.VisiblePages.Count > 0)
                             {
-                                OutputDirectory = Path.GetTempPath(),
-                            };
-                            optionsViewModel.UpdatePreview(workspace.Batch, new Homework.App.FileProbe());
-                            var exportDialog = new Homework.App.ExportOptionsWindow(optionsViewModel);
-                            exportDialog.Show();
-                            await Task.Delay(500);
-                            CaptureWindowTo(exportDialog, homeworkTarget + ".export.png");
-                            exportDialog.Close(null);
+                                workspace.SelectPage(workspace.VisiblePages[0]);
+                                if (workspace.Students.Count > 0) workspace.MatchStudent(workspace.Students[0]);
+                            }
+                            if (args.Contains("--homework-ai-match-demo") && workspace.Batch.Pages.Count >= 3)
+                            {
+                                var b = workspace.Batch;
+                                b.SetMatchRegion(new Homework.Core.Recognition.NormalizedRect(0.08d, 0.06d, 0.36d, 0.10d));
+                                b.Match(b.Pages[1].Id, b.Students[1].Id);
+                                b.SetMatchSuggestion(b.Pages[1].Id, new Homework.Core.Models.PageMatchSuggestion(
+                                    true, "WorkBuddy 视觉识别为「陈屿」(学号 02)，末笔较淡，请老师确认"));
+                                b.SetMatchSuggestion(b.Pages[2].Id, new Homework.Core.Models.PageMatchSuggestion(
+                                    false, "姓名框为空白，未匹配学生"));
+                                var snap = b.Snapshot(DateTimeOffset.Now);
+                                workspace.RefreshFromExternalSnapshot(snap,
+                                    new Homework.Core.Persistence.ExternalBatchSyncSignal(
+                                        b.Id, "workbuddy-mcp", "match", DateTimeOffset.UtcNow,
+                                        "直接匹配 1 页 · 待确认 1 页 · 未匹配/说明 1 页",
+                                        CompletedCount: 3, TotalCount: b.Pages.Count,
+                                        MatchedCount: 1, SuggestedCount: 1, UnmatchedCount: 1,
+                                        HighlightPageId: b.Pages[1].Id,
+                                        Phase: "done",
+                                        ParallelAgentCount: 8,
+                                        CurrentStepTitle: "WorkBuddy AI 匹配已实时同步",
+                                        CurrentFocusLabel: $"{b.Name} · 第 2 页（陈屿）",
+                                        ToolName: "homework_apply_ai_matches",
+                                        IsRunning: false,
+                                        RecentEntries:
+                                        [
+                                            new("14:32:20", "AI建议", "第2页 → 陈屿", "末笔较淡，待老师确认", "warning", b.Pages[1].Id),
+                                            new("14:32:18", "未匹配", "第3页", "姓名框为空白，未匹配学生", "neutral", b.Pages[2].Id),
+                                            new("14:32:15", "匹配", "第1页 → 苏晚晴", "姓名框清楚写出「苏晚晴」", "success", b.Pages[0].Id),
+                                        ]));
+                            }
+                            else
+                            {
+                                workspace.ShowOnlyMatchedStudents = true;
+                                workspace.SelectedStudent = workspace.Students.FirstOrDefault();
+                            }
+                            await Task.Delay(800);
+                            if (args.Contains("--homework-dialogs"))
+                            {
+                                var optionsViewModel = new Homework.App.ExportOptionsViewModel
+                                {
+                                    OutputDirectory = Path.GetTempPath(),
+                                };
+                                optionsViewModel.UpdatePreview(workspace.Batch, new Homework.App.FileProbe());
+                                var exportDialog = new Homework.App.ExportOptionsWindow(optionsViewModel);
+                                exportDialog.Show();
+                                await Task.Delay(500);
+                                CaptureWindowTo(exportDialog, homeworkTarget + ".export.png");
+                                exportDialog.Close(null);
 
-                            var rosterDialog = new Homework.App.RosterImportWindow();
-                            rosterDialog.Show();
-                            var rosterPath = Path.Combine(Path.GetDirectoryName(homeworkTarget)!, "homework-roster.csv");
-                            File.WriteAllText(rosterPath,
-                                "班级,学号,姓名\n八年级1班,01,苏晚晴\n八年级1班,02,陈屿\n八年级2班,01,许砚\n",
-                                new System.Text.UTF8Encoding(true));
-                            rosterDialog.LoadForCapture(rosterPath);
-                            await Task.Delay(500);
-                            File.WriteAllText(homeworkTarget + ".roster.state.txt",
-                                rosterDialog.DescribeSelectionsForCapture());
-                            CaptureWindowTo(rosterDialog, homeworkTarget + ".roster.png");
-                            rosterDialog.Close(false);
+                                var rosterDialog = new Homework.App.RosterImportWindow();
+                                rosterDialog.Show();
+                                var rosterPath = Path.Combine(Path.GetDirectoryName(homeworkTarget)!, "homework-roster.csv");
+                                File.WriteAllText(rosterPath,
+                                    "班级,学号,姓名\n八年级1班,01,苏晚晴\n八年级1班,02,陈屿\n八年级2班,01,许砚\n",
+                                    new System.Text.UTF8Encoding(true));
+                                rosterDialog.LoadForCapture(rosterPath);
+                                await Task.Delay(500);
+                                File.WriteAllText(homeworkTarget + ".roster.state.txt",
+                                    rosterDialog.DescribeSelectionsForCapture());
+                                CaptureWindowTo(rosterDialog, homeworkTarget + ".roster.png");
+                                rosterDialog.Close(false);
+                            }
                         }
+                        homeworkWindow.CaptureTo(homeworkTarget);
+                        File.WriteAllText(homeworkTarget + ".state.txt",
+                        $"batch={workspace.Batch.Name}; pages={workspace.Batch.Pages.Count}; " +
+                        $"students={workspace.Batch.Students.Count}; pending={workspace.PendingCount}; " +
+                        $"incomplete={workspace.IncompleteStudentsCount}; " +
+                        $"matched={workspace.Batch.Students.Count - workspace.IncompleteStudentsCount}; " +
+                        $"canCommit={workspace.CanCommit}; window={homeworkWindow.Bounds.Size}");
                     }
-                    homeworkWindow.CaptureTo(homeworkTarget);
-                    File.WriteAllText(homeworkTarget + ".state.txt",
-                    $"batch={workspace.Batch.Name}; pages={workspace.Batch.Pages.Count}; " +
-                    $"students={workspace.Batch.Students.Count}; pending={workspace.PendingCount}; " +
-                    $"incomplete={workspace.IncompleteStudentsCount}; " +
-                    $"matched={workspace.Batch.Students.Count - workspace.IncompleteStudentsCount}; " +
-                    $"canCommit={workspace.CanCommit}; window={homeworkWindow.Bounds.Size}");
+                    else
+                    {
+                        homeworkWindow.CaptureTo(homeworkTarget);
+                        File.WriteAllText(homeworkTarget + ".state.txt",
+                            $"home={viewModel.IsHomeVisible}; window={homeworkWindow.Bounds.Size}");
+                    }
                 }
                 catch (Exception ex)
                 {
@@ -2392,9 +2444,19 @@ public partial class App : Application
                     await Task.Delay(280);
                     vizWindow.CaptureTo(vizPrefix + ".narrow.png");
 
-                    // 4) 恢复宽屏并打开班级进度表（全批判定分布 + 高频关注热点 + 学生级分布条）
+                    // 4) 展开批改设置抽屉 + 进入按题批 + 打开班级进度表
                     vizWindow.Width = 1440;
                     vizWindow.Height = 920;
+                    ws.IsGradingSettingsOpen = true;
+                    await Task.Delay(220);
+                    vizWindow.CaptureTo(vizPrefix + ".settings.png");
+
+                    ws.IsGradingSettingsOpen = false;
+                    ws.IsQuestionMajor = true;
+                    await Task.Delay(250);
+                    vizWindow.CaptureTo(vizPrefix + ".qmajor.png");
+
+                    ws.IsQuestionMajor = false;
                     ws.IsProgressView = true;
                     await Task.Delay(260);
                     vizWindow.CaptureTo(vizPrefix + ".progress.png");
@@ -2809,6 +2871,34 @@ public partial class App : Application
                 {
                     await window.ShowForShotAsync(panel);
                     await Task.Delay(600);
+                }
+
+                if (args.Contains("--workbuddy-live") && window.DataContextAsMainViewModel is { } wbVm)
+                {
+                    wbVm.WorkBuddy.ApplyLiveActivity(new Homework.Core.Persistence.ExternalBatchSyncSignal(
+                        BatchId: Guid.NewGuid(),
+                        Source: "workbuddy-mcp",
+                        Action: "match-progress",
+                        UpdatedAtUtc: DateTimeOffset.UtcNow,
+                        SummaryText: "正在并发视觉识别姓名框，已识别 6/12 页，2 页标为待确认",
+                        CompletedCount: 6,
+                        TotalCount: 12,
+                        MatchedCount: 4,
+                        SuggestedCount: 2,
+                        UnmatchedCount: 0,
+                        Phase: "matching",
+                        ParallelAgentCount: 8,
+                        CurrentStepTitle: "WorkBuddy 8 个子代理并行匹配中",
+                        CurrentFocusLabel: "周测一 · 第 6 页",
+                        ToolName: "homework_report_external_progress",
+                        IsRunning: true,
+                        RecentEntries:
+                        [
+                            new("14:32:18", "AI建议", "第6页 → 陈屿", "字迹较淡疑似陈屿，待老师确认", "warning"),
+                            new("14:32:16", "匹配", "第5页 → 苏晚晴", "姓名框清楚写出「苏晚晴」", "success"),
+                            new("14:32:12", "裁图", "周测一 (matchRegion)", "完成 12 张姓名区高清裁剪图", "success"),
+                        ]));
+                    await Task.Delay(300);
                 }
 
                 // 走查展开说明：等动画跑完再截，确认揭示后的静态版式

@@ -250,6 +250,107 @@
             <Setter Property="Foreground" Value="#A34A36" />
         </Style>
 
+        <Style Selector="Border.tool-group">
+            <Setter Property="Background" Value="{StaticResource PaperBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="9,7" />
+        </Style>
+        <Style Selector="Border.tool-group.ai-card">
+            <Setter Property="Background" Value="#FFFDF9" />
+            <Setter Property="BorderBrush" Value="#DDD7C8" />
+        </Style>
+        <Style Selector="Border.grading-banner-docked">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+            <Setter Property="Padding" Value="14,10" />
+        </Style>
+        <Style Selector="Border.ai-suggestion-banner">
+            <Setter Property="Background" Value="#FFF6EE" />
+            <Setter Property="BorderBrush" Value="#E7B398" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="9,7" />
+        </Style>
+        <Style Selector="Button.mode.compact">
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.ghost.compact">
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.mode.compact.ready">
+            <Setter Property="Foreground" Value="#A34A36" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.mode.compact.ready /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#FBEDE7" />
+            <Setter Property="BorderBrush" Value="#E5AF97" />
+            <Setter Property="Foreground" Value="#A34A36" />
+        </Style>
+        <Style Selector="Button.ai-primary">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="#1C1B18" />
+            <Setter Property="BorderBrush" Value="#1C1B18" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#FAF9F5" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.ai-primary /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#1C1B18" />
+            <Setter Property="BorderBrush" Value="#1C1B18" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.ai-primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#D97757" />
+            <Setter Property="BorderBrush" Value="#C46141" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+        </Style>
+        <Style Selector="Button.ai-primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#B95738" />
+            <Setter Property="BorderBrush" Value="#A34A36" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+        </Style>
+        <Style Selector="Button.ai-primary:disabled">
+            <Setter Property="Foreground" Value="#9B9486" />
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
+        <Style Selector="Button.ai-primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#EDEAE1" />
+            <Setter Property="BorderBrush" Value="#DFDBD0" />
+            <Setter Property="Foreground" Value="#9B9486" />
+        </Style>
+        <Style Selector="ListBox.qmajor-cards ListBoxItem">
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Margin" Value="0,0,8,8" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.qmajor-cards ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.qmajor-cards ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+
         <Style Selector="Border.thumb">
             <Setter Property="Background" Value="{StaticResource PaperBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
@@ -318,6 +419,8 @@
                     <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
                                HorizontalAlignment="Right" IsVisible="{Binding IsHomeVisible}"
                                IsEnabled="{Binding !IsBusy}">
+                        <Button Classes="ghost top" Content="接入 WorkBuddy" Click="OnConnectWorkBuddy"
+                                AutomationProperties.Name="接入 WorkBuddy" Margin="6,2,0,2" />
                         <Button Classes="ghost top" Content="扫描任务" Click="OnOpenScanTask"
                                 AutomationProperties.Name="扫描任务" Margin="6,2,0,2" />
                         <Button Classes="primary top" Content="新建批次" Click="OnNewBatch"
@@ -438,89 +541,184 @@
                 <!-- 工作区：外层继承 HomeworkViewModel，内层用 x:DataType 切到 BatchWorkspaceViewModel。 -->
                 <Grid IsVisible="{Binding IsWorkspaceOpen}" x:DataType="app:HomeworkViewModel">
                     <Border DataContext="{Binding Workspace}">
-                    <Grid x:DataType="app:BatchWorkspaceViewModel" ColumnDefinitions="264,*,328" ColumnSpacing="14">
+                    <Grid x:DataType="app:BatchWorkspaceViewModel" ColumnDefinitions="272,*,332" ColumnSpacing="14">
                         <!-- ===== 左：作业页列表（按题批模式时让位给题目列表） ===== -->
                         <Border Grid.Column="0" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid RowDefinitions="Auto,Auto,Auto,*">
-                                <!-- 识别工具条 -->
-                                <Border Grid.Row="0" Classes="inspector-section" Padding="14,12,14,12"
+                                <!-- 识别与 AI 工具区：按「学号填涂 → AI 匹配 → 智能批改」三大工序分组成齐整栅格 -->
+                                <Border Grid.Row="0" Classes="inspector-section" Padding="12,11,12,11"
                                         BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
                                     <!-- 限高滚动：设置面板展开后内容超限时在区内滚动，
                                          待处理 / 全部列表（* 行）始终留有非零高度并可滚动。 -->
-                                    <ScrollViewer MaxHeight="420" VerticalScrollBarVisibility="Auto"
+                                    <ScrollViewer MaxHeight="440" VerticalScrollBarVisibility="Auto"
                                                   HorizontalScrollBarVisibility="Disabled">
-                                        <StackPanel Spacing="8">
+                                        <StackPanel Spacing="7">
                                             <Grid ColumnDefinitions="*,Auto">
                                                 <TextBlock Text="识别工具" Classes="section-title" />
-                                                <TextBlock Grid.Column="1" Text="RECOGNITION" Classes="eyebrow" />
+                                                <TextBlock Grid.Column="1" Text="AI &amp; TOOLS" Classes="eyebrow" />
                                             </Grid>
-                                            <StackPanel Spacing="6" IsEnabled="{Binding HasPages}">
-                                                <TextBlock Text="框选学号数字区后点击识别填涂；无页时不可用" Classes="helper" />
-                                                <WrapPanel ItemSpacing="6" LineSpacing="6">
-                                                    <Button Classes="mode" Content="识别填涂" Click="OnRunFillIn"
-                                                            AutomationProperties.Name="识别填涂" />
-                                                    <Button Classes="mode" Content="框选区域" Click="OnStartRegionSelection"
-                                                            AutomationProperties.Name="框选区域" />
-                                                    <Button Classes="mode" Content="模板…" Click="OnOpenTemplateDialog"
-                                                            AutomationProperties.Name="生成填涂模板" />
-                                                    <Button Classes="mode" Content="清除区域" Click="OnClearRegion"
-                                                            AutomationProperties.Name="清除填涂区域" />
-                                                    <Button Classes="mode" Content="框选匹配区域" Click="OnStartMatchRegionSelection"
-                                                            IsEnabled="{Binding CanStartMatchRegion}"
-                                                            ToolTip.Tip="{Binding MatchRegionTip}"
-                                                            ToolTip.ShowOnDisabled="True"
-                                                            AutomationProperties.Name="框选匹配区域" />
-                                                    <Button Classes="mode" Content="AI 匹配" Click="OnRunAiMatching"
-                                                            IsEnabled="{Binding CanRunAiMatching}"
-                                                            ToolTip.Tip="{Binding AiMatchingTip}"
-                                                            ToolTip.ShowOnDisabled="True"
-                                                            AutomationProperties.Name="AI 匹配" />
-                                                    <ComboBox Width="148" Classes="field"
-                                                              ItemsSource="{Binding GradingTemplates}"
-                                                              SelectedItem="{Binding SelectedGradingTemplate, Mode=TwoWay}"
-                                                              DisplayMemberBinding="{Binding Name}"
-                                                              AutomationProperties.Name="批改模板" />
-                                                    <Button Classes="mode" Content="AI 批改" Click="OnRunGrading" AutomationProperties.Name="AI 批改"
-                                                            IsEnabled="{Binding CanRunGrading}" ToolTip.Tip="{Binding GradingButtonTip}"
-                                                            ToolTip.ShowOnDisabled="True" />
-                                                    <Button Classes="mode" Content="人工批改" Click="OnToggleManualGrading"
-                                                            Classes.active="{Binding IsManualGrading}"
-                                                            IsEnabled="{Binding CanEnterManualGrading}"
-                                                            ToolTip.Tip="{Binding ManualGradingTip}"
-                                                            ToolTip.ShowOnDisabled="True"
-                                                            AutomationProperties.Name="人工批改" />
-                                                    <Button Classes="mode" Content="按题批" Click="OnToggleQuestionMajor"
-                                                            Classes.active="{Binding IsQuestionMajor}"
-                                                            IsEnabled="{Binding CanEnterQuestionMajor}"
-                                                            ToolTip.Tip="{Binding QuestionMajorTip}"
-                                                            ToolTip.ShowOnDisabled="True"
-                                                            AutomationProperties.Name="按题批" />
-                                                    <Button Classes="mode" Content="进度表" Click="OnToggleProgressView"
-                                                            Classes.active="{Binding IsProgressView}"
-                                                            ToolTip.Tip="按学生查看全班的提交与批改进度"
-                                                            AutomationProperties.Name="班级进度表" />
-                                                </WrapPanel>
-                                                <TextBlock Text="{Binding FillInRegionSummary}" Classes="helper"
-                                                           Foreground="{StaticResource InkSoftBrush}" />
-                                                <TextBlock Text="{Binding MatchRegionSummary}" Classes="helper"
-                                                           Foreground="{StaticResource InkSoftBrush}" />
+
+                                            <StackPanel Spacing="7" IsEnabled="{Binding HasPages}">
+                                                <!-- ① 学号填涂卡片 -->
+                                                <Border Classes="tool-group">
+                                                    <StackPanel Spacing="6">
+                                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                                            <TextBlock Grid.Column="0" Text="学号填涂" FontSize="11"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource InkBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1"
+                                                                       Text="{Binding FillInRegionSummary}"
+                                                                       FontSize="10"
+                                                                       Foreground="{StaticResource MutedBrush}"
+                                                                       HorizontalAlignment="Right"
+                                                                       VerticalAlignment="Center"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
+                                                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto"
+                                                              ColumnSpacing="5" RowSpacing="5">
+                                                            <Button Grid.Row="0" Grid.Column="0" Classes="mode compact"
+                                                                    Content="识别填涂" Click="OnRunFillIn"
+                                                                    AutomationProperties.Name="识别填涂" />
+                                                            <Button Grid.Row="0" Grid.Column="1" Classes="mode compact"
+                                                                    Content="框选区域" Click="OnStartRegionSelection"
+                                                                    AutomationProperties.Name="框选区域" />
+                                                            <Button Grid.Row="1" Grid.Column="0" Classes="mode compact"
+                                                                    Content="模板…" Click="OnOpenTemplateDialog"
+                                                                    AutomationProperties.Name="生成填涂模板" />
+                                                            <Button Grid.Row="1" Grid.Column="1" Classes="mode compact"
+                                                                    Content="清除区域" Click="OnClearRegion"
+                                                                    AutomationProperties.Name="清除填涂区域" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- ② AI 匹配卡片 -->
+                                                <Border Classes="tool-group">
+                                                    <StackPanel Spacing="6">
+                                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                                            <TextBlock Grid.Column="0" Text="AI 匹配" FontSize="11"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource InkBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1"
+                                                                       Text="{Binding MatchRegionSummary}"
+                                                                       FontSize="10"
+                                                                       Foreground="{StaticResource MutedBrush}"
+                                                                       HorizontalAlignment="Right"
+                                                                       VerticalAlignment="Center"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                        </Grid>
+                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="5">
+                                                            <Button Grid.Column="0" Classes="mode compact"
+                                                                    Content="框选匹配区域"
+                                                                    Click="OnStartMatchRegionSelection"
+                                                                    IsEnabled="{Binding CanStartMatchRegion}"
+                                                                    ToolTip.Tip="{Binding MatchRegionTip}"
+                                                                    ToolTip.ShowOnDisabled="True"
+                                                                    AutomationProperties.Name="框选匹配区域" />
+                                                            <Button Grid.Column="1" Classes="mode compact"
+                                                                    Classes.ready="{Binding CanRunAiMatching}"
+                                                                    Content="AI 匹配" Click="OnRunAiMatching"
+                                                                    IsEnabled="{Binding CanRunAiMatching}"
+                                                                    ToolTip.Tip="{Binding AiMatchingTip}"
+                                                                    ToolTip.ShowOnDisabled="True"
+                                                                    AutomationProperties.Name="AI 匹配" />
+                                                        </Grid>
+                                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="5">
+                                                            <Button Grid.Column="0" Classes="mode compact"
+                                                                    Content="清理空白页"
+                                                                    Click="OnCleanBlankPages"
+                                                                    IsEnabled="{Binding CanCleanBlankPages}"
+                                                                    ToolTip.Tip="{Binding CleanBlankPagesTip}"
+                                                                    ToolTip.ShowOnDisabled="True"
+                                                                    AutomationProperties.Name="清理空白页" />
+                                                            <Button Grid.Column="1" Classes="mode compact"
+                                                                    Content="顺延匹配"
+                                                                    Click="OnPairSequentialPages"
+                                                                    IsEnabled="{Binding CanPairSequentialPages}"
+                                                                    ToolTip.Tip="{Binding PairSequentialPagesTip}"
+                                                                    ToolTip.ShowOnDisabled="True"
+                                                                    AutomationProperties.Name="顺延匹配" />
+                                                        </Grid>
+                                                        <CheckBox Content="AI 匹配后自动顺延背面"
+                                                                  FontSize="10.5"
+                                                                  IsChecked="{Binding AutoPairContinuationAfterAiMatch, Mode=TwoWay}"
+                                                                  ToolTip.Tip="当每人应交页数大于等于 2 时，AI 匹配完成后自动把紧随其后的未匹配背面归给同一位学生"
+                                                                  AutomationProperties.Name="AI 匹配后自动顺延背面" />
+                                                    </StackPanel>
+                                                </Border>
+
+                                                <!-- ③ 智能批改主卡：模板全宽不截断 + AI 主操作突出 + 模式切换与配置分隔 -->
+                                                <Border Classes="tool-group ai-card">
+                                                    <StackPanel Spacing="6">
+                                                        <Grid ColumnDefinitions="*,Auto">
+                                                            <TextBlock Grid.Column="0" Text="智能批改" FontSize="11.5"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource InkBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1" Text="GRADING"
+                                                                       FontFamily="{StaticResource MonoFont}"
+                                                                       FontSize="8.5" LetterSpacing="1.2"
+                                                                       Foreground="{StaticResource MutedBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                        </Grid>
+                                                        <ComboBox HorizontalAlignment="Stretch" Classes="field"
+                                                                  ItemsSource="{Binding GradingTemplates}"
+                                                                  SelectedItem="{Binding SelectedGradingTemplate, Mode=TwoWay}"
+                                                                  DisplayMemberBinding="{Binding Name}"
+                                                                  AutomationProperties.Name="批改模板" />
+                                                        <Button Classes="ai-primary" Content="AI 批改"
+                                                                Click="OnRunGrading"
+                                                                AutomationProperties.Name="AI 批改"
+                                                                IsEnabled="{Binding CanRunGrading}"
+                                                                ToolTip.Tip="{Binding GradingButtonTip}"
+                                                                ToolTip.ShowOnDisabled="True" />
+                                                        <Grid ColumnDefinitions="*,*,*" ColumnSpacing="5">
+                                                            <Button Grid.Column="0" Classes="mode compact"
+                                                                    Content="人工批改" Click="OnToggleManualGrading"
+                                                                    Classes.active="{Binding IsManualGrading}"
+                                                                    IsEnabled="{Binding CanEnterManualGrading}"
+                                                                    ToolTip.Tip="{Binding ManualGradingTip}"
+                                                                    ToolTip.ShowOnDisabled="True"
+                                                                    AutomationProperties.Name="人工批改" />
+                                                            <Button Grid.Column="1" Classes="mode compact"
+                                                                    Content="按题批" Click="OnToggleQuestionMajor"
+                                                                    Classes.active="{Binding IsQuestionMajor}"
+                                                                    IsEnabled="{Binding CanEnterQuestionMajor}"
+                                                                    ToolTip.Tip="{Binding QuestionMajorTip}"
+                                                                    ToolTip.ShowOnDisabled="True"
+                                                                    AutomationProperties.Name="按题批" />
+                                                            <Button Grid.Column="2" Classes="mode compact"
+                                                                    Content="进度表" Click="OnToggleProgressView"
+                                                                    Classes.active="{Binding IsProgressView}"
+                                                                    ToolTip.Tip="按学生查看全班的提交与批改进度"
+                                                                    AutomationProperties.Name="班级进度表" />
+                                                        </Grid>
+                                                    </StackPanel>
+                                                </Border>
                                             </StackPanel>
+
                                             <!-- 批改三条入口：不随 HasPages 置灰——建模板 / 改设置不需要先有页；
                                                  云存档入口自身按 CloudArchivePolicy 门控（关 / 无页 / 忙碌置灰）。 -->
-                                            <WrapPanel ItemSpacing="6" LineSpacing="6">
-                                                <Button Classes="mode" Content="批改模板…" Click="OnOpenGradingTemplate"
+                                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="5">
+                                                <Button Grid.Column="0" Classes="mode compact" Content="批改模板…"
+                                                        Click="OnOpenGradingTemplate"
                                                         AutomationProperties.Name="批改模板"
                                                         ToolTip.Tip="新建或修改批改模板：框选题目区域、导入答案卷，跨批次复用" />
-                                                <Button Classes="mode" Content="批改设置" Click="OnToggleGradingSettings"
+                                                <Button Grid.Column="1" Classes="mode compact" Content="批改设置"
+                                                        Click="OnToggleGradingSettings"
                                                         Classes.active="{Binding IsGradingSettingsOpen}"
                                                         AutomationProperties.Name="批改设置"
                                                         ToolTip.Tip="启用开关、接口地址、模型与 API key；设置只保存在这台电脑" />
-                                                <Button Classes="mode" Content="云存档…" Click="OnOpenCloudArchive"
+                                                <Button Grid.Column="2" Classes="mode compact" Content="云存档…"
+                                                        Click="OnOpenCloudArchive"
                                                         IsEnabled="{Binding CanOpenCloudArchive}"
                                                         ToolTip.Tip="{Binding CloudArchiveEntryTip}"
                                                         ToolTip.ShowOnDisabled="True"
                                                         AutomationProperties.Name="云存档" />
-                                            </WrapPanel>
+                                            </Grid>
+
                                             <!-- 可见性绑在外层容器：其 DataContext 是工作区；面板自身已被
                                                  code-behind 指到 GradingSettingsViewModel，绑在面板上必失效。 -->
                                             <Border IsVisible="{Binding IsGradingSettingsOpen}">
@@ -564,6 +762,17 @@
                                     <CheckBox Content="只看待人工审查" FontSize="11.5"
                                               IsChecked="{Binding ShowOnlyNeedsManualReview, Mode=TwoWay}"
                                               AutomationProperties.Name="只看待人工审查" />
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <CheckBox Grid.Column="0" Content="只看 AI 建议 / 说明" FontSize="11.5"
+                                                  IsChecked="{Binding ShowOnlyAiMatchNotes, Mode=TwoWay}"
+                                                  AutomationProperties.Name="只看 AI 建议或说明" />
+                                        <Button Grid.Column="1" Classes="ghost"
+                                                Content="{Binding AiMatchNotesSummary}"
+                                                IsVisible="{Binding HasAnyAiMatchNotes}"
+                                                Click="OnJumpNextAiMatchNote"
+                                                Padding="7,2" FontSize="10.5"
+                                                AutomationProperties.Name="查看下一条 AI 匹配建议" />
+                                    </Grid>
                                     <!-- 筛选后队列上方的小节标题 + 计数徽标，取代原来的孤行 helper。 -->
                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
                                           IsVisible="{Binding ShowOnlyNeedsManualReview}">
@@ -630,6 +839,10 @@
                                                                 <Border Classes="badge live-target"
                                                                         IsVisible="{Binding IsLiveGradingTarget}">
                                                                     <TextBlock Text="批改中" FontSize="9.5" />
+                                                                </Border>
+                                                                <Border Classes="badge live-target"
+                                                                        IsVisible="{Binding IsExternalAgentActive}">
+                                                                    <TextBlock Text="Agent 处理中" FontSize="9.5" />
                                                                 </Border>
                                                             </StackPanel>
                                                             <TextBlock Text="{Binding StatusText}" Classes="helper" />
@@ -721,12 +934,12 @@
                                 <!-- 有页时的预览 -->
                                 <Grid IsVisible="{Binding HasPages}" RowDefinitions="*,Auto">
                                     <Grid Grid.Row="0" RowDefinitions="Auto,Auto,*,Auto">
-                                        <!-- 批改进程控制台（HUD）：停靠在画布上方独立区域，实时呈现当前焦点页/题、判定分布条与逐题胶囊日志，绝不遮挡学生作答区。 -->
+                                        <!-- 批改进程控制台（HUD）：全幅无缝停靠在画布上方独立区域，实时呈现当前焦点页/题、判定分布条与逐题胶囊日志，绝不遮挡学生作答区。 -->
                                         <Border Grid.Row="0" IsVisible="{Binding IsGradingLive}"
                                                 HorizontalAlignment="Stretch"
-                                                Margin="10,8,10,4"
-                                                Classes="grading-hud" Padding="12,9">
-                                            <StackPanel Spacing="6">
+                                                Margin="0"
+                                                Classes="grading-banner-docked">
+                                            <StackPanel Spacing="7">
                                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                                                     <controls:LivePulseDot Grid.Column="0"
                                                                            IsActive="{Binding IsGradingLive}"
@@ -737,16 +950,18 @@
                                                                    Foreground="{StaticResource InkBrush}"
                                                                    VerticalAlignment="Center" />
                                                         <Border Background="{StaticResource PaperDeepBrush}"
+                                                                BorderBrush="{StaticResource LineBrush}"
+                                                                BorderThickness="1"
                                                                 CornerRadius="4" Padding="6,2"
                                                                 VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding LiveCurrentFocusText}"
                                                                        FontSize="10.5"
                                                                        Foreground="{StaticResource InkSoftBrush}"
                                                                        TextTrimming="CharacterEllipsis"
-                                                                       MaxWidth="240" />
+                                                                       MaxWidth="260" />
                                                         </Border>
                                                     </StackPanel>
-                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6"
+                                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="7"
                                                                 VerticalAlignment="Center">
                                                         <TextBlock Text="{Binding LiveElapsedText}"
                                                                    FontFamily="{StaticResource MonoFont}" FontSize="10.5"
@@ -798,75 +1013,248 @@
                                                             Content="明细" FontSize="10.5" Padding="4,1"
                                                             AutomationProperties.Name="展开或收起批改明细" />
                                                 </Grid>
-                                                <ScrollViewer x:Name="GradingLiveLog" MaxHeight="74"
-                                                              IsVisible="{Binding IsLiveLogExpanded}"
-                                                              VerticalScrollBarVisibility="Auto"
-                                                              HorizontalScrollBarVisibility="Disabled">
-                                                    <ItemsControl ItemsSource="{Binding LiveGradingEntries}">
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate x:DataType="app:GradingLiveEntry">
-                                                                <Border Classes="live-entry">
-                                                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto"
-                                                                          ColumnSpacing="6">
-                                                                        <Ellipse Grid.Column="0" Width="6" Height="6"
-                                                                                 Fill="{Binding VerdictDotBrush}"
-                                                                                 VerticalAlignment="Center" />
-                                                                        <TextBlock Grid.Column="1"
-                                                                                   Text="{Binding LocationTag}"
-                                                                                   FontFamily="{StaticResource MonoFont}"
-                                                                                   FontSize="10" FontWeight="SemiBold"
-                                                                                   Foreground="{StaticResource InkSoftBrush}"
-                                                                                   VerticalAlignment="Center" />
-                                                                        <StackPanel Grid.Column="2"
-                                                                                    Orientation="Horizontal"
-                                                                                    Spacing="5" VerticalAlignment="Center">
-                                                                            <TextBlock Text="{Binding PageLabel}"
-                                                                                       FontSize="10.5"
+                                                <Border Background="{StaticResource PaperBrush}"
+                                                        BorderBrush="{StaticResource LineBrush}"
+                                                        BorderThickness="1" CornerRadius="6" Padding="5,4"
+                                                        IsVisible="{Binding IsLiveLogExpanded}">
+                                                    <ScrollViewer x:Name="GradingLiveLog" MaxHeight="72"
+                                                                  VerticalScrollBarVisibility="Auto"
+                                                                  HorizontalScrollBarVisibility="Disabled">
+                                                        <ItemsControl ItemsSource="{Binding LiveGradingEntries}">
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate x:DataType="app:GradingLiveEntry">
+                                                                    <Border Classes="live-entry" Background="{StaticResource CardBrush}">
+                                                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto"
+                                                                              ColumnSpacing="6">
+                                                                            <Ellipse Grid.Column="0" Width="6" Height="6"
+                                                                                     Fill="{Binding VerdictDotBrush}"
+                                                                                     VerticalAlignment="Center" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding LocationTag}"
+                                                                                       FontFamily="{StaticResource MonoFont}"
+                                                                                       FontSize="10" FontWeight="SemiBold"
+                                                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                                                       VerticalAlignment="Center" />
+                                                                            <StackPanel Grid.Column="2"
+                                                                                        Orientation="Horizontal"
+                                                                                        Spacing="5" VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding PageLabel}"
+                                                                                           FontSize="10.5"
+                                                                                           Foreground="{StaticResource MutedBrush}"
+                                                                                           VerticalAlignment="Center" />
+                                                                                <TextBlock Text="{Binding AnswerHint}"
+                                                                                           IsVisible="{Binding HasAnswerHint}"
+                                                                                           FontFamily="{StaticResource MonoFont}"
+                                                                                           FontSize="10"
+                                                                                           Foreground="{StaticResource InkBrush}"
+                                                                                           VerticalAlignment="Center" />
+                                                                            </StackPanel>
+                                                                            <Border Grid.Column="3" CornerRadius="4"
+                                                                                    Padding="5,1"
+                                                                                    Background="{Binding VerdictPillBackground}"
+                                                                                    VerticalAlignment="Center">
+                                                                                <TextBlock Text="{Binding VerdictLabel}"
+                                                                                           FontSize="9.5" FontWeight="SemiBold"
+                                                                                           Foreground="{Binding VerdictPillForeground}" />
+                                                                            </Border>
+                                                                            <TextBlock Grid.Column="4"
+                                                                                       Text="{Binding ConfidenceLabel}"
+                                                                                       IsVisible="{Binding HasConfidence}"
+                                                                                       FontFamily="{StaticResource MonoFont}"
+                                                                                       FontSize="9.5"
                                                                                        Foreground="{StaticResource MutedBrush}"
                                                                                        VerticalAlignment="Center" />
-                                                                            <TextBlock Text="{Binding AnswerHint}"
-                                                                                       IsVisible="{Binding HasAnswerHint}"
-                                                                                       FontFamily="{StaticResource MonoFont}"
-                                                                                       FontSize="10"
-                                                                                       Foreground="{StaticResource InkBrush}"
-                                                                                       VerticalAlignment="Center" />
-                                                                        </StackPanel>
-                                                                        <Border Grid.Column="3" CornerRadius="4"
-                                                                                Padding="5,1"
-                                                                                Background="{Binding VerdictPillBackground}"
-                                                                                VerticalAlignment="Center">
-                                                                            <TextBlock Text="{Binding VerdictLabel}"
-                                                                                       FontSize="9.5" FontWeight="SemiBold"
-                                                                                       Foreground="{Binding VerdictPillForeground}" />
-                                                                        </Border>
-                                                                        <TextBlock Grid.Column="4"
-                                                                                   Text="{Binding ConfidenceLabel}"
-                                                                                   IsVisible="{Binding HasConfidence}"
-                                                                                   FontFamily="{StaticResource MonoFont}"
-                                                                                   FontSize="9.5"
-                                                                                   Foreground="{StaticResource MutedBrush}"
-                                                                                   VerticalAlignment="Center" />
-                                                                        <Border Grid.Column="5"
-                                                                                IsVisible="{Binding HasFlag}"
-                                                                                Classes="badge review" Padding="5,1">
-                                                                            <TextBlock Text="{Binding FlagLabel}"
-                                                                                       FontSize="9.5" />
-                                                                        </Border>
-                                                                    </Grid>
-                                                                </Border>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
+                                                                            <Border Grid.Column="5"
+                                                                                    IsVisible="{Binding HasFlag}"
+                                                                                    Classes="badge review" Padding="5,1">
+                                                                                <TextBlock Text="{Binding FlagLabel}"
+                                                                                           FontSize="9.5" />
+                                                                            </Border>
+                                                                        </Grid>
+                                                                    </Border>
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
+                                                    </ScrollViewer>
+                                                </Border>
                                             </StackPanel>
                                         </Border>
 
-                                        <!-- 批改完成摘要条：停靠在预览画布上方，一键筛出待复核或进入班级进度表，可随时关闭。 -->
-                                        <Border Grid.Row="1"
-                                                IsVisible="{Binding HasGradingCompletionSummary}"
-                                                HorizontalAlignment="Stretch"
-                                                Margin="10,8,10,4"
-                                                Classes="grading-hud" Padding="12,8">
+                                        <!-- 批改 / WorkBuddy 同步完成摘要条：全幅无缝停靠在预览画布上方，绝不遮挡学生作答区。 -->
+                                        <StackPanel Grid.Row="1" Spacing="0">
+                                            <Border IsVisible="{Binding ShowExternalSyncBanner}"
+                                                    HorizontalAlignment="Stretch"
+                                                    Margin="0"
+                                                    Classes="grading-banner-docked">
+                                                <StackPanel Spacing="6">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                        <Panel Grid.Column="0" VerticalAlignment="Center">
+                                                            <controls:LivePulseDot IsVisible="{Binding IsExternalSyncRunning}"
+                                                                                   IsActive="{Binding IsExternalSyncRunning}"
+                                                                                   VerticalAlignment="Center" />
+                                                            <Border IsVisible="{Binding !IsExternalSyncRunning}"
+                                                                    Width="18" Height="18" CornerRadius="9"
+                                                                    Background="#EFF4EC" BorderBrush="#B8CCA9"
+                                                                    BorderThickness="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="✓" FontSize="10.5" FontWeight="Bold"
+                                                                           Foreground="#446038"
+                                                                           HorizontalAlignment="Center"
+                                                                           VerticalAlignment="Center" />
+                                                            </Border>
+                                                        </Panel>
+                                                        <WrapPanel Grid.Column="1" Orientation="Horizontal"
+                                                                   VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding ExternalSyncTitle}"
+                                                                       FontSize="12.5" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource InkBrush}"
+                                                                       VerticalAlignment="Center"
+                                                                       Margin="0,1,8,1" />
+                                                            <Border IsVisible="{Binding HasExternalSyncParallelBadge}"
+                                                                    Background="#FBF0EA"
+                                                                    BorderBrush="#E5AF97"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="4" Padding="6,2"
+                                                                    VerticalAlignment="Center"
+                                                                    Margin="0,1,6,1">
+                                                                <TextBlock Text="{Binding ExternalSyncParallelBadge}"
+                                                                           FontFamily="{StaticResource MonoFont}"
+                                                                           FontSize="10" FontWeight="SemiBold"
+                                                                           Foreground="#8F3F2E" />
+                                                            </Border>
+                                                            <Border IsVisible="{Binding HasExternalSyncFocusText}"
+                                                                    Background="{StaticResource PaperDeepBrush}"
+                                                                    BorderBrush="{StaticResource LineBrush}"
+                                                                    BorderThickness="1"
+                                                                    CornerRadius="4" Padding="6,2"
+                                                                    VerticalAlignment="Center"
+                                                                    Margin="0,1,6,1">
+                                                                <TextBlock Text="{Binding ExternalSyncFocusText}"
+                                                                           FontSize="10.5"
+                                                                           Foreground="{StaticResource InkSoftBrush}"
+                                                                           TextTrimming="CharacterEllipsis"
+                                                                           MaxWidth="240" />
+                                                            </Border>
+                                                        </WrapPanel>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="7"
+                                                                    VerticalAlignment="Center">
+                                                            <TextBlock IsVisible="{Binding HasExternalSyncCountText}"
+                                                                       Text="{Binding ExternalSyncCountText}"
+                                                                       FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                                                       Foreground="{StaticResource MutedBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock IsVisible="{Binding IsExternalSyncRunning}"
+                                                                       Text="{Binding ExternalSyncPercent, StringFormat='{}{0}%'}"
+                                                                       FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                                                       FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource AccentDeepBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <CheckBox Content="跟随焦点"
+                                                                      IsChecked="{Binding FollowExternalAgentFocus, Mode=TwoWay}"
+                                                                      FontSize="10.5"
+                                                                      Foreground="{StaticResource InkSoftBrush}"
+                                                                      VerticalAlignment="Center"
+                                                                      ToolTip.Tip="WorkBuddy 正在读取或处理某页时，自动切换中间预览到该页"
+                                                                      AutomationProperties.Name="跟随 WorkBuddy 当前页焦点" />
+                                                            <Button Classes="ghost accent-outline"
+                                                                    Content="查看下一待确认 ›"
+                                                                    IsVisible="{Binding ShowExternalSyncActionButton}"
+                                                                    Click="OnJumpNextAiMatchNote"
+                                                                    Padding="9,3" FontSize="11"
+                                                                    AutomationProperties.Name="查看下一条 AI 待确认" />
+                                                            <Button Classes="ghost" Content="×"
+                                                                    Width="24" Height="22" Padding="0"
+                                                                    HorizontalContentAlignment="Center"
+                                                                    Click="OnDismissExternalSyncBanner"
+                                                                    AutomationProperties.Name="关闭同步提示" />
+                                                        </StackPanel>
+                                                    </Grid>
+                                                    <ProgressBar IsVisible="{Binding IsExternalSyncRunning}"
+                                                                 IsIndeterminate="{Binding ExternalSyncIndeterminate}"
+                                                                 Minimum="0" Maximum="100"
+                                                                 Value="{Binding ExternalSyncPercent}"
+                                                                 Height="4" />
+                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                        <Grid Grid.Column="0" ColumnDefinitions="*,Auto" VerticalAlignment="Center">
+                                                            <TextBlock Grid.Column="0"
+                                                                       Text="{Binding ExternalSyncDetail}"
+                                                                       FontSize="11" Foreground="{StaticResource InkSoftBrush}"
+                                                                       TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Grid.Column="1"
+                                                                       IsVisible="{Binding HasExternalSyncBreakdownText}"
+                                                                       Text="{Binding ExternalSyncBreakdownText}"
+                                                                       FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                                                       Foreground="{StaticResource AccentDeepBrush}"
+                                                                       Margin="10,0,0,0"
+                                                                       VerticalAlignment="Center" />
+                                                        </Grid>
+                                                        <Button Grid.Column="1" Classes="link"
+                                                                IsVisible="{Binding HasExternalSyncEntries}"
+                                                                Click="OnToggleExternalSyncLog"
+                                                                Content="{Binding ExternalSyncLogToggleText}"
+                                                                FontSize="10.5" Padding="4,1"
+                                                                AutomationProperties.Name="展开或收起 WorkBuddy 过程流水" />
+                                                    </Grid>
+                                                    <Border Background="{StaticResource PaperBrush}"
+                                                            BorderBrush="{StaticResource LineBrush}"
+                                                            BorderThickness="1" CornerRadius="6" Padding="5,4"
+                                                            IsVisible="{Binding ShowExternalSyncLogPanel}">
+                                                        <ScrollViewer MaxHeight="90"
+                                                                      VerticalScrollBarVisibility="Auto"
+                                                                      HorizontalScrollBarVisibility="Disabled">
+                                                            <ItemsControl ItemsSource="{Binding ExternalSyncEntries}">
+                                                                <ItemsControl.ItemTemplate>
+                                                                    <DataTemplate x:DataType="app:ExternalAgentLogItem">
+                                                                        <Border Classes="live-entry"
+                                                                                Background="{StaticResource CardBrush}"
+                                                                                Tapped="OnJumpExternalEntryPage">
+                                                                            <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto"
+                                                                                  ColumnSpacing="6">
+                                                                                <TextBlock Grid.Column="0"
+                                                                                           Text="{Binding TimeLabel}"
+                                                                                           FontFamily="{StaticResource MonoFont}"
+                                                                                           FontSize="10"
+                                                                                           Foreground="{StaticResource MutedBrush}"
+                                                                                           VerticalAlignment="Center" />
+                                                                                <Border Grid.Column="1" CornerRadius="4"
+                                                                                        Padding="5,1"
+                                                                                        Background="{Binding PillBackground}"
+                                                                                        VerticalAlignment="Center">
+                                                                                    <TextBlock Text="{Binding Tag}"
+                                                                                               FontSize="9.5" FontWeight="SemiBold"
+                                                                                               Foreground="{Binding PillForeground}" />
+                                                                                </Border>
+                                                                                <TextBlock Grid.Column="2"
+                                                                                           Text="{Binding TargetLabel}"
+                                                                                           FontSize="10.5" FontWeight="SemiBold"
+                                                                                           Foreground="{StaticResource InkBrush}"
+                                                                                           VerticalAlignment="Center" />
+                                                                                <TextBlock Grid.Column="3"
+                                                                                           Text="{Binding OutcomeText}"
+                                                                                           FontSize="10.5"
+                                                                                           Foreground="{StaticResource InkSoftBrush}"
+                                                                                           TextTrimming="CharacterEllipsis"
+                                                                                           VerticalAlignment="Center" />
+                                                                                <TextBlock Grid.Column="4"
+                                                                                           Text="查看 ›"
+                                                                                           IsVisible="{Binding HasPageId}"
+                                                                                           FontSize="10"
+                                                                                           Foreground="{StaticResource AccentDeepBrush}"
+                                                                                           VerticalAlignment="Center" />
+                                                                            </Grid>
+                                                                        </Border>
+                                                                    </DataTemplate>
+                                                                </ItemsControl.ItemTemplate>
+                                                            </ItemsControl>
+                                                        </ScrollViewer>
+                                                    </Border>
+                                                </StackPanel>
+                                            </Border>
+
+                                            <Border IsVisible="{Binding HasGradingCompletionSummary}"
+                                                    HorizontalAlignment="Stretch"
+                                                    Margin="0"
+                                                    Classes="grading-banner-docked">
                                             <StackPanel Spacing="6">
                                                 <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
                                                     <Border Grid.Column="0" Width="18" Height="18" CornerRadius="9"
@@ -925,6 +1313,7 @@
                                                 </Grid>
                                             </StackPanel>
                                         </Border>
+                                        </StackPanel>
 
                                         <Grid Grid.Row="2">
                                             <ScrollViewer x:Name="PreviewScroll"
@@ -986,6 +1375,33 @@
                                                     </ItemsControl>
                                                 </Panel>
                                             </ScrollViewer>
+                                            <!-- 画布左上角 AI 匹配建议/原因浮层胶囊：与红框 MatchRegion 同步可视，一目了然并支持就地确认。 -->
+                                            <Border ZIndex="10" IsVisible="{Binding HasSelectedPageAiMatchNote}"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                    Margin="12,12,12,0" MaxWidth="540"
+                                                    Background="#F5FFFBF7"
+                                                    BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                                                    CornerRadius="8" Padding="11,8">
+                                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                                    <Ellipse Grid.Column="0" Width="7" Height="7" Fill="#D97757"
+                                                             VerticalAlignment="Center" />
+                                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding SelectedPageAiMatchCanvasHeadline}"
+                                                                   FontSize="11.5" FontWeight="SemiBold"
+                                                                   Foreground="#8F3F2E" />
+                                                        <TextBlock Text="{Binding SelectedPageAiMatchSuggestionReason}"
+                                                                   FontSize="10.5" Foreground="#3D3B36"
+                                                                   TextWrapping="Wrap" />
+                                                    </StackPanel>
+                                                    <Button Grid.Column="2" Classes="ghost accent-outline"
+                                                            Content="确认建议"
+                                                            IsVisible="{Binding HasSelectedPageAiMatchSuggestion}"
+                                                            Click="OnConfirmAiMatchSuggestion"
+                                                            Padding="8,3" FontSize="10.5"
+                                                            VerticalAlignment="Center"
+                                                            AutomationProperties.Name="在画布浮层确认 AI 建议" />
+                                                </Grid>
+                                            </Border>
                                             <!-- 框选操作条 -->
                                             <Border ZIndex="10" IsVisible="{Binding IsSelectingFillInRegion}"
                                                     HorizontalAlignment="Center" VerticalAlignment="Bottom"
@@ -1134,17 +1550,18 @@
                         <Border Grid.Column="2" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid x:Name="RightColumnGrid" RowDefinitions="*,Auto">
                                 <Grid Grid.Row="0" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto"
+                                      ClipToBounds="True"
                                       IsVisible="{Binding !IsReviewPanelExpanded}">
-                                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="14,14,14,8">
+                                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="14,11,14,6">
                                         <TextBlock Text="请匹配学生" Classes="section-title" />
                                         <TextBlock Grid.Column="1" Text="STUDENTS" Classes="eyebrow" />
                                     </Grid>
-                                    <ComboBox Grid.Row="1" Classes="field" Margin="14,0,14,8"
+                                    <ComboBox Grid.Row="1" Classes="field" Margin="14,0,14,6"
                                               ItemsSource="{Binding ClassFilters}"
                                               SelectedItem="{Binding SelectedClassFilter, Mode=TwoWay}"
                                               DisplayMemberBinding="{Binding DisplayName}"
                                               AutomationProperties.Name="班级筛选" />
-                                    <Border Grid.Row="2" Classes="segmented" Margin="14,0,14,8">
+                                    <Border Grid.Row="2" Classes="segmented" Margin="14,0,14,6">
                                         <Grid ColumnDefinitions="*,*,*">
                                             <Button Grid.Column="0" Classes="segment" Content="未匹配" Click="OnShowUnmatched"
                                                     Classes.active="{Binding ShowOnlyUnmatchedStudents}"
@@ -1158,7 +1575,7 @@
                                         </Grid>
                                     </Border>
                                     <TextBox Grid.Row="3" Classes="search compact" PlaceholderText="搜索姓名 / 学号"
-                                             Margin="14,0,14,8"
+                                             Margin="14,0,14,6"
                                              Text="{Binding SearchText, Mode=TwoWay}"
                                              AutomationProperties.Name="搜索学生" />
                                     <Grid Grid.Row="4">
@@ -1238,16 +1655,17 @@
                                         </StackPanel>
                                     </Border>
                                     <Button Grid.Row="6" Classes="ghost tool" Content="删除该张" Click="OnDeletePage"
-                                            Margin="14,10,14,10"
+                                            Margin="14,6,14,8"
                                             AutomationProperties.Name="删除该张" />
                                 </Grid>
 
                                 <Border Grid.Row="1" x:Name="ReviewSectionBorder"
                                         Classes="inspector-section"
+                                        Background="{StaticResource CardBrush}"
                                         BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0"
                                         IsVisible="{Binding HasSelectedPage}" MaxHeight="280">
                                     <Grid RowDefinitions="Auto,*" RowSpacing="8">
-                                        <StackPanel Grid.Row="0" Spacing="5">
+                                        <StackPanel Grid.Row="0" Spacing="6">
                                             <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
                                                 <TextBlock Grid.Column="0" Text="逐题复核" Classes="section-title"
                                                            VerticalAlignment="Center" />
@@ -1259,14 +1677,30 @@
                                                         Padding="7,2" FontSize="10.5"
                                                         AutomationProperties.Name="放大或收起逐题复核" />
                                             </Grid>
-                                            <!-- AI 匹配建议确认：选中页有待确认建议时出现；确认清标记、保留匹配、可撤销。 -->
-                                            <Button Classes="ghost tool" Content="确认 AI 建议" Click="OnConfirmAiMatchSuggestion"
-                                                    IsVisible="{Binding HasSelectedPageAiMatchSuggestion}"
-                                                    ToolTip.Tip="{Binding SelectedPageAiMatchSuggestionReason}"
-                                                    AutomationProperties.Name="确认 AI 建议" />
-                                            <TextBlock Text="{Binding SelectedPageAiMatchSuggestionReason}" Classes="helper"
-                                                       TextWrapping="Wrap"
-                                                       IsVisible="{Binding HasSelectedPageAiMatchSuggestion}" />
+
+                                            <!-- AI 匹配建议卡片：带陶土提示框与右侧确认入口，告别孤立按钮 -->
+                                            <Border Classes="ai-suggestion-banner"
+                                                    IsVisible="{Binding HasSelectedPageAiMatchNote}">
+                                                <StackPanel Spacing="5">
+                                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                                        <Ellipse Grid.Column="0" Width="6" Height="6" Fill="#D97757"
+                                                                 VerticalAlignment="Center" />
+                                                        <TextBlock Grid.Column="1" Text="{Binding SelectedPageAiMatchBannerTitle}" FontSize="11"
+                                                                   FontWeight="SemiBold" Foreground="#8F3F2E"
+                                                                   VerticalAlignment="Center" />
+                                                        <Button Grid.Column="2" Classes="ghost accent-outline"
+                                                                Content="确认 AI 建议" Click="OnConfirmAiMatchSuggestion"
+                                                                IsVisible="{Binding HasSelectedPageAiMatchSuggestion}"
+                                                                Padding="8,3" FontSize="10.5"
+                                                                ToolTip.Tip="{Binding SelectedPageAiMatchSuggestionReason}"
+                                                                AutomationProperties.Name="确认 AI 建议" />
+                                                    </Grid>
+                                                    <TextBlock Text="{Binding SelectedPageAiMatchSuggestionReason}"
+                                                               FontSize="10.5" Foreground="#8F3F2E"
+                                                               TextWrapping="Wrap" />
+                                                </StackPanel>
+                                            </Border>
+
                                             <StackPanel Spacing="4" IsVisible="{Binding HasSelectedPageGrading}">
                                                 <TextBlock Text="{Binding SelectedPageGradingHeadline}"
                                                            FontSize="11" FontWeight="SemiBold"
@@ -1303,12 +1737,12 @@
                                                                 <Grid ColumnDefinitions="3.5,*">
                                                                     <Border Grid.Column="0"
                                                                             Background="{Binding AccentStripeBrush}" />
-                                                                    <StackPanel Grid.Column="1" Margin="10,8" Spacing="6">
-                                                                        <!-- 标题与快捷判定 -->
+                                                                    <StackPanel Grid.Column="1" Margin="9,7" Spacing="5">
+                                                                        <!-- 标题 + 分值 + 状态标签 + 快捷判定按钮（单行精简不重复） -->
                                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
-                                                                            <StackPanel Grid.Column="0"
-                                                                                        Orientation="Horizontal"
-                                                                                        Spacing="5" VerticalAlignment="Center">
+                                                                            <WrapPanel Grid.Column="0" Orientation="Horizontal"
+                                                                                       ItemSpacing="4" LineSpacing="3"
+                                                                                       VerticalAlignment="Center">
                                                                                 <TextBlock Text="{Binding Label}"
                                                                                            FontSize="12"
                                                                                            FontWeight="SemiBold"
@@ -1323,7 +1757,21 @@
                                                                                                FontSize="9.5"
                                                                                                Foreground="{StaticResource InkSoftBrush}" />
                                                                                 </Border>
-                                                                            </StackPanel>
+                                                                                <Border CornerRadius="4" Padding="5,1"
+                                                                                        Background="{Binding VerdictPillBackground}"
+                                                                                        IsVisible="{Binding IsOtherVerdict}"
+                                                                                        VerticalAlignment="Center">
+                                                                                    <TextBlock Text="{Binding VerdictLabel}"
+                                                                                               FontSize="9.5" FontWeight="SemiBold"
+                                                                                               Foreground="{Binding VerdictPillForeground}" />
+                                                                                </Border>
+                                                                                <Border Classes="badge review" Padding="5,1"
+                                                                                        IsVisible="{Binding HasStatusFlag}"
+                                                                                        VerticalAlignment="Center">
+                                                                                    <TextBlock Text="{Binding StatusFlagText}"
+                                                                                               FontSize="9.5" />
+                                                                                </Border>
+                                                                            </WrapPanel>
                                                                             <StackPanel Grid.Column="1"
                                                                                         Orientation="Horizontal"
                                                                                         Spacing="3" VerticalAlignment="Center">
@@ -1348,38 +1796,11 @@
                                                                             </StackPanel>
                                                                         </Grid>
 
-                                                                        <!-- 状态标识 + 五值改判下拉 -->
-                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                                            <StackPanel Grid.Column="0"
-                                                                                        Orientation="Horizontal"
-                                                                                        Spacing="4" VerticalAlignment="Center">
-                                                                                <Border CornerRadius="4" Padding="5,1"
-                                                                                        Background="{Binding VerdictPillBackground}"
-                                                                                        VerticalAlignment="Center">
-                                                                                    <TextBlock Text="{Binding VerdictLabel}"
-                                                                                               FontSize="9.5" FontWeight="SemiBold"
-                                                                                               Foreground="{Binding VerdictPillForeground}" />
-                                                                                </Border>
-                                                                                <TextBlock Text="{Binding StatusFlagText}"
-                                                                                           IsVisible="{Binding HasStatusFlag}"
-                                                                                           FontSize="10"
-                                                                                           Foreground="{StaticResource AccentDeepBrush}"
-                                                                                           VerticalAlignment="Center"
-                                                                                           TextTrimming="CharacterEllipsis" />
-                                                                            </StackPanel>
-                                                                            <ComboBox Grid.Column="1" Classes="field"
-                                                                                      Width="86" FontSize="10.5"
-                                                                                      ItemsSource="{Binding VerdictOptions}"
-                                                                                      SelectedItem="{Binding SelectedVerdict, Mode=TwoWay}"
-                                                                                      DisplayMemberBinding="{Binding Label}"
-                                                                                      AutomationProperties.Name="改判" />
-                                                                        </Grid>
-
                                                                         <!-- 作答 vs 参考答案 并排对比 -->
                                                                         <Border Background="{StaticResource PaperBrush}"
                                                                                 BorderBrush="{StaticResource LineBrush}"
                                                                                 BorderThickness="1" CornerRadius="6"
-                                                                                Padding="7,5">
+                                                                                Padding="7,4">
                                                                             <Grid ColumnDefinitions="*,1,*" ColumnSpacing="7">
                                                                                 <StackPanel Grid.Column="0" Spacing="1">
                                                                                     <TextBlock Text="学生作答" Classes="field-label"
@@ -1404,52 +1825,79 @@
                                                                             </Grid>
                                                                         </Border>
 
-                                                                        <!-- 条件显现的详情字段（空项自动隐藏，杜绝满屏破折号） -->
-                                                                        <StackPanel Spacing="3" IsVisible="{Binding HasModelSolvedAnswer}">
-                                                                            <TextBlock Text="模型自解" Classes="field-label"
-                                                                                       FontSize="9.5" />
-                                                                            <TextBlock Text="{Binding ModelSolvedAnswerText}"
+                                                                        <!-- 条件显现的详情字段：水平左标右值布局，更紧凑易扫读 -->
+                                                                        <Grid ColumnDefinitions="54,*" ColumnSpacing="6"
+                                                                              IsVisible="{Binding HasModelSolvedAnswer}">
+                                                                            <TextBlock Grid.Column="0" Text="模型自解"
+                                                                                       Classes="field-label" FontSize="9.5"
+                                                                                       VerticalAlignment="Top" Margin="0,1,0,0" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding ModelSolvedAnswerText}"
                                                                                        Classes="helper" FontSize="10.5"
                                                                                        TextWrapping="Wrap" />
-                                                                        </StackPanel>
-                                                                        <StackPanel Spacing="2" IsVisible="{Binding HasReason}">
-                                                                            <TextBlock Text="批改依据" Classes="field-label"
-                                                                                       FontSize="9.5" />
-                                                                            <TextBlock Text="{Binding ReasonText}"
+                                                                        </Grid>
+                                                                        <Grid ColumnDefinitions="54,*" ColumnSpacing="6"
+                                                                              IsVisible="{Binding HasReason}">
+                                                                            <TextBlock Grid.Column="0" Text="批改依据"
+                                                                                       Classes="field-label" FontSize="9.5"
+                                                                                       VerticalAlignment="Top" Margin="0,1,0,0" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding ReasonText}"
                                                                                        Classes="helper" FontSize="10.5"
                                                                                        TextWrapping="Wrap" />
-                                                                        </StackPanel>
-                                                                        <StackPanel Spacing="2" IsVisible="{Binding HasReviewReason}">
-                                                                            <TextBlock Text="审查提示" Classes="field-label"
-                                                                                       FontSize="9.5"
-                                                                                       Foreground="{StaticResource AccentDeepBrush}" />
-                                                                            <TextBlock Text="{Binding ReviewReasonText}"
+                                                                        </Grid>
+                                                                        <Grid ColumnDefinitions="54,*" ColumnSpacing="6"
+                                                                              IsVisible="{Binding HasReviewReason}">
+                                                                            <TextBlock Grid.Column="0" Text="审查提示"
+                                                                                       Classes="field-label" FontSize="9.5"
+                                                                                       Foreground="{StaticResource AccentDeepBrush}"
+                                                                                       VerticalAlignment="Top" Margin="0,1,0,0" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding ReviewReasonText}"
                                                                                        FontSize="10.5"
                                                                                        Foreground="{StaticResource AccentDeepBrush}"
                                                                                        TextWrapping="Wrap" />
-                                                                        </StackPanel>
-                                                                        <StackPanel Spacing="2" IsVisible="{Binding HasTeacherNote}">
-                                                                            <TextBlock Text="教师评语" Classes="field-label"
-                                                                                       FontSize="9.5" />
-                                                                            <TextBlock Text="{Binding TeacherNoteText}"
+                                                                        </Grid>
+                                                                        <Grid ColumnDefinitions="54,*" ColumnSpacing="6"
+                                                                              IsVisible="{Binding HasTeacherNote}">
+                                                                            <TextBlock Grid.Column="0" Text="教师评语"
+                                                                                       Classes="field-label" FontSize="9.5"
+                                                                                       VerticalAlignment="Top" Margin="0,1,0,0" />
+                                                                            <TextBlock Grid.Column="1"
+                                                                                       Text="{Binding TeacherNoteText}"
                                                                                        Classes="helper" FontSize="10.5"
                                                                                        TextWrapping="Wrap" />
-                                                                        </StackPanel>
+                                                                        </Grid>
 
-                                                                        <!-- 置信度微距条 -->
-                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
-                                                                              IsVisible="{Binding HasConfidence}">
-                                                                            <controls:ConfidenceMeter Grid.Column="0"
-                                                                                Height="4"
-                                                                                Ratio="{Binding ConfidenceRatio}"
-                                                                                FillBrush="{Binding ConfidenceFillBrush}"
-                                                                                VerticalAlignment="Center" />
-                                                                            <TextBlock Grid.Column="1"
-                                                                                       Text="{Binding ConfidenceText}"
-                                                                                       FontFamily="{StaticResource MonoFont}"
-                                                                                       FontSize="10"
-                                                                                       Foreground="{StaticResource MutedBrush}"
-                                                                                       VerticalAlignment="Center" />
+                                                                        <!-- 页脚：置信度微距条 + 五值改判下拉 -->
+                                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                                            <Grid Grid.Column="0" ColumnDefinitions="*,Auto" ColumnSpacing="6"
+                                                                                  IsVisible="{Binding HasConfidence}"
+                                                                                  VerticalAlignment="Center">
+                                                                                <controls:ConfidenceMeter Grid.Column="0"
+                                                                                    Height="4"
+                                                                                    Ratio="{Binding ConfidenceRatio}"
+                                                                                    FillBrush="{Binding ConfidenceFillBrush}"
+                                                                                    VerticalAlignment="Center" />
+                                                                                <StackPanel Grid.Column="1"
+                                                                                            Orientation="Horizontal"
+                                                                                            Spacing="3" VerticalAlignment="Center">
+                                                                                    <TextBlock Text="置信度" FontSize="10.5"
+                                                                                               Foreground="{StaticResource MutedBrush}"
+                                                                                               VerticalAlignment="Center" />
+                                                                                    <TextBlock Text="{Binding ConfidencePercentText}"
+                                                                                               FontFamily="{StaticResource MonoFont}"
+                                                                                               FontSize="10.5"
+                                                                                               Foreground="{StaticResource InkSoftBrush}"
+                                                                                               VerticalAlignment="Center" />
+                                                                                </StackPanel>
+                                                                            </Grid>
+                                                                            <ComboBox Grid.Column="1" Classes="field"
+                                                                                      Width="78" FontSize="10.5"
+                                                                                      ItemsSource="{Binding VerdictOptions}"
+                                                                                      SelectedItem="{Binding SelectedVerdict, Mode=TwoWay}"
+                                                                                      DisplayMemberBinding="{Binding Label}"
+                                                                                      AutomationProperties.Name="改判" />
                                                                         </Grid>
                                                                     </StackPanel>
                                                                 </Grid>
@@ -1549,7 +1997,7 @@
                                         </Border>
                                         <TextBlock Grid.Row="1" Text="{Binding QuestionMajorCardEmptyText}" Classes="helper"
                                                    Margin="4,10" IsVisible="{Binding ShowQuestionMajorCardEmptyState}" />
-                                        <ListBox Grid.Row="2" Classes="roster" ClipToBounds="True"
+                                        <ListBox Grid.Row="2" Classes="roster qmajor-cards" ClipToBounds="True"
                                                  ItemsSource="{Binding QuestionMajorCards}"
                                                  SelectedItem="{Binding SelectedQuestionMajorCard, Mode=TwoWay}"
                                                  ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -1561,46 +2009,79 @@
                                             </ListBox.ItemsPanel>
                                             <ListBox.ItemTemplate>
                                                 <DataTemplate x:DataType="app:QuestionMajorCardViewModel">
-                                                    <Border Classes="chart-card" Width="236" Margin="0,0,8,8" Padding="10,8">
-                                                        <StackPanel Spacing="6">
-                                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="5"
+                                                    <Border Classes="review-card"
+                                                            Classes.selected="{Binding IsSelected}"
+                                                            Width="248" Margin="0"
+                                                            ClipToBounds="True">
+                                                        <Grid ColumnDefinitions="3.5,*">
+                                                            <Border Grid.Column="0"
+                                                                    Background="{Binding AccentStripeBrush}" />
+                                                            <StackPanel Grid.Column="1" Margin="10,8" Spacing="6">
+                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                    <StackPanel Grid.Column="0" Orientation="Horizontal"
+                                                                                Spacing="5" VerticalAlignment="Center">
+                                                                        <TextBlock Text="✓" FontSize="11"
+                                                                                   Foreground="{StaticResource AccentDeepBrush}"
+                                                                                   VerticalAlignment="Center"
+                                                                                   IsVisible="{Binding IsSelected}" />
+                                                                        <TextBlock Text="{Binding StudentName}" FontSize="12"
+                                                                                   FontWeight="SemiBold"
+                                                                                   Foreground="{StaticResource InkBrush}"
+                                                                                   VerticalAlignment="Center" />
+                                                                        <TextBlock Text="{Binding PageHint}" Classes="helper"
+                                                                                   VerticalAlignment="Center" />
+                                                                    </StackPanel>
+                                                                    <Border Grid.Column="1" CornerRadius="4" Padding="5,1"
+                                                                            Background="{Binding VerdictPillBackground}"
                                                                             VerticalAlignment="Center">
-                                                                    <TextBlock Text="✓" FontSize="11"
-                                                                               Foreground="{StaticResource AccentDeepBrush}"
-                                                                               VerticalAlignment="Center"
-                                                                               IsVisible="{Binding IsSelected}" />
-                                                                    <TextBlock Text="{Binding StudentName}" FontSize="12"
-                                                                               FontWeight="SemiBold"
-                                                                               Foreground="{StaticResource InkBrush}"
-                                                                               VerticalAlignment="Center" />
-                                                                    <TextBlock Text="{Binding PageHint}" Classes="helper"
-                                                                               VerticalAlignment="Center" />
+                                                                        <TextBlock Text="{Binding VerdictText}"
+                                                                                   FontSize="9.5" FontWeight="SemiBold"
+                                                                                   Foreground="{Binding VerdictPillForeground}" />
+                                                                    </Border>
+                                                                </Grid>
+                                                                <TextBlock Text="{Binding StudentAnswerHint, StringFormat='作答：{0}'}"
+                                                                           IsVisible="{Binding HasStudentAnswerHint}"
+                                                                           FontFamily="{StaticResource MonoFont}"
+                                                                           FontSize="10.5"
+                                                                           Foreground="{StaticResource InkSoftBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="5">
+                                                                    <Button Grid.Column="0" Classes="question-cell"
+                                                                            HorizontalAlignment="Stretch"
+                                                                            Height="26" Content="勾"
+                                                                            CommandParameter="{x:Static g:GradingVerdict.Correct}"
+                                                                            Classes.selected="{Binding IsCorrect}"
+                                                                            Click="OnQuestionMajorCardVerdict"
+                                                                            AutomationProperties.Name="勾：判正确" />
+                                                                    <Button Grid.Column="1" Classes="question-cell"
+                                                                            HorizontalAlignment="Stretch"
+                                                                            Height="26" Content="叉"
+                                                                            CommandParameter="{x:Static g:GradingVerdict.Incorrect}"
+                                                                            Classes.selected="{Binding IsIncorrect}"
+                                                                            Click="OnQuestionMajorCardVerdict"
+                                                                            AutomationProperties.Name="叉：判错误" />
+                                                                    <Button Grid.Column="2" Classes="question-cell"
+                                                                            HorizontalAlignment="Stretch"
+                                                                            Height="26" Content="半对"
+                                                                            CommandParameter="{x:Static g:GradingVerdict.Partial}"
+                                                                            Classes.selected="{Binding IsPartial}"
+                                                                            Click="OnQuestionMajorCardVerdict"
+                                                                            AutomationProperties.Name="半对：判部分对" />
+                                                                </Grid>
+                                                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                                                    <TextBlock Text="{Binding ConfidenceText}"
+                                                                               IsVisible="{Binding HasConfidence}"
+                                                                               FontFamily="{StaticResource MonoFont}"
+                                                                               FontSize="9.5"
+                                                                               Foreground="{StaticResource MutedBrush}" />
+                                                                    <TextBlock Text="待人工审查" FontSize="9.5"
+                                                                               Foreground="#A34A36"
+                                                                               IsVisible="{Binding IsNeedsReview}" />
+                                                                    <TextBlock Text="已人工" Classes="helper" FontSize="9.5"
+                                                                               IsVisible="{Binding IsManual}" />
                                                                 </StackPanel>
-                                                                <Border Grid.Column="1" Classes="badge">
-                                                                    <TextBlock Text="{Binding VerdictText}" />
-                                                                </Border>
-                                                            </Grid>
-                                                            <StackPanel Orientation="Horizontal" Spacing="5">
-                                                                <Button Classes="question-cell" Width="52" Height="26" Content="勾"
-                                                                        CommandParameter="{x:Static g:GradingVerdict.Correct}"
-                                                                        Classes.selected="{Binding IsCorrect}"
-                                                                        Click="OnQuestionMajorCardVerdict"
-                                                                        AutomationProperties.Name="勾：判正确" />
-                                                                <Button Classes="question-cell" Width="52" Height="26" Content="叉"
-                                                                        CommandParameter="{x:Static g:GradingVerdict.Incorrect}"
-                                                                        Classes.selected="{Binding IsIncorrect}"
-                                                                        Click="OnQuestionMajorCardVerdict"
-                                                                        AutomationProperties.Name="叉：判错误" />
-                                                                <Button Classes="question-cell" Width="52" Height="26" Content="半对"
-                                                                        CommandParameter="{x:Static g:GradingVerdict.Partial}"
-                                                                        Classes.selected="{Binding IsPartial}"
-                                                                        Click="OnQuestionMajorCardVerdict"
-                                                                        AutomationProperties.Name="半对：判部分对" />
                                                             </StackPanel>
-                                                            <TextBlock Text="已人工" Classes="helper" FontSize="9.5"
-                                                                       IsVisible="{Binding IsManual}" />
-                                                        </StackPanel>
+                                                        </Grid>
                                                     </Border>
                                                 </DataTemplate>
                                             </ListBox.ItemTemplate>

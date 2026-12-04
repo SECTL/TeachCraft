@@ -18,4 +18,8 @@
     <ProjectReference Include="..\Homework.Core\Homework.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="TeachCraft.Tests" />
+  </ItemGroup>
+
 </Project>

@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Homework.Core;
 using Homework.Core.Grading;
 using Homework.Core.Models;
+using Homework.Core.Pages;
 using Homework.Core.Persistence;
 
 namespace Homework.App;
@@ -25,7 +26,12 @@ public sealed partial class HomeworkViewModel : ObservableObject
     private IReadOnlyList<GradingTemplate> _gradingTemplates = Array.Empty<GradingTemplate>();
     private IHomeworkBatchStore _batchStore = new NoopHomeworkBatchStore();
     private DispatcherTimer? _autosaveTimer;
+    private FileSystemWatcher? _externalWatcher;
+    private DispatcherTimer? _externalSyncDebounce;
+    private DateTimeOffset? _lastProcessedSignalAt;
+    private readonly Dictionary<Guid, DateTimeOffset> _lastDiskTimestamps = [];
     private readonly HashSet<Guid> _dirtyBatchIds = [];
+    private readonly Dictionary<Guid, PageThumbnailCache> _batchCaches = [];
     private bool _historyLoaded;
     private BatchWorkspaceViewModel? _contentWorkspace;
 
@@ -57,6 +63,8 @@ public sealed partial class HomeworkViewModel : ObservableObject
         get => _statusText;
         private set => SetProperty(ref _statusText, value);
     }
+
+    public void SetStatus(string text) => StatusText = text;
 
     public bool IsBusy
     {
@@ -115,9 +123,10 @@ public sealed partial class HomeworkViewModel : ObservableObject
         // 防抖还没到点的改动在这里落盘，不能等到关窗才写。
         FlushAutosave();
 
-        // 工作区即将被丢弃：先退订内容事件，别让它之后再往脏表里登记任何批次。
+        // 工作区即将被丢弃：先停止后台预览/补图渲染并退订内容事件，别让它之后再往脏表里登记任何批次。
         if (_contentWorkspace is { } leaving)
         {
+            leaving.CancelBackgroundWork();
             leaving.ContentChanged -= OnWorkspaceContentChanged;
             _contentWorkspace = null;
         }
@@ -126,6 +135,27 @@ public sealed partial class HomeworkViewModel : ObservableObject
         IsWorkspaceOpen = false;
         IsHomeVisible = true;
         StatusText = "已返回批次列表。";
+    }
+
+    /// <summary>获取或创建指定批次共用的缩略图 / 高清预览缓存；同一批次在窗口会话内始终复用同一目录。</summary>
+    public PageThumbnailCache GetOrCreateCache(Guid batchId)
+    {
+        if (!_batchCaches.TryGetValue(batchId, out var cache))
+        {
+            cache = new PageThumbnailCache();
+            _batchCaches[batchId] = cache;
+        }
+        return cache;
+    }
+
+    /// <summary>窗口关闭时统一释放所有批次的缩略图临时目录与外部同步监听。</summary>
+    public void DisposeCaches()
+    {
+        StopExternalSyncWatcher();
+        _contentWorkspace?.CancelBackgroundWork();
+        foreach (var cache in _batchCaches.Values)
+            cache.Dispose();
+        _batchCaches.Clear();
     }
 
     public void BeginBusy(string text)
@@ -192,6 +222,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
             try
             {
                 Batches.Add(new BatchSummaryViewModel(HomeworkBatch.Restore(snapshot)));
+                _lastDiskTimestamps[snapshot.Id] = snapshot.UpdatedAt;
                 restored++;
             }
             catch (HomeworkException)
@@ -207,6 +238,171 @@ public sealed partial class HomeworkViewModel : ObservableObject
         var text = restored > 0 ? $"已从本机恢复 {restored} 份作业归档。" : string.Empty;
         if (skipped > 0) text += $"{skipped} 份归档无法读取，已跳过。";
         if (text.Length > 0) StatusText = text.Trim();
+    }
+
+    /// <summary>
+    /// 监听本机归档目录，实时接收来自 TeachCraft.Mcp / WorkBuddy 的外部写入或进度信号。
+    /// 仅在桌面运行态（非走查/非单元测试）由窗口启用，并在关闭时释放。
+    /// </summary>
+    public void StartExternalSyncWatcher()
+    {
+        if (_externalWatcher is not null || _batchStore is not FileHomeworkBatchStore fileStore)
+            return;
+
+        try
+        {
+            Directory.CreateDirectory(fileStore.RootDirectory);
+            var watcher = new FileSystemWatcher(fileStore.RootDirectory)
+            {
+                IncludeSubdirectories = false,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.CreationTime,
+                EnableRaisingEvents = true,
+            };
+
+            void OnFsChanged(object sender, FileSystemEventArgs args)
+            {
+                var name = args.Name ?? string.Empty;
+                if (name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase)) return;
+                if (!name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(name, ExternalBatchSyncSignalStore.SignalFileName, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
+
+                Dispatcher.UIThread.Post(() =>
+                {
+                    if (_externalWatcher is null) return;
+                    _externalSyncDebounce ??= BuildSyncDebounceTimer();
+                    _externalSyncDebounce.Stop();
+                    _externalSyncDebounce.Start();
+                });
+            }
+
+            watcher.Changed += OnFsChanged;
+            watcher.Created += OnFsChanged;
+            watcher.Renamed += (s, e) => OnFsChanged(s, e);
+            _externalWatcher = watcher;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or PlatformNotSupportedException)
+        {
+            // 监听创建失败时退化为手动打开/切换时加载，不影响正常使用。
+        }
+    }
+
+    public void StopExternalSyncWatcher()
+    {
+        _externalSyncDebounce?.Stop();
+        _externalSyncDebounce = null;
+        if (_externalWatcher is { } watcher)
+        {
+            watcher.EnableRaisingEvents = false;
+            watcher.Dispose();
+            _externalWatcher = null;
+        }
+    }
+
+    private DispatcherTimer BuildSyncDebounceTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(120) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            TrySyncExternalChanges();
+        };
+        return timer;
+    }
+
+    /// <summary>
+    /// 检查本机存储中是否有比当前内存更新的批次写入或外部进度信号，若有则无损热刷新界面与工作区。
+    /// </summary>
+    public bool TrySyncExternalChanges(Guid? batchIdHint = null)
+    {
+        if (_batchStore is NoopHomeworkBatchStore) return false;
+
+        ExternalBatchSyncSignal? signal = null;
+        var hasNewSignal = false;
+        if (_batchStore is FileHomeworkBatchStore fileStore)
+        {
+            signal = new ExternalBatchSyncSignalStore(fileStore.RootDirectory).TryRead();
+            if (signal is not null && (!_lastProcessedSignalAt.HasValue || signal.UpdatedAtUtc > _lastProcessedSignalAt.Value))
+            {
+                _lastProcessedSignalAt = signal.UpdatedAtUtc;
+                hasNewSignal = true;
+                if (signal.Action is "match-progress" or "grade-progress" or "tool-progress" or "tool-done" &&
+                    Workspace is { } liveWs && liveWs.Batch.Id == signal.BatchId)
+                {
+                    liveWs.ApplyExternalProgressSignal(signal);
+                }
+            }
+        }
+
+        IReadOnlyList<HomeworkBatchSnapshot> snapshots;
+        if (batchIdHint is { } targetId)
+        {
+            var single = _batchStore.Load(targetId);
+            snapshots = single is not null ? [single] : Array.Empty<HomeworkBatchSnapshot>();
+        }
+        else if (signal is { } sig && sig.BatchId != Guid.Empty)
+        {
+            var single = _batchStore.Load(sig.BatchId);
+            snapshots = single is not null ? [single] : Array.Empty<HomeworkBatchSnapshot>();
+        }
+        else
+        {
+            snapshots = _batchStore.List();
+        }
+
+        var synced = false;
+        foreach (var snapshot in snapshots)
+        {
+            var existing = Batches.FirstOrDefault(b => b.Batch.Id == snapshot.Id);
+            if (existing is null)
+            {
+                try
+                {
+                    var created = new BatchSummaryViewModel(HomeworkBatch.Restore(snapshot));
+                    Batches.Insert(0, created);
+                    _lastDiskTimestamps[snapshot.Id] = snapshot.UpdatedAt;
+                    OnPropertyChanged(nameof(HasBatches));
+                    OnPropertyChanged(nameof(IsHomeEmpty));
+                    synced = true;
+                }
+                catch (HomeworkException) { }
+                continue;
+            }
+
+            if (_lastDiskTimestamps.TryGetValue(snapshot.Id, out var known) && snapshot.UpdatedAt <= known)
+            {
+                if (hasNewSignal && signal is { Action: "match" or "grade" } &&
+                    signal.BatchId == snapshot.Id && Workspace is { } sameWs && sameWs.Batch.Id == snapshot.Id)
+                {
+                    sameWs.RefreshFromExternalSnapshot(snapshot, signal);
+                    synced = true;
+                }
+                continue;
+            }
+
+            try
+            {
+                existing.Batch.ApplyExternalSnapshot(snapshot);
+                existing.Refresh();
+                _dirtyBatchIds.Remove(snapshot.Id);
+                _lastDiskTimestamps[snapshot.Id] = snapshot.UpdatedAt;
+
+                var matchingSignal = signal is not null && signal.BatchId == snapshot.Id ? signal : null;
+                if (Workspace is { } openWs && openWs.Batch.Id == snapshot.Id)
+                    openWs.RefreshFromExternalSnapshot(snapshot, matchingSignal);
+
+                if (matchingSignal is not null)
+                    StatusText = matchingSignal.SummaryText;
+                else
+                    StatusText = $"已实时同步「{existing.Title}」的外部变更。";
+                synced = true;
+            }
+            catch (HomeworkException) { }
+        }
+
+        return synced;
     }
 
     /// <summary>
@@ -231,9 +427,11 @@ public sealed partial class HomeworkViewModel : ObservableObject
                 continue;
             }
 
-            if (_batchStore.Save(summary.Batch.Snapshot(DateTimeOffset.Now)))
+            var snapshot = summary.Batch.Snapshot(DateTimeOffset.Now);
+            if (_batchStore.Save(snapshot))
             {
                 _dirtyBatchIds.Remove(summary.Batch.Id);
+                _lastDiskTimestamps[summary.Batch.Id] = snapshot.UpdatedAt;
                 // Snapshot 写入了新的 UpdatedAt，卡片上的「更新于」要刷新一次才不会停在旧时间。
                 summary.Refresh();
                 saved = true;
@@ -263,6 +461,8 @@ public sealed partial class HomeworkViewModel : ObservableObject
             BackToHome();
 
         Batches.Remove(summary);
+        if (_batchCaches.Remove(summary.Batch.Id, out var removedCache))
+            removedCache.Dispose();
         var deleted = _batchStore.Delete(summary.Batch.Id);
         OnPropertyChanged(nameof(HasBatches));
         OnPropertyChanged(nameof(IsHomeEmpty));
@@ -291,6 +491,20 @@ public sealed partial class HomeworkViewModel : ObservableObject
         _contentWorkspace = workspace;
         workspace.ConfigureGrading(_gradingSettings, _gradingTemplates);
         workspace.AbandonRequested += (_, _) => BackToHome();
+
+        // 重开或从归档恢复已有页的批次时：
+        // 1) 若待处理页已清空（如批改完成后返回重进），切到「全部」列表与胶片条；
+        // 2) 自动选中第一张可见页并挂载批次缓存（复用已有缩略图 / 后台从本机原图补渲），
+        //    全过程不改写批次实体也不触发 ContentChanged。
+        if (batch.Pages.Count > 0)
+        {
+            if (workspace.PendingPages.Count == 0 && !workspace.ShowAllPages)
+                workspace.ShowAllPages = true;
+            if (workspace.SelectedPage is null && workspace.VisiblePages.FirstOrDefault() is { } firstPage)
+                workspace.SelectPage(firstPage);
+            workspace.AttachThumbnailCache(GetOrCreateCache(batch.Id));
+        }
+
         Workspace = workspace;
         IsWorkspaceOpen = true;
         IsHomeVisible = false;
