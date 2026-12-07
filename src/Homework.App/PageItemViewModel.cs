@@ -148,10 +148,41 @@ public sealed partial class PageItemViewModel : ObservableObject
         ? $"第{Page.SourcePageNumber}页"
         : "图片";
 
+    public bool HasMatchedConfirmed =>
+        Student is not null && Page.MatchSuggestion is not { NeedsConfirmation: true };
+
+    public string ThumbnailCaption => Student is { } s ? s.Name : Page.UnknownLabel;
+
+    public string ThumbnailBadgeText => IsExternalAgentActive
+        ? "Agent"
+        : HasAiMatchSuggestion
+            ? "待确认"
+            : HasMatchedConfirmed
+                ? "✓"
+                : string.Empty;
+
+    public bool HasThumbnailBadge => !string.IsNullOrEmpty(ThumbnailBadgeText);
+
+    public IBrush ThumbnailBadgeBg => IsExternalAgentActive || HasAiMatchSuggestion
+        ? ExternalAgentWorkerBadge.WarningBg
+        : ExternalAgentWorkerBadge.SuccessBg;
+
+    public IBrush ThumbnailBadgeFg => IsExternalAgentActive || HasAiMatchSuggestion
+        ? ExternalAgentWorkerBadge.WarningFg
+        : ExternalAgentWorkerBadge.SuccessFg;
+
     [ObservableProperty] private string _thumbnailPath = string.Empty;
     [ObservableProperty] private bool _isSelected;
     [ObservableProperty] private bool _isLiveGradingTarget;
     [ObservableProperty] private bool _isExternalAgentActive;
+
+    partial void OnIsExternalAgentActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ThumbnailBadgeText));
+        OnPropertyChanged(nameof(HasThumbnailBadge));
+        OnPropertyChanged(nameof(ThumbnailBadgeBg));
+        OnPropertyChanged(nameof(ThumbnailBadgeFg));
+    }
 }
 
 /// <summary>改判下拉的一项；界面直接显示中文标签，值仍用 Core 的枚举。</summary>
@@ -442,5 +473,64 @@ public sealed record ExternalAgentLogItem(
             bg,
             fg,
             entry.PageId);
+    }
+}
+
+/// <summary>WorkBuddy 4 步处理阶段管线胶囊。</summary>
+public sealed record ExternalAgentStageItem(
+    string IndexText,
+    string Label,
+    IBrush BadgeBackground,
+    IBrush BadgeBorder,
+    IBrush TextForeground);
+
+/// <summary>WorkBuddy 并发子代理工位槽位胶囊（可点击跳转到关联页）。</summary>
+public sealed record ExternalAgentWorkerBadge(
+    string WorkerId,
+    string TargetLabel,
+    string StatusText,
+    IBrush DotBrush,
+    IBrush CardBackground,
+    IBrush CardBorder,
+    IBrush TextForeground,
+    Guid? PageId = null)
+{
+    public static readonly IBrush NeutralBg = new ImmutableSolidColorBrush(Color.Parse("#F3F0E8"));
+    public static readonly IBrush NeutralBorder = new ImmutableSolidColorBrush(Color.Parse("#E2DCCC"));
+    public static readonly IBrush NeutralFg = new ImmutableSolidColorBrush(Color.Parse("#7C766A"));
+    public static readonly IBrush SuccessBg = new ImmutableSolidColorBrush(Color.Parse("#EFF4EC"));
+    public static readonly IBrush SuccessBorder = new ImmutableSolidColorBrush(Color.Parse("#B8CCA9"));
+    public static readonly IBrush SuccessFg = new ImmutableSolidColorBrush(Color.Parse("#446038"));
+    public static readonly IBrush SuccessDot = new ImmutableSolidColorBrush(Color.Parse("#5A7A4B"));
+    public static readonly IBrush WarningBg = new ImmutableSolidColorBrush(Color.Parse("#FBF0EA"));
+    public static readonly IBrush WarningBorder = new ImmutableSolidColorBrush(Color.Parse("#D97757"));
+    public static readonly IBrush WarningFg = new ImmutableSolidColorBrush(Color.Parse("#8F3F2E"));
+    public static readonly IBrush RunningBg = new ImmutableSolidColorBrush(Color.Parse("#FFF9F4"));
+    public static readonly IBrush RunningBorder = new ImmutableSolidColorBrush(Color.Parse("#EAC3AF"));
+    public static readonly IBrush RunningDot = new ImmutableSolidColorBrush(Color.Parse("#D97757"));
+    public static readonly IBrush ErrorBg = new ImmutableSolidColorBrush(Color.Parse("#F7E8E5"));
+    public static readonly IBrush ErrorBorder = new ImmutableSolidColorBrush(Color.Parse("#A34A36"));
+    public static readonly IBrush ErrorFg = new ImmutableSolidColorBrush(Color.Parse("#A34A36"));
+
+    public bool HasPageId => PageId.HasValue;
+
+    public static ExternalAgentWorkerBadge FromWorker(ExternalSubagentWorker worker)
+    {
+        var (dot, bg, border, fg) = worker.State switch
+        {
+            "done" => (SuccessDot, SuccessBg, SuccessBorder, SuccessFg),
+            "warning" => (RunningDot, WarningBg, WarningBorder, WarningFg),
+            "error" => (ErrorFg, ErrorBg, ErrorBorder, ErrorFg),
+            _ => (RunningDot, RunningBg, RunningBorder, WarningFg),
+        };
+        return new ExternalAgentWorkerBadge(
+            worker.WorkerId,
+            worker.TargetLabel,
+            worker.StatusText,
+            dot,
+            bg,
+            border,
+            fg,
+            worker.PageId);
     }
 }

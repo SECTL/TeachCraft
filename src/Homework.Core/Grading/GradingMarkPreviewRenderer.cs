@@ -30,14 +30,7 @@ public static class GradingMarkPreviewRenderer
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
         foreach (var mark in marks)
-            GradingMarkRenderer.Draw(
-                canvas,
-                mark.Rect.ToPixelRect(bitmapWidth, bitmapHeight),
-                mark.Verdict,
-                mark.ShowScore ? mark.Score : null,
-                bitmapWidth,
-                mark.Unstable,
-                mark.NeedsManualReview);
+            GradingMarkRenderer.DrawResult(canvas, mark, bitmapWidth, bitmapHeight);
         return bitmap;
     }
 }

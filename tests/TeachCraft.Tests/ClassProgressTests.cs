@@ -485,7 +485,7 @@ public sealed class ClassProgressTests : IDisposable
         vm.GoGradeStudent(vm.ProgressRows[0]);
 
         Assert.False(vm.IsQuestionMajor);
-        Assert.Contains("还没有批改模板", vm.StatusText);
+        Assert.Contains("还没有布置作业", vm.StatusText);
     }
 
     [Fact]

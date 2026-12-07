@@ -64,7 +64,7 @@ public static class GradingAnswerSheetImporter
 
         ValidateSourceFile(answerPagePath);
         if (template.Questions.Count == 0)
-            throw new HomeworkException("模板里还没有题目，无法按题号对齐答案卷。");
+            throw new HomeworkException("本次作业里还没有题目，无法按题号对齐答案卷。");
         token.ThrowIfCancellationRequested();
 
         var page = ToHomeworkPage(answerPagePath);
@@ -79,7 +79,7 @@ public static class GradingAnswerSheetImporter
             ? await ReadByRegionAsync(decoded.Bitmap, template, engine, source, token).ConfigureAwait(false)
             : await ReadWholePageAsync(decoded.Bitmap, template, engine, source, token).ConfigureAwait(false);
         if (answers.Count == 0)
-            throw new HomeworkException("没有读到任何答案，请检查答案卷是否清晰、题号是否与模板一致。");
+            throw new HomeworkException("没有读到任何答案，请检查答案卷是否清晰、题号是否与布置的作业一致。");
         return answers;
     }
 
@@ -266,13 +266,13 @@ public static class GradingAnswerSheetImporter
             ParseNumberedAnswers(result.StudentAnswer, template.Questions), StringComparer.Ordinal);
     }
 
-    private static HomeworkPage ToHomeworkPage(string path) => new()
+    internal static HomeworkPage ToHomeworkPage(string path, int sourcePageNumber = 1) => new()
     {
         SourcePath = path,
         Kind = string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)
             ? HomeworkPageKind.PdfPage
             : HomeworkPageKind.Image,
-        SourcePageNumber = 1,
+        SourcePageNumber = Math.Max(1, sourcePageNumber),
     };
 
     private static string? CleanAnswer(string? value)

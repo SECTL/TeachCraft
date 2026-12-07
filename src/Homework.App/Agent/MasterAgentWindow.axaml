@@ -1,0 +1,606 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Homework.App"
+        xmlns:agent="using:Homework.App.Agent"
+        xmlns:controls="using:Homework.App.Controls"
+        x:Class="Homework.App.Agent.MasterAgentWindow"
+        x:DataType="agent:MasterAgentViewModel"
+        Title="总控 Agent · 批改与匹配调度台"
+        Width="780" Height="840"
+        MinWidth="620" MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+
+    <Window.Resources>
+        <DataTemplate x:Key="WorkStepTemplate" x:DataType="agent:MasterAgentThinkingStepViewModel">
+            <Panel>
+                <!-- 模型推理卡片（Thought） -->
+                <Border IsVisible="{Binding IsReasoning}"
+                        BorderBrush="#C9B8A3" BorderThickness="2,0,0,0"
+                        Padding="10,2,0,4" Margin="0,0,0,7">
+                    <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+                            <Border Grid.Column="0" Background="{Binding BadgeBg}" CornerRadius="4"
+                                    Padding="5,1" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                    <controls:LivePulseDot IsVisible="{Binding IsRunning}"
+                                                           IsActive="{Binding IsRunning}"
+                                                           Width="10" Height="10" VerticalAlignment="Center" />
+                                    <TextBlock Text="{Binding KindBadgeText}" FontSize="9.5" FontWeight="SemiBold"
+                                               Foreground="{Binding BadgeFg}" VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Border>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding RoundLabel}" FontFamily="{StaticResource MonoFont}"
+                                           FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}"
+                                           VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding Title}" FontSize="10.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource InkBrush}" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Border Grid.Column="2" IsVisible="{Binding HasDuration}"
+                                    Background="#EFECE2" CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DurationText}" FontFamily="{StaticResource MonoFont}"
+                                           FontSize="9" Foreground="{StaticResource InkSoftBrush}" />
+                            </Border>
+                            <TextBlock Grid.Column="3" Text="{Binding TimeLabel}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="9"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <Button Grid.Column="4" Classes="link"
+                                    IsVisible="{Binding HasContent}"
+                                    Content="{Binding BodyToggleText}"
+                                    Tag="{Binding}" Click="OnToggleStepBody"
+                                    FontSize="9.5" Padding="3,0" VerticalAlignment="Center" />
+                        </Grid>
+                        <controls:WorkDetailsReveal IsVisible="{Binding HasContent}"
+                                                    IsExpanded="{Binding IsBodyExpanded}"
+                                                    Duration="0:0:0.20"
+                                                    SlideOffset="4">
+                            <agent:MarkdownView Markdown="{Binding Content}" Compact="True" />
+                        </controls:WorkDetailsReveal>
+                    </StackPanel>
+                </Border>
+
+                <!-- 工具调用卡片（Tool Call） -->
+                <Border IsVisible="{Binding IsTool}"
+                        Classes="work-tool-card"
+                        Background="{Binding ToolCardBg}" BorderBrush="{Binding ToolCardBorder}"
+                        BorderThickness="1" CornerRadius="7" Padding="9,6" Margin="0,0,0,6">
+                    <StackPanel Spacing="4">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="6">
+                            <Grid Grid.Column="0" Width="16" Height="16" VerticalAlignment="Center">
+                                <controls:LivePulseDot IsVisible="{Binding IsRunning}"
+                                                       IsActive="{Binding IsRunning}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                <Border IsVisible="{Binding IsCompletedNonRunning}"
+                                        Background="{Binding StatusBg}" CornerRadius="4">
+                                    <TextBlock Text="{Binding StatusGlyph}" FontSize="9.5" FontWeight="Bold"
+                                               Foreground="{Binding StatusFg}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </Grid>
+
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding Title}" FontSize="10.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource InkBrush}"
+                                           TextTrimming="CharacterEllipsis" MaxWidth="220"
+                                           VerticalAlignment="Center" />
+                                <Border IsVisible="{Binding HasToolName}"
+                                        Background="#EFECE2" CornerRadius="3" Padding="5,1"
+                                        VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding ToolName}" FontFamily="{StaticResource MonoFont}"
+                                               FontSize="9" Foreground="{StaticResource InkSoftBrush}" />
+                                </Border>
+                            </StackPanel>
+
+                            <Border Grid.Column="2" IsVisible="{Binding HasDuration}"
+                                    Background="#F4F1E8" BorderBrush="#E2DDD0" BorderThickness="1"
+                                    CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding DurationText}" FontFamily="{StaticResource MonoFont}"
+                                           FontSize="9" Foreground="{StaticResource InkSoftBrush}" />
+                            </Border>
+
+                            <Button Grid.Column="3" Classes="link"
+                                    IsVisible="{Binding HasPageId}"
+                                    Content="跳到页 ›"
+                                    Tag="{Binding}" Click="OnJumpToStepPage"
+                                    FontSize="9.5" Padding="3,0" VerticalAlignment="Center" />
+
+                            <Button Grid.Column="4" Classes="link"
+                                    IsVisible="{Binding HasIoDetails}"
+                                    Content="{Binding IoToggleText}"
+                                    Tag="{Binding}" Click="OnToggleStepIo"
+                                    FontSize="9.5" Padding="4,0" VerticalAlignment="Center" />
+                        </Grid>
+
+                        <TextBlock IsVisible="{Binding ShowBody}"
+                                   Text="{Binding Content}" FontSize="10.5" LineHeight="15"
+                                   Foreground="{StaticResource InkSoftBrush}"
+                                   TextWrapping="Wrap" Margin="22,0,0,0" />
+
+                        <!-- 并行子代理执行摘要（仅重批 / 重匹配等并发工具显示） -->
+                        <ItemsControl ItemsSource="{Binding Workers}"
+                                      IsVisible="{Binding HasWorkers}"
+                                      Margin="22,1,0,0">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="app:ExternalAgentWorkerBadge">
+                                    <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorder}"
+                                            BorderThickness="1" CornerRadius="4" Padding="6,2" Margin="0,1,5,1"
+                                            Cursor="Hand" Tapped="OnJumpToWorkerPage">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <Ellipse Width="5" Height="5" Fill="{Binding DotBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding WorkerId}" FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="9" FontWeight="Bold" Foreground="{Binding TextForeground}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding TargetLabel}" FontSize="9.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding StatusText}" FontSize="9.5"
+                                                       Foreground="{StaticResource InkSoftBrush}" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <!-- 按需平滑展开的入参 / 回执 JSON 检查器 -->
+                        <controls:WorkDetailsReveal IsVisible="{Binding HasIoDetails}"
+                                                    IsExpanded="{Binding IsIoExpanded}"
+                                                    Duration="0:0:0.22"
+                                                    SlideOffset="4"
+                                                    Margin="22,0,0,0">
+                            <Border Background="#F7F5EE" BorderBrush="#E2DDD0" BorderThickness="1"
+                                    CornerRadius="5" Padding="8,6" Margin="0,2,0,0">
+                                <StackPanel Spacing="6">
+                                    <StackPanel Spacing="3" IsVisible="{Binding HasArguments}">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="调用参数" FontSize="9.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Classes="ghost" Content="复制入参"
+                                                    Tag="{Binding ToolArgumentsJson}" Click="OnCopyTagText"
+                                                    Padding="6,1" FontSize="9" />
+                                        </Grid>
+                                        <ScrollViewer MaxHeight="95" VerticalScrollBarVisibility="Auto"
+                                                      HorizontalScrollBarVisibility="Auto">
+                                            <SelectableTextBlock Text="{Binding ToolArgumentsJson}"
+                                                                 FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                                                 Foreground="{StaticResource InkBrush}" TextWrapping="NoWrap" />
+                                        </ScrollViewer>
+                                    </StackPanel>
+
+                                    <StackPanel Spacing="3" IsVisible="{Binding HasResult}">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="返回回执" FontSize="9.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Classes="ghost" Content="复制回执"
+                                                    Tag="{Binding ToolResultJson}" Click="OnCopyTagText"
+                                                    Padding="6,1" FontSize="9" />
+                                        </Grid>
+                                        <ScrollViewer MaxHeight="110" VerticalScrollBarVisibility="Auto"
+                                                      HorizontalScrollBarVisibility="Auto">
+                                            <SelectableTextBlock Text="{Binding ToolResultJson}"
+                                                                 FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                                                 Foreground="{StaticResource InkBrush}" TextWrapping="NoWrap" />
+                                        </ScrollViewer>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </controls:WorkDetailsReveal>
+                    </StackPanel>
+                </Border>
+            </Panel>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Window.Styles>
+        <Style Selector="Border.work-tool-card">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.16" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Path.work-chevron">
+            <Setter Property="RenderTransform" Value="rotate(0deg)" />
+            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Path.work-chevron.open">
+            <Setter Property="RenderTransform" Value="rotate(180deg)" />
+        </Style>
+        <Style Selector="ToggleButton.mode">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="ToggleButton.mode:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource PaperDeepBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        </Style>
+        <Style Selector="ToggleButton.mode:checked">
+            <Setter Property="Foreground" Value="#8F3F2E" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="ToggleButton.mode:checked /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#FBF0EA" />
+            <Setter Property="BorderBrush" Value="#E5AF97" />
+            <Setter Property="Foreground" Value="#8F3F2E" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Classes="dialog-header">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="3">
+                    <StackPanel Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                        <TextBlock Text="总控 Agent 对话台" Classes="section-title" FontSize="18"
+                                   VerticalAlignment="Center" />
+                        <Border Background="#FBF0EA" BorderBrush="#E5AF97" BorderThickness="1"
+                                CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                            <TextBlock Text="高自由度调度" FontSize="10" FontWeight="SemiBold"
+                                       Foreground="#8F3F2E" />
+                        </Border>
+                        <Border Background="{StaticResource PaperDeepBrush}" BorderBrush="{StaticResource LineBrush}"
+                                BorderThickness="1" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding SettingsBadgeText}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                       Foreground="{StaticResource InkSoftBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="{Binding HeaderSubtitle}" Classes="helper" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <ToggleButton Content="写前确认"
+                                  IsChecked="{Binding RequireConfirmBeforeMutation, Mode=TwoWay}"
+                                  Classes="mode" Padding="9,4" FontSize="11"
+                                  ToolTip.Tip="关闭时总控 Agent 直接完成修改与重批（所有变更均进撤销栈）；开启后每次写操作前需点击确认。"
+                                  AutomationProperties.Name="切换写前确认模式" />
+                    <Button Classes="ghost" Content="{Binding UndoButtonText}"
+                            IsEnabled="{Binding CanUndoWorkspace}"
+                            Click="OnUndoWorkspace" Padding="9,4" FontSize="11"
+                            AutomationProperties.Name="撤销最近一步工作区变更" />
+                    <Button Classes="ghost" Content="清空" Click="OnClearConversation"
+                            Padding="9,4" FontSize="11"
+                            AutomationProperties.Name="清空总控 Agent 对话" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 运行实时状态条 + 未接入模型提示 + 工具调用轨迹 -->
+        <StackPanel Grid.Row="1" Spacing="0">
+            <Border IsVisible="{Binding !IsAiConfigured}"
+                    Background="#FFF6EE" BorderBrush="#E7B398" BorderThickness="0,0,0,1"
+                    Padding="14,9">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBlock Text="尚未配置可用的大模型接口或未开启 AI 批改/匹配开关（开启后仅按工具裁剪题目/姓名局部送模）。"
+                               FontSize="11" Foreground="#8F3F2E" TextWrapping="Wrap"
+                               VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="ghost accent-outline"
+                            Content="打开批改设置" Click="OnOpenSettings"
+                            Padding="10,4" FontSize="11"
+                            AutomationProperties.Name="打开批改设置" />
+                </Grid>
+            </Border>
+
+            <!-- 思考与执行过程中动态展开，完成后平滑收起 -->
+            <controls:WorkDetailsReveal IsExpanded="{Binding IsBusy}"
+                                        Duration="0:0:0.26"
+                                        SlideOffset="6">
+                <Border Background="#FFFDF9" BorderBrush="{StaticResource AccentBrush}" BorderThickness="0,0,0,1"
+                        Padding="14,8">
+                    <StackPanel Spacing="6">
+                        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="8">
+                            <controls:LivePulseDot Grid.Column="0" IsActive="{Binding IsBusy}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Text="{Binding PhaseText}"
+                                       FontSize="11.5" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Text="{Binding LiveStatsText}"
+                                       FontSize="10" Foreground="{StaticResource InkSoftBrush}"
+                                       VerticalAlignment="Center" />
+                            <Border Grid.Column="3" Background="#F4F1E8" BorderBrush="#E2DDD0" BorderThickness="1"
+                                    CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding LiveElapsedText}" FontFamily="{StaticResource MonoFont}"
+                                           FontSize="9.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </Border>
+                            <Button Grid.Column="4" Classes="ghost" Content="停止"
+                                    Click="OnCancelRun" Padding="9,3" FontSize="11"
+                                    AutomationProperties.Name="停止总控 Agent" />
+                        </Grid>
+
+                        <!-- 实时工作详情流（每条推理与工具卡片入场带揭示动效） -->
+                        <controls:WorkDetailsReveal IsVisible="{Binding HasLiveThinkingSteps}"
+                                                    IsExpanded="{Binding HasLiveThinkingSteps}"
+                                                    Duration="0:0:0.22"
+                                                    SlideOffset="4">
+                            <Border Background="#F7F5EE" BorderBrush="#E4DFD3" BorderThickness="1"
+                                    CornerRadius="6" Padding="9,7">
+                                <ScrollViewer x:Name="LiveThinkingScroll" MaxHeight="240" VerticalScrollBarVisibility="Auto">
+                                    <ItemsControl ItemsSource="{Binding LiveThinkingSteps}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="agent:MasterAgentThinkingStepViewModel">
+                                                <controls:WorkDetailsReveal IsExpanded="True"
+                                                                            AnimateOnAttach="True"
+                                                                            Duration="0:0:0.22"
+                                                                            SlideOffset="6">
+                                                    <ContentControl Content="{Binding}"
+                                                                    ContentTemplate="{StaticResource WorkStepTemplate}" />
+                                                </controls:WorkDetailsReveal>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </Border>
+                        </controls:WorkDetailsReveal>
+                    </StackPanel>
+                </Border>
+            </controls:WorkDetailsReveal>
+
+            <!-- 子代理实时工位 -->
+            <controls:WorkDetailsReveal IsExpanded="{Binding HasLiveWorkers}"
+                                        Duration="0:0:0.22"
+                                        SlideOffset="4">
+                <Border Background="{StaticResource PaperBrush}" BorderBrush="{StaticResource LineBrush}"
+                        BorderThickness="0,0,0,1" Padding="14,7">
+                    <ItemsControl ItemsSource="{Binding LiveWorkers}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="app:ExternalAgentWorkerBadge">
+                                <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorder}"
+                                        BorderThickness="1" CornerRadius="5" Padding="7,3" Margin="0,0,6,2"
+                                        Cursor="Hand" Tapped="OnJumpToWorkerPage">
+                                    <StackPanel Orientation="Horizontal" Spacing="5">
+                                        <Ellipse Width="6" Height="6" Fill="{Binding DotBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding WorkerId}" FontFamily="{StaticResource MonoFont}"
+                                                   FontSize="9.5" FontWeight="Bold" Foreground="{Binding TextForeground}"
+                                                   VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding TargetLabel}" FontSize="10" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                                        <TextBlock Text="{Binding StatusText}" FontSize="10"
+                                                   Foreground="{StaticResource InkSoftBrush}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+            </controls:WorkDetailsReveal>
+
+            <!-- 工具调用轨迹（可折叠） -->
+            <Border IsVisible="{Binding HasTraceEntries}"
+                    Background="{StaticResource CardBrush}" BorderBrush="{StaticResource LineBrush}"
+                    BorderThickness="0,0,0,1" Padding="14,7">
+                <StackPanel Spacing="0">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="工具调用与执行轨迹（点击含页项可直接定位画布）"
+                                   FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource MutedBrush}"
+                                   VerticalAlignment="Center" />
+                        <Button Grid.Column="1" Classes="link" Content="{Binding TraceToggleText}"
+                                Click="OnToggleTrace" FontSize="10.5" Padding="4,1"
+                                AutomationProperties.Name="展开或收起工具轨迹" />
+                    </Grid>
+                    <controls:WorkDetailsReveal IsExpanded="{Binding IsTraceExpanded}"
+                                                Duration="0:0:0.20"
+                                                SlideOffset="4">
+                        <ScrollViewer MaxHeight="94" VerticalScrollBarVisibility="Auto" Margin="0,5,0,0">
+                            <ItemsControl ItemsSource="{Binding TraceEntries}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="agent:MasterAgentTraceRowViewModel">
+                                        <Border Background="{StaticResource PaperBrush}"
+                                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                                CornerRadius="5" Padding="7,4" Margin="0,0,0,4"
+                                                Cursor="Hand" Tapped="OnJumpToTracePage">
+                                            <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="7">
+                                                <TextBlock Grid.Column="0" Text="{Binding TimeLabel}"
+                                                           FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                                           Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                                <Border Grid.Column="1" Background="{Binding BgBrush}" CornerRadius="4" Padding="5,1">
+                                                    <TextBlock Text="{Binding Title}" FontSize="9.5" FontWeight="SemiBold"
+                                                               Foreground="{Binding FgBrush}" />
+                                                </Border>
+                                                <TextBlock Grid.Column="2" Text="{Binding Detail}" FontSize="10"
+                                                           Foreground="{StaticResource InkSoftBrush}"
+                                                           TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                                <TextBlock Grid.Column="3" Text="查看 ›" IsVisible="{Binding HasPageId}"
+                                                           FontSize="9.5" Foreground="{StaticResource AccentDeepBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </controls:WorkDetailsReveal>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+
+        <!-- 对话流水区 -->
+        <ScrollViewer Grid.Row="2" x:Name="ChatScroll" VerticalScrollBarVisibility="Auto"
+                      HorizontalScrollBarVisibility="Disabled" Padding="16,12">
+            <ItemsControl x:Name="MessagesItems" ItemsSource="{Binding Messages}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="agent:MasterAgentTurnViewModel">
+                        <Border Background="{Binding CardBackground}" BorderBrush="{Binding CardBorder}"
+                                BorderThickness="1" CornerRadius="9" Padding="13,11" Margin="0,0,0,10">
+                            <StackPanel Spacing="8">
+                                <StackPanel Spacing="0">
+                                    <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="7">
+                                        <TextBlock Grid.Column="0" Text="{Binding RoleLabel}"
+                                                   FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{Binding RoleForeground}" VerticalAlignment="Center" />
+                                        <Border Grid.Column="1" IsVisible="{Binding HasModelName}"
+                                                Background="#EFECE2" CornerRadius="4" Padding="5,1"
+                                                VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding ModelName}" FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="9" Foreground="{StaticResource InkSoftBrush}" />
+                                        </Border>
+                                        <Border Grid.Column="2" />
+                                        <Button Grid.Column="3" Classes="ghost"
+                                                IsVisible="{Binding HasThinking}"
+                                                Tag="{Binding}" Click="OnToggleTurnThinking"
+                                                Background="#F4F1E8" BorderBrush="#DFDBD0"
+                                                Padding="8,3" CornerRadius="5" MaxWidth="360"
+                                                VerticalAlignment="Center"
+                                                AutomationProperties.Name="{Binding ThinkingToggleText}">
+                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding ThinkingToggleLabel}" FontSize="10"
+                                                           Foreground="{StaticResource InkSoftBrush}"
+                                                           TextTrimming="CharacterEllipsis"
+                                                           VerticalAlignment="Center" />
+                                                <Path Classes="work-chevron"
+                                                      Classes.open="{Binding IsThinkingExpanded}"
+                                                      Data="M 0,1 L 4,5 L 8,1"
+                                                      Stroke="{StaticResource InkSoftBrush}"
+                                                      StrokeThickness="1.4"
+                                                      StrokeLineCap="Round"
+                                                      StrokeJoin="Round"
+                                                      Width="9" Height="6"
+                                                      VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <TextBlock Grid.Column="4" Text="{Binding Timestamp}"
+                                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                                   Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                    </Grid>
+
+                                    <!-- Antigravity 式模型工作详情抽屉（思考完成后默认收起，点击平滑展开/折叠） -->
+                                    <controls:WorkDetailsReveal IsVisible="{Binding HasThinking}"
+                                                                IsExpanded="{Binding IsThinkingExpanded}"
+                                                                Duration="0:0:0.26"
+                                                                SlideOffset="6">
+                                        <Border Background="#F7F5EE" BorderBrush="#E4DFD3" BorderThickness="1"
+                                                CornerRadius="7" Padding="10,8" Margin="0,8,0,0">
+                                            <ItemsControl ItemsSource="{Binding ThinkingSteps}"
+                                                          ItemTemplate="{StaticResource WorkStepTemplate}" />
+                                        </Border>
+                                    </controls:WorkDetailsReveal>
+                                </StackPanel>
+
+                                <!-- 用户原话保留可选文本，Agent / 错误提示启用纸墨 Markdown 渲染 -->
+                                <SelectableTextBlock Text="{Binding Text}"
+                                                     IsVisible="{Binding !RenderAsMarkdown}"
+                                                     FontSize="12.5" LineHeight="20"
+                                                     Foreground="{StaticResource InkBrush}"
+                                                     TextWrapping="Wrap" />
+                                <agent:MarkdownView Markdown="{Binding Text}"
+                                                    IsVisible="{Binding RenderAsMarkdown}" />
+
+                                <!-- 工具操作结果徽章 -->
+                                <ItemsControl ItemsSource="{Binding Actions}" IsVisible="{Binding HasActions}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="agent:MasterAgentActionChipViewModel">
+                                            <Border Background="{Binding BgBrush}" BorderBrush="{Binding BorderBrush}"
+                                                    BorderThickness="1" CornerRadius="5" Padding="7,3"
+                                                    Margin="0,2,6,2" Cursor="Hand" Tapped="OnJumpToActionPage">
+                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                    <TextBlock Text="{Binding Title}" FontSize="10" FontWeight="SemiBold"
+                                                               Foreground="{Binding FgBrush}" VerticalAlignment="Center" />
+                                                    <TextBlock Text="{Binding Detail}" FontSize="10"
+                                                               Foreground="{StaticResource InkSoftBrush}"
+                                                               MaxWidth="220" TextTrimming="CharacterEllipsis"
+                                                               VerticalAlignment="Center" />
+                                                    <TextBlock Text="跳到页 ›" IsVisible="{Binding HasPageId}"
+                                                               FontSize="9.5" Foreground="{StaticResource AccentDeepBrush}"
+                                                               VerticalAlignment="Center" />
+                                                </StackPanel>
+                                            </Border>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+
+                                <!-- 待确认操作门控（写前确认模式） -->
+                                <Border IsVisible="{Binding HasPendingApproval}"
+                                        Background="#FFF6EE" BorderBrush="#E5AF97" BorderThickness="1"
+                                        CornerRadius="6" Padding="10,8">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                        <TextBlock Text="{Binding PendingApproval.SummaryText}" FontSize="10.5"
+                                                   Foreground="#8F3F2E" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Classes="primary" Content="批准并执行"
+                                                Tag="{Binding}" Click="OnApprovePending" Padding="11,4" FontSize="11"
+                                                AutomationProperties.Name="批准并执行变更" />
+                                        <Button Grid.Column="2" Classes="ghost" Content="取消"
+                                                Tag="{Binding}" Click="OnRejectPending" Padding="9,4" FontSize="11"
+                                                AutomationProperties.Name="取消待确认操作" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+
+        <!-- 底部快捷指令 + 输入区 -->
+        <Border Grid.Row="3" Background="{StaticResource CardBrush}"
+                BorderBrush="{StaticResource LineStrongBrush}" BorderThickness="0,1,0,0"
+                Padding="16,11">
+            <StackPanel Spacing="8">
+                <WrapPanel Orientation="Horizontal">
+                    <ItemsControl ItemsSource="{Binding QuickPrompts}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="agent:MasterAgentQuickPrompt">
+                                <Button Classes="ghost" Content="{Binding Title}"
+                                        Tag="{Binding Prompt}" Click="OnQuickPromptClick"
+                                        Padding="8,3" FontSize="10.5" Margin="0,0,6,4"
+                                        AutomationProperties.Name="{Binding Title}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <Button Classes="ghost accent-outline" Content="+ 插入当前页/题"
+                            Click="OnInjectPageContext" Padding="8,3" FontSize="10.5"
+                            Margin="0,0,0,4"
+                            AutomationProperties.Name="插入当前选中页与题号上下文" />
+                </WrapPanel>
+
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBox x:Name="InputBox" Grid.Column="0"
+                             Classes="field"
+                             Text="{Binding InputText, Mode=TwoWay}"
+                             AcceptsReturn="True"
+                             TextWrapping="Wrap"
+                             MinHeight="64" MaxHeight="130"
+                             PlaceholderText="告诉总控 Agent 要改哪题答案、按什么新细则重批、或调整并行/双遍/匹配等设置…（Ctrl+Enter 发送）"
+                             KeyDown="OnInputKeyDown"
+                             AutomationProperties.Name="输入总控 Agent 指令" />
+                    <StackPanel Grid.Column="1" Spacing="6" VerticalAlignment="Bottom">
+                        <Button Classes="ai-primary" Content="发送指令" Width="108" Height="36"
+                                IsEnabled="{Binding CanSend}"
+                                Click="OnSendClick"
+                                AutomationProperties.Name="发送给总控 Agent" />
+                        <TextBlock Text="{Binding ModeHintText}" FontSize="9.5"
+                                   Foreground="{StaticResource MutedBrush}"
+                                   MaxWidth="108" TextWrapping="Wrap" TextAlignment="Center" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

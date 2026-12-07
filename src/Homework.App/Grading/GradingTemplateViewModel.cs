@@ -26,16 +26,19 @@ public sealed partial class GradingQuestionRow : ObservableObject
     private string _label;
     private string _answer;
     private double _score;
+    private string _rubric;
     private NormalizedRect _rect;
     private bool _isSelected;
 
-    public GradingQuestionRow(string id, string label, NormalizedRect rect, string? answer, double score)
+    public GradingQuestionRow(
+        string id, string label, NormalizedRect rect, string? answer, double score, string? rubric = null)
     {
         _id = id;
         _label = label;
         _rect = rect;
         _answer = answer ?? string.Empty;
         _score = score;
+        _rubric = rubric ?? string.Empty;
     }
 
     public string Id
@@ -70,6 +73,12 @@ public sealed partial class GradingQuestionRow : ObservableObject
         set => SetProperty(ref _score, value);
     }
 
+    public string Rubric
+    {
+        get => _rubric;
+        set => SetProperty(ref _rubric, value);
+    }
+
     public NormalizedRect Rect
     {
         get => _rect;
@@ -90,10 +99,16 @@ public sealed partial class GradingQuestionRow : ObservableObject
     public Thickness ListIndent => IsSubQuestion ? new Thickness(14, 0, 0, 0) : default;
 
     public GradingQuestion ToQuestion() =>
-        new(Id.Trim(), Label, Rect, string.IsNullOrWhiteSpace(Answer) ? null : Answer, Score);
+        new(
+            Id.Trim(),
+            Label,
+            Rect,
+            string.IsNullOrWhiteSpace(Answer) ? null : Answer,
+            Score,
+            string.IsNullOrWhiteSpace(Rubric) ? null : Rubric.Trim());
 
     public static GradingQuestionRow FromQuestion(GradingQuestion question) =>
-        new(question.Id, question.Label, question.Rect, question.Answer, question.Score);
+        new(question.Id, question.Label, question.Rect, question.Answer, question.Score, question.Rubric);
 }
 
 /// <summary>答案卷确认列表的一行：题号 / 题面 / 可编辑答案 / 读取状态。</summary>
@@ -140,6 +155,10 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private GradingAnswerSource _answerSource;
     private GradingAnswerSheetForm _answerSheetForm;
     private GradingScoreMode _scoreMode;
+    private GradingWorkMode _workMode;
+    private string _paperContext = string.Empty;
+    private string _referencePaperName = string.Empty;
+    private bool _isReferencePaperBusy;
     private string _statusText = string.Empty;
     private GradingQuestionRow? _selectedQuestion;
     private NormalizedRect? _draftRect;
@@ -149,17 +168,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private GradingTemplate? _selectedTemplate;
     private int _currentStep = 1;
     private Func<Task>? _importAnswerSheetAsync;
+    private Func<Task>? _importReferencePaperAsync;
+    private readonly Dictionary<string, ExtractedReferenceQuestion> _extractedByQuestionId = new(StringComparer.Ordinal);
 
     public GradingTemplateViewModel(IGradingTemplateStore store, GradingSamplePage? samplePage = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         SamplePage = samplePage;
         _id = Guid.NewGuid();
-        _name = "新批改模板";
+        _name = "新布置作业";
         (_pageWidth, _pageHeight) = DefaultPageDims;
         _answerSource = GradingTemplate.DefaultAnswerSource;
         _answerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
         _scoreMode = GradingTemplate.DefaultScoreMode;
+        _workMode = GradingWorkMode.Paper;
+        Questions.CollectionChanged += (_, _) => RaiseSummaryProperties();
         PendingRegionId = NextId();
     }
 
@@ -254,6 +277,75 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
     }
 
+    public GradingWorkMode WorkMode
+    {
+        get => _workMode;
+        set
+        {
+            if (!SetProperty(ref _workMode, value)) return;
+            OnPropertyChanged(nameof(IsPaperMode));
+            OnPropertyChanged(nameof(IsAnswerCardMode));
+            OnPropertyChanged(nameof(WorkModeBadgeText));
+            OnPropertyChanged(nameof(CanvasTitleText));
+            OnPropertyChanged(nameof(CanvasGuideText));
+            OnPropertyChanged(nameof(QuestionPromptLabel));
+        }
+    }
+
+    public string PaperContext
+    {
+        get => _paperContext;
+        set => SetProperty(ref _paperContext, value);
+    }
+
+    public string ReferencePaperName
+    {
+        get => _referencePaperName;
+        private set
+        {
+            if (!SetProperty(ref _referencePaperName, value)) return;
+            OnPropertyChanged(nameof(HasReferencePaper));
+            OnPropertyChanged(nameof(ReferencePaperStatusText));
+        }
+    }
+
+    public bool IsReferencePaperBusy
+    {
+        get => _isReferencePaperBusy;
+        private set => SetProperty(ref _isReferencePaperBusy, value);
+    }
+
+    public bool IsPaperMode => _workMode == GradingWorkMode.Paper;
+    public bool IsAnswerCardMode => _workMode == GradingWorkMode.AnswerCard;
+    public string WorkModeBadgeText => IsAnswerCardMode ? "答题卡模式" : "原卷作答";
+    public string CanvasTitleText => IsAnswerCardMode ? "答题卡样例画布" : "原卷样例画布";
+    public string CanvasGuideText => IsAnswerCardMode
+        ? "在学生答题卡上拖动框出每道题的填涂或书写区域；右栏填写或识读原卷题目与标准答案。"
+        : "空白处拖动框选题目；矩形内拖动可移动，八个手柄可缩放；可连续框画多题。";
+    public string QuestionPromptLabel => IsAnswerCardMode
+        ? "原卷题面与条件（模型按此理解题意并判答题卡）"
+        : "题面";
+
+    public bool HasReferencePaper => !string.IsNullOrWhiteSpace(_referencePaperName);
+    public string ReferencePaperStatusText => HasReferencePaper
+        ? $"已识读原卷：{_referencePaperName}"
+        : "可导入原卷图片 / PDF，自动提取每题题干、答案与细则";
+
+    public ObservableCollection<ExtractedReferenceQuestion> UnboxedReferenceQuestions { get; } = [];
+    public bool HasUnboxedReferenceQuestions => UnboxedReferenceQuestions.Count > 0;
+
+    public string QuestionSummaryText
+    {
+        get
+        {
+            if (Questions.Count == 0) return "尚未框选题目";
+            var totalScore = Questions.Sum(q => Math.Max(0, q.Score));
+            return $"{Questions.Count} 题 · 共 {totalScore:0.##} 分";
+        }
+    }
+
+    public bool HasSelectedTemplate => SelectedTemplate is not null;
+
     public ObservableCollection<GradingQuestionRow> Questions { get; } = [];
 
     public GradingQuestionRow? SelectedQuestion
@@ -303,7 +395,11 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     public GradingTemplate? SelectedTemplate
     {
         get => _selectedTemplate;
-        set => SetProperty(ref _selectedTemplate, value);
+        set
+        {
+            if (SetProperty(ref _selectedTemplate, value))
+                OnPropertyChanged(nameof(HasSelectedTemplate));
+        }
     }
 
     public string StatusText
@@ -377,7 +473,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         GradingAnswerSource.TeacherAnswerSheet => "推荐打印答案卷；样卷须与学生答卷版式、张数、内容一致。",
         GradingAnswerSource.TeacherOnPaper => "答案直接写在学生作业上，按同版式逐题读取。",
-        _ => "无需答案卷，批改时由模型自行解题；仍需先框选题目并保存模板。",
+        _ => "无需答案卷，批改时由模型自行解题；仍需先框选题目并保存作业。",
     };
 
     public IReadOnlyList<GradingAnswerSourceOption> AnswerSources { get; } =
@@ -402,6 +498,15 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         set => SetProperty(ref _importAnswerSheetAsync, value);
     }
 
+    /// <summary>
+    /// 原试卷识读回调：仅在答题卡模式下由老师点「识读原卷…」触发，读出原卷题目、标准答案与细则。
+    /// </summary>
+    public Func<Task>? ImportReferencePaperAsync
+    {
+        get => _importReferencePaperAsync;
+        set => SetProperty(ref _importReferencePaperAsync, value);
+    }
+
     public void SetStep(int step) => CurrentStep = Math.Clamp(step, 1, 3);
 
     // ------------------------------ 模板生命周期 ------------------------------
@@ -409,11 +514,16 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     public void NewTemplate()
     {
         _id = Guid.NewGuid();
-        _name = "新批改模板";
+        _name = "新布置作业";
         (_pageWidth, _pageHeight) = DefaultPageDims;
         _answerSource = GradingTemplate.DefaultAnswerSource;
         _answerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
         _scoreMode = GradingTemplate.DefaultScoreMode;
+        _workMode = GradingWorkMode.Paper;
+        _paperContext = string.Empty;
+        _referencePaperName = string.Empty;
+        _extractedByQuestionId.Clear();
+        UnboxedReferenceQuestions.Clear();
         Questions.Clear();
         SelectedQuestion = null;
         DraftRect = null;
@@ -422,17 +532,20 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         CurrentStep = 1;
         RaiseAllProperties();
         OnPropertyChanged(nameof(Id));
-        StatusText = "已新建空白模板，请先在样例页上框选题目。";
+        StatusText = "已新建空白作业，请先在样例页上框选题目。";
     }
 
     public void LoadTemplates()
     {
         Templates = _store.List();
-        if (SelectedTemplate is not null && !Templates.Any(t => t.Id == SelectedTemplate.Id))
+        var active = Templates.FirstOrDefault(t => t.Id == _id);
+        if (active is not null)
+            SelectedTemplate = active;
+        else if (SelectedTemplate is not null && !Templates.Any(t => t.Id == SelectedTemplate.Id))
             SelectedTemplate = null;
         StatusText = Templates.Count == 0
-            ? "本机还没有保存过批改模板。"
-            : $"本机已有 {Templates.Count} 份批改模板。";
+            ? "本机还没有保存过已布置的作业。"
+            : $"本机已有 {Templates.Count} 份已布置作业。";
     }
 
     public bool OpenTemplate(Guid id)
@@ -440,21 +553,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         var template = _store.Load(id);
         if (template is null)
         {
-            StatusText = "找不到该模板，可能已被删除。";
+            StatusText = "找不到该作业信息，可能已被删除。";
             return false;
         }
 
         ApplyTemplate(template);
-        StatusText = $"已打开模板「{template.Name}」。";
+        StatusText = $"已打开作业「{template.Name}」。";
         return true;
     }
 
-    /// <summary>另存为会换 Id 与名称，原模板保持不动。</summary>
+    /// <summary>另存为会换 Id 与名称，原作业信息保持不动。</summary>
     public bool SaveAsTemplate(string name)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
-            StatusText = "请填写模板名称。";
+            StatusText = "请填写作业名称。";
             return false;
         }
 
@@ -475,7 +588,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         if (!TryBuildTemplate(out var template, out var error))
         {
-            StatusText = error ?? "保存失败，请检查模板内容。";
+            StatusText = error ?? "保存失败，请检查作业信息。";
             return false;
         }
 
@@ -486,7 +599,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             return false;
         }
 
-        StatusText = $"已保存模板「{template!.Name}」（{template.Questions.Count} 题）。";
+        StatusText = $"已保存作业「{template!.Name}」（{template.Questions.Count} 题）。";
         LoadTemplates();
         return true;
     }
@@ -502,7 +615,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
         if (id == _id) NewTemplate();
         LoadTemplates();
-        StatusText = "已删除模板。";
+        StatusText = "已删除该作业。";
         return true;
     }
 
@@ -551,7 +664,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
         var candidate = new GradingTemplate(
             _id,
-            string.IsNullOrWhiteSpace(_name) ? "未命名模板" : _name.Trim(),
+            string.IsNullOrWhiteSpace(_name) ? "未命名作业" : _name.Trim(),
             _pageWidth,
             _pageHeight,
             _answerSource,
@@ -559,7 +672,10 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
                 ? GradingAnswerSheetForm.SameLayoutAsPaper
                 : _answerSheetForm,
             _scoreMode,
-            questions);
+            questions,
+            _workMode,
+            string.IsNullOrWhiteSpace(_paperContext) ? null : _paperContext.Trim(),
+            string.IsNullOrWhiteSpace(_referencePaperName) ? null : _referencePaperName.Trim());
 
         try
         {
@@ -586,6 +702,11 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         // 写在作业上 ⇒ 同版式；旧文件里若存了别的形态也在这里归一，不让它漏进界面。
         _answerSheetForm = template.ResolveLayoutMode();
         _scoreMode = template.ScoreMode;
+        _workMode = template.WorkMode;
+        _paperContext = template.PaperContext ?? string.Empty;
+        _referencePaperName = template.ReferencePaperName ?? string.Empty;
+        _extractedByQuestionId.Clear();
+        UnboxedReferenceQuestions.Clear();
 
         Questions.Clear();
         foreach (var question in template.Questions)
@@ -644,10 +765,23 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             return;
         }
 
-        AddRegion(DraftRect.Clamp(), questionId);
+        var row = AddRegion(DraftRect.Clamp(), questionId);
+        if (_extractedByQuestionId.TryGetValue(questionId, out var extracted))
+        {
+            row.Label = extracted.Label;
+            if (!string.IsNullOrWhiteSpace(extracted.Answer))
+                row.Answer = extracted.Answer;
+            if (extracted.Score is { } sc && sc > 0)
+                row.Score = sc;
+            if (!string.IsNullOrWhiteSpace(extracted.Rubric))
+                row.Rubric = extracted.Rubric;
+            RemoveUnboxedReferenceQuestion(questionId);
+        }
+
         DraftRect = null;
-        // 连续框选：保持选择模式，紧跟着画下一题；题号顺延到下一个智能编号。
-        PendingRegionId = NextId();
+        // 连续框选：若还有待框选的原卷题目，优先自动顺延到下一个未框题号。
+        var nextUnboxed = UnboxedReferenceQuestions.FirstOrDefault()?.Id;
+        PendingRegionId = nextUnboxed ?? NextId();
         StatusText = $"已添加题目 {questionId}，可继续框选下一题；完成后点「完成框选」。";
     }
 
@@ -688,14 +822,20 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
     /// <summary>新增区域并选中它；未给题号时按智能续号顺延（1.3→1.4、2→3）。</summary>
     public GradingQuestionRow AddRegion(
-        NormalizedRect rect, string? id = null, string? label = null, double score = 0, string? answer = null)
+        NormalizedRect rect, string? id = null, string? label = null, double score = 0, string? answer = null, string? rubric = null)
     {
         var questionId = id ?? NextId();
-        var row = new GradingQuestionRow(questionId, label ?? "题" + questionId, rect.Clamp(), answer, score);
+        var row = new GradingQuestionRow(questionId, label ?? "题" + questionId, rect.Clamp(), answer, score, rubric);
+        row.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(GradingQuestionRow.Score) or nameof(GradingQuestionRow.Answer))
+                RaiseSummaryProperties();
+        };
         Questions.Add(row);
         SortQuestionsById();
         SelectRegion(row);
         NotifySaveGate();
+        RaiseSummaryProperties();
         return row;
     }
 
@@ -740,6 +880,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     public void SetAllScores(double score)
     {
         foreach (var row in Questions) row.Score = score;
+        RaiseSummaryProperties();
         StatusText = $"已把 {Questions.Count} 道题的分值统一设为 {score:0.##}。";
     }
 
@@ -804,6 +945,113 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         StatusText = $"已预填题号 {subId}，请在样例页上框选它的区域后点「添加区域」。";
     }
 
+    // ------------------------------ 原卷识读（答题卡模式） ------------------------------
+
+    public async Task RunImportReferencePaperAsync()
+    {
+        var callback = ImportReferencePaperAsync;
+        if (callback is null)
+        {
+            StatusText = "原卷识读尚未启用；可直接填写下方「原卷背景」与每道题的原卷题面及标准答案。";
+            return;
+        }
+
+        IsReferencePaperBusy = true;
+        try
+        {
+            StatusText = "正在识读原试卷题目、答案与评分要点…";
+            await callback();
+        }
+        catch (Exception ex)
+        {
+            StatusText = ErrorText.Describe(ex, "识读原卷");
+        }
+        finally
+        {
+            IsReferencePaperBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// 将原试卷识读结果合并进当前作业：已框选的题立即补齐原卷题干 / 答案 / 分值 / 细则（保留已有框区），
+    /// 尚未在答题卡画布框出的题放进「待框选原卷题目」，点击题号即可在答题卡上一键框选对齐。
+    /// </summary>
+    public void ApplyReferenceExtraction(ReferencePaperExtraction extraction, string? referencePaperName = null)
+    {
+        ArgumentNullException.ThrowIfNull(extraction);
+
+        if (!string.IsNullOrWhiteSpace(referencePaperName))
+            ReferencePaperName = referencePaperName.Trim();
+
+        if (!string.IsNullOrWhiteSpace(extraction.PaperSummary))
+            PaperContext = extraction.PaperSummary;
+
+        var matchedCount = 0;
+        _extractedByQuestionId.Clear();
+        UnboxedReferenceQuestions.Clear();
+
+        foreach (var q in extraction.Questions)
+        {
+            _extractedByQuestionId[q.Id] = q;
+            var existing = Questions.FirstOrDefault(row => string.Equals(row.Id, q.Id, StringComparison.Ordinal));
+            if (existing is not null)
+            {
+                existing.Label = q.Label;
+                if (!string.IsNullOrWhiteSpace(q.Answer))
+                    existing.Answer = q.Answer;
+                if (q.Score is { } sc && sc > 0 && existing.Score <= 0)
+                    existing.Score = sc;
+                if (!string.IsNullOrWhiteSpace(q.Rubric))
+                    existing.Rubric = q.Rubric;
+                matchedCount++;
+            }
+            else
+            {
+                UnboxedReferenceQuestions.Add(q);
+            }
+        }
+
+        OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
+        RaiseSummaryProperties();
+
+        if (UnboxedReferenceQuestions.Count > 0 && Questions.Count == 0 && !IsSelectingRegion)
+            PendingRegionId = UnboxedReferenceQuestions[0].Id;
+
+        StatusText = UnboxedReferenceQuestions.Count > 0
+            ? $"已从原卷提取 {extraction.Questions.Count} 题（对齐 {matchedCount} 题）；点下方待框选题号芯片即可在答题卡框区。"
+            : $"已从原卷提取并同步 {matchedCount} 道题的题面、标准答案与细则。";
+    }
+
+    public void BeginBoxReferenceQuestion(ExtractedReferenceQuestion? question)
+    {
+        if (question is null) return;
+        _extractedByQuestionId[question.Id] = question;
+        if (HasSamplePage)
+            StartRegionSelection();
+        PendingRegionId = question.Id;
+        StatusText = HasSamplePage
+            ? $"已预填第 {question.Id} 题原卷信息，请在答题卡画布拖动框出作答区后点「添加区域」。"
+            : $"待框选第 {question.Id} 题：请先从批次打开一页答题卡作样例。";
+    }
+
+    private void RemoveUnboxedReferenceQuestion(string questionId)
+    {
+        for (var i = UnboxedReferenceQuestions.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(UnboxedReferenceQuestions[i].Id, questionId, StringComparison.Ordinal))
+                UnboxedReferenceQuestions.RemoveAt(i);
+        }
+        OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
+    }
+
+    private void RaiseSummaryProperties()
+    {
+        OnPropertyChanged(nameof(QuestionSummaryText));
+        OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(SaveHint));
+        OnPropertyChanged(nameof(ShowSaveHint));
+    }
+
     // ------------------------------ 答案卷导入 ------------------------------
 
     public async Task RunImportAnswerSheetAsync()
@@ -841,7 +1089,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             ImportRows.Add(new GradingImportRow(row.QuestionId, row.Label, row.Answer, row.IsRead));
         OnPropertyChanged(nameof(HasImportRows));
         _importConfirmation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        StatusText = "答案卷已读取，请逐题核对或修改，确认后写入模板。";
+        StatusText = "答案卷已读取，请逐题核对或修改，确认后写入作业。";
     }
 
     public Task<bool> WaitForImportConfirmationAsync() =>
@@ -906,8 +1154,22 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(AnswerSource));
         OnPropertyChanged(nameof(AnswerSheetForm));
         OnPropertyChanged(nameof(ScoreMode));
+        OnPropertyChanged(nameof(WorkMode));
+        OnPropertyChanged(nameof(IsPaperMode));
+        OnPropertyChanged(nameof(IsAnswerCardMode));
+        OnPropertyChanged(nameof(WorkModeBadgeText));
+        OnPropertyChanged(nameof(CanvasTitleText));
+        OnPropertyChanged(nameof(CanvasGuideText));
+        OnPropertyChanged(nameof(QuestionPromptLabel));
+        OnPropertyChanged(nameof(PaperContext));
+        OnPropertyChanged(nameof(ReferencePaperName));
+        OnPropertyChanged(nameof(HasReferencePaper));
+        OnPropertyChanged(nameof(ReferencePaperStatusText));
+        OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
         OnPropertyChanged(nameof(Questions));
+        OnPropertyChanged(nameof(HasSelectedTemplate));
         NotifySaveGate();
+        RaiseSummaryProperties();
         RaiseDerivedProperties();
     }
 }

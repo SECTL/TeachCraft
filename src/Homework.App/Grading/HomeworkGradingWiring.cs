@@ -17,15 +17,41 @@ namespace Homework.App.Grading
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
+            return (IGradingEngine?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler)
+                ?? new NoopGradingEngine();
+        }
 
-            // 走查、开关关闭、地址 / 模型 / 凭据任一缺失，一律不构造联网引擎。
-            // 即使本机偏好写着 Enabled=true，一次截图也不能真的去连模型。
+        /// <summary>
+        /// AI 匹配读取器的唯一装配点：走查、开关关闭（AiMatchingEnabled）、
+        /// 地址 / 模型 / 凭据任一缺失，一律返回恒空读数的 Noop——一次截图也不能真的去连模型。
+        /// 与批改共用同一只引擎（HttpGradingEngine 同时实现读取口），不得在此之外自行构造。
+        /// </summary>
+        public static IRosterMatchReader CreateRosterReader(
+            bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            return (IRosterMatchReader?)TryCreateHttpEngine(isWalkthrough, settings.AiMatchingEnabled, settings, handler)
+                ?? new NoopGradingEngine();
+        }
+
+        /// <summary>原卷识读引擎唯一装配点：未开启 AI、走查模式或接口配置不全时恒返回 Noop（零网络请求）。</summary>
+        public static IReferencePaperReader CreateReferencePaperReader(
+            bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            return (IReferencePaperReader?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler)
+                ?? new NoopGradingEngine();
+        }
+
+        private static HttpGradingEngine? TryCreateHttpEngine(
+            bool isWalkthrough, bool gateEnabled, HomeworkGradingSettings settings, HttpMessageHandler? handler)
+        {
             if (isWalkthrough
-                || !settings.Enabled
+                || !gateEnabled
                 || string.IsNullOrWhiteSpace(settings.BaseUrl)
                 || string.IsNullOrWhiteSpace(settings.Model)
                 || string.IsNullOrWhiteSpace(settings.ApiKey))
-                return new NoopGradingEngine();
+                return null;
 
             var options = new GradingEngineOptions(
                 settings.BaseUrl, settings.Model, settings.ApiKey, settings.MaxEdge,
@@ -34,26 +60,27 @@ namespace Homework.App.Grading
         }
 
         /// <summary>
-        /// AI 匹配读取器的唯一装配点：走查、开关关闭（AiMatchingEnabled）、
-        /// 地址 / 模型 / 凭据任一缺失，一律返回恒空读数的 Noop——一次截图也不能真的去连模型。
-        /// 与批改共用同一只引擎（HttpGradingEngine 同时实现两个读取口），不得在此之外自行构造。
+        /// 总控 Agent 对话客户端的唯一装配点：走查、批改与匹配开关同时关闭、或接口信息不完整时，
+        /// 一律返回 <see cref="NoopMasterAgentLlmClient"/>（零网络请求）。
         /// </summary>
-        public static IRosterMatchReader CreateRosterReader(
+        public static IMasterAgentLlmClient CreateMasterAgent(
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
 
             if (isWalkthrough
-                || !settings.AiMatchingEnabled
+                || (!settings.Enabled && !settings.AiMatchingEnabled)
                 || string.IsNullOrWhiteSpace(settings.BaseUrl)
                 || string.IsNullOrWhiteSpace(settings.Model)
                 || string.IsNullOrWhiteSpace(settings.ApiKey))
-                return new NoopGradingEngine();
+            {
+                return new NoopMasterAgentLlmClient();
+            }
 
             var options = new GradingEngineOptions(
                 settings.BaseUrl, settings.Model, settings.ApiKey, settings.MaxEdge,
-                DefaultTimeoutSeconds, DefaultTemperature, settings.Effort);
-            return new HttpGradingEngine(options, handler ?? SharedHandlers.Default);
+                TimeoutSeconds: 120, DefaultTemperature, settings.Effort);
+            return new HttpMasterAgentLlmClient(options, handler ?? SharedHandlers.Default);
         }
     }
 }

@@ -1,4 +1,5 @@
 using System.Reflection;
+using Homework.Core.Persistence;
 
 namespace TeachCraft.Mcp;
 
@@ -9,14 +10,19 @@ namespace TeachCraft.Mcp;
 public sealed record TeachCraftMcpEnvironment(
     string? BatchesDirectory = null,
     string? TemplatesDirectory = null,
-    string? ScanPreferencesPath = null)
+    string? ScanPreferencesPath = null,
+    IHomeworkLiveClient? LiveClient = null)
 {
+    public IHomeworkLiveClient ResolveLiveClient() => LiveClient ?? NoopHomeworkLiveClient.Instance;
+
     public static TeachCraftMcpEnvironment ParseArgs(string[] args)
     {
         ArgumentNullException.ThrowIfNull(args);
         string? batchesDir = null;
         string? templatesDir = null;
         string? scanPrefs = null;
+        string? pipeName = null;
+        var allowAutoLaunch = true;
 
         for (var i = 0; i < args.Length; i++)
         {
@@ -24,9 +30,18 @@ public sealed record TeachCraftMcpEnvironment(
             if (TryReadValue(args, ref i, arg, "--batches-dir", out var b)) batchesDir = b;
             else if (TryReadValue(args, ref i, arg, "--templates-dir", out var t)) templatesDir = t;
             else if (TryReadValue(args, ref i, arg, "--scan-prefs", out var s)) scanPrefs = s;
+            else if (TryReadValue(args, ref i, arg, "--live-pipe", out var p)) pipeName = p;
+            else if (string.Equals(arg, "--no-live-launch", StringComparison.OrdinalIgnoreCase)) allowAutoLaunch = false;
         }
 
-        return new TeachCraftMcpEnvironment(batchesDir, templatesDir, scanPrefs);
+        var isIsolatedSandbox = !string.IsNullOrWhiteSpace(batchesDir) && string.IsNullOrWhiteSpace(pipeName);
+        IHomeworkLiveClient liveClient = isIsolatedSandbox
+            ? NoopHomeworkLiveClient.Instance
+            : new NamedPipeHomeworkLiveClient(
+                pipeName: pipeName,
+                appExecutablePath: HomeworkLiveIpc.ResolveSourceGuiExecutable(),
+                allowAutoLaunch: allowAutoLaunch);
+        return new TeachCraftMcpEnvironment(batchesDir, templatesDir, scanPrefs, liveClient);
     }
 
     public static string ServerVersion

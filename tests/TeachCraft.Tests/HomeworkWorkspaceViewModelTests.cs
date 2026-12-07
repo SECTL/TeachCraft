@@ -1,6 +1,9 @@
 using Homework.App;
+using Homework.Core.Grading;
 using Homework.Core.Models;
+using Homework.Core.Pages;
 using Homework.Core.Recognition;
+using SkiaSharp;
 
 namespace TeachCraft.Tests;
 
@@ -815,5 +818,94 @@ public sealed class HomeworkWorkspaceViewModelTests : IDisposable
         Assert.False(vm.IsSelectingFillInRegion);
         Assert.Null(vm.DraftFillInRegion);
         Assert.Contains("已结束编辑", vm.StatusText);
+    }
+
+    [Fact]
+    public void QuantizePreviewEdge_BucketsToFixedResolutionTiers()
+    {
+        Assert.Equal(2000, BatchWorkspaceViewModel.QuantizePreviewEdge(1000, 600));
+        Assert.Equal(2000, BatchWorkspaceViewModel.QuantizePreviewEdge(2000, 1200));
+        Assert.Equal(3200, BatchWorkspaceViewModel.QuantizePreviewEdge(2480, 1800));
+        Assert.Equal(4800, BatchWorkspaceViewModel.QuantizePreviewEdge(2480, 2600));
+        Assert.Equal(6000, BatchWorkspaceViewModel.QuantizePreviewEdge(2480, 4000));
+    }
+
+    [Fact]
+    public async Task ZoomPercent_SameResolutionTierDoesNotRerenderHighResPreview()
+    {
+        var realImage = Path.Combine(_root, "scan-zoom.png");
+        using (var bmp = new SKBitmap(1200, 1600))
+        {
+            using var canvas = new SKCanvas(bmp);
+            canvas.Clear(SKColors.White);
+            using var stream = File.Create(realImage);
+            Assert.True(bmp.Encode(stream, SKEncodedImageFormat.Png, 100));
+        }
+
+        var (batch, _, _, _) = NewBatch();
+        AddSized(batch, realImage, 1200, 1600);
+
+        using var cache = new PageThumbnailCache();
+        var vm = new BatchWorkspaceViewModel(batch);
+        vm.AttachThumbnailCache(cache);
+        vm.SelectPage(vm.VisiblePages[0]);
+
+        foreach (var pct in new[] { 55d, 68d, 82d, 95d, 108d })
+            vm.SetZoomPercent(pct);
+
+        await vm.WaitForBackgroundWorkAsync();
+
+        var previewDir = Path.Combine(cache.SessionDirectory, "preview");
+        var files = Directory.Exists(previewDir)
+            ? Directory.GetFiles(previewDir, "*.png")
+            : Array.Empty<string>();
+        Assert.Single(files);
+
+        vm.CancelBackgroundWork();
+        await vm.WaitForBackgroundWorkAsync();
+    }
+
+    [Fact]
+    public async Task ZoomPercent_DownzoomingFromHigherTierDoesNotRerenderPreview()
+    {
+        var realImage = Path.Combine(_root, "scan-downzoom.png");
+        using (var bmp = new SKBitmap(2000, 2600))
+        {
+            using var canvas = new SKCanvas(bmp);
+            canvas.Clear(SKColors.White);
+            using var stream = File.Create(realImage);
+            Assert.True(bmp.Encode(stream, SKEncodedImageFormat.Png, 100));
+        }
+
+        var (batch, _, _, _) = NewBatch();
+        AddSized(batch, realImage, 2000, 2600);
+
+        using var cache = new PageThumbnailCache();
+        var vm = new BatchWorkspaceViewModel(batch);
+        vm.AttachThumbnailCache(cache);
+        vm.SelectPage(vm.VisiblePages[0]);
+        vm.ZoomPercent = 150;
+        await vm.WaitForBackgroundWorkAsync();
+
+        var previewDir = Path.Combine(cache.SessionDirectory, "preview");
+        var beforeCount = Directory.GetFiles(previewDir, "*.png").Length;
+        Assert.Equal(1, beforeCount);
+
+        // 从 150%（4800 档）缩小回 80% / 50%：保留已加载高清底图，不触发降档重建。
+        vm.SetZoomPercent(80);
+        vm.SetZoomPercent(50);
+        await vm.WaitForBackgroundWorkAsync();
+
+        Assert.Single(Directory.GetFiles(previewDir, "*.png"));
+
+        vm.CancelBackgroundWork();
+        await vm.WaitForBackgroundWorkAsync();
+    }
+
+    [Fact]
+    public void GradingPreviewBitmap_EmptyBitmapReturnsNull()
+    {
+        using var empty = new SKBitmap();
+        Assert.Null(GradingPreviewBitmap.ToBitmap(empty));
     }
 }

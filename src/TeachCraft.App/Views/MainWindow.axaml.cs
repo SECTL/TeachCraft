@@ -18,6 +18,7 @@ using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Homework.App.Cloud;
+using Homework.Core.Persistence;
 using TeachCraft.App.Cloud;
 using TeachCraft.App.Controls;
 using TeachCraft.Core.Control;
@@ -1463,32 +1464,80 @@ public partial class MainWindow : Window
 
     // ----------------------------- 辑册 · WorkFolio -----------------------------
 
+    internal Homework.App.HomeworkWindow EnsureHomeworkWindowOpen(bool bringToFront = true)
+    {
+        if (_homeworkWindow is { IsVisible: true } existing)
+        {
+            if (bringToFront)
+            {
+                if (existing.WindowState == WindowState.Minimized)
+                    existing.WindowState = WindowState.Normal;
+                existing.Activate();
+            }
+            return existing;
+        }
+
+        // 未配置 / 走查时注入空桥：辑册照常打开，共享名单按钮只给出不可用提示。
+        var runtime = ViewModel.Cloud;
+        IHomeworkRosterBridge bridge = runtime.IsConfigured
+                                       && runtime.Account is not null
+                                       && runtime.Rosters is not null
+            ? new HomeworkRosterBridge(runtime.Account, runtime.Rosters, runtime.Settings)
+            : NullHomeworkRosterBridge.Instance;
+
+        _homeworkWindow = new Homework.App.HomeworkWindow(new Homework.App.HomeworkViewModel(), bridge);
+        _homeworkWindow.Closed += (_, _) =>
+        {
+            _homeworkWindow = null;
+            (bridge as IDisposable)?.Dispose();
+        };
+        _homeworkWindow.Show();
+        if (bringToFront)
+            _homeworkWindow.Activate();
+        ViewModel.SetStatus("已打开 辑册 · WorkFolio");
+        return _homeworkWindow;
+    }
+
+    internal async Task<HomeworkLiveResponse> HandleHomeworkLiveRequestAsync(
+        HomeworkLiveRequest request, CancellationToken token)
+    {
+        return await Dispatcher.UIThread.InvokeAsync(async () =>
+        {
+            try
+            {
+                if (string.Equals(request.Action, HomeworkLiveActions.Ping, StringComparison.Ordinal))
+                {
+                    if (_homeworkWindow is { IsVisible: true } hw)
+                        return hw.DescribeLiveState();
+
+                    return new HomeworkLiveResponse(
+                        true,
+                        "ok",
+                        "知微主窗口已就绪（辑册待打开）。",
+                        new System.Text.Json.Nodes.JsonObject
+                        {
+                            ["isHomeworkOpen"] = false,
+                            ["isWorkspaceOpen"] = false,
+                        });
+                }
+
+                var homework = EnsureHomeworkWindowOpen(request.BringToFront);
+                var response = await homework.HandleLiveCommandAsync(request).ConfigureAwait(true);
+                ViewModel.WorkBuddy.TryRefreshLiveActivity();
+                return response;
+            }
+            catch (Exception ex)
+            {
+                return new HomeworkLiveResponse(false, "ui_error", ErrorText.Describe(ex, "Live 控制"));
+            }
+        }).ConfigureAwait(false);
+    }
+
     private void OnLaunchHomework(object? sender, RoutedEventArgs e)
     {
         try
         {
-            if (_homeworkWindow is { IsVisible: true })
-            {
-                _homeworkWindow.Activate();
-                return;
-            }
-
-            // 未配置 / 走查时注入空桥：辑册照常打开，共享名单按钮只给出不可用提示。
-            var runtime = ViewModel.Cloud;
-            IHomeworkRosterBridge bridge = runtime.IsConfigured
-                                           && runtime.Account is not null
-                                           && runtime.Rosters is not null
-                ? new HomeworkRosterBridge(runtime.Account, runtime.Rosters, runtime.Settings)
-                : NullHomeworkRosterBridge.Instance;
-
-            _homeworkWindow = new Homework.App.HomeworkWindow(new Homework.App.HomeworkViewModel(), bridge);
-            _homeworkWindow.Closed += (_, _) =>
-            {
-                _homeworkWindow = null;
-                (bridge as IDisposable)?.Dispose();
-            };
-            _homeworkWindow.Show();
-            ViewModel.SetStatus("已打开 辑册 · WorkFolio");
+            EnsureHomeworkWindowOpen(bringToFront: true);
         }
         catch (Exception ex)
         {

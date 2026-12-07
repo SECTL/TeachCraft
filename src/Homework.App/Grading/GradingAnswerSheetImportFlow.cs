@@ -85,7 +85,7 @@ public sealed class GradingAnswerSheetImportFlow
 
         if (!confirmed)
         {
-            editor.StatusText = "已取消答案卷写入，模板保持原样。";
+            editor.StatusText = "已取消答案卷写入，作业信息保持原样。";
             return ImportOutcome.Cancelled;
         }
 
@@ -94,7 +94,7 @@ public sealed class GradingAnswerSheetImportFlow
         if (!editor.SaveTemplate())
             return ImportOutcome.SaveFailed;
 
-        editor.StatusText = $"答案卷已导入并写入模板「{editor.Name}」。";
+        editor.StatusText = $"答案卷已导入并写入作业「{editor.Name}」。";
         return ImportOutcome.Saved;
     }
 }

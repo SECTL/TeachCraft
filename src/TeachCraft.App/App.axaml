@@ -985,8 +985,14 @@
             <Setter Property="FontSize" Value="11.5" />
         </Style>
         <Style Selector="Button.accent-outline">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
             <Setter Property="BorderBrush" Value="#E9C4B6" />
+        </Style>
+        <Style Selector="Button.accent-outline /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="#E9C4B6" />
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
         </Style>
         <Style Selector="Button.accent-outline:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="#FBEDE7" />

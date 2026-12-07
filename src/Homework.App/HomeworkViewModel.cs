@@ -35,6 +35,15 @@ public sealed partial class HomeworkViewModel : ObservableObject
     private bool _historyLoaded;
     private BatchWorkspaceViewModel? _contentWorkspace;
 
+    public HomeworkViewModel()
+    {
+        Batches.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasBatches));
+            OnPropertyChanged(nameof(IsHomeEmpty));
+        };
+    }
+
     public ObservableCollection<BatchSummaryViewModel> Batches { get; } = [];
 
     public bool HasBatches => Batches.Count > 0;
@@ -217,11 +226,20 @@ public sealed partial class HomeworkViewModel : ObservableObject
 
         var restored = 0;
         var skipped = 0;
+        ExternalBatchSyncSignal? currentSignal = null;
+        if (store is FileHomeworkBatchStore fileBatchStore)
+        {
+            currentSignal = new ExternalBatchSyncSignalStore(fileBatchStore.RootDirectory).TryRead();
+            if (currentSignal is not null && DateTimeOffset.UtcNow - currentSignal.UpdatedAtUtc > TimeSpan.FromMinutes(10))
+                currentSignal = null;
+        }
         foreach (var snapshot in snapshots)
         {
             try
             {
-                Batches.Add(new BatchSummaryViewModel(HomeworkBatch.Restore(snapshot)));
+                var summary = new BatchSummaryViewModel(HomeworkBatch.Restore(snapshot));
+                summary.ApplyExternalSignal(currentSignal);
+                Batches.Add(summary);
                 _lastDiskTimestamps[snapshot.Id] = snapshot.UpdatedAt;
                 restored++;
             }
@@ -361,6 +379,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
                 try
                 {
                     var created = new BatchSummaryViewModel(HomeworkBatch.Restore(snapshot));
+                    created.ApplyExternalSignal(signal);
                     Batches.Insert(0, created);
                     _lastDiskTimestamps[snapshot.Id] = snapshot.UpdatedAt;
                     OnPropertyChanged(nameof(HasBatches));
@@ -400,6 +419,12 @@ public sealed partial class HomeworkViewModel : ObservableObject
                 synced = true;
             }
             catch (HomeworkException) { }
+        }
+
+        if (hasNewSignal && signal is not null)
+        {
+            foreach (var b in Batches)
+                b.ApplyExternalSignal(signal);
         }
 
         return synced;
@@ -446,6 +471,77 @@ public sealed partial class HomeworkViewModel : ObservableObject
             StatusText = _batchStore.LastError ?? "自动保存失败：请检查本机存储权限。";
         else if (saved)
             StatusText = $"自动保存 · {DateTimeOffset.Now:HH:mm:ss}";
+    }
+
+    /// <summary>打开指定 ID 或名称的批次（优先复用当前已打开工作区，同步磁盘外部更新后切换）。</summary>
+    public BatchWorkspaceViewModel? OpenBatchByIdOrName(Guid? batchId, string? batchName = null)
+    {
+        FlushAutosave();
+        TrySyncExternalChanges(batchId);
+
+        if (Workspace is { } current)
+        {
+            var sameById = batchId is { } targetId && current.Batch.Id == targetId;
+            var sameByName = !batchId.HasValue
+                && !string.IsNullOrWhiteSpace(batchName)
+                && string.Equals(current.Batch.Name, batchName.Trim(), StringComparison.OrdinalIgnoreCase);
+            var sameLatest = !batchId.HasValue && string.IsNullOrWhiteSpace(batchName);
+            if (sameById || sameByName || sameLatest)
+                return current;
+        }
+
+        BatchSummaryViewModel? target = null;
+        if (batchId is { } id)
+            target = Batches.FirstOrDefault(b => b.Batch.Id == id);
+
+        if (target is null && !string.IsNullOrWhiteSpace(batchName))
+        {
+            var trimmed = batchName.Trim();
+            target = Batches.FirstOrDefault(b => string.Equals(b.Title, trimmed, StringComparison.OrdinalIgnoreCase))
+                ?? Batches.FirstOrDefault(b => b.Title.Contains(trimmed, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (target is null && !batchId.HasValue && string.IsNullOrWhiteSpace(batchName))
+            target = Batches.FirstOrDefault();
+
+        if (target is null)
+            return null;
+
+        OpenBatch(target);
+        return Workspace;
+    }
+
+    /// <summary>记录当前内存批次已由外部 Live 通道同步落盘的时间戳，防止监听防抖重复刷新。</summary>
+    public void RecordDiskSyncTimestamp(Guid batchId, DateTimeOffset updatedAt, ExternalBatchSyncSignal? signal = null)
+    {
+        _dirtyBatchIds.Remove(batchId);
+        _lastDiskTimestamps[batchId] = updatedAt;
+        if (signal is not null)
+            _lastProcessedSignalAt = signal.UpdatedAtUtc;
+        foreach (var summary in Batches)
+        {
+            if (summary.Batch.Id == batchId)
+            {
+                summary.Refresh();
+                if (signal is not null)
+                    summary.ApplyExternalSignal(signal);
+            }
+        }
+    }
+
+    /// <summary>立刻持久化外部 Live 变更并同步首页摘要与时间戳（失败时保留脏标记以待重试）。</summary>
+    public bool SaveBatchSnapshotImmediate(HomeworkBatch batch, ExternalBatchSyncSignal? signal = null)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        if (_batchStore is NoopHomeworkBatchStore || batch.Pages.Count == 0)
+            return true;
+
+        var snapshot = batch.Snapshot(DateTimeOffset.Now);
+        if (!_batchStore.Save(snapshot))
+            return false;
+
+        RecordDiskSyncTimestamp(snapshot.Id, snapshot.UpdatedAt, signal);
+        return true;
     }
 
     /// <summary>

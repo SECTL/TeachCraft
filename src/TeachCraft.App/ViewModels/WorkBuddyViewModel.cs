@@ -20,6 +20,28 @@ public sealed record WorkBuddyActivityRowViewModel(
     public string DisplayLine => $"{TimeLabel}  [{Tag}] {TargetLabel}：{OutcomeText}";
 }
 
+public sealed record WorkBuddyStageStepViewModel(
+    string IndexText,
+    string Label,
+    bool IsDone,
+    bool IsActive,
+    IBrush BadgeBackground,
+    IBrush BadgeBorder,
+    IBrush TextBrush);
+
+public sealed record WorkBuddyWorkerBadgeViewModel(
+    string WorkerId,
+    string TargetLabel,
+    string StatusText,
+    IBrush DotBrush,
+    IBrush CardBackground,
+    IBrush CardBorder,
+    IBrush TextForeground,
+    Guid? PageId = null)
+{
+    public string Display => $"{WorkerId} · {TargetLabel}：{StatusText}";
+}
+
 /// <summary>
 /// 侧栏「WorkBuddy」抽屉与主窗口底部 Agent 实时监控状态机。
 /// 只读探测、实时信号监听与用户点击写入都在本机完成；构造与打开面板不修改磁盘、不唤起外部程序、不访问网络。
@@ -40,6 +62,13 @@ public sealed partial class WorkBuddyViewModel : ObservableObject, IDisposable
     private static readonly IBrush PillWarningFg = new ImmutableSolidColorBrush(Color.Parse("#8F3F2E"));
     private static readonly IBrush PillErrorBg = new ImmutableSolidColorBrush(Color.Parse("#F7E8E5"));
     private static readonly IBrush PillErrorFg = new ImmutableSolidColorBrush(Color.Parse("#A34A36"));
+
+    private static readonly IBrush StageDoneBorder = new ImmutableSolidColorBrush(Color.Parse("#B8CCA9"));
+    private static readonly IBrush StageActiveBorder = new ImmutableSolidColorBrush(Color.Parse("#D97757"));
+    private static readonly IBrush StagePendingBorder = new ImmutableSolidColorBrush(Color.Parse("#E2DCCC"));
+    private static readonly IBrush StagePendingFg = new ImmutableSolidColorBrush(Color.Parse("#7C766A"));
+    private static readonly IBrush WorkerCardBg = new ImmutableSolidColorBrush(Color.Parse("#FFF9F4"));
+    private static readonly IBrush WorkerCardBorder = new ImmutableSolidColorBrush(Color.Parse("#EAC3AF"));
 
     private readonly WorkBuddyIntegrator _integrator;
     private readonly ExternalBatchSyncSignalStore? _activityStoreOverride;
@@ -87,15 +116,35 @@ public sealed partial class WorkBuddyViewModel : ObservableObject, IDisposable
     [ObservableProperty] private string _agentUpdatedTimeText = string.Empty;
     [ObservableProperty] private bool _agentHasHomeworkBatch;
     [ObservableProperty] private IBrush _agentStatusDotBrush = DotSuccessBrush;
+    [ObservableProperty] private int _agentBarCorrectCount;
+    [ObservableProperty] private int _agentBarPartialCount;
+    [ObservableProperty] private int _agentBarIncorrectCount;
+    [ObservableProperty] private int _agentBarOtherCount;
+    [ObservableProperty] private int _agentBarPendingCount;
+    [ObservableProperty] private string _agentBreakdownSummary = string.Empty;
 
+    public ObservableCollection<WorkBuddyStageStepViewModel> AgentStages { get; } = [];
+    public ObservableCollection<WorkBuddyWorkerBadgeViewModel> AgentWorkers { get; } = [];
+    public ObservableCollection<WorkBuddyWorkerBadgeViewModel> CompactAgentWorkers { get; } = [];
     public ObservableCollection<WorkBuddyActivityRowViewModel> AgentTimeline { get; } = [];
     public ObservableCollection<WorkBuddyActivityRowViewModel> CompactAgentTimeline { get; } = [];
 
+    public bool HasAgentStages => AgentStages.Count > 0;
+    public bool HasAgentWorkers => AgentWorkers.Count > 0;
     public bool HasAgentTimeline => AgentTimeline.Count > 0;
+    public bool HasAgentBreakdownBar =>
+        AgentBarCorrectCount + AgentBarPartialCount + AgentBarIncorrectCount + AgentBarOtherCount + AgentBarPendingCount > 0;
+    public bool HasAgentBreakdownSummary => !string.IsNullOrEmpty(AgentBreakdownSummary);
     public string SidebarBadgeText => IsAgentRunning ? "运行中" : HasLiveActivity ? "实时" : "一键";
 
     partial void OnHasLiveActivityChanged(bool value) => OnPropertyChanged(nameof(SidebarBadgeText));
     partial void OnIsAgentRunningChanged(bool value) => OnPropertyChanged(nameof(SidebarBadgeText));
+    partial void OnAgentBarCorrectCountChanged(int value) => OnPropertyChanged(nameof(HasAgentBreakdownBar));
+    partial void OnAgentBarPartialCountChanged(int value) => OnPropertyChanged(nameof(HasAgentBreakdownBar));
+    partial void OnAgentBarIncorrectCountChanged(int value) => OnPropertyChanged(nameof(HasAgentBreakdownBar));
+    partial void OnAgentBarOtherCountChanged(int value) => OnPropertyChanged(nameof(HasAgentBreakdownBar));
+    partial void OnAgentBarPendingCountChanged(int value) => OnPropertyChanged(nameof(HasAgentBreakdownBar));
+    partial void OnAgentBreakdownSummaryChanged(string value) => OnPropertyChanged(nameof(HasAgentBreakdownSummary));
 
     public void Refresh()
     {
@@ -288,6 +337,9 @@ public sealed partial class WorkBuddyViewModel : ObservableObject, IDisposable
             }
         }
         OnPropertyChanged(nameof(HasAgentTimeline));
+
+        PopulateStagesAndWorkers(signal, running);
+        PopulateBreakdownBar(signal);
     }
 
     public void DismissLiveActivity()
@@ -295,9 +347,149 @@ public sealed partial class WorkBuddyViewModel : ObservableObject, IDisposable
         _dismissedSignalAtUtc = _lastSeenSignalAtUtc ?? DateTimeOffset.UtcNow;
         IsAgentRunning = false;
         HasLiveActivity = false;
+        AgentStages.Clear();
+        AgentWorkers.Clear();
+        CompactAgentWorkers.Clear();
         AgentTimeline.Clear();
         CompactAgentTimeline.Clear();
+        AgentBarCorrectCount = 0;
+        AgentBarPartialCount = 0;
+        AgentBarIncorrectCount = 0;
+        AgentBarOtherCount = 0;
+        AgentBarPendingCount = 0;
+        AgentBreakdownSummary = string.Empty;
+        OnPropertyChanged(nameof(HasAgentStages));
+        OnPropertyChanged(nameof(HasAgentWorkers));
         OnPropertyChanged(nameof(HasAgentTimeline));
+        OnPropertyChanged(nameof(HasAgentBreakdownBar));
+    }
+
+    private void PopulateStagesAndWorkers(ExternalBatchSyncSignal signal, bool running)
+    {
+        AgentStages.Clear();
+        var activeStage = signal.Phase switch
+        {
+            "reading" => 0,
+            "cropping" => 1,
+            "matching" or "grading" or "tool" => 2,
+            "done" => 3,
+            "error" => 2,
+            _ => running ? 2 : 3,
+        };
+        if (!running && signal.Phase != "error")
+            activeStage = 3;
+
+        var stepDefs = new (string Index, string Label)[]
+        {
+            ("1", "读批次"),
+            ("2", "裁区域"),
+            ("3", signal.Action is "grade" or "grade-progress" ? "并行批改" : "并行识别"),
+            ("4", "实时同步"),
+        };
+
+        for (var i = 0; i < stepDefs.Length; i++)
+        {
+            var (idx, label) = stepDefs[i];
+            var isDone = !running && signal.Phase != "error" ? true : i < activeStage;
+            var isActive = running && i == activeStage;
+            var isErr = signal.Phase == "error" && i == activeStage;
+
+            var bg = isErr ? PillErrorBg : isDone ? PillSuccessBg : isActive ? PillWarningBg : PillNeutralBg;
+            var border = isErr ? DotErrorBrush : isDone ? StageDoneBorder : isActive ? StageActiveBorder : StagePendingBorder;
+            var fg = isErr ? PillErrorFg : isDone ? PillSuccessFg : isActive ? PillWarningFg : StagePendingFg;
+            var badgeText = isDone && !isActive ? "✓" : idx;
+            AgentStages.Add(new WorkBuddyStageStepViewModel(badgeText, label, isDone, isActive, bg, border, fg));
+        }
+        OnPropertyChanged(nameof(HasAgentStages));
+
+        AgentWorkers.Clear();
+        CompactAgentWorkers.Clear();
+        if (signal.Workers is { Count: > 0 } workers)
+        {
+            foreach (var w in workers)
+            {
+                if (w is null) continue;
+                var pill = ToWorkerBadge(w);
+                AgentWorkers.Add(pill);
+                if (CompactAgentWorkers.Count < 4)
+                    CompactAgentWorkers.Add(pill);
+            }
+        }
+        else if (running && signal.ParallelAgentCount > 0)
+        {
+            var lanes = Math.Min(4, signal.ParallelAgentCount);
+            var status = signal.Action == "grade-progress" ? "并发批改分片" : "并发识别分片";
+            var target = string.IsNullOrWhiteSpace(signal.CurrentFocusLabel) ? "分配作业页" : signal.CurrentFocusLabel;
+            for (var i = 0; i < lanes; i++)
+            {
+                var pill = new WorkBuddyWorkerBadgeViewModel(
+                    $"W{i + 1}", target, status, DotRunningBrush, WorkerCardBg, WorkerCardBorder, PillWarningFg);
+                AgentWorkers.Add(pill);
+                CompactAgentWorkers.Add(pill);
+            }
+        }
+        OnPropertyChanged(nameof(HasAgentWorkers));
+    }
+
+    private void PopulateBreakdownBar(ExternalBatchSyncSignal signal)
+    {
+        if (signal.MatchedCount > 0 || signal.SuggestedCount > 0 || signal.UnmatchedCount > 0 ||
+            signal.Action is "match" or "match-progress")
+        {
+            var matched = Math.Max(0, signal.MatchedCount);
+            var suggested = Math.Max(0, signal.SuggestedCount);
+            var unmatched = Math.Max(0, signal.UnmatchedCount);
+            var handled = matched + suggested + unmatched;
+            var pending = signal.TotalCount > handled ? signal.TotalCount - handled : 0;
+
+            AgentBarCorrectCount = matched;
+            AgentBarPartialCount = suggested;
+            AgentBarIncorrectCount = 0;
+            AgentBarOtherCount = unmatched;
+            AgentBarPendingCount = pending;
+            AgentBreakdownSummary = $"直接匹配 {matched} · 待确认 {suggested} · 未匹配 {unmatched}";
+            return;
+        }
+
+        if (signal.GradedCount > 0 || signal.Action is "grade" or "grade-progress")
+        {
+            var graded = Math.Max(0, signal.GradedCount);
+            var total = Math.Max(graded, signal.TotalCount);
+            AgentBarCorrectCount = graded;
+            AgentBarPartialCount = 0;
+            AgentBarIncorrectCount = 0;
+            AgentBarOtherCount = 0;
+            AgentBarPendingCount = Math.Max(0, total - graded);
+            AgentBreakdownSummary = total > 0 ? $"已批改 {graded} / {total} 页" : $"已批改 {graded} 页";
+            return;
+        }
+
+        AgentBarCorrectCount = 0;
+        AgentBarPartialCount = 0;
+        AgentBarIncorrectCount = 0;
+        AgentBarOtherCount = 0;
+        AgentBarPendingCount = 0;
+        AgentBreakdownSummary = string.Empty;
+    }
+
+    private static WorkBuddyWorkerBadgeViewModel ToWorkerBadge(ExternalSubagentWorker worker)
+    {
+        var (dot, bg, border, fg) = worker.State switch
+        {
+            "done" => (DotSuccessBrush, PillSuccessBg, StageDoneBorder, PillSuccessFg),
+            "warning" => (DotRunningBrush, PillWarningBg, StageActiveBorder, PillWarningFg),
+            "error" => (DotErrorBrush, PillErrorBg, DotErrorBrush, PillErrorFg),
+            _ => (DotRunningBrush, WorkerCardBg, WorkerCardBorder, PillWarningFg),
+        };
+        return new WorkBuddyWorkerBadgeViewModel(
+            worker.WorkerId,
+            worker.TargetLabel,
+            worker.StatusText,
+            dot,
+            bg,
+            border,
+            fg,
+            worker.PageId);
     }
 
     public static WorkBuddyActivityRowViewModel ToRow(ExternalActivityEntry entry)

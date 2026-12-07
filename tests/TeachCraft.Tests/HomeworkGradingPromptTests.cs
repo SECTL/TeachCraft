@@ -124,4 +124,22 @@ public sealed class HomeworkGradingPromptTests
         Assert.Contains("needs_manual_review", GradingPrompt.System, StringComparison.Ordinal);
         Assert.Contains("review_reason", GradingPrompt.System, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void System_SingleAndBatchPromptsRequireAnswerRectForPenMarkPlacement()
+    {
+        Assert.Contains("\"answer_rect\"", GradingPrompt.System, StringComparison.Ordinal);
+        Assert.Contains("打在学生答案上", GradingPrompt.System, StringComparison.Ordinal);
+        Assert.Contains("\"answer_rect\"", GradingBatchPrompt.System, StringComparison.Ordinal);
+        Assert.Contains("打在学生答案上", GradingBatchPrompt.System, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void System_PromptsInstructSubMarksForMultiPartQuestions()
+    {
+        Assert.Contains("\"sub_marks\"", GradingPrompt.System, StringComparison.Ordinal);
+        Assert.Contains("\"sub_marks\"", GradingPrompt.AnswerCardSystem, StringComparison.Ordinal);
+        Assert.Contains("\"sub_marks\"", GradingBatchPrompt.System, StringComparison.Ordinal);
+        Assert.Contains("\"sub_marks\"", GradingBatchPrompt.AnswerCardSystem, StringComparison.Ordinal);
+    }
 }

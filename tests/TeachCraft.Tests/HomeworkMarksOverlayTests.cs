@@ -103,39 +103,58 @@ public sealed class HomeworkMarksOverlayTests : IDisposable
         batch.SetGrading(page.Id,
             results.ToDictionary(pair => pair.Id, pair => pair.Result, StringComparer.Ordinal));
 
-    /// <summary>与 <see cref="GradingMarkRenderer.Draw"/> 相同的圆心公式，测试独立算一遍。</summary>
-    private static (int X, int Y, int Radius) MarkCenter(NormalizedRect rect, int width, int height)
+    private static (int X, int Y, int Radius) MarkCenter(NormalizedRect rect, int width, int height, NormalizedRect? answerRect = null)
     {
         var box = rect.ToPixelRect(width, height);
-        var radius = Math.Max(16, (int)Math.Round(width * 0.008d));
-        var cx = Math.Max(radius, Math.Min(width - radius - 6, box.Right + radius + 6));
-        var cy = Math.Max(radius, box.Top + radius + 6);
-        return (cx, cy, radius);
+        SKRectI? ans = answerRect is { IsUsable: true } a ? a.ToPixelRect(width, height) : null;
+        return GradingMarkRenderer.ResolveAnchor(box, ans, width, height);
     }
 
     /// <summary>
-    /// 标记的保守包围盒：圆 + 可能的分数药丸 + 可能的左侧复核文字。
+    /// 标记的保守包围盒：覆盖新笔锋主笔画（~1.3r）、外围微光晕、分数胶囊与复核胶囊标签。
     /// 只用于断言「盒外没有任何非透明像素」，宁可放宽也不误伤。
     /// </summary>
     private static SKRectI MarkBounds(
-        NormalizedRect rect, int width, int height, bool showScore, bool hasLabel)
+        NormalizedRect rect, int width, int height, bool showScore, bool hasLabel, NormalizedRect? answerRect = null)
     {
-        var (cx, cy, radius) = MarkCenter(rect, width, height);
-        var left = cx - radius - 2;
-        var top = cy - radius - 2;
-        var right = cx + radius + 2;
-        var bottom = cy + radius + 2;
-        if (showScore) bottom += 48;
+        var (cx, cy, radius) = MarkCenter(rect, width, height, answerRect);
+        var pad = (int)Math.Ceiling(radius * 1.45d) + 12;
+        var left = cx - pad;
+        var top = cy - pad;
+        var right = cx + pad;
+        var bottom = cy + pad;
+        if (showScore)
+        {
+            right += 64;
+            bottom += 44;
+        }
         if (hasLabel)
         {
             left = 0;
-            top = Math.Min(top, cy - radius - 24);
-            bottom = Math.Max(bottom, cy + radius + 24);
+            right = width;
+            top = Math.Min(top, cy - radius - 26);
+            bottom = Math.Max(bottom, cy + radius + 26);
         }
 
         return new SKRectI(
             Math.Max(0, left), Math.Max(0, top),
             Math.Min(width, right), Math.Min(height, bottom));
+    }
+
+    private static bool HasOpaqueColorNear(SKBitmap bitmap, int cx, int cy, int span, SKColor color)
+    {
+        var x0 = Math.Max(0, cx - span);
+        var y0 = Math.Max(0, cy - span);
+        var x1 = Math.Min(bitmap.Width - 1, cx + span);
+        var y1 = Math.Min(bitmap.Height - 1, cy + span);
+        for (var y = y0; y <= y1; y++)
+        for (var x = x0; x <= x1; x++)
+        {
+            var p = bitmap.GetPixel(x, y);
+            if (p.Alpha == 255 && p == color)
+                return true;
+        }
+        return false;
     }
 
     private static bool Inside(SKRectI bounds, int x, int y) =>
@@ -225,11 +244,9 @@ public sealed class HomeworkMarksOverlayTests : IDisposable
         Assert.Equal(0, overlay.GetPixel(0, 0).Alpha);
         Assert.Equal(0, overlay.GetPixel(119, 79).Alpha);
 
-        // box=(12,16,36,24) -> 圆心 (70,38)；圆心 alpha 255 且颜色为判定色。
-        var (cx, cy, _) = MarkCenter(rect, overlay.Width, overlay.Height);
-        var center = overlay.GetPixel(cx, cy);
-        Assert.Equal((byte)255, center.Alpha);
-        Assert.Equal(GradingMarkRenderer.CorrectColor, center);
+        // 在锚点附近存在 255 不透明度的判定绿色笔锋；四角外不画丑陋实心圆底。
+        var (cx, cy, radius) = MarkCenter(rect, overlay.Width, overlay.Height);
+        Assert.True(HasOpaqueColorNear(overlay, cx, cy, radius + 6, GradingMarkRenderer.CorrectColor));
 
         // 同一页跑一遍 todo 18 的批改版，覆盖层尺寸必须与它逐像素相等。
         var gradedOptions = new HomeworkExportOptions(OutputDir, HomeworkExportMode.GradedArchive);
@@ -407,11 +424,11 @@ public sealed class HomeworkMarksOverlayTests : IDisposable
 
         var (withoutX, withoutY, radius) = MarkCenter(withoutScore, overlay!.Width, overlay.Height);
         Assert.Equal(0, CountOpaque(overlay,
-            withoutX - 30, withoutY + radius + 4, withoutX + 30, withoutY + radius + 40));
+            withoutX + 4, withoutY + radius + 4, withoutX + 64, withoutY + radius + 36));
 
         var (withX, withY, withRadius) = MarkCenter(withScore, overlay.Width, overlay.Height);
         Assert.True(CountOpaque(overlay,
-            withX - 30, withY + withRadius + 4, withX + 30, withY + withRadius + 40) > 0,
+            withX + 4, withY + withRadius + 4, withX + 64, withY + withRadius + 36) > 0,
             "ShowScore=true 时没有画出分数药丸。");
     }
 }

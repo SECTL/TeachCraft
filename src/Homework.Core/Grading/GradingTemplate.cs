@@ -40,14 +40,31 @@ public enum GradingScoreMode
     Points,
 }
 
-/// <summary>
-/// 一道题（或一个小问）的批改区域与答案。Id 支持小问编号（"15"、"15.2"、"16.3"），
-/// 只允许数字与单个点号，且在同一模板内全局唯一。
-/// </summary>
-public sealed record GradingQuestion(string Id, string Label, NormalizedRect Rect, string? Answer, double Score);
+/// <summary>学生提交纸张形态：原卷作答（题干与作答同页）或答题卡作答（需结合原卷题意判分）。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingWorkMode
+{
+    /// <summary>原卷作答：题目与学生作答在同一页上，默认。</summary>
+    Paper,
+
+    /// <summary>答题卡作答：作业页只有题号、涂卡区或作答框，批改时结合原卷题目与标准答案判分。</summary>
+    AnswerCard,
+}
 
 /// <summary>
-/// 批改模板：页面尺寸、答案来源、答案卷形态、判分方式与题目区域清单。
+/// 一道题（或一个小问）的批改区域与答案。Id 支持小问编号（"15"、"15.2"、"16.3"），
+/// 只允许数字与单个点号，且在同一模板内全局唯一；Rubric 为可选评分细则（尤其适用于答题卡或主观步骤给分）。
+/// </summary>
+public sealed record GradingQuestion(
+    string Id,
+    string Label,
+    NormalizedRect Rect,
+    string? Answer,
+    double Score,
+    string? Rubric = null);
+
+/// <summary>
+/// 布置作业配置：页面尺寸、答案来源、答案卷形态、判分方式、题目区域清单，以及可选的答题卡原卷背景。
 /// <para>答案来源只有这一处所有者；导入统一走 <see cref="ResolveLayoutMode"/>。</para>
 /// </summary>
 public sealed record GradingTemplate(
@@ -58,7 +75,10 @@ public sealed record GradingTemplate(
     GradingAnswerSource AnswerSource,
     GradingAnswerSheetForm AnswerSheetForm,
     GradingScoreMode ScoreMode,
-    IReadOnlyList<GradingQuestion> Questions)
+    IReadOnlyList<GradingQuestion> Questions,
+    GradingWorkMode WorkMode = GradingWorkMode.Paper,
+    string? PaperContext = null,
+    string? ReferencePaperName = null)
 {
     /// <summary>新建模板时的默认答案来源。</summary>
     public const GradingAnswerSource DefaultAnswerSource = GradingAnswerSource.TeacherAnswerSheet;

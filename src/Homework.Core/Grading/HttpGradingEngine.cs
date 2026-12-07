@@ -14,7 +14,7 @@ namespace Homework.Core.Grading;
 /// 便于测试桩接管、绝不自行建默认 handler。
 /// <para>API key 只进 Authorization 头，不进任何异常消息、日志或 ToString。</para>
 /// </summary>
-public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IDisposable
+public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IDisposable
 {
     /// <summary>与原型一致：初次请求 + 2 次重试，总共最多 3 次。</summary>
     private const int MaxAttempts = 3;
@@ -67,16 +67,22 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
     /// 后面按同样顺序附一个 image_url；Core 只处理给定的项，绝不发送整页。
     /// 重试 / 401 / 密钥规则与 <see cref="GradeAsync"/> 完全一致。
     /// </summary>
-    public async Task<IReadOnlyList<GradingBatchResult>> GradeBatchAsync(
-        IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source, CancellationToken token)
+    public Task<IReadOnlyList<GradingBatchResult>> GradeBatchAsync(
+        IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source, CancellationToken token) =>
+        GradeBatchWithContextAsync(items, source, new GradingRunContext(), token);
+
+    public async Task<IReadOnlyList<GradingBatchResult>> GradeBatchWithContextAsync(
+        IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source,
+        GradingRunContext context, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(context);
         token.ThrowIfCancellationRequested();
         if (items.Count == 0) return [];
 
         var parts = new List<object>(items.Count + 1)
         {
-            new { type = "text", text = GradingBatchPrompt.BuildUser(items, source) },
+            new { type = "text", text = GradingBatchPrompt.BuildUser(items, source, context.WorkMode, context.PaperContext) },
         };
         foreach (var item in items)
         {
@@ -87,8 +93,11 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             parts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
         }
 
+        var systemPrompt = context.WorkMode == GradingWorkMode.AnswerCard
+            ? GradingBatchPrompt.AnswerCardSystem
+            : GradingBatchPrompt.System;
         var payload = BuildPayload(
-            new { role = "system", content = GradingBatchPrompt.System },
+            new { role = "system", content = systemPrompt },
             new { role = "user", content = parts.ToArray() });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 
@@ -97,24 +106,33 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
         return GradingBatchPrompt.ParseResults(content, items);
     }
 
-    public async Task<GradingResult> GradeAsync(
-        SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
+    public Task<GradingResult> GradeAsync(
+        SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token) =>
+        GradeWithContextAsync(crop, question, source, new GradingRunContext(), token);
+
+    public async Task<GradingResult> GradeWithContextAsync(
+        SKBitmap crop, GradingQuestion question, GradingAnswerSource source,
+        GradingRunContext context, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(crop);
         ArgumentNullException.ThrowIfNull(question);
+        ArgumentNullException.ThrowIfNull(context);
         token.ThrowIfCancellationRequested();
 
         using var encoded = crop.Encode(SKEncodedImageFormat.Jpeg, 90);
         var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
 
+        var systemPrompt = context.WorkMode == GradingWorkMode.AnswerCard
+            ? GradingPrompt.AnswerCardSystem
+            : GradingPrompt.System;
         var payload = BuildPayload(
-            new { role = "system", content = GradingPrompt.System },
+            new { role = "system", content = systemPrompt },
             new
             {
                 role = "user",
                 content = new object[]
                 {
-                    new { type = "text", text = GradingPrompt.BuildUser(question, source) },
+                    new { type = "text", text = GradingPrompt.BuildUser(question, source, context.WorkMode, context.PaperContext) },
                     new { type = "image_url", image_url = new { url = imageUrl } },
                 },
             });

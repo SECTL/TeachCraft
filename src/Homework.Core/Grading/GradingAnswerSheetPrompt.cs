@@ -40,7 +40,7 @@ public static class GradingAnswerSheetPrompt
     {
         ArgumentNullException.ThrowIfNull(questions);
         if (questions.Count == 0)
-            throw new HomeworkException("模板里还没有题目，无法按题号对齐答案卷。");
+            throw new HomeworkException("本次作业里还没有题目，无法按题号对齐答案卷。");
 
         var listing = string.Join(
             "\n", questions.Select(question => $"- {question.Id}：{question.Label}"));

@@ -41,4 +41,6 @@
 - **一键归档导出**：“把批次1按带索引工作簿的形态导出到 `D:\作业归档\周测`。”
 - **14 件文件工具**：“帮我把这两份 Excel 核对一下谁没交” / “把这个成绩总表按班级拆成多个 Excel” / “把这套 A4 试卷拼成双栏讲义 PDF”。
 
-> 可用工具共 13 项：`teachcraft_overview`、`homework_list_batches`、`homework_get_batch_report`、`homework_get_batch_details`、`homework_prepare_page_crops`、`homework_report_external_progress`、`homework_apply_ai_matches`、`homework_apply_ai_gradings`、`homework_scan_inbox_status`、`homework_deliver_to_scan_inbox`、`homework_create_fillin_sheet`、`homework_export_batch`、`teachcraft_run_tool`。写回匹配或批改后已打开的辑册窗口会自动实时热刷新可视化，无需关闭重开。
+- **实时可视化 AI 匹配 / 批改**：直接说“帮我给「物理周测」做 AI 匹配”或“用并行子代理批改这份批次”，助手会先用 `homework_visual_ai_match` / `homework_visual_ai_grade` 拉起知微「辑册」窗口并打开对应批次：若软件已配置好接口则直接触发内置可视化引擎；若依赖 WorkBuddy 并行子代理视觉，则通过 `homework_inspect_live_page` 在**内存**中看图并同步切换软件当前页（不向临时目录复制图像），再用 `homework_apply_ai_matches` / `homework_apply_ai_gradings` 流式实时写入软件撤销栈与画布。
+
+> 可用工具共 16 项：`teachcraft_overview`、`homework_list_batches`、`homework_get_batch_report`、`homework_visual_ai_match`、`homework_visual_ai_grade`、`homework_inspect_live_page`、`homework_get_batch_details`、`homework_prepare_page_crops`、`homework_report_external_progress`、`homework_apply_ai_matches`、`homework_apply_ai_gradings`、`homework_scan_inbox_status`、`homework_deliver_to_scan_inbox`、`homework_create_fillin_sheet`、`homework_export_batch`、`teachcraft_run_tool`。写回匹配或批改后已打开的辑册窗口会自动实时热刷新并进入撤销栈，无需关闭重开。

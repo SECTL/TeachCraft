@@ -6,77 +6,97 @@
         xmlns:controls="using:Homework.App.Controls"
         x:Class="Homework.App.Grading.GradingTemplateWindow"
         x:DataType="grading:GradingTemplateViewModel"
-        Title="批改模板编辑器"
-        Width="1180" Height="760"
-        MinWidth="1020" MinHeight="640"
+        Title="布置作业"
+        Width="1280" Height="840"
+        MinWidth="1060" MinHeight="680"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource PaperBrush}">
     <Window.Resources>
         <app:PathToBitmapConverter x:Key="PathToBitmap" />
     </Window.Resources>
+
     <Grid RowDefinitions="Auto,*,Auto">
-        <!-- 顶栏 -->
-        <Border Grid.Row="0" Classes="panel" Padding="14,12">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-                <StackPanel Spacing="3">
-                    <TextBlock Text="批改模板编辑器" Classes="section-title" FontSize="18" />
-                    <TextBlock Text="框选题目区域，填写答案与分值；模板只保存在这台电脑。"
+        <!-- 顶栏：左标题与实时摘要，中步骤条，右已布置作业管理 -->
+        <Border Grid.Row="0" Classes="panel" Padding="16,10">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="布置作业" Classes="section-title" FontSize="18" VerticalAlignment="Center" />
+                        <Border Classes="seat-tag" Classes.assigned="{Binding IsAnswerCardMode}">
+                            <TextBlock Text="{Binding WorkModeBadgeText}" FontSize="11" FontWeight="SemiBold"
+                                       Foreground="{StaticResource InkBrush}" />
+                        </Border>
+                        <Border Classes="seat-tag">
+                            <TextBlock Text="{Binding QuestionSummaryText}" FontSize="11"
+                                       Foreground="{StaticResource MutedBrush}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="设置本次作业的作答方式、题目区域、原卷题意与标准答案；信息仅保存在本机。"
                                Classes="helper" />
                 </StackPanel>
-                <ComboBox Grid.Column="1" Classes="field" Width="220"
-                          ItemsSource="{Binding Templates}"
-                          SelectedItem="{Binding SelectedTemplate, Mode=TwoWay}"
-                          AutomationProperties.Name="本机模板">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate x:DataType="coreGrading:GradingTemplate">
-                            <TextBlock Text="{Binding Name}" FontSize="11.5" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
-                <TextBlock Grid.Column="2" Text="TEMPLATE" Classes="eyebrow" />
+
+                <!-- 紧凑横向步骤引导条（不占侧边栏宽度） -->
+                <Border Grid.Column="1" Classes="segmented" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button Classes="segment" Classes.active="{Binding IsStep1Active}"
+                                Content="1  框选作答区" Click="OnStep1"
+                                AutomationProperties.Name="步骤一 框选题目" />
+                        <Button Classes="segment" Classes.active="{Binding IsStep2Active}"
+                                Content="2  设置题意与答案" Click="OnStep2"
+                                AutomationProperties.Name="步骤二 填写答案" />
+                        <Button Classes="segment" Classes.active="{Binding IsStep3Active}"
+                                Content="3  保存作业" Click="OnStep3"
+                                AutomationProperties.Name="步骤三 保存作业" />
+                    </StackPanel>
+                </Border>
+
+                <!-- 已保存作业管理栏 -->
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <ComboBox Classes="field" Width="190"
+                              ItemsSource="{Binding Templates}"
+                              SelectedItem="{Binding SelectedTemplate, Mode=TwoWay}"
+                              AutomationProperties.Name="已布置作业">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate x:DataType="coreGrading:GradingTemplate">
+                                <TextBlock Text="{Binding Name}" FontSize="11.5" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <Button Classes="ghost top" Content="打开" Click="OnOpen"
+                            IsEnabled="{Binding HasSelectedTemplate}"
+                            AutomationProperties.Name="打开作业" />
+                    <Button Classes="ghost top" Content="新建" Click="OnNew"
+                            AutomationProperties.Name="新建作业" />
+                    <Button Classes="ghost top" Content="另存为…" Click="OnSaveAs"
+                            AutomationProperties.Name="另存为作业" />
+                    <Button Classes="ghost top" Content="删除" Click="OnDelete"
+                            IsEnabled="{Binding HasSelectedTemplate}"
+                            AutomationProperties.Name="删除作业" />
+                </StackPanel>
             </Grid>
         </Border>
 
-        <!-- 三段式：左步骤条 / 中样例页画布 / 右题目与设置 -->
-        <Grid Grid.Row="1" ColumnDefinitions="150,*,360" ColumnSpacing="12" Margin="14,12">
-            <!-- 左：步骤条 -->
+        <!-- 主区：左大画布 + 右清晰分块设置与题目清单 -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,500" ColumnSpacing="12" Margin="12,10">
+            <!-- 左：样例画布与精简工具栏 -->
             <Border Grid.Column="0" Classes="panel" Padding="12">
-                <StackPanel Spacing="10">
-                    <StackPanel Spacing="2">
-                        <TextBlock Text="步骤" Classes="section-title" />
-                        <TextBlock Text="STEPS" Classes="eyebrow" />
-                    </StackPanel>
-                    <Button Classes="segment" Classes.active="{Binding IsStep1Active}"
-                            Content="1  框选题目" Click="OnStep1"
-                            AutomationProperties.Name="步骤一 框选题目" />
-                    <Button Classes="segment" Classes.active="{Binding IsStep2Active}"
-                            Content="2  填写答案" Click="OnStep2"
-                            AutomationProperties.Name="步骤二 填写答案" />
-                    <Button Classes="segment" Classes.active="{Binding IsStep3Active}"
-                            Content="3  保存模板" Click="OnStep3"
-                            AutomationProperties.Name="步骤三 保存模板" />
-                    <TextBlock Classes="helper" TextWrapping="Wrap"
-                               Text="先在样例页上框出每道题，再到右侧填题号、答案与分值。" />
-                </StackPanel>
-            </Border>
-
-            <!-- 中：样例页画布 -->
-            <Border Grid.Column="1" Classes="panel" Padding="12">
-                <Grid RowDefinitions="Auto,*,Auto">
-                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
                         <StackPanel Spacing="2">
-                            <TextBlock Text="样例页" Classes="section-title" />
-                            <TextBlock Text="空白处拖动框选；矩形内拖动可移动，八个手柄可缩放；一次框选可连续画多个框。"
-                                       Classes="helper" />
-                            <TextBlock Text="{Binding SamplePageLabel}" Classes="helper"
-                                       IsVisible="{Binding HasSamplePage}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Text="{Binding CanvasTitleText}" Classes="section-title" />
+                            <TextBlock Text="{Binding CanvasGuideText}" Classes="helper" TextWrapping="Wrap" />
                         </StackPanel>
-                        <TextBlock Grid.Column="1" Text="CANVAS" Classes="eyebrow" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Top">
+                            <Border Classes="seat-tag" IsVisible="{Binding HasSamplePage}">
+                                <TextBlock Text="{Binding SamplePageLabel}" FontSize="10.5"
+                                           Foreground="{StaticResource MutedBrush}" MaxWidth="200"
+                                           TextTrimming="CharacterEllipsis" />
+                            </Border>
+                            <TextBlock Text="CANVAS" Classes="eyebrow" VerticalAlignment="Center" />
+                        </StackPanel>
                     </Grid>
 
-                    <Border Grid.Row="1" Classes="chart-card" ClipToBounds="True"
-                            Background="{StaticResource PaperBrush}"
-                            BorderBrush="{StaticResource LineBrush}" BorderThickness="1">
+                    <Border Grid.Row="1" Classes="chart-card" ClipToBounds="True">
                         <Panel>
                             <!-- 样例页按宽高比折算成固定逻辑宽的画布：Image 与框选层共用同一图像坐标系。 -->
                             <Viewbox Stretch="Uniform" IsVisible="{Binding HasSamplePage}">
@@ -98,57 +118,76 @@
                                         IsVisible="{Binding !HasSamplePage}">
                                 <TextBlock Text="先在批次里选中一页作为样例" Classes="section-title"
                                            TextAlignment="Center" />
-                                <TextBlock Text="回到工作区选中一页作业，再打开批改模板，这一页就会显示在这里供框选。"
-                                           Classes="helper" TextWrapping="Wrap" TextAlignment="Center" />
+                                <TextBlock Text="回到工作区选中一页作业（或答题卡），再点「布置作业…」，这一页就会显示在这里供框选。"
+                                           Classes="helper" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="340" />
                             </StackPanel>
                         </Panel>
                     </Border>
 
-                    <StackPanel Grid.Row="2" Spacing="8" Margin="0,10,0,0">
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+                    <!-- 单行画布操作栏 -->
+                    <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                        <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
                             <Button Classes="primary" Content="开始框选" Click="OnStartSelection"
                                     IsEnabled="{Binding CanSelectRegion}"
                                     AutomationProperties.Name="开始框选" />
-                            <Button Classes="ghost" Content="添加区域" Click="OnApplyRegion"
+                            <Button Classes="accent-outline" Content="添加区域" Click="OnApplyRegion"
                                     AutomationProperties.Name="添加区域" />
                             <Button Classes="ghost" Content="完成框选" Click="OnFinishSelection"
                                     AutomationProperties.Name="完成框选" />
                             <Button Classes="ghost" Content="取消" Click="OnCancelSelection"
                                     AutomationProperties.Name="取消框选" />
                         </StackPanel>
-                        <TextBlock Text="{Binding StatusText}" Classes="helper" TextWrapping="Wrap"
-                                   AutomationProperties.Name="画布状态" />
-                        <StackPanel Orientation="Horizontal" Spacing="8">
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <TextBlock Text="题号" Classes="field-label" VerticalAlignment="Center" />
-                            <TextBox Classes="field" Width="110"
+                            <TextBox Classes="field" Width="66"
                                      Text="{Binding PendingRegionId, Mode=TwoWay}"
                                      AutomationProperties.Name="新区域题号" />
                             <Button Classes="ghost" Content="新增小题" Click="OnAddSubQuestion"
                                     IsEnabled="{Binding CanAddSubQuestion}"
                                     AutomationProperties.Name="新增小题" />
                         </StackPanel>
-                    </StackPanel>
+                    </Grid>
+
+                    <!-- 唯一全局画布状态提示 -->
+                    <Border Grid.Row="3" Classes="chart-card" Padding="10,6">
+                        <TextBlock Text="{Binding StatusText}" Classes="helper" TextWrapping="Wrap"
+                                   AutomationProperties.Name="画布状态" />
+                    </Border>
                 </Grid>
             </Border>
 
-            <!-- 右：设置 + 题目表 -->
-            <Border Grid.Column="2" Classes="panel" Padding="12">
-                <ScrollViewer VerticalScrollBarVisibility="Auto">
-                    <StackPanel Spacing="12">
-                        <Border Classes="inspector-section">
-                            <StackPanel Spacing="10">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="模板设置" Classes="section-title" />
-                                    <TextBlock Grid.Column="1" Text="SETTINGS" Classes="eyebrow" />
+            <!-- 右：紧凑高密度四卡，避免双层 Padding 造成首屏裁切 -->
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto">
+                <StackPanel Spacing="8">
+                    <!-- 卡 1：本次作业基本配置 -->
+                    <Border Classes="panel" Padding="12,10">
+                        <StackPanel Spacing="7">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="本次作业信息" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="ASSIGNMENT" Classes="eyebrow" />
+                            </Grid>
+
+                            <Border Classes="segmented">
+                                <Grid ColumnDefinitions="*,*">
+                                    <Button Classes="segment" Classes.active="{Binding IsPaperMode}"
+                                            Content="原卷作答（同页）" Click="OnPaperMode"
+                                            AutomationProperties.Name="原卷作答" />
+                                    <Button Grid.Column="1" Classes="segment"
+                                            Classes.active="{Binding IsAnswerCardMode}"
+                                            Content="答题卡模式（按原卷判卡）" Click="OnAnswerCardMode"
+                                            AutomationProperties.Name="答题卡模式" />
                                 </Grid>
+                            </Border>
 
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="模板名称" Classes="field-label" />
+                            <Grid ColumnDefinitions="*,172" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="3">
+                                    <TextBlock Text="作业名称" Classes="field-label" />
                                     <TextBox Classes="field" Text="{Binding Name, Mode=TwoWay}"
-                                             AutomationProperties.Name="模板名称" />
+                                             PlaceholderText="例如：八年级数学周测一"
+                                             AutomationProperties.Name="作业名称" />
                                 </StackPanel>
-
-                                <StackPanel Spacing="4">
+                                <StackPanel Grid.Column="1" Spacing="3">
                                     <TextBlock Text="赋分方式" Classes="field-label" />
                                     <Border Classes="segmented">
                                         <Grid ColumnDefinitions="*,*">
@@ -162,10 +201,13 @@
                                         </Grid>
                                     </Border>
                                 </StackPanel>
+                            </Grid>
 
-                                <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                <StackPanel Grid.Column="0" Spacing="3">
                                     <TextBlock Text="答案来源" Classes="field-label" />
-                                    <ComboBox Classes="field" ItemsSource="{Binding AnswerSources}"
+                                    <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                              ItemsSource="{Binding AnswerSources}"
                                               SelectedItem="{Binding SelectedAnswerSourceOption, Mode=TwoWay}"
                                               AutomationProperties.Name="答案来源">
                                         <ComboBox.ItemTemplate>
@@ -174,19 +216,11 @@
                                             </DataTemplate>
                                         </ComboBox.ItemTemplate>
                                     </ComboBox>
-                                    <TextBlock Text="{Binding AnswerSourceHint}" Classes="helper"
-                                               TextWrapping="Wrap" />
                                 </StackPanel>
-
-                                <Button Classes="accent-outline" Content="导入答案卷…"
-                                        Click="OnImportAnswerSheet"
-                                        IsVisible="{Binding ShowImportAnswerSheet}"
-                                        AutomationProperties.Name="导入答案卷" />
-
-                                <StackPanel Spacing="4" IsVisible="{Binding ShowAnswerSheetForm}">
+                                <StackPanel Grid.Column="1" Spacing="3" IsVisible="{Binding ShowAnswerSheetForm}">
                                     <TextBlock Text="答案卷形态" Classes="field-label" />
                                     <Border Classes="segmented">
-                                        <Grid ColumnDefinitions="*,*">
+                                        <Grid ColumnDefinitions="Auto,Auto">
                                             <Button Classes="segment" Classes.active="{Binding IsSameLayoutForm}"
                                                     Content="同版式" Click="OnSameLayoutForm"
                                                     IsEnabled="{Binding CanEditAnswerSheetForm}"
@@ -199,158 +233,214 @@
                                         </Grid>
                                     </Border>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
+                                <Button Grid.Column="2" Classes="accent-outline" Content="导入答案卷…"
+                                        VerticalAlignment="Bottom"
+                                        Click="OnImportAnswerSheet"
+                                        IsVisible="{Binding ShowImportAnswerSheet}"
+                                        AutomationProperties.Name="导入答案卷" />
+                            </Grid>
+                            <TextBlock Text="{Binding AnswerSourceHint}" Classes="helper" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
 
-                        <Border Classes="inspector-section">
-                            <StackPanel Spacing="8">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="题目" Classes="section-title" />
-                                    <TextBlock Grid.Column="1" Text="QUESTIONS" Classes="eyebrow" />
-                                </Grid>
-                                <Grid ColumnDefinitions="70,*,52" ColumnSpacing="4">
-                                    <TextBlock Text="题号" Classes="field-label" />
-                                    <TextBlock Grid.Column="1" Text="答案" Classes="field-label" />
-                                    <TextBlock Grid.Column="2" Text="操作" Classes="field-label" />
-                                </Grid>
-                                <ListBox Classes="roster" ItemsSource="{Binding Questions}"
-                                          SelectedItem="{Binding SelectedQuestion, Mode=TwoWay}"
-                                          MaxHeight="220"
-                                          AutomationProperties.Name="题目列表">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="grading:GradingQuestionRow">
-                                            <Grid ColumnDefinitions="70,*,52" ColumnSpacing="4">
-                                                <Button Classes="question-cell"
-                                                        Classes.selected="{Binding IsSelected}"
-                                                        Margin="{Binding ListIndent}"
-                                                        Content="{Binding Id}" Click="OnSelectQuestion"
-                                                        Tag="{Binding}"
-                                                        AutomationProperties.Name="选择题目" />
-                                                <TextBox Grid.Column="1" Classes="field"
-                                                         Text="{Binding Answer, Mode=TwoWay}"
-                                                         PlaceholderText="标准答案（可留空）"
-                                                         AutomationProperties.Name="标准答案" />
-                                                <Button Grid.Column="2" Classes="ghost" Content="删除"
-                                                        Click="OnRemoveQuestion" Tag="{Binding}"
-                                                        AutomationProperties.Name="删除题目" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                            </StackPanel>
-                        </Border>
-
-                        <Border Classes="inspector-section" IsVisible="{Binding HasImportRows}">
-                            <StackPanel Spacing="8">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="答案卷确认" Classes="section-title" />
-                                    <TextBlock Grid.Column="1" Text="IMPORT" Classes="eyebrow" />
-                                </Grid>
-                                <TextBlock Text="按题号对齐；未读到的题留空，绝不挪用邻题答案。可先改再写入。"
-                                           Classes="helper" TextWrapping="Wrap" />
-                                <ListBox Classes="roster" ItemsSource="{Binding ImportRows}" MaxHeight="240"
-                                         AutomationProperties.Name="答案卷确认列表">
-                                    <ListBox.ItemTemplate>
-                                        <DataTemplate x:DataType="grading:GradingImportRow">
-                                            <Grid ColumnDefinitions="64,*,52" ColumnSpacing="4">
-                                                <Button Classes="question-cell" Content="{Binding QuestionId}"
-                                                        IsEnabled="False"
-                                                        AutomationProperties.Name="确认题号" />
-                                                <TextBox Grid.Column="1" Classes="field"
-                                                         Text="{Binding Answer, Mode=TwoWay}"
-                                                         PlaceholderText="标准答案（可留空）"
-                                                         AutomationProperties.Name="确认答案" />
-                                                <TextBlock Grid.Column="2" Text="{Binding StatusText}"
-                                                           Classes="helper" VerticalAlignment="Center" />
-                                            </Grid>
-                                        </DataTemplate>
-                                    </ListBox.ItemTemplate>
-                                </ListBox>
-                                <StackPanel Orientation="Horizontal" Spacing="8">
-                                    <Button Classes="primary" Content="写入模板" Click="OnConfirmImport"
-                                            AutomationProperties.Name="写入模板" />
-                                    <Button Classes="ghost" Content="取消" Click="OnCancelImport"
-                                            AutomationProperties.Name="取消写入" />
+                    <!-- 卡 2：答题卡模式专属「原卷理解」卡 -->
+                    <Border Classes="panel" Padding="12,10" IsVisible="{Binding IsAnswerCardMode}"
+                            BorderBrush="{StaticResource AccentBrush}">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="原卷题目与标准答案" Classes="section-title" />
+                                    <TextBlock Text="{Binding ReferencePaperStatusText}" Classes="helper"
+                                               TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
+                                <Button Grid.Column="1" Classes="accent-outline"
+                                        Content="识读原卷…"
+                                        VerticalAlignment="Center"
+                                        IsEnabled="{Binding !IsReferencePaperBusy}"
+                                        Click="OnImportReferencePaper"
+                                        AutomationProperties.Name="识读原卷" />
+                            </Grid>
 
-                        <Border Classes="inspector-section" IsVisible="{Binding HasSelectedQuestion}">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="选中题目" Classes="section-title" />
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="题号（支持小问，如 15.2）" Classes="field-label" />
+                            <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="46" MaxHeight="76"
+                                     Text="{Binding PaperContext, Mode=TwoWay}"
+                                     PlaceholderText="原卷背景与说明（如学科、题型分布与答题要求；也可点右上角识读原卷自动提取）"
+                                     AutomationProperties.Name="原卷背景说明" />
+
+                            <!-- 识读原卷后待在答题卡框区的题号芯片 -->
+                            <StackPanel Orientation="Horizontal" Spacing="6" IsVisible="{Binding HasUnboxedReferenceQuestions}">
+                                <TextBlock Text="待框选题：" Classes="field-label" VerticalAlignment="Center" />
+                                <ItemsControl ItemsSource="{Binding UnboxedReferenceQuestions}">
+                                    <ItemsControl.ItemsPanel>
+                                        <ItemsPanelTemplate>
+                                            <WrapPanel Orientation="Horizontal" />
+                                        </ItemsPanelTemplate>
+                                    </ItemsControl.ItemsPanel>
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="coreGrading:ExtractedReferenceQuestion">
+                                            <Button Classes="ghost" Margin="0,0,6,0" Padding="8,3"
+                                                    Click="OnPickReferenceQuestion" Tag="{Binding}">
+                                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                                    <TextBlock Text="{Binding Id, StringFormat='第{0}题'}"
+                                                               FontSize="11" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource AccentDeepBrush}" />
+                                                    <TextBlock Text="{Binding Answer}" FontSize="11"
+                                                               Foreground="{StaticResource MutedBrush}" />
+                                                </StackPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 卡 3：题目列表 + 内联批量设分 + 答案卷确认 -->
+                    <Border Classes="panel" Padding="12,10">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                    <TextBlock Text="题目" Classes="section-title" VerticalAlignment="Center" />
+                                    <TextBlock Text="QUESTIONS" Classes="eyebrow" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <TextBox x:Name="BulkScore" Classes="field" Width="58"
+                                             PlaceholderText="分值" AutomationProperties.Name="批量分值" />
+                                    <Button Classes="ghost" Content="统一分值" Click="OnSetAllScores"
+                                            AutomationProperties.Name="统一分值" />
+                                </StackPanel>
+                            </Grid>
+
+                            <ListBox Classes="roster" ItemsSource="{Binding Questions}"
+                                     SelectedItem="{Binding SelectedQuestion, Mode=TwoWay}"
+                                     MaxHeight="136"
+                                     AutomationProperties.Name="题目列表">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate x:DataType="grading:GradingQuestionRow">
+                                        <Grid ColumnDefinitions="50,*,42,60" ColumnSpacing="6">
+                                            <Button Classes="question-cell"
+                                                    Classes.selected="{Binding IsSelected}"
+                                                    Margin="{Binding ListIndent}"
+                                                    MinWidth="34" MinHeight="28" Padding="8,3"
+                                                    HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                    Content="{Binding Id}" Click="OnSelectQuestion"
+                                                    Tag="{Binding}"
+                                                    AutomationProperties.Name="选择题目" />
+                                            <TextBox Grid.Column="1" Classes="field"
+                                                     Text="{Binding Answer, Mode=TwoWay}"
+                                                     PlaceholderText="标准答案（可留空）"
+                                                     AutomationProperties.Name="标准答案" />
+                                            <TextBlock Grid.Column="2"
+                                                       Text="{Binding Score, StringFormat='{}{0:0.##}分'}"
+                                                       Classes="helper" VerticalAlignment="Center"
+                                                       HorizontalAlignment="Right" />
+                                            <Button Grid.Column="3" Classes="ghost" Content="删除"
+                                                    Padding="8,4" HorizontalAlignment="Stretch"
+                                                    Click="OnRemoveQuestion" Tag="{Binding}"
+                                                    AutomationProperties.Name="删除题目" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+
+                            <!-- 答案卷导入确认面板 -->
+                            <Border Classes="chart-card" IsVisible="{Binding HasImportRows}" Padding="8">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Text="答案卷确认" Classes="section-title" />
+                                        <TextBlock Grid.Column="1" Text="IMPORT" Classes="eyebrow" />
+                                    </Grid>
+                                    <TextBlock Text="按题号对齐；未读到的题留空，绝不挪用邻题答案。可先改再写入。"
+                                               Classes="helper" TextWrapping="Wrap" />
+                                    <ListBox Classes="roster" ItemsSource="{Binding ImportRows}" MaxHeight="160"
+                                             AutomationProperties.Name="答案卷确认列表">
+                                        <ListBox.ItemTemplate>
+                                            <DataTemplate x:DataType="grading:GradingImportRow">
+                                                <Grid ColumnDefinitions="54,*,52" ColumnSpacing="4">
+                                                    <Button Classes="question-cell" Content="{Binding QuestionId}"
+                                                            IsEnabled="False" MinWidth="34" MinHeight="26" Padding="8,2"
+                                                            AutomationProperties.Name="确认题号" />
+                                                    <TextBox Grid.Column="1" Classes="field"
+                                                             Text="{Binding Answer, Mode=TwoWay}"
+                                                             PlaceholderText="标准答案（可留空）"
+                                                             AutomationProperties.Name="确认答案" />
+                                                    <TextBlock Grid.Column="2" Text="{Binding StatusText}"
+                                                               Classes="helper" VerticalAlignment="Center" />
+                                                </Grid>
+                                            </DataTemplate>
+                                        </ListBox.ItemTemplate>
+                                    </ListBox>
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Classes="primary" Content="写入作业" Click="OnConfirmImport"
+                                                AutomationProperties.Name="写入作业" />
+                                        <Button Classes="ghost" Content="取消" Click="OnCancelImport"
+                                                AutomationProperties.Name="取消写入" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 卡 4：选中题目详情（支持原卷完整题面与评分细则） -->
+                    <Border Classes="panel" Padding="12,10" IsVisible="{Binding HasSelectedQuestion}">
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="选中题目详情" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="DETAIL" Classes="eyebrow" />
+                            </Grid>
+                            <Grid ColumnDefinitions="72,*,92" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="3">
+                                    <TextBlock Text="题号" Classes="field-label" />
                                     <TextBox Classes="field" Text="{Binding SelectedQuestion.Id, Mode=TwoWay}"
+                                             PlaceholderText="15.2"
                                              AutomationProperties.Name="题号" />
                                 </StackPanel>
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="题面" Classes="field-label" />
-                                    <TextBox Classes="field" Text="{Binding SelectedQuestion.Label, Mode=TwoWay}"
-                                             AutomationProperties.Name="题面" />
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Text="标准答案" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding SelectedQuestion.Answer, Mode=TwoWay}"
+                                             AutomationProperties.Name="选中题目的标准答案" />
                                 </StackPanel>
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="分值" Classes="field-label" />
+                                <StackPanel Grid.Column="2" Spacing="3">
+                                    <TextBlock Text="满分" Classes="field-label" />
                                     <NumericUpDown Classes="field" Minimum="0" Maximum="100" Increment="0.5"
                                                    FormatString="0.##"
                                                    Value="{Binding SelectedQuestion.Score, Mode=TwoWay}"
                                                    AutomationProperties.Name="分值" />
                                 </StackPanel>
-                                <StackPanel Spacing="4">
-                                    <TextBlock Text="标准答案" Classes="field-label" />
-                                    <TextBox Classes="field" Text="{Binding SelectedQuestion.Answer, Mode=TwoWay}"
-                                             AutomationProperties.Name="选中题目的标准答案" />
-                                </StackPanel>
+                            </Grid>
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="{Binding QuestionPromptLabel}" Classes="field-label" />
+                                <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
+                                         MinHeight="40" MaxHeight="72"
+                                         Text="{Binding SelectedQuestion.Label, Mode=TwoWay}"
+                                         PlaceholderText="填写完整题干或关键已知条件（答题卡模式下 AI 据此理解题目）"
+                                         AutomationProperties.Name="题面" />
                             </StackPanel>
-                        </Border>
-
-                        <Border Classes="inspector-section">
-                            <StackPanel Spacing="8">
-                                <TextBlock Text="批量设置" Classes="section-title" />
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <TextBox x:Name="BulkScore" Classes="field" Width="90"
-                                             PlaceholderText="分值" AutomationProperties.Name="批量分值" />
-                                    <Button Classes="ghost" Content="统一分值" Click="OnSetAllScores"
-                                            AutomationProperties.Name="统一分值" />
-                                </StackPanel>
-                                <ComboBox Classes="field" ItemsSource="{Binding AnswerSources}"
-                                          SelectedItem="{Binding BulkAnswerSourceOption, Mode=TwoWay}"
-                                          AutomationProperties.Name="批量答案来源">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate x:DataType="grading:GradingAnswerSourceOption">
-                                            <TextBlock Text="{Binding Label}" FontSize="11.5" />
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
-                                <Button Classes="ghost" Content="批量设置来源" Click="OnSetAllAnswerSources"
-                                        AutomationProperties.Name="批量设置来源" />
-                                <TextBlock Text="{Binding StatusText}" Classes="helper" TextWrapping="Wrap" />
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="评分细则 / 给分点（选填）" Classes="field-label" />
+                                <TextBox Classes="field" TextWrapping="Wrap"
+                                         Text="{Binding SelectedQuestion.Rubric, Mode=TwoWay}"
+                                         PlaceholderText="例如：写出公式得 1 分，等效分数也判全对"
+                                         AutomationProperties.Name="评分细则" />
                             </StackPanel>
-                        </Border>
-                    </StackPanel>
-                </ScrollViewer>
-            </Border>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
         </Grid>
 
-        <!-- 页脚 -->
-        <Border Grid.Row="2" Classes="panel" Padding="12,10">
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
-                <TextBlock Text="模板只写本机；不会覆盖导入来源。" Classes="helper"
+        <!-- 页脚：专注保存与完成 -->
+        <Border Grid.Row="2" Classes="panel" Padding="16,9">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
+                <TextBlock Text="作业信息只写本机；不会覆盖导入来源或学生原卷。" Classes="helper"
                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                <Button Grid.Column="1" Classes="ghost" Content="新建" Click="OnNew"
-                        AutomationProperties.Name="新建模板" />
-                <Button Grid.Column="2" Classes="ghost" Content="打开…" Click="OnOpen"
-                        AutomationProperties.Name="打开模板" />
-                <Button Grid.Column="3" Classes="ghost" Content="另存为…" Click="OnSaveAs"
-                        AutomationProperties.Name="另存为模板" />
-                <Button Grid.Column="4" Classes="ghost" Content="删除" Click="OnDelete"
-                        AutomationProperties.Name="删除模板" />
-                <TextBlock Grid.Column="5" Text="{Binding SaveHint}" Classes="helper"
+                <TextBlock Grid.Column="1" Text="{Binding SaveHint}" Classes="helper"
                            IsVisible="{Binding ShowSaveHint}" VerticalAlignment="Center"
                            TextTrimming="CharacterEllipsis" />
-                <Button Grid.Column="6" Classes="primary" Content="保存" Click="OnSave"
+                <Button Grid.Column="2" Classes="primary" Content="保存" Click="OnSave"
                         IsEnabled="{Binding CanSave}" IsDefault="True"
-                        AutomationProperties.Name="保存模板" />
-                <Button Grid.Column="7" Classes="accent-outline" Content="完成" Click="OnFinish"
+                        AutomationProperties.Name="保存作业" />
+                <Button Grid.Column="3" Classes="accent-outline" Content="完成" Click="OnFinish"
                         AutomationProperties.Name="完成并关闭编辑器" />
             </Grid>
         </Border>

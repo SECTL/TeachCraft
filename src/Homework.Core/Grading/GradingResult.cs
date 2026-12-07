@@ -14,10 +14,20 @@ public enum GradingVerdict
 }
 
 /// <summary>
+/// 大题内的单个小题 / 填空 / 作答步骤留痕：当一道框选区域包含多个小问或多项作答时，
+/// 渲染层与导出层据此逐项把 ✓ / ✕ / ✓/ 直接打在对应小题答案位置上。
+/// </summary>
+public sealed record GradingSubMark(
+    string? Label,
+    GradingVerdict Verdict,
+    NormalizedRect? AnswerRect = null);
+
+/// <summary>
 /// 一道题的批改结论。Rect / Score 由引擎从 GradingQuestion 抄进来，导出端只读本记录即可落笔。
 /// <para>
 /// TeacherNote 是老师对作答的评价，与模型的 Reason 分开存；ShowScore 来自模板 ScoreMode，
-/// 随结果走，导出端据此决定印不印分数；IsManual 表示老师逐题确认过的结论，批量操作不算。
+/// 随结果走，导出端据此决定印不印分数；IsManual 表示老师逐题确认过的结论，批量操作不算；
+/// SubMarks 不为空时可在同一道大题内为各小题分别落笔打勾或打叉。
 /// </para>
 /// </summary>
 public sealed record GradingResult(
@@ -36,8 +46,16 @@ public sealed record GradingResult(
     string? ReviewReason = null,
     string? TeacherNote = null,
     bool ShowScore = true,
-    bool IsManual = false)
+    bool IsManual = false,
+    NormalizedRect? AnswerRect = null,
+    IReadOnlyList<GradingSubMark>? SubMarks = null)
 {
+    /// <summary>落笔优先锚定区域：已知学生作答框时直接落在答案上，否则回退到整道题区域。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public NormalizedRect EffectiveMarkRect =>
+        AnswerRect is { IsUsable: true } ans ? ans.Clamp()
+        : SubMarks?.FirstOrDefault(s => s.AnswerRect is { IsUsable: true })?.AnswerRect is { IsUsable: true } subAns ? subAns.Clamp()
+        : Rect;
     /// <summary>
     /// 把一页的批改结果序列化成云存档旁车 JSON（枚举写成名字，方便老师日后打开阅读）；
     /// 没有结果时返回 null，不产出空旁车。云存档入口（todo 31）用它组装 <see cref="CloudArchivePaper"/>。
@@ -100,6 +118,13 @@ public sealed record GradingResult(
                 LooksUnreadable(reviewReason) || LooksUnreadable(reason))
                 needsReview = true;
 
+            var answerRect = verdict == GradingVerdict.Blank
+                ? null
+                : ReadAnswerRect(root);
+            var subMarks = verdict == GradingVerdict.Blank
+                ? null
+                : ReadSubMarks(root);
+
             return new GradingResult(
                 verdict,
                 ReadString(root, "student_answer"),
@@ -112,7 +137,9 @@ public sealed record GradingResult(
                 new NormalizedRect(0d, 0d, 0d, 0d),
                 0d,
                 NeedsManualReview: needsReview,
-                ReviewReason: reviewReason);
+                ReviewReason: reviewReason,
+                AnswerRect: answerRect,
+                SubMarks: subMarks);
         }
         catch (Exception)
         {
@@ -182,6 +209,94 @@ public sealed record GradingResult(
                 _ => null,
             }
             : null;
+
+    private static NormalizedRect? ReadAnswerRect(JsonElement root)
+    {
+        foreach (var key in new[] { "answer_rect", "answerRect", "answer_region", "answerRegion" })
+        {
+            if (!root.TryGetProperty(key, out var node)) continue;
+            var parsed = ParseNormalizedRect(node);
+            if (parsed is not null) return parsed;
+        }
+        return null;
+    }
+
+    private static IReadOnlyList<GradingSubMark>? ReadSubMarks(JsonElement root)
+    {
+        foreach (var key in new[] { "sub_marks", "subMarks", "sub_verdicts", "subVerdicts", "sub_questions", "subQuestions" })
+        {
+            if (!root.TryGetProperty(key, out var arr) || arr.ValueKind != JsonValueKind.Array)
+                continue;
+
+            var list = new List<GradingSubMark>();
+            foreach (var item in arr.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object) continue;
+                var verdictRaw = ReadString(item, "verdict");
+                if (string.IsNullOrWhiteSpace(verdictRaw)
+                    || !Enum.TryParse<GradingVerdict>(verdictRaw.Trim(), ignoreCase: true, out var subVerdict)
+                    || !Enum.IsDefined(subVerdict))
+                    continue;
+
+                var label = ReadString(item, "label")
+                    ?? ReadString(item, "id")
+                    ?? ReadString(item, "sub_id")
+                    ?? ReadString(item, "subId");
+                var subRect = subVerdict == GradingVerdict.Blank ? null : ReadAnswerRect(item);
+                list.Add(new GradingSubMark(
+                    string.IsNullOrWhiteSpace(label) ? null : label.Trim(),
+                    subVerdict,
+                    subRect));
+            }
+            if (list.Count > 0) return list;
+        }
+        return null;
+    }
+
+    private static NormalizedRect? ParseNormalizedRect(JsonElement node)
+    {
+        if (node.ValueKind == JsonValueKind.Array && node.GetArrayLength() >= 4)
+        {
+            if (TryGetFiniteDouble(node[0], out var x)
+                && TryGetFiniteDouble(node[1], out var y)
+                && TryGetFiniteDouble(node[2], out var w)
+                && TryGetFiniteDouble(node[3], out var h))
+            {
+                var rect = new NormalizedRect(x, y, w, h).Clamp();
+                return rect.IsUsable ? rect : null;
+            }
+            return null;
+        }
+
+        if (node.ValueKind == JsonValueKind.Object)
+        {
+            if (TryReadNumber(node, "x", out var x)
+                && TryReadNumber(node, "y", out var y)
+                && TryReadNumber(node, "width", out var w)
+                && TryReadNumber(node, "height", out var h))
+            {
+                var rect = new NormalizedRect(x, y, w, h).Clamp();
+                return rect.IsUsable ? rect : null;
+            }
+        }
+        return null;
+    }
+
+    private static bool TryReadNumber(JsonElement obj, string name, out double value)
+    {
+        if (obj.TryGetProperty(name, out var prop))
+            return TryGetFiniteDouble(prop, out value);
+        value = 0;
+        return false;
+    }
+
+    private static bool TryGetFiniteDouble(JsonElement el, out double value)
+    {
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out value) && double.IsFinite(value))
+            return true;
+        value = 0;
+        return false;
+    }
 
     private static bool LooksUnreadable(string? text) =>
         text is not null &&

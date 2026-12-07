@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Homework.Core;
 using Homework.Core.Grading;
@@ -13,10 +14,9 @@ namespace TeachCraft.Mcp;
 
 /// <summary>
 /// WorkBuddy / MCP 与「辑册 · WorkFolio」深度协同处理器：
-/// 1) 读取批次完整页面/名单/区域/模板详情（<c>homework_get_batch_details</c>）；
-/// 2) 解码并按框选区域裁剪高清 PNG 供智能体视觉识别（<c>homework_prepare_page_crops</c>）；
-/// 3) 上报实时子代理进度（<c>homework_report_external_progress</c>）；
-/// 4) 通过领域模型写回 AI 匹配/待确认建议/原因/背面顺延（<c>homework_apply_ai_matches</c>）与 AI 逐题批改结果（<c>homework_apply_ai_gradings</c>），并原子写入同步信号通知已打开的辑册窗口实时刷新可视化。
+/// 1) 优先通过本地 Live NamedPipe IPC 拉起并操控运行中的「辑册」窗口（<c>homework_visual_ai_match</c> / <c>homework_visual_ai_grade</c>）；
+/// 2) 需 WorkBuddy 子代理视觉识读时，使用 <c>homework_inspect_live_page</c> 同步切页画布并纯内存内联返回 PNG 图像块（零临时目录落盘）；
+/// 3) 通过 <c>homework_apply_ai_matches</c> / <c>homework_apply_ai_gradings</c> 直接实时写入在屏工作区（进撤销栈）或在离线时持久化快照与进度信号。
 /// </summary>
 internal static class TeachCraftMcpHomeworkSync
 {
@@ -41,7 +41,501 @@ internal static class TeachCraftMcpHomeworkSync
 
         var onlyUnmatched = TeachCraftMcpTools.GetBool(args, "onlyUnmatched") ?? false;
         var includeGradingDetails = TeachCraftMcpTools.GetBool(args, "includeGradingDetails") ?? false;
+        return McpToolCallResult.Json(BuildBatchDetailsObject(batch, env, onlyUnmatched, includeGradingDetails));
+    }
 
+    public static async Task<McpToolCallResult> RunVisualAiMatchAsync(
+        TeachCraftMcpEnvironment env, JsonObject args, CancellationToken token, McpActivityTracker? tracker = null)
+    {
+        var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
+        HomeworkBatch? batch;
+        try
+        {
+            batch = TeachCraftMcpTools.ResolveBatch(
+                batchStore,
+                TeachCraftMcpTools.GetString(args, "batchId"),
+                TeachCraftMcpTools.GetString(args, "batchName"));
+        }
+        catch (HomeworkException ex)
+        {
+            return McpToolCallResult.Fail(ex.Message);
+        }
+
+        if (batch is null)
+            return McpToolCallResult.Fail("找不到指定的作业批次。");
+
+        var useBuiltin = TeachCraftMcpTools.GetBool(args, "useBuiltinWhenAvailable") ?? true;
+        var autoPair = TeachCraftMcpTools.GetBool(args, "autoPairContinuation") ?? false;
+        var bringToFront = TeachCraftMcpTools.GetBool(args, "bringToFront") ?? true;
+        var liveClient = env.ResolveLiveClient();
+
+        var openResp = await liveClient.TrySendAsync(
+            new HomeworkLiveRequest(
+                Action: HomeworkLiveActions.OpenBatch,
+                BatchId: batch.Id,
+                BatchName: batch.Name,
+                BringToFront: bringToFront),
+            token).ConfigureAwait(false);
+
+        var liveUiConnected = openResp is { Ok: true };
+        var builtinAvailable = liveUiConnected
+            && (openResp!.Data?["hasAiMatchConfigured"]?.GetValue<bool>() ?? false)
+            && (openResp.Data?["matchRegionSet"]?.GetValue<bool>() ?? false);
+
+        if (useBuiltin && builtinAvailable)
+        {
+            tracker?.PublishCustom(
+                batchId: batch.Id,
+                action: "match-progress",
+                phase: "matching",
+                stepTitle: "已切入软件原生可视化 AI 匹配",
+                summaryText: $"正在知微「辑册」窗口内直接执行「{batch.Name}」AI 匹配…",
+                focusLabel: batch.Name,
+                toolName: "homework_visual_ai_match",
+                isRunning: true,
+                completedCount: 0,
+                totalCount: Math.Max(1, batch.UnmatchedCount));
+
+            var builtinResp = await liveClient.TrySendAsync(
+                new HomeworkLiveRequest(
+                    Action: HomeworkLiveActions.TriggerBuiltinMatching,
+                    BatchId: batch.Id,
+                    BatchName: batch.Name,
+                    BringToFront: bringToFront,
+                    AutoPairContinuation: autoPair),
+                token).ConfigureAwait(false);
+
+            if (builtinResp is { Ok: true })
+            {
+                tracker?.PublishCustom(
+                    batchId: batch.Id,
+                    action: "match",
+                    phase: "done",
+                    stepTitle: "软件内置 AI 匹配已完成",
+                    summaryText: builtinResp.Message ?? $"「{batch.Name}」已在辑册窗口完成匹配。",
+                    focusLabel: batch.Name,
+                    toolName: "homework_visual_ai_match",
+                    isRunning: false,
+                    matchedCount: builtinResp.Data?["matchedCount"]?.GetValue<int>() ?? 0,
+                    suggestedCount: builtinResp.Data?["suggestedCount"]?.GetValue<int>() ?? 0,
+                    unmatchedCount: builtinResp.Data?["unmatchedCount"]?.GetValue<int>() ?? 0);
+
+                return McpToolCallResult.Json(new
+                {
+                    executedInApp = true,
+                    mode = "software_builtin",
+                    liveUiConnected = true,
+                    code = builtinResp.Code,
+                    message = builtinResp.Message,
+                    result = builtinResp.Data,
+                });
+            }
+        }
+
+        // 若当前无法直接运行软件内置引擎（如软件尚未配置 API 或尚未框选姓名区），切换到 WorkBuddy 实时联动视觉模式：
+        // 禁止复制任何 PNG 到临时目录，子代理必须通过 homework_inspect_live_page 在内存里取图并同步定位软件页面。
+        var details = BuildBatchDetailsObject(batch, env, onlyUnmatched: true, includeGradingDetails: false);
+        var builtinReason = !liveUiConnected
+            ? "未检测到正在运行的知微桌面端窗口，已保留本机实时同步。"
+            : !(openResp!.Data?["hasAiMatchConfigured"]?.GetValue<bool>() ?? false)
+                ? "软件「批改设置」未配置或未开启 AI 匹配接口，将由 WorkBuddy 并行子代理通过软件画布联动完成。"
+                : !(openResp.Data?["matchRegionSet"]?.GetValue<bool>() ?? false)
+                    ? "当前批次尚未框选姓名匹配区域，将由 WorkBuddy 子代理通过软件实时联动模式整页识读并自动补充 MatchRegion。"
+                    : "已切换为 WorkBuddy 实时视觉联动模式。";
+
+        return McpToolCallResult.Json(new
+        {
+            executedInApp = false,
+            mode = "workbuddy_live_visual",
+            liveUiConnected,
+            builtinNotUsedReason = builtinReason,
+            workflow = new
+            {
+                doNotCopyFilesToTempDir = true,
+                inspectTool = "homework_inspect_live_page",
+                commitTool = "homework_apply_ai_matches",
+                instruction = "请按最多子代理并行拆分页 GUID；每个子代理禁止复制图片到临时目录，必须直接调用 homework_inspect_live_page（每次 1–3 页）同步切换软件窗口当前页并在内存获得 PNG，识别姓名/学号后立即调用 homework_apply_ai_matches（流式阶段传 keepRunning:true，最后一批传 keepRunning:false）实时写入软件撤销栈。",
+            },
+            details,
+        });
+    }
+
+    public static async Task<McpToolCallResult> RunVisualAiGradeAsync(
+        TeachCraftMcpEnvironment env, JsonObject args, CancellationToken token, McpActivityTracker? tracker = null)
+    {
+        var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
+        HomeworkBatch? batch;
+        try
+        {
+            batch = TeachCraftMcpTools.ResolveBatch(
+                batchStore,
+                TeachCraftMcpTools.GetString(args, "batchId"),
+                TeachCraftMcpTools.GetString(args, "batchName"));
+        }
+        catch (HomeworkException ex)
+        {
+            return McpToolCallResult.Fail(ex.Message);
+        }
+
+        if (batch is null)
+            return McpToolCallResult.Fail("找不到指定的作业批次。");
+
+        var useBuiltin = TeachCraftMcpTools.GetBool(args, "useBuiltinWhenAvailable") ?? true;
+        var bringToFront = TeachCraftMcpTools.GetBool(args, "bringToFront") ?? true;
+        Guid? templateId = Guid.TryParse(TeachCraftMcpTools.GetString(args, "templateId"), out var tid) ? tid : null;
+        var liveClient = env.ResolveLiveClient();
+
+        var openResp = await liveClient.TrySendAsync(
+            new HomeworkLiveRequest(
+                Action: HomeworkLiveActions.OpenBatch,
+                BatchId: batch.Id,
+                BatchName: batch.Name,
+                TemplateId: templateId,
+                BringToFront: bringToFront),
+            token).ConfigureAwait(false);
+
+        var liveUiConnected = openResp is { Ok: true };
+        var builtinAvailable = liveUiConnected
+            && (openResp!.Data?["hasAiGradeConfigured"]?.GetValue<bool>() ?? false);
+
+        if (useBuiltin && builtinAvailable)
+        {
+            tracker?.PublishCustom(
+                batchId: batch.Id,
+                action: "grade-progress",
+                phase: "grading",
+                stepTitle: "已切入软件原生可视化 AI 批改",
+                summaryText: $"正在知微「辑册」窗口内直接执行「{batch.Name}」AI 批改…",
+                focusLabel: batch.Name,
+                toolName: "homework_visual_ai_grade",
+                isRunning: true,
+                completedCount: 0,
+                totalCount: Math.Max(1, batch.Pages.Count));
+
+            var builtinResp = await liveClient.TrySendAsync(
+                new HomeworkLiveRequest(
+                    Action: HomeworkLiveActions.TriggerBuiltinGrading,
+                    BatchId: batch.Id,
+                    BatchName: batch.Name,
+                    TemplateId: templateId,
+                    BringToFront: bringToFront),
+                token).ConfigureAwait(false);
+
+            if (builtinResp is { Ok: true })
+            {
+                tracker?.PublishCustom(
+                    batchId: batch.Id,
+                    action: "grade",
+                    phase: "done",
+                    stepTitle: "软件内置 AI 批改已完成",
+                    summaryText: builtinResp.Message ?? $"「{batch.Name}」已在辑册窗口完成批改。",
+                    focusLabel: batch.Name,
+                    toolName: "homework_visual_ai_grade",
+                    isRunning: false,
+                    gradedCount: batch.Pages.Count);
+
+                return McpToolCallResult.Json(new
+                {
+                    executedInApp = true,
+                    mode = "software_builtin",
+                    liveUiConnected = true,
+                    code = builtinResp.Code,
+                    message = builtinResp.Message,
+                    result = builtinResp.Data,
+                });
+            }
+        }
+
+        var details = BuildBatchDetailsObject(batch, env, onlyUnmatched: false, includeGradingDetails: true);
+        return McpToolCallResult.Json(new
+        {
+            executedInApp = false,
+            mode = "workbuddy_live_visual",
+            liveUiConnected,
+            workflow = new
+            {
+                doNotCopyFilesToTempDir = true,
+                inspectTool = "homework_inspect_live_page",
+                commitTool = "homework_apply_ai_gradings",
+                instruction = "禁止复制图片到临时目录！请并行子代理直接调用 homework_inspect_live_page(mode:\"templateQuestions\" 或 \"fullPage\") 在内存获图并实时切换软件当前页，识别后立即调用 homework_apply_ai_gradings 写入当前软件画布与撤销栈（同时尽量传入 cropAnswerRect 或 answerRect 定位学生答案，使勾叉留痕直接打在答案上）。",
+            },
+            details,
+        });
+    }
+
+    public static async Task<McpToolCallResult> RunInspectLivePageAsync(
+        TeachCraftMcpEnvironment env, JsonObject args, CancellationToken token, McpActivityTracker? tracker = null)
+    {
+        var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
+        HomeworkBatch? batch;
+        try
+        {
+            batch = TeachCraftMcpTools.ResolveBatch(
+                batchStore,
+                TeachCraftMcpTools.GetString(args, "batchId"),
+                TeachCraftMcpTools.GetString(args, "batchName"));
+        }
+        catch (HomeworkException ex)
+        {
+            return McpToolCallResult.Fail(ex.Message);
+        }
+
+        if (batch is null)
+            return McpToolCallResult.Fail("找不到指定的作业批次。");
+
+        var requestedMode = (TeachCraftMcpTools.GetString(args, "mode") ?? "matchRegion").Trim();
+        if (!string.Equals(requestedMode, "matchRegion", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(requestedMode, "fullPage", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(requestedMode, "templateQuestions", StringComparison.OrdinalIgnoreCase))
+        {
+            return McpToolCallResult.Fail("mode 仅支持 matchRegion、fullPage 或 templateQuestions。");
+        }
+
+        var effectiveMode = requestedMode;
+        string? modeFallbackNote = null;
+        if (string.Equals(requestedMode, "matchRegion", StringComparison.OrdinalIgnoreCase) &&
+            (batch.MatchRegion is not { } || !batch.MatchRegion.IsUsable))
+        {
+            effectiveMode = "fullPage";
+            modeFallbackNote = "尚未框选 MatchRegion，已自动转为整页视图以便辨认姓名并返回建议 matchRegion。";
+        }
+
+        GradingTemplate? template = null;
+        if (string.Equals(effectiveMode, "templateQuestions", StringComparison.OrdinalIgnoreCase))
+        {
+            var templateStore = new FileGradingTemplateStore(env.TemplatesDirectory);
+            template = TeachCraftMcpTools.ResolveTemplate(
+                templateStore, batch, TeachCraftMcpTools.GetString(args, "templateId"))
+                ?? TeachCraftMcpTools.SafeListTemplates(templateStore).FirstOrDefault();
+            if (template is null || template.Questions.Count == 0)
+            {
+                effectiveMode = "fullPage";
+                modeFallbackNote = "未找到包含题框的布置作业信息，已自动返回整页视图。";
+            }
+        }
+
+        var wantedIds = new List<Guid>();
+        var singleIdRaw = TeachCraftMcpTools.GetString(args, "pageId");
+        if (!string.IsNullOrWhiteSpace(singleIdRaw))
+        {
+            if (!Guid.TryParse(singleIdRaw.Trim(), out var pid))
+                return McpToolCallResult.Fail($"pageId 无效：{singleIdRaw}");
+            wantedIds.Add(pid);
+        }
+        foreach (var raw in TeachCraftMcpTools.GetStringArray(args, "pageIds"))
+        {
+            if (!Guid.TryParse(raw.Trim(), out var pid))
+                return McpToolCallResult.Fail($"pageIds 中存在无效 GUID：{raw}");
+            if (!wantedIds.Contains(pid))
+                wantedIds.Add(pid);
+        }
+
+        List<HomeworkPage> targets;
+        if (wantedIds.Count > 0)
+        {
+            var idSet = wantedIds.Take(4).ToHashSet();
+            targets = batch.Pages.OrderBy(p => p.Index).Where(p => idSet.Contains(p.Id)).ToList();
+        }
+        else
+        {
+            var nextUnmatched = batch.Pages.OrderBy(p => p.Index).FirstOrDefault(p => p.StudentId is null)
+                ?? batch.Pages.OrderBy(p => p.Index).FirstOrDefault();
+            targets = nextUnmatched is not null ? [nextUnmatched] : [];
+        }
+
+        if (targets.Count == 0)
+            return McpToolCallResult.Fail("当前批次中没有可查看的作业页。");
+
+        var firstPage = targets[0];
+        var workerId = TeachCraftMcpTools.GetString(args, "workerId")?.Trim();
+        if (string.IsNullOrEmpty(workerId)) workerId = "W1";
+        var statusText = TeachCraftMcpTools.GetString(args, "statusText")?.Trim();
+        if (string.IsNullOrEmpty(statusText))
+            statusText = string.Equals(effectiveMode, "templateQuestions", StringComparison.OrdinalIgnoreCase)
+                ? $"正在软件画布查看第 {firstPage.Index + 1} 页题目"
+                : $"正在软件画布查看第 {firstPage.Index + 1} 页姓名框";
+        var parallelAgents = Math.Clamp(TeachCraftMcpTools.GetInt(args, "parallelAgents") ?? 1, 1, 64);
+        var completedCount = Math.Max(0, TeachCraftMcpTools.GetInt(args, "completedCount") ?? batch.Pages.Count(p => p.StudentId is not null));
+        var totalCount = Math.Max(completedCount, TeachCraftMcpTools.GetInt(args, "totalCount") ?? batch.Pages.Count);
+        var bringToFront = TeachCraftMcpTools.GetBool(args, "bringToFront") ?? false;
+
+        var workerBadge = new ExternalSubagentWorker(workerId, firstPage.UnknownLabel, statusText, "running", firstPage.Id);
+        var actionKind = string.Equals(effectiveMode, "templateQuestions", StringComparison.OrdinalIgnoreCase)
+            ? "grade-progress"
+            : "match-progress";
+        var phaseKind = string.Equals(effectiveMode, "templateQuestions", StringComparison.OrdinalIgnoreCase)
+            ? "grading"
+            : "matching";
+        var stepTitle = $"WorkBuddy {workerId} 正在软件画布实时看页";
+        var summaryText = $"{workerId} 正在软件内检查「{firstPage.UnknownLabel}」：{statusText}";
+
+        var signal = new ExternalBatchSyncSignal(
+            BatchId: batch.Id,
+            Source: "workbuddy-mcp",
+            Action: actionKind,
+            UpdatedAtUtc: DateTimeOffset.UtcNow,
+            SummaryText: summaryText,
+            CompletedCount: completedCount,
+            TotalCount: totalCount,
+            MatchedCount: batch.Pages.Count(p => p.StudentId is not null && p.MatchSuggestion is not { NeedsConfirmation: true }),
+            SuggestedCount: batch.Pages.Count(p => p.MatchSuggestion is { NeedsConfirmation: true }),
+            UnmatchedCount: batch.UnmatchedCount,
+            HighlightPageId: firstPage.Id,
+            Phase: phaseKind,
+            ParallelAgentCount: parallelAgents,
+            CurrentStepTitle: stepTitle,
+            CurrentFocusLabel: $"{batch.Name} · 第 {firstPage.Index + 1} 页",
+            ToolName: "homework_inspect_live_page",
+            IsRunning: true,
+            ActivePageIds: targets.Select(t => t.Id).ToArray(),
+            RecentEntries:
+            [
+                new ExternalActivityEntry(DateTimeOffset.Now.ToString("HH:mm:ss"), workerId, firstPage.UnknownLabel, statusText, "neutral", firstPage.Id),
+            ],
+            Workers: [workerBadge]);
+
+        tracker?.PublishCustom(
+            batchId: batch.Id,
+            action: signal.Action,
+            phase: signal.Phase,
+            stepTitle: signal.CurrentStepTitle,
+            summaryText: signal.SummaryText,
+            focusLabel: signal.CurrentFocusLabel,
+            toolName: signal.ToolName,
+            isRunning: true,
+            completedCount: signal.CompletedCount,
+            totalCount: signal.TotalCount,
+            matchedCount: signal.MatchedCount,
+            suggestedCount: signal.SuggestedCount,
+            unmatchedCount: signal.UnmatchedCount,
+            parallelAgentCount: parallelAgents,
+            highlightPageId: firstPage.Id,
+            activePageIds: signal.ActivePageIds,
+            prependEntries: signal.RecentEntries,
+            workers: signal.Workers);
+
+        var signalPayload = JsonSerializer.SerializeToNode(signal, HomeworkLiveIpc.WireOptions) as JsonObject;
+        var focusResp = await env.ResolveLiveClient().TrySendAsync(
+            new HomeworkLiveRequest(
+                Action: HomeworkLiveActions.FocusPage,
+                BatchId: batch.Id,
+                BatchName: batch.Name,
+                PageId: firstPage.Id,
+                BringToFront: bringToFront,
+                Payload: signalPayload is null ? null : new JsonObject { ["signal"] = signalPayload }),
+            token).ConfigureAwait(false);
+
+        var maxEdge = Math.Clamp(TeachCraftMcpTools.GetInt(args, "maxEdge") ?? 1200, 200, 2200);
+        var images = new List<McpImageContent>();
+        var items = new List<object>();
+        var skipped = new List<object>();
+
+        foreach (var page in targets)
+        {
+            token.ThrowIfCancellationRequested();
+            if (string.IsNullOrWhiteSpace(page.SourcePath) || !File.Exists(page.SourcePath))
+            {
+                skipped.Add(new { pageId = page.Id, index = page.Index + 1, reason = "找不到源文件。" });
+                continue;
+            }
+
+            try
+            {
+                var decodeEdge = string.Equals(effectiveMode, "fullPage", StringComparison.OrdinalIgnoreCase)
+                    ? maxEdge
+                    : Math.Max(maxEdge, RosterMatchOptions.MaxEdge);
+                using var decoded = PageImageDecoder.DecodePage(page, decodeEdge, RosterMatchOptions.PdfDpi);
+
+                if (string.Equals(effectiveMode, "matchRegion", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var crop = GradingRegionCropper.Crop(
+                        decoded.Bitmap, batch.MatchRegion!, RosterMatchOptions.MarginRatio, maxEdge);
+                    images.Add(new McpImageContent("image/png", EncodePngBase64(crop)));
+                    items.Add(new
+                    {
+                        imageIndex = images.Count - 1,
+                        pageId = page.Id,
+                        index = page.Index + 1,
+                        label = page.UnknownLabel,
+                        mode = effectiveMode,
+                        pixelWidth = crop.Width,
+                        pixelHeight = crop.Height,
+                    });
+                }
+                else if (string.Equals(effectiveMode, "templateQuestions", StringComparison.OrdinalIgnoreCase) && template is not null)
+                {
+                    foreach (var question in template.Questions)
+                    {
+                        if (!question.Rect.IsUsable) continue;
+                        using var crop = GradingRegionCropper.Crop(
+                            decoded.Bitmap, question.Rect, RosterMatchOptions.MarginRatio, maxEdge);
+                        images.Add(new McpImageContent("image/png", EncodePngBase64(crop)));
+                        items.Add(new
+                        {
+                            imageIndex = images.Count - 1,
+                            pageId = page.Id,
+                            index = page.Index + 1,
+                            label = page.UnknownLabel,
+                            questionId = question.Id,
+                            questionLabel = question.Label,
+                            standardAnswer = question.Answer,
+                            rubric = question.Rubric,
+                            workMode = template.WorkMode.ToString(),
+                            paperContext = template.PaperContext,
+                            questionRect = question.Rect,
+                            cropPageRect = GradingRegionCropper.ExpandedRect(question.Rect, RosterMatchOptions.MarginRatio),
+                            pixelWidth = crop.Width,
+                            pixelHeight = crop.Height,
+                        });
+                    }
+                }
+                else
+                {
+                    images.Add(new McpImageContent("image/png", EncodePngBase64(decoded.Bitmap)));
+                    items.Add(new
+                    {
+                        imageIndex = images.Count - 1,
+                        pageId = page.Id,
+                        index = page.Index + 1,
+                        label = page.UnknownLabel,
+                        mode = effectiveMode,
+                        pixelWidth = decoded.Width,
+                        pixelHeight = decoded.Height,
+                    });
+                }
+            }
+            catch (Exception ex)
+            {
+                skipped.Add(new
+                {
+                    pageId = page.Id,
+                    index = page.Index + 1,
+                    reason = ex is HomeworkException ? ex.Message : ErrorText.Describe(ex, "读取页面图像"),
+                });
+            }
+        }
+
+        var metaPayload = new
+        {
+            batchId = batch.Id,
+            batchName = batch.Name,
+            effectiveMode,
+            modeFallbackNote,
+            liveUiFocused = focusResp is { Ok: true },
+            inMemoryImageCount = images.Count,
+            tempFilesCreated = 0,
+            items,
+            skipped,
+        };
+
+        return images.Count > 0
+            ? McpToolCallResult.JsonWithImages(metaPayload, images)
+            : McpToolCallResult.Json(metaPayload);
+    }
+
+    private static object BuildBatchDetailsObject(
+        HomeworkBatch batch, TeachCraftMcpEnvironment env, bool onlyUnmatched, bool includeGradingDetails)
+    {
         var classById = batch.Classes.ToDictionary(c => c.Id, c => c.Name);
         var studentById = batch.Students.ToDictionary(s => s.Id);
         var pageCountByStudent = batch.Pages
@@ -110,6 +604,12 @@ internal static class TeachCraftMcpHomeworkSync
                                     needsManualReview = kv.Value.NeedsManualReview,
                                     reviewReason = kv.Value.ReviewReason,
                                     isManual = kv.Value.IsManual,
+                                    subMarks = kv.Value.SubMarks?.Select(s => new
+                                    {
+                                        s.Label,
+                                        verdict = s.Verdict.ToString(),
+                                        s.AnswerRect,
+                                    }),
                                 })
                         : null,
                 };
@@ -122,6 +622,9 @@ internal static class TeachCraftMcpHomeworkSync
             {
                 templateId = t.Id,
                 name = t.Name,
+                workMode = t.WorkMode.ToString(),
+                paperContext = t.PaperContext,
+                referencePaperName = t.ReferencePaperName,
                 answerSource = t.AnswerSource.ToString(),
                 scoreMode = t.ScoreMode.ToString(),
                 questionCount = t.Questions.Count,
@@ -130,13 +633,14 @@ internal static class TeachCraftMcpHomeworkSync
                     id = q.Id,
                     label = q.Label,
                     standardAnswer = q.Answer,
+                    rubric = q.Rubric,
                     maxScore = q.Score,
                     region = SerializeRect(q.Rect),
                 }).ToArray(),
             })
             .ToArray();
 
-        return McpToolCallResult.Json(new
+        return new
         {
             batch = new
             {
@@ -155,7 +659,7 @@ internal static class TeachCraftMcpHomeworkSync
             roster,
             pages,
             templates,
-        });
+        };
     }
 
     public static McpToolCallResult RunPreparePageCrops(
@@ -209,7 +713,7 @@ internal static class TeachCraftMcpHomeworkSync
             }
 
             if (template is null || template.Questions.Count == 0)
-                return McpToolCallResult.Fail("mode 为 templateQuestions 时需要已保存且包含题目的批改模板（请传 templateId 或先保存模板）。");
+                return McpToolCallResult.Fail("mode 为 templateQuestions 时需要已保存且包含题目的布置作业信息（请传 templateId 或先在「布置作业…」保存）。");
         }
 
         var pageIdsRaw = TeachCraftMcpTools.GetStringArray(args, "pageIds");
@@ -262,7 +766,16 @@ internal static class TeachCraftMcpHomeworkSync
                     completedCount: i,
                     totalCount: targets.Count,
                     highlightPageId: page.Id,
-                    activePageIds: [page.Id]);
+                    activePageIds: [page.Id],
+                    workers:
+                    [
+                        new ExternalSubagentWorker(
+                            WorkerId: "裁剪",
+                            TargetLabel: page.UnknownLabel,
+                            StatusText: $"提取 {mode} 高清图 ({i + 1}/{targets.Count})",
+                            State: "running",
+                            PageId: page.Id),
+                    ]);
             }
 
             if (string.IsNullOrWhiteSpace(page.SourcePath) || !File.Exists(page.SourcePath))
@@ -377,8 +890,8 @@ internal static class TeachCraftMcpHomeworkSync
         });
     }
 
-    public static McpToolCallResult RunReportExternalProgress(
-        TeachCraftMcpEnvironment env, JsonObject args, McpActivityTracker? tracker = null)
+    public static async Task<McpToolCallResult> RunReportExternalProgressAsync(
+        TeachCraftMcpEnvironment env, JsonObject args, CancellationToken token, McpActivityTracker? tracker = null)
     {
         var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
         HomeworkBatch? batch;
@@ -438,6 +951,48 @@ internal static class TeachCraftMcpHomeworkSync
             }
         }
 
+        var customWorkers = new List<ExternalSubagentWorker>();
+        if (args.TryGetPropertyValue("workers", out var workersNode) && workersNode is JsonArray workersArr)
+        {
+            var idx = 0;
+            foreach (var item in workersArr.Take(12))
+            {
+                if (item is not JsonObject obj) continue;
+                idx++;
+                var wid = TeachCraftMcpTools.GetString(obj, "workerId")?.Trim();
+                if (string.IsNullOrEmpty(wid)) wid = $"W{idx}";
+                var target = TeachCraftMcpTools.GetString(obj, "targetLabel") ?? batch.Name;
+                var status = TeachCraftMcpTools.GetString(obj, "statusText") ?? "处理中…";
+                var state = TeachCraftMcpTools.GetString(obj, "state") ?? (phase == "done" ? "done" : "running");
+                Guid? workerPageId = Guid.TryParse(TeachCraftMcpTools.GetString(obj, "pageId"), out var wp) ? wp : null;
+                customWorkers.Add(new ExternalSubagentWorker(wid, target, status, state, workerPageId));
+            }
+        }
+        else if (phase != "done")
+        {
+            if (activePageIds.Count > 0)
+            {
+                var defaultStatus = action == "grade-progress" ? "并发看图批改中…" : "并发识别姓名中…";
+                for (var i = 0; i < Math.Min(8, activePageIds.Count); i++)
+                {
+                    var pid = activePageIds[i];
+                    var page = batch.Pages.FirstOrDefault(p => p.Id == pid);
+                    customWorkers.Add(new ExternalSubagentWorker(
+                        $"W{i + 1}",
+                        page?.UnknownLabel ?? $"第 {i + 1} 页",
+                        defaultStatus,
+                        "running",
+                        pid));
+                }
+            }
+            else if (parallelAgents > 0)
+            {
+                var defaultStatus = action == "grade-progress" ? "并行批改分片中…" : "并行识别分片中…";
+                for (var i = 0; i < Math.Min(8, parallelAgents); i++)
+                    customWorkers.Add(new ExternalSubagentWorker($"W{i + 1}", batch.Name, defaultStatus, "running"));
+            }
+        }
+
         var stepTitle = parallelAgents > 0
             ? (action == "grade-progress"
                 ? $"WorkBuddy {parallelAgents} 个子代理并行批改中"
@@ -448,6 +1003,29 @@ internal static class TeachCraftMcpHomeworkSync
         var focusLabel = focusPage is not null
             ? $"{batch.Name} · 第 {focusPage.Index + 1} 页"
             : batch.Name;
+
+        var signal = new ExternalBatchSyncSignal(
+            BatchId: batch.Id,
+            Source: "workbuddy-mcp",
+            Action: action,
+            UpdatedAtUtc: DateTimeOffset.UtcNow,
+            SummaryText: summaryText,
+            CompletedCount: completed,
+            TotalCount: total,
+            MatchedCount: matched,
+            SuggestedCount: suggested,
+            UnmatchedCount: unmatched,
+            GradedCount: graded,
+            HighlightPageId: highlightPageId,
+            Phase: phase,
+            ParallelAgentCount: parallelAgents,
+            CurrentStepTitle: stepTitle,
+            CurrentFocusLabel: focusLabel,
+            ToolName: "homework_report_external_progress",
+            IsRunning: phase != "done",
+            ActivePageIds: activePageIds,
+            RecentEntries: customEntries,
+            Workers: customWorkers);
 
         if (tracker is not null)
         {
@@ -469,38 +1047,29 @@ internal static class TeachCraftMcpHomeworkSync
                 parallelAgentCount: parallelAgents,
                 highlightPageId: highlightPageId,
                 activePageIds: activePageIds,
-                prependEntries: customEntries);
+                prependEntries: customEntries,
+                workers: customWorkers);
         }
         else
         {
-            var signal = new ExternalBatchSyncSignal(
-                BatchId: batch.Id,
-                Source: "workbuddy-mcp",
-                Action: action,
-                UpdatedAtUtc: DateTimeOffset.UtcNow,
-                SummaryText: summaryText,
-                CompletedCount: completed,
-                TotalCount: total,
-                MatchedCount: matched,
-                SuggestedCount: suggested,
-                UnmatchedCount: unmatched,
-                GradedCount: graded,
-                HighlightPageId: highlightPageId,
-                Phase: phase,
-                ParallelAgentCount: parallelAgents,
-                CurrentStepTitle: stepTitle,
-                CurrentFocusLabel: focusLabel,
-                ToolName: "homework_report_external_progress",
-                IsRunning: phase != "done",
-                ActivePageIds: activePageIds,
-                RecentEntries: customEntries);
-
             new ExternalBatchSyncSignalStore(batchStore.RootDirectory).TryWrite(signal);
         }
+
+        var signalNode = JsonSerializer.SerializeToNode(signal, HomeworkLiveIpc.WireOptions) as JsonObject;
+        var liveResp = await env.ResolveLiveClient().TrySendAsync(
+            new HomeworkLiveRequest(
+                Action: HomeworkLiveActions.ReportLiveProgress,
+                BatchId: batch.Id,
+                BatchName: batch.Name,
+                PageId: highlightPageId,
+                BringToFront: false,
+                Payload: signalNode is null ? null : new JsonObject { ["signal"] = signalNode }),
+            token).ConfigureAwait(false);
 
         return McpToolCallResult.Json(new
         {
             reported = true,
+            liveUiPushed = liveResp is { Ok: true },
             batchId = batch.Id,
             action,
             phase,
@@ -511,8 +1080,8 @@ internal static class TeachCraftMcpHomeworkSync
         });
     }
 
-    public static McpToolCallResult RunApplyAiMatches(
-        TeachCraftMcpEnvironment env, JsonObject args, McpActivityTracker? tracker = null)
+    public static async Task<McpToolCallResult> RunApplyAiMatchesAsync(
+        TeachCraftMcpEnvironment env, JsonObject args, CancellationToken token, McpActivityTracker? tracker = null)
     {
         var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
         HomeworkBatch? batch;
@@ -533,209 +1102,123 @@ internal static class TeachCraftMcpHomeworkSync
         if (batch.State != HomeworkBatchState.Editing)
             return McpToolCallResult.Fail("当前批次已结束编辑，不能写入匹配结果。");
 
-        if (args["matchRegion"] is JsonObject regionObj)
+        if (args["matchRegion"] is JsonObject regionObj &&
+            !HomeworkExternalSyncApplicator.TryParseNormalizedRect(regionObj, out _))
         {
-            if (!TryParseRect(regionObj, out var parsedRegion))
-                return McpToolCallResult.Fail("matchRegion 无效，请传入可用的归一化坐标 x, y, width, height。");
-            batch.SetMatchRegion(parsedRegion);
+            return McpToolCallResult.Fail("matchRegion 无效，请传入可用的归一化坐标 x, y, width, height。");
         }
 
-        if (!args.TryGetPropertyValue("matches", out var matchesNode) || matchesNode is not JsonArray matchesArr)
+        if (!args.TryGetPropertyValue("matches", out var matchesNode) || matchesNode is not JsonArray)
             return McpToolCallResult.Fail("请传入 matches 数组。");
 
-        var pageById = batch.Pages.ToDictionary(p => p.Id);
-        var studentById = batch.Students.ToDictionary(s => s.Id);
         var autoPairContinuation = TeachCraftMcpTools.GetBool(args, "autoPairContinuation") ?? false;
+        var liveResp = await env.ResolveLiveClient().TrySendAsync(
+            new HomeworkLiveRequest(
+                Action: HomeworkLiveActions.ApplyLiveMatches,
+                BatchId: batch.Id,
+                BatchName: batch.Name,
+                BringToFront: false,
+                AutoPairContinuation: autoPairContinuation,
+                Payload: args.DeepClone() as JsonObject),
+            token).ConfigureAwait(false);
 
-        var applied = 0;
-        var matchedCount = 0;
-        var suggestedCount = 0;
-        var unmatchedNoteCount = 0;
-        var autoPairedCount = 0;
-        var skipped = new List<object>();
-        var logEntries = new List<ExternalActivityEntry>();
-        var nowLabel = DateTimeOffset.Now.ToString("HH:mm:ss");
-        Guid? firstHighlightPageId = null;
-        Guid? firstSuggestedPageId = null;
-
-        foreach (var entryNode in matchesArr)
+        if (liveResp is { Ok: true, Data: not null })
         {
-            if (entryNode is not JsonObject entry)
-            {
-                skipped.Add(new { reason = "存在非 JSON 对象条目。" });
-                continue;
-            }
+            var keepRunning = TeachCraftMcpTools.GetBool(args, "keepRunning") ?? false;
+            tracker?.PublishCustom(
+                batchId: batch.Id,
+                action: keepRunning ? "match-progress" : "match",
+                phase: keepRunning ? "matching" : "done",
+                stepTitle: keepRunning ? "WorkBuddy 正在软件内逐页实时匹配" : "WorkBuddy AI 匹配已实时入栈同步",
+                summaryText: liveResp.Message ?? "已完成实时匹配写入。",
+                focusLabel: batch.Name,
+                toolName: "homework_apply_ai_matches",
+                isRunning: keepRunning,
+                completedCount: liveResp.Data["appliedCount"]?.GetValue<int>() ?? 0,
+                totalCount: batch.Pages.Count,
+                matchedCount: liveResp.Data["matchedCount"]?.GetValue<int>() ?? 0,
+                suggestedCount: liveResp.Data["suggestedCount"]?.GetValue<int>() ?? 0,
+                unmatchedCount: liveResp.Data["remainingUnmatchedPages"]?.GetValue<int>() ?? 0);
 
-            var pageIdText = TeachCraftMcpTools.GetString(entry, "pageId");
-            if (!Guid.TryParse(pageIdText, out var pageId) || !pageById.TryGetValue(pageId, out var page))
-            {
-                skipped.Add(new { pageId = pageIdText, reason = "找不到对应的作业页（pageId 无效）。" });
-                continue;
-            }
-
-            var overwrite = TeachCraftMcpTools.GetBool(entry, "overwriteExisting") ?? false;
-            var statusRaw = (TeachCraftMcpTools.GetString(entry, "status") ?? string.Empty).Trim();
-            var reason = TeachCraftMcpTools.GetString(entry, "reason")?.Trim();
-            var studentIdText = TeachCraftMcpTools.GetString(entry, "studentId");
-            Guid? studentId = null;
-            if (!string.IsNullOrWhiteSpace(studentIdText))
-            {
-                if (!Guid.TryParse(studentIdText, out var parsedSid) || !studentById.ContainsKey(parsedSid))
-                {
-                    skipped.Add(new { pageId, reason = $"找不到对应学生（studentId 无效：{studentIdText}）。" });
-                    continue;
-                }
-                studentId = parsedSid;
-            }
-
-            if (string.IsNullOrEmpty(statusRaw))
-            {
-                var needsConf = TeachCraftMcpTools.GetBool(entry, "needsConfirmation") ?? false;
-                statusRaw = studentId is null ? "Unmatched" : (needsConf ? "Suggested" : "Matched");
-            }
-
-            if (page.StudentId is not null && !overwrite && page.StudentId != studentId)
-            {
-                skipped.Add(new { pageId, reason = "该页已匹配其他学生，未启用 overwriteExisting。" });
-                continue;
-            }
-
-            if (string.Equals(statusRaw, "Unmatched", StringComparison.OrdinalIgnoreCase) || studentId is null)
-            {
-                var unmatchedReason = string.IsNullOrWhiteSpace(reason) ? "WorkBuddy 未能识别出明确归属。" : reason;
-                batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(false, unmatchedReason));
-                unmatchedNoteCount++;
-                applied++;
-                firstHighlightPageId ??= pageId;
-                if (logEntries.Count < 8)
-                    logEntries.Add(new ExternalActivityEntry(nowLabel, "未匹配", $"第{page.Index + 1}页", unmatchedReason, "warning", pageId));
-                continue;
-            }
-
-            var sid = studentId.Value;
-            var studentName = studentById[sid].Name;
-            var currentForStudent = batch.PagesOf(sid).Count(p => p.Id != pageId);
-            if (currentForStudent >= batch.ExpectedPagesPerStudent)
-            {
-                batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(
-                    false, "AI 读到的学生已达应交页数上限，请人工匹配。"));
-                unmatchedNoteCount++;
-                applied++;
-                firstHighlightPageId ??= pageId;
-                if (logEntries.Count < 8)
-                    logEntries.Add(new ExternalActivityEntry(nowLabel, "超限", $"第{page.Index + 1}页 · {studentName}", "已达应交页数上限，请人工确认", "warning", pageId));
-                continue;
-            }
-
-            if (page.StudentId != sid)
-                batch.Match(pageId, sid);
-
-            var isSuggested = string.Equals(statusRaw, "Suggested", StringComparison.OrdinalIgnoreCase)
-                || (TeachCraftMcpTools.GetBool(entry, "needsConfirmation") ?? false);
-
-            if (isSuggested)
-            {
-                var sugReason = string.IsNullOrWhiteSpace(reason) ? "WorkBuddy 建议匹配，请老师复核姓名。" : reason;
-                batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(true, sugReason));
-                suggestedCount++;
-                firstSuggestedPageId ??= pageId;
-                if (logEntries.Count < 8)
-                    logEntries.Add(new ExternalActivityEntry(nowLabel, "AI建议", $"第{page.Index + 1}页 → {studentName}", sugReason, "warning", pageId));
-            }
-            else
-            {
-                batch.SetMatchSuggestion(pageId, null);
-                matchedCount++;
-                if (logEntries.Count < 8)
-                    logEntries.Add(new ExternalActivityEntry(nowLabel, "匹配", $"第{page.Index + 1}页 → {studentName}", string.IsNullOrWhiteSpace(reason) ? "直接匹配" : reason, "success", pageId));
-            }
-
-            applied++;
-            firstHighlightPageId ??= pageId;
+            return McpToolCallResult.Json(liveResp.Data);
         }
 
-        if (autoPairContinuation && batch.ExpectedPagesPerStudent >= 2)
-        {
-            var plan = SequentialContinuationPlanner.Plan(batch, batch.ExpectedPagesPerStudent);
-            foreach (var item in plan.Assignments)
-            {
-                batch.Match(item.PageId, item.StudentId);
-                autoPairedCount++;
-            }
-        }
+        var applyResult = HomeworkExternalSyncApplicator.ApplyAiMatches(batch, args, autoPairContinuation);
 
         var now = DateTimeOffset.Now;
         if (!batchStore.Save(batch.Snapshot(now)))
             return McpToolCallResult.Fail(batchStore.LastError ?? "保存作业批次失败，请检查存储权限。");
 
-        var pairSuffix = autoPairedCount > 0 ? $" · 顺延 {autoPairedCount} 页" : string.Empty;
+        var pairSuffix = applyResult.AutoPairedCount > 0 ? $" · 顺延 {applyResult.AutoPairedCount} 页" : string.Empty;
         var customSummary = TeachCraftMcpTools.GetString(args, "summaryText");
         var summaryText = !string.IsNullOrWhiteSpace(customSummary)
             ? customSummary.Trim()
-            : $"WorkBuddy AI 匹配已实时同步：直接匹配 {matchedCount} 页 · 待确认 {suggestedCount} 页{pairSuffix} · 未匹配/说明 {unmatchedNoteCount} 页。";
+            : $"WorkBuddy AI 匹配已实时同步：直接匹配 {applyResult.MatchedCount} 页 · 待确认 {applyResult.SuggestedCount} 页{pairSuffix} · 未匹配/说明 {applyResult.UnmatchedNoteCount} 页。";
 
-        var finalHighlightId = firstSuggestedPageId ?? firstHighlightPageId;
+        var finalHighlightId = applyResult.FirstSuggestedPageId ?? applyResult.HighlightPageId;
+        var offlineKeepRunning = TeachCraftMcpTools.GetBool(args, "keepRunning") ?? false;
         if (tracker is not null)
         {
             tracker.PublishCustom(
                 batchId: batch.Id,
-                action: "match",
-                phase: "done",
-                stepTitle: "WorkBuddy AI 匹配已实时同步",
+                action: offlineKeepRunning ? "match-progress" : "match",
+                phase: offlineKeepRunning ? "matching" : "done",
+                stepTitle: offlineKeepRunning ? "WorkBuddy 正在逐页匹配" : "WorkBuddy AI 匹配已实时同步",
                 summaryText: summaryText,
                 focusLabel: batch.Name,
                 toolName: "homework_apply_ai_matches",
-                isRunning: false,
-                completedCount: applied,
+                isRunning: offlineKeepRunning,
+                completedCount: applyResult.AppliedCount,
                 totalCount: batch.Pages.Count,
-                matchedCount: matchedCount + autoPairedCount,
-                suggestedCount: suggestedCount,
+                matchedCount: applyResult.MatchedCount + applyResult.AutoPairedCount,
+                suggestedCount: applyResult.SuggestedCount,
                 unmatchedCount: batch.UnmatchedCount,
                 highlightPageId: finalHighlightId,
-                prependEntries: logEntries);
+                prependEntries: applyResult.LogEntries);
         }
         else
         {
             new ExternalBatchSyncSignalStore(batchStore.RootDirectory).TryWrite(new ExternalBatchSyncSignal(
                 BatchId: batch.Id,
                 Source: "workbuddy-mcp",
-                Action: "match",
+                Action: offlineKeepRunning ? "match-progress" : "match",
                 UpdatedAtUtc: DateTimeOffset.UtcNow,
                 SummaryText: summaryText,
-                CompletedCount: applied,
+                CompletedCount: applyResult.AppliedCount,
                 TotalCount: batch.Pages.Count,
-                MatchedCount: matchedCount + autoPairedCount,
-                SuggestedCount: suggestedCount,
+                MatchedCount: applyResult.MatchedCount + applyResult.AutoPairedCount,
+                SuggestedCount: applyResult.SuggestedCount,
                 UnmatchedCount: batch.UnmatchedCount,
                 HighlightPageId: finalHighlightId,
-                Phase: "done",
-                CurrentStepTitle: "WorkBuddy AI 匹配已实时同步",
+                Phase: offlineKeepRunning ? "matching" : "done",
+                CurrentStepTitle: offlineKeepRunning ? "WorkBuddy 正在逐页匹配" : "WorkBuddy AI 匹配已实时同步",
                 CurrentFocusLabel: batch.Name,
                 ToolName: "homework_apply_ai_matches",
-                IsRunning: false,
-                RecentEntries: logEntries));
+                IsRunning: offlineKeepRunning,
+                RecentEntries: applyResult.LogEntries));
         }
 
         return McpToolCallResult.Json(new
         {
             saved = true,
             liveSyncSignaled = true,
+            appliedInLiveWindow = false,
             batchId = batch.Id,
             batchName = batch.Name,
-            appliedCount = applied,
-            matchedCount,
-            suggestedCount,
-            autoPairedCount,
-            unmatchedNoteCount,
+            appliedCount = applyResult.AppliedCount,
+            matchedCount = applyResult.MatchedCount,
+            suggestedCount = applyResult.SuggestedCount,
+            autoPairedCount = applyResult.AutoPairedCount,
+            unmatchedNoteCount = applyResult.UnmatchedNoteCount,
             remainingUnmatchedPages = batch.UnmatchedCount,
             pendingAiSuggestionCount = batch.Pages.Count(p => p.MatchSuggestion is { NeedsConfirmation: true }),
-            skipped,
+            skipped = applyResult.Skipped,
             summaryText,
         });
     }
 
-    public static McpToolCallResult RunApplyAiGradings(
-        TeachCraftMcpEnvironment env, JsonObject args, McpActivityTracker? tracker = null)
+    public static async Task<McpToolCallResult> RunApplyAiGradingsAsync(
+        TeachCraftMcpEnvironment env, JsonObject args, CancellationToken token, McpActivityTracker? tracker = null)
     {
         var batchStore = new FileHomeworkBatchStore(env.BatchesDirectory);
         HomeworkBatch? batch;
@@ -756,15 +1239,46 @@ internal static class TeachCraftMcpHomeworkSync
         if (batch.State != HomeworkBatchState.Editing)
             return McpToolCallResult.Fail("当前批次已结束编辑，不能写入批改结果。");
 
-        if (!args.TryGetPropertyValue("gradings", out var gradingsNode) || gradingsNode is not JsonArray gradingsArr)
+        if (!args.TryGetPropertyValue("gradings", out var gradingsNode) || gradingsNode is not JsonArray)
             return McpToolCallResult.Fail("请传入 gradings 数组。");
+
+        var templateIdRaw = TeachCraftMcpTools.GetString(args, "templateId");
+        Guid? templateId = Guid.TryParse(templateIdRaw, out var parsedTid) ? parsedTid : null;
+
+        var liveResp = await env.ResolveLiveClient().TrySendAsync(
+            new HomeworkLiveRequest(
+                Action: HomeworkLiveActions.ApplyLiveGradings,
+                BatchId: batch.Id,
+                BatchName: batch.Name,
+                TemplateId: templateId,
+                BringToFront: false,
+                Payload: args.DeepClone() as JsonObject),
+            token).ConfigureAwait(false);
+
+        if (liveResp is { Ok: true, Data: not null })
+        {
+            var keepRunning = TeachCraftMcpTools.GetBool(args, "keepRunning") ?? false;
+            tracker?.PublishCustom(
+                batchId: batch.Id,
+                action: keepRunning ? "grade-progress" : "grade",
+                phase: keepRunning ? "grading" : "done",
+                stepTitle: keepRunning ? "WorkBuddy 正在软件内逐页实时批改" : "WorkBuddy AI 批改已实时入栈同步",
+                summaryText: liveResp.Message ?? "已完成实时批改写入。",
+                focusLabel: batch.Name,
+                toolName: "homework_apply_ai_gradings",
+                isRunning: keepRunning,
+                completedCount: liveResp.Data["gradedPagesCount"]?.GetValue<int>() ?? 0,
+                totalCount: batch.Pages.Count,
+                gradedCount: liveResp.Data["gradedPagesCount"]?.GetValue<int>() ?? 0);
+
+            return McpToolCallResult.Json(liveResp.Data);
+        }
 
         var templateStore = new FileGradingTemplateStore(env.TemplatesDirectory);
         GradingTemplate? template;
         try
         {
-            template = TeachCraftMcpTools.ResolveTemplate(
-                templateStore, batch, TeachCraftMcpTools.GetString(args, "templateId"))
+            template = TeachCraftMcpTools.ResolveTemplate(templateStore, batch, templateIdRaw)
                 ?? TeachCraftMcpTools.SafeListTemplates(templateStore).FirstOrDefault();
         }
         catch (HomeworkException ex)
@@ -772,134 +1286,7 @@ internal static class TeachCraftMcpHomeworkSync
             return McpToolCallResult.Fail(ex.Message);
         }
 
-        var questionById = template?.Questions.ToDictionary(q => q.Id, StringComparer.Ordinal)
-            ?? new Dictionary<string, GradingQuestion>(StringComparer.Ordinal);
-        var defaultShowScore = template?.ScoreMode == GradingScoreMode.Points;
-        var modelName = TeachCraftMcpTools.GetString(args, "modelName")?.Trim();
-        if (string.IsNullOrWhiteSpace(modelName)) modelName = "WorkBuddy";
-        var preserveManualGrades = TeachCraftMcpTools.GetBool(args, "preserveManualGrades") ?? true;
-
-        var pageById = batch.Pages.ToDictionary(p => p.Id);
-        var gradedPagesCount = 0;
-        var gradedQuestionCount = 0;
-        var manualReviewQuestionsCount = 0;
-        var skipped = new List<object>();
-        var logEntries = new List<ExternalActivityEntry>();
-        var nowLabel = DateTimeOffset.Now.ToString("HH:mm:ss");
-        Guid? firstPageId = null;
-
-        foreach (var pageEntryNode in gradingsArr)
-        {
-            if (pageEntryNode is not JsonObject pageEntry)
-            {
-                skipped.Add(new { reason = "存在非 JSON 对象条目。" });
-                continue;
-            }
-
-            var pageIdText = TeachCraftMcpTools.GetString(pageEntry, "pageId");
-            if (!Guid.TryParse(pageIdText, out var pageId) || !pageById.TryGetValue(pageId, out var page))
-            {
-                skipped.Add(new { pageId = pageIdText, reason = "找不到对应的作业页（pageId 无效）。" });
-                continue;
-            }
-
-            if (!pageEntry.TryGetPropertyValue("results", out var resNode) || resNode is not JsonArray resArr || resArr.Count == 0)
-            {
-                skipped.Add(new { pageId, reason = "results 不能为空。" });
-                continue;
-            }
-
-            var nextDict = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
-            if (page.Grading is not null)
-            {
-                foreach (var (existingKey, existingResult) in page.Grading)
-                    nextDict[existingKey] = existingResult;
-            }
-
-            foreach (var rNode in resArr)
-            {
-                if (rNode is not JsonObject rObj) continue;
-                var qid = TeachCraftMcpTools.GetString(rObj, "questionId")?.Trim();
-                if (string.IsNullOrWhiteSpace(qid)) continue;
-
-                if (preserveManualGrades && nextDict.TryGetValue(qid, out var existing) && existing.IsManual)
-                    continue;
-
-                var verdictText = TeachCraftMcpTools.GetString(rObj, "verdict") ?? "Unreadable";
-                if (!Enum.TryParse<GradingVerdict>(verdictText.Trim(), ignoreCase: true, out var verdict))
-                    verdict = GradingVerdict.Unreadable;
-
-                questionById.TryGetValue(qid, out var templateQ);
-                var rect = new NormalizedRect(0.05d, 0.05d, 0.9d, 0.2d);
-                if (rObj["region"] is JsonObject customReg && TryParseRect(customReg, out var parsedRect))
-                    rect = parsedRect;
-                else if (templateQ is not null && templateQ.Rect.IsUsable)
-                    rect = templateQ.Rect;
-                else if (nextDict.TryGetValue(qid, out var oldQ) && oldQ.Rect.IsUsable)
-                    rect = oldQ.Rect;
-
-                var defaultMax = templateQ?.Score ?? (verdict == GradingVerdict.Correct ? 5d : 0d);
-                var score = TeachCraftMcpTools.GetDouble(rObj, "score")
-                    ?? (verdict == GradingVerdict.Correct
-                        ? defaultMax
-                        : verdict is GradingVerdict.Incorrect or GradingVerdict.Blank ? 0d : defaultMax * 0.5d);
-                var showScore = TeachCraftMcpTools.GetBool(rObj, "showScore") ?? defaultShowScore;
-                var needsManualReview = TeachCraftMcpTools.GetBool(rObj, "needsManualReview")
-                    ?? (verdict is GradingVerdict.Partial or GradingVerdict.Unreadable);
-                var confidence = TeachCraftMcpTools.GetDouble(rObj, "confidence");
-                if (confidence.HasValue) confidence = Math.Clamp(confidence.Value, 0d, 1d);
-
-                var result = new GradingResult(
-                    Verdict: verdict,
-                    StudentAnswer: TeachCraftMcpTools.GetString(rObj, "readAnswer")
-                        ?? TeachCraftMcpTools.GetString(rObj, "studentAnswer"),
-                    CorrectAnswer: TeachCraftMcpTools.GetString(rObj, "expectedAnswer")
-                        ?? TeachCraftMcpTools.GetString(rObj, "correctAnswer")
-                        ?? templateQ?.Answer,
-                    ModelSolvedAnswer: TeachCraftMcpTools.GetString(rObj, "modelSolvedAnswer"),
-                    Confidence: confidence,
-                    Reason: TeachCraftMcpTools.GetString(rObj, "errorReason")
-                        ?? TeachCraftMcpTools.GetString(rObj, "summary")
-                        ?? TeachCraftMcpTools.GetString(rObj, "reason"),
-                    Model: modelName,
-                    GradedAt: DateTimeOffset.UtcNow,
-                    Rect: rect,
-                    Score: Math.Max(0d, score),
-                    Unstable: false,
-                    NeedsManualReview: needsManualReview,
-                    ReviewReason: TeachCraftMcpTools.GetString(rObj, "reviewReason")
-                        ?? (needsManualReview ? (verdict == GradingVerdict.Unreadable ? "无法可靠识读，请老师复核" : "存在疑点，请老师复核") : null),
-                    TeacherNote: null,
-                    ShowScore: showScore,
-                    IsManual: false);
-
-                nextDict[qid] = result;
-                gradedQuestionCount++;
-                if (needsManualReview) manualReviewQuestionsCount++;
-            }
-
-            if (nextDict.Count > 0)
-            {
-                batch.SetGrading(pageId, nextDict);
-                gradedPagesCount++;
-                firstPageId ??= pageId;
-                if (logEntries.Count < 8)
-                {
-                    var pageReview = nextDict.Values.Count(v => v.NeedsManualReview);
-                    var tone = pageReview > 0 ? "warning" : "success";
-                    var student = page.StudentId is { } sid
-                        ? batch.Students.FirstOrDefault(s => s.Id == sid)?.Name
-                        : null;
-                    var targetLabel = string.IsNullOrEmpty(student)
-                        ? $"第{page.Index + 1}页"
-                        : $"第{page.Index + 1}页 · {student}";
-                    var outcome = pageReview > 0
-                        ? $"写入 {nextDict.Count} 题 · 待复核 {pageReview} 题"
-                        : $"写入 {nextDict.Count} 题";
-                    logEntries.Add(new ExternalActivityEntry(nowLabel, "批改", targetLabel, outcome, tone, pageId));
-                }
-            }
-        }
+        var applyResult = HomeworkExternalSyncApplicator.ApplyAiGradings(batch, args, template);
 
         var now = DateTimeOffset.Now;
         if (!batchStore.Save(batch.Snapshot(now)))
@@ -908,57 +1295,66 @@ internal static class TeachCraftMcpHomeworkSync
         var customSummary = TeachCraftMcpTools.GetString(args, "summaryText");
         var summaryText = !string.IsNullOrWhiteSpace(customSummary)
             ? customSummary.Trim()
-            : $"WorkBuddy AI 批改已实时同步：共写入 {gradedPagesCount} 页（{gradedQuestionCount} 题），待人工复核 {manualReviewQuestionsCount} 题。";
+            : $"WorkBuddy AI 批改已实时同步：共写入 {applyResult.GradedPagesCount} 页（{applyResult.GradedQuestionCount} 题），待人工复核 {applyResult.ManualReviewQuestionsCount} 题。";
 
+        var offlineKeepRunning = TeachCraftMcpTools.GetBool(args, "keepRunning") ?? false;
         if (tracker is not null)
         {
             tracker.PublishCustom(
                 batchId: batch.Id,
-                action: "grade",
-                phase: "done",
-                stepTitle: "WorkBuddy AI 批改已实时同步",
+                action: offlineKeepRunning ? "grade-progress" : "grade",
+                phase: offlineKeepRunning ? "grading" : "done",
+                stepTitle: offlineKeepRunning ? "WorkBuddy 正在逐页批改" : "WorkBuddy AI 批改已实时同步",
                 summaryText: summaryText,
                 focusLabel: batch.Name,
                 toolName: "homework_apply_ai_gradings",
-                isRunning: false,
-                completedCount: gradedPagesCount,
+                isRunning: offlineKeepRunning,
+                completedCount: applyResult.GradedPagesCount,
                 totalCount: batch.Pages.Count,
-                gradedCount: gradedPagesCount,
-                highlightPageId: firstPageId,
-                prependEntries: logEntries);
+                gradedCount: applyResult.GradedPagesCount,
+                highlightPageId: applyResult.FirstPageId,
+                prependEntries: applyResult.LogEntries);
         }
         else
         {
             new ExternalBatchSyncSignalStore(batchStore.RootDirectory).TryWrite(new ExternalBatchSyncSignal(
                 BatchId: batch.Id,
                 Source: "workbuddy-mcp",
-                Action: "grade",
+                Action: offlineKeepRunning ? "grade-progress" : "grade",
                 UpdatedAtUtc: DateTimeOffset.UtcNow,
                 SummaryText: summaryText,
-                CompletedCount: gradedPagesCount,
+                CompletedCount: applyResult.GradedPagesCount,
                 TotalCount: batch.Pages.Count,
-                GradedCount: gradedPagesCount,
-                HighlightPageId: firstPageId,
-                Phase: "done",
-                CurrentStepTitle: "WorkBuddy AI 批改已实时同步",
+                GradedCount: applyResult.GradedPagesCount,
+                HighlightPageId: applyResult.FirstPageId,
+                Phase: offlineKeepRunning ? "grading" : "done",
+                CurrentStepTitle: offlineKeepRunning ? "WorkBuddy 正在逐页批改" : "WorkBuddy AI 批改已实时同步",
                 CurrentFocusLabel: batch.Name,
                 ToolName: "homework_apply_ai_gradings",
-                IsRunning: false,
-                RecentEntries: logEntries));
+                IsRunning: offlineKeepRunning,
+                RecentEntries: applyResult.LogEntries));
         }
 
         return McpToolCallResult.Json(new
         {
             saved = true,
             liveSyncSignaled = true,
+            appliedInLiveWindow = false,
             batchId = batch.Id,
             batchName = batch.Name,
-            gradedPagesCount,
-            gradedQuestionCount,
-            manualReviewQuestionsCount,
-            skipped,
+            gradedPagesCount = applyResult.GradedPagesCount,
+            gradedQuestionCount = applyResult.GradedQuestionCount,
+            manualReviewQuestionsCount = applyResult.ManualReviewQuestionsCount,
+            skipped = applyResult.Skipped,
             summaryText,
         });
+    }
+
+    private static string EncodePngBase64(SKBitmap bitmap)
+    {
+        using var data = bitmap.Encode(SKEncodedImageFormat.Png, 92)
+            ?? throw new InvalidOperationException("PNG 编码失败。");
+        return Convert.ToBase64String(data.AsSpan());
     }
 
     private static bool TryParseRect(JsonObject obj, [NotNullWhen(true)] out NormalizedRect? rect)

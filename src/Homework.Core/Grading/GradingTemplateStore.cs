@@ -77,7 +77,7 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                       or NotSupportedException or JsonException)
         {
-            LastError = $"保存批改模板失败：{t.Name}，请检查本机存储权限。";
+            LastError = $"保存作业信息失败：{t.Name}，请检查本机存储权限。";
         }
     }
 
@@ -91,7 +91,7 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
-            LastError = $"删除批改模板失败：{id}，请检查本机存储权限。";
+            LastError = $"删除作业信息失败：{id}，请检查本机存储权限。";
         }
     }
 
@@ -102,7 +102,7 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
             var json = File.ReadAllText(path);
             if (string.IsNullOrWhiteSpace(json))
             {
-                LastError = $"读取批改模板失败：{Path.GetFileName(path)}，文件为空。";
+                LastError = $"读取作业信息失败：{Path.GetFileName(path)}，文件为空。";
                 return null;
             }
             return GradingTemplate.FromJson(json);
@@ -110,7 +110,7 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
                                       or NotSupportedException or JsonException or HomeworkException)
         {
-            LastError = $"读取批改模板失败：{Path.GetFileName(path)}，文件可能已损坏。";
+            LastError = $"读取作业信息失败：{Path.GetFileName(path)}，文件可能已损坏。";
             return null;
         }
     }

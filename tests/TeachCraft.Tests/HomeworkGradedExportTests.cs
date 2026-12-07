@@ -234,12 +234,23 @@ public sealed class HomeworkGradedExportTests
         // 未批改的图片页逐字节原样复制，不解码、不重编码。
         Assert.Equal(Sha256(f.Png2), Sha256(ungradedTarget));
 
-        // 已批改的图片页：120×80，半径 16；box=(12,16,36,24) -> 圆心 (70,38)。
+        // 已批改的图片页：使用统一锚点在页内画出清晰对勾。
         using var bitmap = SKBitmap.Decode(gradedTarget);
         Assert.NotNull(bitmap);
         Assert.Equal(120, bitmap!.Width);
         Assert.Equal(80, bitmap.Height);
-        Assert.Equal(GradingMarkRenderer.CorrectColor, bitmap.GetPixel(70, 38));
+        var (cx, cy, r) = GradingMarkRenderer.ResolveAnchor(
+            new NormalizedRect(0.1d, 0.2d, 0.3d, 0.3d).ToPixelRect(120, 80), null, 120, 80);
+        Assert.True(HasColorNear(bitmap, cx, cy, r + 6, GradingMarkRenderer.CorrectColor));
+    }
+
+    private static bool HasColorNear(SKBitmap bitmap, int cx, int cy, int span, SKColor expected)
+    {
+        for (var x = Math.Max(0, cx - span); x <= Math.Min(bitmap.Width - 1, cx + span); x++)
+        for (var y = Math.Max(0, cy - span); y <= Math.Min(bitmap.Height - 1, cy + span); y++)
+            if (bitmap.GetPixel(x, y) == expected)
+                return true;
+        return false;
     }
 
     // ----------------------------- PDF 页两条分支 -----------------------------
@@ -271,10 +282,43 @@ public sealed class HomeworkGradedExportTests
         Assert.True(bitmap.Height > bitmap.Width);
 
         var box = rect.ToPixelRect(bitmap.Width, bitmap.Height);
-        var radius = Math.Max(16, (int)Math.Round(bitmap.Width * 0.008d));
-        var cx = Math.Max(radius, Math.Min(bitmap.Width - radius - 6, box.Right + radius + 6));
-        var cy = Math.Max(radius, box.Top + radius + 6);
-        Assert.Equal(GradingMarkRenderer.CorrectColor, bitmap.GetPixel(cx, cy));
+        var (cx, cy, r) = GradingMarkRenderer.ResolveAnchor(box, null, bitmap.Width, bitmap.Height);
+        Assert.True(HasColorNear(bitmap, cx, cy, r + 6, GradingMarkRenderer.CorrectColor));
+    }
+
+    [Fact]
+    public void GradedArchive_WithAnswerRect_DrawsPenStrokeOnAnswer()
+    {
+        using var f = new HomeworkExportFixture();
+        var (batch, student) = BatchWithOneStudent();
+        var png = Path.Combine(f.Root, "answer_rect.png");
+        using (var src = new SKBitmap(800, 600))
+        using (var canvas = new SKCanvas(src))
+        using (var fs = File.Create(png))
+        {
+            canvas.Clear(SKColors.White);
+            Assert.True(src.Encode(fs, SKEncodedImageFormat.Png, 100));
+        }
+        Assert.True(batch.TryAddPage(png, HomeworkPageKind.Image, 1, "g-ans", 800, 600,
+            out var page, out var error), error);
+        batch.Match(page!.Id, student.Id);
+        var questionRect = new NormalizedRect(0.08, 0.1, 0.8, 0.3);
+        var answerRect = new NormalizedRect(0.18, 0.25, 0.16, 0.08);
+        batch.SetGrading(page.Id, new Dictionary<string, GradingResult>
+        {
+            ["1"] = Result(questionRect, showScore: false) with { AnswerRect = answerRect },
+        });
+
+        var options = new HomeworkExportOptions(f.OutputDir, HomeworkExportMode.GradedArchive);
+        var plan = HomeworkExportPlanner.Build(batch, options, new RealProbe());
+        HomeworkExporter.Execute(batch, options, plan);
+
+        using var bitmap = SKBitmap.Decode(Assert.Single(plan.Entries).TargetPath);
+        Assert.NotNull(bitmap);
+        var ansBox = answerRect.ToPixelRect(bitmap!.Width, bitmap.Height);
+        var (cx, cy, r) = GradingMarkRenderer.ResolveAnchor(questionRect.ToPixelRect(800, 600), ansBox, 800, 600);
+        Assert.InRange(cx, ansBox.Left, ansBox.Right + 4);
+        Assert.True(HasColorNear(bitmap, cx, cy, r + 6, GradingMarkRenderer.CorrectColor));
     }
 
     [Fact]

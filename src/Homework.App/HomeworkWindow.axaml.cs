@@ -5,22 +5,27 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Homework.App.Agent;
 using Homework.App.Cloud;
 using Homework.App.Grading;
 using Homework.App.Scanning;
 using Homework.Core;
 using Homework.Core.Export;
 using Homework.Core.Grading;
+using Homework.Core.Models;
 using Homework.Core.Pages;
 using Homework.Core.Persistence;
 using Homework.Core.Recognition;
@@ -98,7 +103,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private double _zoomAnchorRelativeX;
     private double _zoomAnchorRelativeY;
     private Size _zoomAnchorViewport;
+    private bool _hasPendingZoomAnchor;
     private Stopwatch? _zoomSpringClock;
+    private DispatcherTimer? _zoomSpringTimer;
 
     public HomeworkWindow() : this(new HomeworkViewModel())
     {
@@ -141,6 +148,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
             viewModel.StartExternalSyncWatcher();
 
         // 滚轮走隧道阶段：先于 ScrollViewer 自身的滚轮滚动，Handled 后只缩放不滚动。
+        PreviewScroll.LayoutUpdated += OnPreviewScrollLayoutUpdated;
         PreviewScroll.AddHandler(PointerWheelChangedEvent, OnPreviewPointerWheel, RoutingStrategies.Tunnel);
         PreviewScroll.AddHandler(PointerPressedEvent, OnPreviewPointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
         PreviewScroll.AddHandler(PointerMovedEvent, OnPreviewPointerMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
@@ -203,6 +211,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void OnShellPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(HomeworkViewModel.Workspace)) return;
+        _masterAgentWindow?.Close();
+        _masterAgentWindow = null;
         UnsubscribeLiveWorkspace();
         HookLiveWorkspace();
     }
@@ -219,6 +229,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void UnsubscribeLiveWorkspace()
     {
+        StopZoomSpring();
+        _hasPendingZoomAnchor = false;
         if (_subscribedWorkspace is not { } old) return;
         old.PropertyChanged -= OnWorkspacePropertyChanged;
         old.LiveGradingEntries.CollectionChanged -= OnLiveGradingEntriesChanged;
@@ -227,10 +239,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnWorkspacePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        // 标记集合变化、换页与缩放（显示尺寸变化）都要重画标记层，保持与画布对齐。
+        // 换页停掉上一个页面的缩放弹簧；标记集合或像素底图变化时才重画透明标记层，
+        // 缩放只改容器尺寸由 Stretch="Fill" 拉齐，绝不随缩放每帧重编 PNG 位图。
+        if (e.PropertyName == nameof(BatchWorkspaceViewModel.SelectedPage))
+            StopZoomSpring();
+
         if (e.PropertyName is nameof(BatchWorkspaceViewModel.PreviewGradingMarks)
-            or nameof(BatchWorkspaceViewModel.PreviewDisplayWidth)
-            or nameof(BatchWorkspaceViewModel.PreviewDisplayHeight))
+            or nameof(BatchWorkspaceViewModel.PreviewPixelWidth)
+            or nameof(BatchWorkspaceViewModel.PreviewPixelHeight))
         {
             UpdateGradingPreviewOverlay();
             return;
@@ -591,7 +607,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
     /// </summary>
     private void ZoomKeepingCenter(Action zoom)
     {
-        if (PreviewScroll is not { } scroll)
+        StopZoomSpring();
+        if (PreviewScroll is not { } scroll || Workspace is not { } ws)
         {
             zoom();
             return;
@@ -606,17 +623,11 @@ public partial class HomeworkWindow : Window, IScanImportSink
             ? (scroll.Offset.Y + viewport.Height / 2) / extent.Height
             : 0.5;
 
+        var beforeW = ws.PreviewDisplayWidth;
+        var beforeH = ws.PreviewDisplayHeight;
         zoom();
-
-        Dispatcher.UIThread.Post(() =>
-        {
-            var newExtent = scroll.Extent;
-            var x = relativeX * newExtent.Width - viewport.Width / 2;
-            var y = relativeY * newExtent.Height - viewport.Height / 2;
-            scroll.Offset = new Vector(
-                Math.Clamp(x, 0, Math.Max(0, newExtent.Width - viewport.Width)),
-                Math.Clamp(y, 0, Math.Max(0, newExtent.Height - viewport.Height)));
-        }, DispatcherPriority.Loaded);
+        ArmZoomAnchor(ws, scroll, new Point(viewport.Width / 2, viewport.Height / 2),
+            relativeX, relativeY, viewport, beforeW, beforeH);
     }
 
     private void OnPreviewSizeChanged(object? sender, SizeChangedEventArgs e)
@@ -646,7 +657,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         if (!e.GetCurrentPoint(PreviewScroll).Properties.IsLeftButtonPressed) return;
 
         // 开始拖动即停掉缩放弹簧，避免逐帧的偏移校正与 1:1 平移互相打架。
-        _zoomSpringRunning = false;
+        StopZoomSpring();
         _isPanning = true;
         _panMoved = false;
         _canvasPanClickEligible = ws.ShowCanvasInspectionOverlay && GradingCanvasOverlay is not null;
@@ -723,15 +734,17 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var relativeX = (scroll.Offset.X + cursor.X) / extent.Width;
         var relativeY = (scroll.Offset.Y + cursor.Y) / extent.Height;
 
-        const double factor = 1.1;
-        var target = ZoomMath.Clamp(ws.ZoomPercent * (e.Delta.Y > 0 ? factor : 1.0 / factor));
+        const double stepFactor = 1.15;
+        var basePercent = _zoomSpringRunning ? _zoomSpringTarget : ws.ZoomPercent;
+        var steps = Math.Clamp(e.Delta.Y, -3.0, 3.0);
+        var target = ZoomMath.Clamp(basePercent * Math.Pow(stepFactor, steps));
 
         if (MotionPreference.ReduceMotion)
         {
+            var beforeW = ws.PreviewDisplayWidth;
+            var beforeH = ws.PreviewDisplayHeight;
             ws.SetZoomPercent(target);
-            Dispatcher.UIThread.Post(
-                () => CorrectZoomOffset(scroll, cursor, relativeX, relativeY, viewport),
-                DispatcherPriority.Loaded);
+            ArmZoomAnchor(ws, scroll, cursor, relativeX, relativeY, viewport, beforeW, beforeH);
         }
         else
         {
@@ -745,7 +758,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         BatchWorkspaceViewModel ws, ScrollViewer scroll, double target,
         Point cursor, double relativeX, double relativeY, Size viewport)
     {
-        // 新滚轮事件只换目标与锚点；当前呈现值从 ws.ZoomPercent 读，速度继承，故可随时打断重定向。
+        // 新滚轮事件只换目标与锚点（基准从 _zoomSpringTarget 连续累计），速度继承不卡顿。
         _zoomSpringTarget = target;
         _zoomAnchorCursor = cursor;
         _zoomAnchorRelativeX = relativeX;
@@ -755,19 +768,31 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         _zoomSpringRunning = true;
         _zoomSpringVelocity = 0;
-        _zoomSpringClock = Stopwatch.StartNew();
-        Dispatcher.UIThread.Post(() => TickZoomSpring(ws, scroll), DispatcherPriority.Render);
+        SetFastZoomInterpolation(true);
+        _zoomSpringClock ??= new Stopwatch();
+        _zoomSpringClock.Restart();
+        if (_zoomSpringTimer is null)
+        {
+            _zoomSpringTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _zoomSpringTimer.Tick += OnZoomSpringTick;
+        }
+        if (!_zoomSpringTimer.IsEnabled)
+            _zoomSpringTimer.Start();
     }
 
-    private void TickZoomSpring(BatchWorkspaceViewModel ws, ScrollViewer scroll)
+    private void OnZoomSpringTick(object? sender, EventArgs e)
     {
-        if (!_zoomSpringRunning || _zoomSpringClock is null) return;
+        if (!_zoomSpringRunning || _zoomSpringClock is null || Workspace is not { } ws || PreviewScroll is not { } scroll)
+        {
+            StopZoomSpring();
+            return;
+        }
 
-        var dt = Math.Clamp(_zoomSpringClock.Elapsed.TotalSeconds, 1.0 / 60, 1.0 / 30);
+        var dt = Math.Clamp(_zoomSpringClock.Elapsed.TotalSeconds, 1.0 / 120, 1.0 / 30);
         _zoomSpringClock.Restart();
 
-        // 临界阻尼弹簧：omega=2/response，无回弹；从当前值积分，速度随目标变化连续继承。
-        const double response = 0.3;
+        // 紧致临界阻尼弹簧：omega=2/response（~180ms 落定），手感跟手且不拖尾。
+        const double response = 0.12;
         var omega = 2 / response;
         var x = omega * dt;
         var exp = 1 / (1 + x + 0.48 * x * x + 0.235 * x * x * x);
@@ -776,33 +801,69 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _zoomSpringVelocity = (_zoomSpringVelocity - omega * temp) * exp;
         var next = ZoomMath.Clamp(_zoomSpringTarget + (change + temp) * exp);
 
-        var settled = Math.Abs(next - _zoomSpringTarget) < 0.05
-                      && Math.Abs(_zoomSpringVelocity) < 0.05;
+        var settled = Math.Abs(next - _zoomSpringTarget) < 0.08
+                      && Math.Abs(_zoomSpringVelocity) < 0.1;
         if (settled)
-        {
             next = _zoomSpringTarget;
-            _zoomSpringVelocity = 0;
-        }
 
+        var beforeW = ws.PreviewDisplayWidth;
+        var beforeH = ws.PreviewDisplayHeight;
         ws.SetZoomPercent(next);
-
-        var cursor = _zoomAnchorCursor;
-        var relativeX = _zoomAnchorRelativeX;
-        var relativeY = _zoomAnchorRelativeY;
-        var viewport = _zoomAnchorViewport;
-        Dispatcher.UIThread.Post(
-            () => CorrectZoomOffset(scroll, cursor, relativeX, relativeY, viewport),
-            DispatcherPriority.Loaded);
+        ArmZoomAnchor(ws, scroll, _zoomAnchorCursor, _zoomAnchorRelativeX, _zoomAnchorRelativeY, _zoomAnchorViewport, beforeW, beforeH);
 
         if (settled)
+            StopZoomSpring();
+    }
+
+    private void StopZoomSpring()
+    {
+        _zoomSpringTimer?.Stop();
+        _zoomSpringClock?.Stop();
+        _zoomSpringRunning = false;
+        _zoomSpringVelocity = 0;
+        SetFastZoomInterpolation(false);
+    }
+
+    private void SetFastZoomInterpolation(bool fast)
+    {
+        var mode = fast ? BitmapInterpolationMode.LowQuality : BitmapInterpolationMode.HighQuality;
+        RenderOptions.SetBitmapInterpolationMode(PreviewImage, mode);
+        RenderOptions.SetBitmapInterpolationMode(GradingPreviewOverlay, mode);
+    }
+
+    private void ArmZoomAnchor(
+        BatchWorkspaceViewModel ws,
+        ScrollViewer scroll,
+        Point cursor,
+        double relativeX,
+        double relativeY,
+        Size viewport,
+        double beforeW,
+        double beforeH)
+    {
+        _zoomAnchorCursor = cursor;
+        _zoomAnchorRelativeX = relativeX;
+        _zoomAnchorRelativeY = relativeY;
+        _zoomAnchorViewport = viewport;
+
+        if (Math.Abs(ws.PreviewDisplayWidth - beforeW) > 0.1
+            || Math.Abs(ws.PreviewDisplayHeight - beforeH) > 0.1)
         {
-            _zoomSpringRunning = false;
-            _zoomSpringClock.Stop();
+            // 等当前排版周期更新 PreviewScroll.Extent，在 LayoutUpdated（绘制前一刻）同步写入 Offset，消除两帧错位与重绘。
+            _hasPendingZoomAnchor = true;
         }
         else
         {
-            Dispatcher.UIThread.Post(() => TickZoomSpring(ws, scroll), DispatcherPriority.Render);
+            _hasPendingZoomAnchor = false;
+            CorrectZoomOffset(scroll, cursor, relativeX, relativeY, viewport);
         }
+    }
+
+    private void OnPreviewScrollLayoutUpdated(object? sender, EventArgs e)
+    {
+        if (!_hasPendingZoomAnchor) return;
+        _hasPendingZoomAnchor = false;
+        CorrectZoomOffset(PreviewScroll, _zoomAnchorCursor, _zoomAnchorRelativeX, _zoomAnchorRelativeY, _zoomAnchorViewport);
     }
 
     private static void CorrectZoomOffset(
@@ -866,42 +927,68 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     // ----------------------------- AI 批改 -----------------------------
 
-    private async void OnRunGrading(object? sender, RoutedEventArgs e) => await RunGradingAsync();
+    private async void OnRunGrading(object? sender, RoutedEventArgs e) =>
+        await RunGradingCoreAsync(skipConfirmDialog: false);
 
-    private async Task RunGradingAsync()
+    private Task RunGradingAsync() => RunGradingCoreAsync(skipConfirmDialog: false);
+
+    private async Task<(bool Executed, string Code, string Message)> RunGradingCoreAsync(
+        bool skipConfirmDialog, Guid? templateIdOverride = null)
     {
         var ws = Workspace;
-        if (ws is null || ViewModel.IsBusy) return;
-        if (_gradingGateOpen) return;
+        if (ws is null || ViewModel.IsBusy)
+            return (false, "busy", "当前没有打开的批次或正在执行其他任务。");
+        if (_gradingGateOpen)
+            return (false, "busy", "AI 批改正在执行中。");
+
+        if (templateIdOverride is { } tid)
+        {
+            var matchedTemplate = ws.GradingTemplates.FirstOrDefault(t => t.Id == tid);
+            if (matchedTemplate is not null)
+                ws.SelectedGradingTemplate = matchedTemplate;
+        }
 
         var template = ws.SelectedGradingTemplate;
-        var settings = _gradingSettingsStore.Load();
+        var settings = _gradingSettingsStore.Load().Normalized();
         if (template is null)
         {
-            ws.SetStatus("还没有批改模板，请先在「批改模板…」里新建一个。");
-            return;
+            ws.SetStatus("还没有布置作业，请先在「布置作业…」里新建。");
+            return (false, "missing_template", "还没有布置作业。");
         }
         if (!settings.Enabled)
         {
             ws.SetStatus("未启用批改，请先在「批改设置」里打开开关。");
-            return;
+            return (false, "ai_grading_not_configured", "未启用软件内置 AI 批改开关。");
+        }
+
+        var hasCustomEngine = _gradingEngine is not null;
+        if (!hasCustomEngine && (string.IsNullOrWhiteSpace(settings.BaseUrl)
+            || string.IsNullOrWhiteSpace(settings.Model)
+            || string.IsNullOrWhiteSpace(settings.ApiKey)))
+        {
+            return (false, "ai_grading_not_configured", "软件「批改设置」中的模型接口或 API key 尚未配置完整。");
         }
 
         _gradingGateOpen = true;
         using var cts = new CancellationTokenSource();
         try
         {
-            if (settings.ConfirmBeforeRun && !await ConfirmGradingAsync(ws, template, settings)) return;
+            if (!skipConfirmDialog && settings.ConfirmBeforeRun && !await ConfirmGradingAsync(ws, template, settings))
+                return (false, "cancelled", "已取消批改。");
 
             _importCts = cts;
             BeginBusy("正在批改…");
             var engine = _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, settings);
             var progress = new Progress<int>(ReportProgress);
             await ws.RunGradingAsync(template, engine, settings, progress, cts.Token);
+            ViewModel.FlushAutosave();
+            return (true, "builtin_completed", ws.StatusText);
         }
         catch (Exception ex)
         {
-            ws.SetStatus(ErrorText.Describe(ex, "AI 批改"));
+            var message = ErrorText.Describe(ex, "AI 批改");
+            ws.SetStatus(message);
+            return (false, "error", message);
         }
         finally
         {
@@ -1008,40 +1095,67 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private bool _aiMatchingGateOpen;
 
-    private async void OnRunAiMatching(object? sender, RoutedEventArgs e) => await RunAiMatchingAsync();
+    private async void OnRunAiMatching(object? sender, RoutedEventArgs e) =>
+        await RunAiMatchingAsync();
 
-    private async Task RunAiMatchingAsync()
+    private async Task RunAiMatchingAsync() =>
+        await RunAiMatchingCoreAsync(skipConfirmDialog: false);
+
+    private async Task<(bool Executed, string Code, string Message)> RunAiMatchingCoreAsync(
+        bool skipConfirmDialog, bool? autoPairOverride = null)
     {
         var ws = Workspace;
-        if (ws is null || ViewModel.IsBusy) return;
-        if (_aiMatchingGateOpen) return;
+        if (ws is null || ViewModel.IsBusy)
+            return (false, "busy", "当前没有打开的批次或正在执行其他任务。");
+        if (_aiMatchingGateOpen)
+            return (false, "busy", "AI 匹配正在执行中。");
 
-        var settings = _gradingSettingsStore.Load();
+        var settings = _gradingSettingsStore.Load().Normalized();
         if (!settings.AiMatchingEnabled)
         {
             ws.SetStatus("未启用 AI 匹配，请先在「批改设置」里打开「启用 AI 匹配」开关。");
-            return;
+            return (false, "ai_matching_not_configured", "软件未开启「启用 AI 匹配」开关。");
+        }
+
+        var hasCustomReader = _gradingEngine is IRosterMatchReader;
+        if (!hasCustomReader && (string.IsNullOrWhiteSpace(settings.BaseUrl)
+            || string.IsNullOrWhiteSpace(settings.Model)
+            || string.IsNullOrWhiteSpace(settings.ApiKey)))
+        {
+            return (false, "ai_matching_not_configured", "软件「批改设置」尚未填好接口地址、模型或 API key。");
+        }
+
+        if (ws.Batch.MatchRegion is not { IsUsable: true })
+        {
+            ws.SetStatus("请先点「框选匹配区域」框出姓名 / 学号的位置。");
+            return (false, "missing_match_region", "尚未框选姓名/学号匹配区域（MatchRegion）。");
         }
 
         var pageCount = ws.Batch.Pages.Count(p => p.StudentId is null);
         if (pageCount == 0)
         {
             ws.SetStatus("没有待匹配的页。");
-            return;
+            return (false, "already_matched", "当前所有页均已匹配完成。");
         }
 
         _aiMatchingGateOpen = true;
         using var cts = new CancellationTokenSource();
         try
         {
-            // 花费拦截：发送边界、页数、并行计划与预计调用次数一次说清；取消就不跑。
-            var plan = GradingBatchPlanner.DescribePlan(
-                GradingBatchUnit.Page, 1, settings.MaxParallelism);
-            var proceed = await ConfirmDialog.ShowAsync(
-                this, "开始 AI 匹配？",
-                $"AI 匹配将只发送老师框选的姓名/学号区域，不含题目与整页；本批 {pageCount} 页（{plan}），约 {pageCount} 次调用，将产生费用，继续？",
-                "开始匹配", "取消", danger: false);
-            if (!proceed) return;
+            if (!skipConfirmDialog)
+            {
+                // 花费拦截：发送边界、页数、并行计划与预计调用次数一次说清；取消就不跑。
+                var plan = GradingBatchPlanner.DescribePlan(
+                    GradingBatchUnit.Page, 1, settings.MaxParallelism);
+                var proceed = await ConfirmDialog.ShowAsync(
+                    this, "开始 AI 匹配？",
+                    $"AI 匹配将只发送老师框选的姓名/学号区域，不含题目与整页；本批 {pageCount} 页（{plan}），约 {pageCount} 次调用，将产生费用，继续？",
+                    "开始匹配", "取消", danger: false);
+                if (!proceed) return (false, "cancelled", "已取消 AI 匹配。");
+            }
+
+            if (autoPairOverride == true && !ws.AutoPairContinuationAfterAiMatch)
+                ws.AutoPairContinuationAfterAiMatch = true;
 
             _importCts = cts;
             BeginBusy("AI 匹配…");
@@ -1049,10 +1163,16 @@ public partial class HomeworkWindow : Window, IScanImportSink
                          ?? HomeworkGradingWiring.CreateRosterReader(_isWalkthrough, settings);
             var progress = new Progress<int>(ReportProgress);
             await ws.RunAiMatchingAsync(reader, settings, progress, cts.Token);
+            if (ws.PendingAiMatchSuggestionCount > 0)
+                ws.JumpToNextAiSuggestion();
+            ViewModel.FlushAutosave();
+            return (true, "builtin_completed", ws.StatusText);
         }
         catch (Exception ex)
         {
-            ws.SetStatus(ErrorText.Describe(ex, "AI 匹配"));
+            var message = ErrorText.Describe(ex, "AI 匹配");
+            ws.SetStatus(message);
+            return (false, "error", message);
         }
         finally
         {
@@ -1089,6 +1209,12 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (sender is Control { DataContext: ExternalAgentLogItem entry } && entry.PageId is { } pageId)
             Workspace?.SelectExternalLogPage(pageId);
+    }
+
+    private void OnJumpExternalWorkerPage(object? sender, TappedEventArgs e)
+    {
+        if (sender is Control { DataContext: ExternalAgentWorkerBadge worker } && worker.PageId is { } pageId)
+            Workspace?.SelectExternalWorkerPage(pageId);
     }
 
     private async void OnCleanBlankPages(object? sender, RoutedEventArgs e)
@@ -1192,11 +1318,12 @@ public partial class HomeworkWindow : Window, IScanImportSink
     /// 每次导入都走这里取一个路径，返回 null 表示老师取消。
     /// </summary>
     public Func<Task<string?>>? AnswerSheetPickerOverride { get; set; }
+    public Func<Task<IReadOnlyList<string>>>? ReferencePaperPickerOverride { get; set; }
 
     /// <summary>
-    /// 批改模板编辑器入口（新）：每次打开都注入真实的答案卷导入回调，
+    /// 布置作业编辑器入口：每次打开都注入真实的答案卷与原试卷识读回调，
     /// 并把当前选中的页（或首个有预览的页）作为样例带进编辑器，框选才有的放矢；
-    /// 回来后重读本机模板刷新下拉与各批改门槛。既有「模板…」（填涂模板）入口不动。
+    /// 回来后重读本机已布置作业列表刷新下拉与各批改门槛。既有「模板…」（填涂模板）入口不动。
     /// </summary>
     private async void OnOpenGradingTemplate(object? sender, RoutedEventArgs e)
     {
@@ -1206,6 +1333,10 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var flow = new GradingAnswerSheetImportFlow(
             _gradingSettingsStore, _isWalkthrough, PickAnswerSheetAsync, _gradingEngine);
         editor.ImportAnswerSheetAsync = () => flow.RunAsync(editor);
+
+        var refFlow = new GradingReferencePaperImportFlow(
+            _gradingSettingsStore, _isWalkthrough, PickReferencePaperFilesAsync, _gradingEngine as IReferencePaperReader);
+        editor.ImportReferencePaperAsync = () => refFlow.RunAsync(editor);
 
         var window = new GradingTemplateWindow(editor);
         await window.ShowDialog<bool>(this);
@@ -1232,6 +1363,23 @@ public partial class HomeworkWindow : Window, IScanImportSink
         return files.Count > 0 ? files[0].TryGetLocalPath() : null;
     }
 
+    private async Task<IReadOnlyList<string>> PickReferencePaperFilesAsync()
+    {
+        if (ReferencePaperPickerOverride is { } pick) return await pick();
+
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择原试卷图片或 PDF",
+            AllowMultiple = true,
+            FileTypeFilter = [AnswerSheetFilter],
+        });
+        return files
+            .Select(f => f.TryGetLocalPath())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToArray();
+    }
+
     private void OnToggleGradingSettings(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.IsBusy) return;
@@ -1250,6 +1398,43 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void OnGradingSettingsClose(object? sender, EventArgs e)
     {
         if (Workspace is { } ws) ws.IsGradingSettingsOpen = false;
+    }
+
+    private MasterAgentWindow? _masterAgentWindow;
+
+    private void OnOpenMasterAgent(object? sender, RoutedEventArgs e)
+    {
+        if (Workspace is not { } ws) return;
+
+        if (_masterAgentWindow is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+
+        var agentVm = new MasterAgentViewModel(
+            workspace: ws,
+            settingsStore: _gradingSettingsStore,
+            templateStore: _gradingTemplateStore,
+            createAgentClient: s => HomeworkGradingWiring.CreateMasterAgent(_isWalkthrough, s),
+            createGradingEngine: s => _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, s),
+            createRosterReader: s => _gradingEngine as IRosterMatchReader ?? HomeworkGradingWiring.CreateRosterReader(_isWalkthrough, s),
+            reloadGradingOptions: ReloadGradingOptions,
+            onOpenAiSettings: () =>
+            {
+                _gradingSettingsViewModel.Load();
+                ws.IsGradingSettingsOpen = true;
+                Activate();
+            });
+
+        var window = new MasterAgentWindow(agentVm);
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_masterAgentWindow, window))
+                _masterAgentWindow = null;
+        };
+        _masterAgentWindow = window;
+        window.Show(this);
     }
 
     private async void OnOpenCloudArchive(object? sender, RoutedEventArgs e)
@@ -1790,11 +1975,276 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     protected override void OnClosed(EventArgs e)
     {
+        StopZoomSpring();
+        _hasPendingZoomAnchor = false;
+        PreviewScroll.LayoutUpdated -= OnPreviewScrollLayoutUpdated;
+        _masterAgentWindow?.Close();
+        _masterAgentWindow = null;
         _scanWindow?.Close();
         _scanWindow = null;
 
         // 缩略图临时夹只在窗口关闭时回收：预览与缩略图在整个会话里都可能被引用。
         ViewModel.DisposeCaches();
         base.OnClosed(e);
+    }
+
+    // ----------------------------- WorkBuddy / MCP Live UI 通道 -----------------------------
+
+    public HomeworkLiveResponse DescribeLiveState()
+    {
+        var settings = _gradingSettingsStore.Load().Normalized();
+        var hasCreds = !string.IsNullOrWhiteSpace(settings.BaseUrl)
+            && !string.IsNullOrWhiteSpace(settings.Model)
+            && !string.IsNullOrWhiteSpace(settings.ApiKey);
+        var hasAiMatchConfigured = settings.AiMatchingEnabled && (_gradingEngine is IRosterMatchReader || hasCreds);
+        var hasAiGradeConfigured = settings.Enabled && (_gradingEngine is not null || hasCreds);
+        var ws = Workspace;
+
+        var data = new JsonObject
+        {
+            ["isHomeworkOpen"] = true,
+            ["isWorkspaceOpen"] = ViewModel.IsWorkspaceOpen,
+            ["isBusy"] = ViewModel.IsBusy,
+            ["openBatchId"] = ws?.Batch.Id.ToString(),
+            ["openBatchName"] = ws?.Batch.Name,
+            ["selectedPageId"] = ws?.SelectedPage?.Id.ToString(),
+            ["selectedPageIndex"] = ws?.SelectedPage is { } sel ? sel.Page.Index + 1 : null,
+            ["pageCount"] = ws?.Batch.Pages.Count ?? 0,
+            ["unmatchedCount"] = ws?.Batch.UnmatchedCount ?? 0,
+            ["pendingSuggestionCount"] = ws?.PendingAiMatchSuggestionCount ?? 0,
+            ["matchRegionSet"] = ws?.Batch.MatchRegion is { IsUsable: true },
+            ["hasAiMatchConfigured"] = hasAiMatchConfigured,
+            ["hasAiGradeConfigured"] = hasAiGradeConfigured,
+            ["configuredMaxParallelism"] = settings.MaxParallelism,
+            ["configuredModel"] = string.IsNullOrWhiteSpace(settings.Model) ? null : settings.Model,
+        };
+        return new HomeworkLiveResponse(true, "ok", "已连接运行中的辑册窗口。", data);
+    }
+
+    public async Task<HomeworkLiveResponse> HandleLiveCommandAsync(HomeworkLiveRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (request.BringToFront && !string.Equals(request.Action, HomeworkLiveActions.Ping, StringComparison.Ordinal))
+        {
+            if (WindowState == WindowState.Minimized)
+                WindowState = WindowState.Normal;
+            Activate();
+        }
+
+        if (string.Equals(request.Action, HomeworkLiveActions.Ping, StringComparison.Ordinal))
+            return DescribeLiveState();
+
+        var ws = ViewModel.OpenBatchByIdOrName(request.BatchId, request.BatchName);
+        if (ws is null)
+            return new HomeworkLiveResponse(false, "batch_not_found", "在辑册中找不到指定的作业批次。");
+
+        if (request.PageId is { } pageId)
+            ws.FocusPageAndQuestion(pageId, request.QuestionId);
+
+        switch (request.Action)
+        {
+            case HomeworkLiveActions.OpenBatch:
+            {
+                return DescribeLiveState();
+            }
+
+            case HomeworkLiveActions.FocusPage:
+            {
+                var sig = TryDeserializeSignal(request.Payload?["signal"] as JsonObject);
+                if (sig is not null)
+                    ws.ApplyExternalProgressSignal(sig with { BatchId = ws.Batch.Id });
+                return DescribeLiveState();
+            }
+
+            case HomeworkLiveActions.ReportLiveProgress:
+            {
+                var sig = TryDeserializeSignal(request.Payload?["signal"] as JsonObject);
+                if (sig is not null)
+                    ws.ApplyExternalProgressSignal(sig with { BatchId = ws.Batch.Id });
+                return DescribeLiveState();
+            }
+
+            case HomeworkLiveActions.TriggerBuiltinMatching:
+            {
+                var (executed, code, msg) = await RunAiMatchingCoreAsync(
+                    skipConfirmDialog: true,
+                    autoPairOverride: request.AutoPairContinuation).ConfigureAwait(true);
+
+                var resp = DescribeLiveState();
+                var data = resp.Data?.DeepClone() as JsonObject ?? new JsonObject();
+                data["executedInApp"] = executed;
+                data["matchedCount"] = ws.Batch.Pages.Count(p => p.StudentId is not null && p.MatchSuggestion is not { NeedsConfirmation: true });
+                data["suggestedCount"] = ws.PendingAiMatchSuggestionCount;
+                data["unmatchedCount"] = ws.Batch.UnmatchedCount;
+                return new HomeworkLiveResponse(executed || code == "already_matched", code, msg, data);
+            }
+
+            case HomeworkLiveActions.TriggerBuiltinGrading:
+            {
+                var (executed, code, msg) = await RunGradingCoreAsync(
+                    skipConfirmDialog: true,
+                    templateIdOverride: request.TemplateId).ConfigureAwait(true);
+
+                var resp = DescribeLiveState();
+                var data = resp.Data?.DeepClone() as JsonObject ?? new JsonObject();
+                data["executedInApp"] = executed;
+                return new HomeworkLiveResponse(executed, code, msg, data);
+            }
+
+            case HomeworkLiveActions.ApplyLiveMatches:
+            {
+                if (ws.Batch.State != HomeworkBatchState.Editing)
+                    return new HomeworkLiveResponse(false, "batch_read_only", "当前批次已结束编辑，不能写入匹配结果。");
+
+                var payload = request.Payload ?? new JsonObject();
+                HomeworkExternalMatchApplyResult? applyResult = null;
+                var mutated = ws.ApplyExternalMutation("WorkBuddy AI 匹配", batch =>
+                {
+                    applyResult = HomeworkExternalSyncApplicator.ApplyAiMatches(
+                        batch, payload, request.AutoPairContinuation);
+                });
+                if (!mutated || applyResult is null)
+                    return new HomeworkLiveResponse(false, "apply_failed", "未能写入当前批次回放队列。");
+
+                if (applyResult.HighlightPageId is { } focusId)
+                    ws.FocusPageAndQuestion(focusId);
+
+                var customSummary = payload["summaryText"]?.GetValue<string>();
+                var pairSuffix = applyResult.AutoPairedCount > 0 ? $" · 顺延 {applyResult.AutoPairedCount} 页" : string.Empty;
+                var summaryText = !string.IsNullOrWhiteSpace(customSummary)
+                    ? customSummary.Trim()
+                    : $"WorkBuddy 实时可视化匹配：已匹配 {applyResult.MatchedCount} 页 · 待确认 {applyResult.SuggestedCount} 页{pairSuffix} · 未匹配/说明 {applyResult.UnmatchedNoteCount} 页。";
+
+                var keepRunning = payload["keepRunning"]?.GetValue<bool>() ?? false;
+                var signal = TryDeserializeSignal(payload["signal"] as JsonObject)
+                    ?? new ExternalBatchSyncSignal(
+                        BatchId: ws.Batch.Id,
+                        Source: "workbuddy-mcp",
+                        Action: keepRunning ? "match-progress" : "match",
+                        UpdatedAtUtc: DateTimeOffset.UtcNow,
+                        SummaryText: summaryText,
+                        CompletedCount: applyResult.AppliedCount,
+                        TotalCount: ws.Batch.Pages.Count,
+                        MatchedCount: ws.Batch.Pages.Count(p => p.StudentId is not null && p.MatchSuggestion is not { NeedsConfirmation: true }),
+                        SuggestedCount: ws.PendingAiMatchSuggestionCount,
+                        UnmatchedCount: ws.Batch.UnmatchedCount,
+                        HighlightPageId: applyResult.HighlightPageId,
+                        Phase: keepRunning ? "matching" : "done",
+                        CurrentStepTitle: keepRunning ? "WorkBuddy 正在软件内逐页实时匹配" : "WorkBuddy AI 匹配已实时入栈同步",
+                        CurrentFocusLabel: ws.Batch.Name,
+                        ToolName: "homework_apply_ai_matches",
+                        IsRunning: keepRunning,
+                        RecentEntries: applyResult.LogEntries);
+
+                signal = signal with { BatchId = ws.Batch.Id };
+                ws.ApplyExternalProgressSignal(signal);
+                ws.SetStatus(summaryText);
+                ViewModel.SaveBatchSnapshotImmediate(ws.Batch, signal);
+                WriteSignalBestEffort(signal);
+
+                var data = new JsonObject
+                {
+                    ["saved"] = true,
+                    ["appliedInLiveWindow"] = true,
+                    ["recordedInUndoStack"] = true,
+                    ["batchId"] = ws.Batch.Id.ToString(),
+                    ["batchName"] = ws.Batch.Name,
+                    ["appliedCount"] = applyResult.AppliedCount,
+                    ["matchedCount"] = applyResult.MatchedCount,
+                    ["suggestedCount"] = applyResult.SuggestedCount,
+                    ["autoPairedCount"] = applyResult.AutoPairedCount,
+                    ["unmatchedNoteCount"] = applyResult.UnmatchedNoteCount,
+                    ["remainingUnmatchedPages"] = ws.Batch.UnmatchedCount,
+                    ["pendingAiSuggestionCount"] = ws.PendingAiMatchSuggestionCount,
+                    ["summaryText"] = summaryText,
+                };
+                return new HomeworkLiveResponse(true, "applied_live", summaryText, data);
+            }
+
+            case HomeworkLiveActions.ApplyLiveGradings:
+            {
+                if (ws.Batch.State != HomeworkBatchState.Editing)
+                    return new HomeworkLiveResponse(false, "batch_read_only", "当前批次已结束编辑，不能写入批改结果。");
+
+                var payload = request.Payload ?? new JsonObject();
+                var tidText = payload["templateId"]?.GetValue<string>();
+                Guid? tid = request.TemplateId ?? (Guid.TryParse(tidText, out var parsedTid) ? parsedTid : null);
+                var template = (tid.HasValue ? _gradingTemplateStore.Load(tid.Value) : null)
+                    ?? ws.SelectedGradingTemplate
+                    ?? _gradingTemplateStore.List().FirstOrDefault();
+
+                HomeworkExternalGradingApplyResult? applyResult = null;
+                var mutated = ws.ApplyExternalMutation("WorkBuddy AI 批改", batch =>
+                {
+                    applyResult = HomeworkExternalSyncApplicator.ApplyAiGradings(batch, payload, template);
+                });
+                if (!mutated || applyResult is null)
+                    return new HomeworkLiveResponse(false, "apply_failed", "未能写入批改结果。");
+
+                if (applyResult.FirstPageId is { } focusId)
+                    ws.FocusPageAndQuestion(focusId);
+
+                var customSummary = payload["summaryText"]?.GetValue<string>();
+                var summaryText = !string.IsNullOrWhiteSpace(customSummary)
+                    ? customSummary.Trim()
+                    : $"WorkBuddy 实时可视化批改：已写入 {applyResult.GradedPagesCount} 页（{applyResult.GradedQuestionCount} 题），待人工复核 {applyResult.ManualReviewQuestionsCount} 题。";
+
+                var keepRunning = payload["keepRunning"]?.GetValue<bool>() ?? false;
+                var signal = TryDeserializeSignal(payload["signal"] as JsonObject)
+                    ?? new ExternalBatchSyncSignal(
+                        BatchId: ws.Batch.Id,
+                        Source: "workbuddy-mcp",
+                        Action: keepRunning ? "grade-progress" : "grade",
+                        UpdatedAtUtc: DateTimeOffset.UtcNow,
+                        SummaryText: summaryText,
+                        CompletedCount: applyResult.GradedPagesCount,
+                        TotalCount: ws.Batch.Pages.Count,
+                        GradedCount: applyResult.GradedPagesCount,
+                        HighlightPageId: applyResult.FirstPageId,
+                        Phase: keepRunning ? "grading" : "done",
+                        CurrentStepTitle: keepRunning ? "WorkBuddy 正在软件内逐页实时批改" : "WorkBuddy AI 批改已实时入栈同步",
+                        CurrentFocusLabel: ws.Batch.Name,
+                        ToolName: "homework_apply_ai_gradings",
+                        IsRunning: keepRunning,
+                        RecentEntries: applyResult.LogEntries);
+
+                signal = signal with { BatchId = ws.Batch.Id };
+                ws.ApplyExternalProgressSignal(signal);
+                ws.SetStatus(summaryText);
+                ViewModel.SaveBatchSnapshotImmediate(ws.Batch, signal);
+                WriteSignalBestEffort(signal);
+
+                var data = new JsonObject
+                {
+                    ["saved"] = true,
+                    ["appliedInLiveWindow"] = true,
+                    ["recordedInUndoStack"] = true,
+                    ["batchId"] = ws.Batch.Id.ToString(),
+                    ["batchName"] = ws.Batch.Name,
+                    ["gradedPagesCount"] = applyResult.GradedPagesCount,
+                    ["gradedQuestionCount"] = applyResult.GradedQuestionCount,
+                    ["manualReviewQuestionsCount"] = applyResult.ManualReviewQuestionsCount,
+                    ["summaryText"] = summaryText,
+                };
+                return new HomeworkLiveResponse(true, "applied_live", summaryText, data);
+            }
+
+            default:
+                return new HomeworkLiveResponse(false, "unknown_action", $"不支持的 Live 控制指令：{request.Action}");
+        }
+    }
+
+    private void WriteSignalBestEffort(ExternalBatchSyncSignal signal)
+    {
+        if (_batchStore is FileHomeworkBatchStore fileStore)
+            new ExternalBatchSyncSignalStore(fileStore.RootDirectory).TryWrite(signal);
+    }
+
+    private static ExternalBatchSyncSignal? TryDeserializeSignal(JsonObject? obj)
+    {
+        if (obj is null) return null;
+        try { return obj.Deserialize<ExternalBatchSyncSignal>(); }
+        catch (JsonException) { return null; }
     }
 }

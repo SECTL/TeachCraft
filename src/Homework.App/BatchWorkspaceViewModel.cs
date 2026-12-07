@@ -1,5 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
 using Avalonia;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -57,6 +59,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private string _externalSyncBreakdownText = string.Empty;
     private bool _followExternalAgentFocus = true;
     private bool _isExternalSyncLogExpanded = true;
+    private int _externalBarCorrectCount;
+    private int _externalBarPartialCount;
+    private int _externalBarIncorrectCount;
+    private int _externalBarOtherCount;
+    private int _externalBarPendingCount;
+    private string _selectedPageMatchCropPath = string.Empty;
+    private CancellationTokenSource? _matchCropCts;
+    private Task _matchCropTask = Task.CompletedTask;
     private StudentFilter _studentFilter = StudentFilter.Unmatched;
     private string _searchText = string.Empty;
 
@@ -71,7 +81,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private string _previewImagePath = string.Empty;
     private CancellationTokenSource? _previewCts;
     private Task _previewTask = Task.CompletedTask;
+    private Guid? _previewPageId;
     private int _previewEdge;
+    private int _pendingPreviewEdge;
     private double _zoomPercent = 100;
     private int _previewPixelWidth;
     private int _previewPixelHeight;
@@ -133,6 +145,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public ObservableCollection<PageItemViewModel> StudentPages { get; } = [];
     public ObservableCollection<GradingQuestionRowViewModel> GradingQuestions { get; } = [];
     public ObservableCollection<ExternalAgentLogItem> ExternalSyncEntries { get; } = [];
+    public ObservableCollection<ExternalAgentStageItem> ExternalSyncStages { get; } = [];
+    public ObservableCollection<ExternalAgentWorkerBadge> ExternalSyncWorkers { get; } = [];
 
     public string Title => $"{Batch.Name} · 共 {Batch.Pages.Count} 张";
 
@@ -308,6 +322,90 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public bool ShowExternalSyncLogPanel => HasExternalSyncEntries && IsExternalSyncLogExpanded;
 
     public string ExternalSyncLogToggleText => IsExternalSyncLogExpanded ? "收起流水 ▴" : "展开流水 ▾";
+
+    public bool HasExternalSyncStages => ExternalSyncStages.Count > 0;
+    public bool HasExternalSyncWorkers => ExternalSyncWorkers.Count > 0;
+
+    public int ExternalBarCorrectCount
+    {
+        get => _externalBarCorrectCount;
+        private set
+        {
+            if (SetProperty(ref _externalBarCorrectCount, value))
+                OnPropertyChanged(nameof(HasExternalBreakdownBar));
+        }
+    }
+
+    public int ExternalBarPartialCount
+    {
+        get => _externalBarPartialCount;
+        private set
+        {
+            if (SetProperty(ref _externalBarPartialCount, value))
+                OnPropertyChanged(nameof(HasExternalBreakdownBar));
+        }
+    }
+
+    public int ExternalBarIncorrectCount
+    {
+        get => _externalBarIncorrectCount;
+        private set
+        {
+            if (SetProperty(ref _externalBarIncorrectCount, value))
+                OnPropertyChanged(nameof(HasExternalBreakdownBar));
+        }
+    }
+
+    public int ExternalBarOtherCount
+    {
+        get => _externalBarOtherCount;
+        private set
+        {
+            if (SetProperty(ref _externalBarOtherCount, value))
+                OnPropertyChanged(nameof(HasExternalBreakdownBar));
+        }
+    }
+
+    public int ExternalBarPendingCount
+    {
+        get => _externalBarPendingCount;
+        private set
+        {
+            if (SetProperty(ref _externalBarPendingCount, value))
+                OnPropertyChanged(nameof(HasExternalBreakdownBar));
+        }
+    }
+
+    public bool HasExternalBreakdownBar =>
+        _externalBarCorrectCount + _externalBarPartialCount + _externalBarIncorrectCount + _externalBarOtherCount + _externalBarPendingCount > 0;
+
+    public string SelectedPageMatchCropPath
+    {
+        get => _selectedPageMatchCropPath;
+        private set
+        {
+            if (SetProperty(ref _selectedPageMatchCropPath, value))
+                OnPropertyChanged(nameof(HasSelectedPageMatchCrop));
+        }
+    }
+
+    public bool HasSelectedPageMatchCrop => !string.IsNullOrEmpty(_selectedPageMatchCropPath);
+
+    public bool IsSelectedPageExternalAgentActive => _selectedPage?.IsExternalAgentActive == true;
+
+    public string SelectedPageExternalWorkerText
+    {
+        get
+        {
+            if (_selectedPage is not { IsExternalAgentActive: true } page)
+                return string.Empty;
+
+            var matchedWorker = ExternalSyncWorkers.FirstOrDefault(w => w.PageId == page.Id);
+            return matchedWorker is not null
+                ? $"WorkBuddy 子代理 {matchedWorker.WorkerId} · {matchedWorker.StatusText}"
+                : "WorkBuddy Agent 正在分析本页";
+        }
+    }
 
     public bool ShowExternalSyncActionButton => !_isExternalSyncRunning && HasAnyAiMatchNotes;
 
@@ -667,6 +765,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(IsViewingLiveActivePage));
         OnPropertyChanged(nameof(ShowJumpToLivePage));
         OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
+        OnPropertyChanged(nameof(IsSelectedPageExternalAgentActive));
+        OnPropertyChanged(nameof(SelectedPageExternalWorkerText));
         RefreshGradingQuestions();
         RebuildPreviewGradingMarks();
         if (pageChanged || string.IsNullOrEmpty(PreviewImagePath) || !File.Exists(PreviewImagePath))
@@ -674,32 +774,62 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RefreshPreviewPixelDimensions();
         TryAutoFit();
         RequestHighResPreview();
+        RequestMatchRegionCropPreview();
+    }
+
+    internal static int QuantizePreviewEdge(int pixelWidth, double displayWidth)
+    {
+        var desired = Math.Max(displayWidth * 1.5, Math.Min(pixelWidth, 2400));
+        if (desired <= 2000) return 2000;
+        if (desired <= 3200) return 3200;
+        if (desired <= 4800) return 4800;
+        return 6000;
     }
 
     private void RequestHighResPreview()
     {
+        var page = _selectedPage?.Page;
+        var cache = _cache;
+        if (page is null || cache is null)
+        {
+            _previewCts?.Cancel();
+            _previewCts?.Dispose();
+            _previewCts = null;
+            _previewPageId = null;
+            _previewEdge = 0;
+            _pendingPreviewEdge = 0;
+            return;
+        }
+
+        var pageId = page.Id;
+        var edge = QuantizePreviewEdge(PreviewPixelWidth, PreviewDisplayWidth);
+        if (_previewPageId == pageId)
+        {
+            // 同一页在当前或更低清晰度档位内缩放时复用已解码的高清图，避免每帧重复取消与解码。
+            if (edge <= _previewEdge) return;
+            if (_previewCts is not null && edge <= _pendingPreviewEdge) return;
+        }
+        else
+        {
+            _previewPageId = pageId;
+            _previewEdge = 0;
+            _pendingPreviewEdge = 0;
+        }
+
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = null;
 
-        var page = _selectedPage?.Page;
-        var cache = _cache;
-        if (page is null || cache is null) return;
-
-        var pageId = page.Id;
-        var edge = (int)Math.Clamp(
-            Math.Max(PreviewPixelWidth, PreviewDisplayWidth) * 2,
-            2000, 6000);
         var cts = new CancellationTokenSource();
         _previewCts = cts;
+        _pendingPreviewEdge = edge;
         var token = cts.Token;
-        _previewEdge = edge;
 
         _previewTask = Task.Run(async () =>
         {
             try
             {
-                await Task.Delay(120, token);
+                await Task.Delay(220, token);
                 var cached = cache.FindPreview(page, edge);
                 var path = string.IsNullOrEmpty(cached)
                     ? PageImporter.RenderPreview(page, cache, edge, token)
@@ -710,6 +840,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                     if (!token.IsCancellationRequested && ReferenceEquals(_previewCts, cts)
                         && _selectedPage?.Id == pageId)
                     {
+                        _previewEdge = edge;
+                        _pendingPreviewEdge = 0;
                         PreviewImagePath = path;
                     }
                 });
@@ -774,21 +906,98 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _previewCts?.Cancel();
         _previewCts?.Dispose();
         _previewCts = null;
+        _pendingPreviewEdge = 0;
 
         _hydrationCts?.Cancel();
         _hydrationCts?.Dispose();
         _hydrationCts = null;
+
+        _matchCropCts?.Cancel();
+        _matchCropCts?.Dispose();
+        _matchCropCts = null;
     }
 
     internal async Task WaitForBackgroundWorkAsync()
     {
         try
         {
-            await Task.WhenAll(_hydrationTask, _previewTask).ConfigureAwait(false);
+            await Task.WhenAll(_hydrationTask, _previewTask, _matchCropTask).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
         }
+    }
+
+    private void RequestMatchRegionCropPreview()
+    {
+        _matchCropCts?.Cancel();
+        _matchCropCts?.Dispose();
+        _matchCropCts = null;
+
+        var selected = _selectedPage;
+        var region = Batch.MatchRegion;
+        if (selected is null || !selected.HasAiMatchNote || region is not { IsUsable: true } ||
+            string.IsNullOrWhiteSpace(selected.Page.SourcePath) || !File.Exists(selected.Page.SourcePath))
+        {
+            SelectedPageMatchCropPath = string.Empty;
+            return;
+        }
+
+        var cropDir = _cache is not null
+            ? Path.Combine(_cache.SessionDirectory, "match-crops")
+            : Path.Combine(Path.GetTempPath(), "TeachCraft", "HomeworkMatchCrops");
+        var keyRaw = $"{selected.Page.SourcePath}|{selected.Page.SourcePageNumber}|{region.X:F4}|{region.Y:F4}|{region.Width:F4}|{region.Height:F4}";
+        var hashHex = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(keyRaw))[..6]).ToLowerInvariant();
+        var cropPath = Path.Combine(cropDir, $"{selected.Id:N}_{hashHex}.png");
+
+        if (File.Exists(cropPath))
+        {
+            SelectedPageMatchCropPath = cropPath;
+            return;
+        }
+
+        var page = selected.Page;
+        var pageId = selected.Id;
+        var cts = new CancellationTokenSource();
+        _matchCropCts = cts;
+        var token = cts.Token;
+
+        _matchCropTask = Task.Run(() =>
+        {
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                using var decoded = PageImageDecoder.DecodePage(page, RosterMatchOptions.MaxEdge, RosterMatchOptions.PdfDpi);
+                token.ThrowIfCancellationRequested();
+                using var cropped = GradingRegionCropper.Crop(decoded.Bitmap, region, RosterMatchOptions.MarginRatio, 760);
+                token.ThrowIfCancellationRequested();
+
+                Directory.CreateDirectory(cropDir);
+                var tmpPath = $"{cropPath}.{Guid.NewGuid():N}.tmp";
+                using (var data = cropped.Encode(SKEncodedImageFormat.Png, 100))
+                using (var stream = File.Create(tmpPath))
+                {
+                    data.SaveTo(stream);
+                }
+                File.Move(tmpPath, cropPath, overwrite: true);
+
+                RunOnUi(() =>
+                {
+                    if (!token.IsCancellationRequested && ReferenceEquals(_matchCropCts, cts) && _selectedPage?.Id == pageId)
+                        SelectedPageMatchCropPath = cropPath;
+                });
+            }
+            catch (OperationCanceledException)
+            {
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            catch (Exception)
+            {
+                // 局部裁剪失败时仅隐藏截图，不影响主预览和文字原因展示。
+            }
+        }, token);
     }
 
     private void HydrateMissingThumbnails(PageThumbnailCache cache, List<PageItemViewModel> missing)
@@ -1974,12 +2183,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     /// <summary>开关关闭或没有模板时按钮置灰；两者都不满足才允许发起批改。</summary>
     public bool CanRunGrading => _gradingEnabled && _selectedGradingTemplate is not null;
 
-    /// <summary>按钮悬浮提示：先说清为什么不能点，再说明将用哪份模板。</summary>
+    /// <summary>按钮悬浮提示：先说清为什么不能点，再说明将按哪份已布置作业批改。</summary>
     public string GradingButtonTip => !_gradingEnabled
         ? "未启用批改。请先在「批改设置」里打开开关。"
         : _selectedGradingTemplate is null
-            ? "还没有批改模板，请先在「批改模板…」里新建一个。"
-            : $"用模板「{_selectedGradingTemplate.Name}」批改已匹配的页。";
+            ? "还没有布置作业，请先在「布置作业…」里新建。"
+            : $"按作业「{_selectedGradingTemplate.Name}」批改已匹配的页。";
 
     /// <summary>注入本机批改设置与模板列表；按 Id 保留当前选择，模板被删时退回第一项。</summary>
     public void ConfigureGrading(HomeworkGradingSettings settings, IReadOnlyList<GradingTemplate> templates)
@@ -2491,6 +2700,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
 
         settings = settings.Normalized();
+        var runContext = new GradingRunContext(template.WorkMode, template.PaperContext);
         var showScore = template.ScoreMode == GradingScoreMode.Points;
         var questionCount = template.Questions.Count;
         var parallelism = Math.Clamp(
@@ -2706,7 +2916,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                         try
                         {
                             firstPass = await engine
-                                .GradeBatchAsync(items, template.AnswerSource, token)
+                                .GradeBatchWithContextAsync(items, template.AnswerSource, runContext, token)
                                 .ConfigureAwait(false);
                         }
                         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -2738,7 +2948,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                             try
                             {
                                 var secondPass = await engine
-                                    .GradeBatchAsync(items, template.AnswerSource, token)
+                                    .GradeBatchWithContextAsync(items, template.AnswerSource, runContext, token)
                                     .ConfigureAwait(false);
                                 secondByQuestion = [];
                                 foreach (var item in secondPass)
@@ -2782,11 +2992,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                                 graded = secondFailed
                                     ? graded with { Unstable = true }
                                     : MergeDoublePass(graded, second);
-                                result = graded with { ShowScore = showScore };
+                                result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
+                                    with { ShowScore = showScore };
                             }
                             else
                             {
-                                result = graded with { ShowScore = showScore };
+                                result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
+                                    with { ShowScore = showScore };
                             }
 
                             lock (stateLock) results[slot.PageId][slot.Question.Id] = result;
@@ -2866,8 +3078,42 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     /// <summary>两遍合并：一致取第一次且 Unstable=false；不一致或第二遍缺失保留第一次判定与内容，仅置 Unstable=true。</summary>
     private static GradingResult MergeDoublePass(GradingResult first, GradingResult? second) =>
         second is not null && first.Verdict == second.Verdict && SameAnswer(first.StudentAnswer, second.StudentAnswer)
-            ? first with { Unstable = false }
-            : first with { Unstable = true };
+            ? first with
+            {
+                Unstable = false,
+                AnswerRect = first.AnswerRect ?? second.AnswerRect,
+                SubMarks = first.SubMarks ?? second.SubMarks,
+            }
+            : first with
+            {
+                Unstable = true,
+                AnswerRect = first.AnswerRect ?? second?.AnswerRect,
+                SubMarks = first.SubMarks ?? second?.SubMarks,
+            };
+
+    /// <summary>
+    /// 把裁图内的答案定位坐标（含分小问 <see cref="GradingResult.SubMarks"/>）换算为整页归一化坐标，
+    /// 让留痕直接落在学生答案与各小题答案上；假引擎或未返回坐标时安全回退。
+    /// </summary>
+    internal static GradingResult WithMappedAnswerRect(
+        GradingResult result, NormalizedRect questionRect, double marginRatio)
+    {
+        var mappedTop = result.Verdict == GradingVerdict.Blank || result.AnswerRect is not { IsUsable: true } ans
+            ? null
+            : GradingRegionCropper.MapCropRectToPage(questionRect, marginRatio, ans);
+
+        IReadOnlyList<GradingSubMark>? mappedSubs = null;
+        if (result.SubMarks is { Count: > 0 } subs)
+        {
+            mappedSubs = subs
+                .Select(sub => sub.Verdict == GradingVerdict.Blank || sub.AnswerRect is not { IsUsable: true } subAns
+                    ? sub with { AnswerRect = null }
+                    : sub with { AnswerRect = GradingRegionCropper.MapCropRectToPage(questionRect, marginRatio, subAns) })
+                .ToArray();
+        }
+
+        return result with { AnswerRect = mappedTop, SubMarks = mappedSubs };
+    }
 
     /// <summary>作答归一化：去首尾空白、忽略大小写后比较；未作答与空串视为一致。</summary>
     private static bool SameAnswer(string? left, string? right) =>
@@ -2987,6 +3233,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(MatchRegionSummary));
         OnPropertyChanged(nameof(CanRunAiMatching));
         OnPropertyChanged(nameof(AiMatchingTip));
+        RequestMatchRegionCropPreview();
         SetStatus("匹配区域已保存：AI 匹配只会发送这一块裁片。");
     }
 
@@ -3248,24 +3495,39 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
         ClearExternalActivePages();
         ExternalSyncEntries.Clear();
+        ExternalSyncStages.Clear();
+        ExternalSyncWorkers.Clear();
         OnPropertyChanged(nameof(HasExternalSyncEntries));
         OnPropertyChanged(nameof(ShowExternalSyncLogPanel));
+        OnPropertyChanged(nameof(HasExternalSyncStages));
+        OnPropertyChanged(nameof(HasExternalSyncWorkers));
         ExternalSyncIndeterminate = false;
         ExternalSyncParallelBadge = string.Empty;
         ExternalSyncFocusText = string.Empty;
         ExternalSyncCountText = string.Empty;
         ExternalSyncBreakdownText = string.Empty;
+        ExternalBarCorrectCount = matched + autoPaired;
+        ExternalBarPartialCount = suggested;
+        ExternalBarIncorrectCount = 0;
+        ExternalBarOtherCount = unmatched;
+        ExternalBarPendingCount = 0;
         ExternalSyncPercent = 100;
         IsExternalSyncRunning = false;
         ExternalSyncTitle = "AI 匹配完成";
         ExternalSyncDetail = $"直接匹配 {matched} 页 · 待确认 {suggested} 页{pairSuffix} · 未匹配 {unmatched} 页";
         ShowExternalSyncBanner = true;
         OnPropertyChanged(nameof(ShowExternalSyncActionButton));
+        OnPropertyChanged(nameof(IsSelectedPageExternalAgentActive));
+        OnPropertyChanged(nameof(SelectedPageExternalWorkerText));
 
         if (suggested > 0 && _allPages.FirstOrDefault(p => p.HasAiMatchSuggestion) is { } firstSuggested)
         {
             EnsurePageVisibleInFilter(firstSuggested);
             SetSelectedPage(firstSuggested);
+        }
+        else
+        {
+            RequestMatchRegionCropPreview();
         }
     }
 
@@ -3350,6 +3612,17 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public void DismissExternalSyncBanner()
     {
         ClearExternalActivePages();
+        ExternalSyncStages.Clear();
+        ExternalSyncWorkers.Clear();
+        ExternalBarCorrectCount = 0;
+        ExternalBarPartialCount = 0;
+        ExternalBarIncorrectCount = 0;
+        ExternalBarOtherCount = 0;
+        ExternalBarPendingCount = 0;
+        OnPropertyChanged(nameof(HasExternalSyncStages));
+        OnPropertyChanged(nameof(HasExternalSyncWorkers));
+        OnPropertyChanged(nameof(IsSelectedPageExternalAgentActive));
+        OnPropertyChanged(nameof(SelectedPageExternalWorkerText));
         ShowExternalSyncBanner = false;
         IsExternalSyncRunning = false;
         ExternalSyncIndeterminate = false;
@@ -3367,6 +3640,33 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         EnsurePageVisibleInFilter(target);
         SetSelectedPage(target);
     }
+
+    public void SelectExternalWorkerPage(Guid? pageId) => SelectExternalLogPage(pageId);
+
+    /// <summary>由总控 Agent 调用：定位工作区到指定页与可选题号。</summary>
+    public bool FocusPageAndQuestion(Guid pageId, string? questionId = null)
+    {
+        var target = _allPages.FirstOrDefault(p => p.Id == pageId);
+        if (target is null) return false;
+        EnsurePageVisibleInFilter(target);
+        SetSelectedPage(target);
+        if (!string.IsNullOrWhiteSpace(questionId))
+            SelectGradingQuestion(questionId.Trim());
+        return true;
+    }
+
+    /// <summary>由总控 Agent 调用：把一次批改/匹配变更作为单步可撤销记录原子写回批次。</summary>
+    public bool ApplyExternalMutation(string undoLabel, Action<HomeworkBatch> mutate)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(undoLabel);
+        ArgumentNullException.ThrowIfNull(mutate);
+        if (Batch.State != HomeworkBatchState.Editing) return false;
+        RecordChange(undoLabel, () => mutate(Batch));
+        return true;
+    }
+
+    internal static GradingResult CombineDoublePass(GradingResult first, GradingResult? second) =>
+        MergeDoublePass(first, second);
 
     /// <summary>接收 WorkBuddy MCP 子代理实时上报的进度与步骤（不改写批次快照）。</summary>
     public void ApplyExternalProgressSignal(ExternalBatchSyncSignal signal)
@@ -3503,8 +3803,133 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(HasExternalSyncEntries));
         OnPropertyChanged(nameof(ShowExternalSyncLogPanel));
+
+        UpdateExternalStagesAndWorkers(signal, isRunning);
+        UpdateExternalBreakdownBar(signal);
+        OnPropertyChanged(nameof(IsSelectedPageExternalAgentActive));
+        OnPropertyChanged(nameof(SelectedPageExternalWorkerText));
+        RequestMatchRegionCropPreview();
+
         ShowExternalSyncBanner = true;
         OnPropertyChanged(nameof(ShowExternalSyncActionButton));
+    }
+
+    private void UpdateExternalStagesAndWorkers(ExternalBatchSyncSignal signal, bool isRunning)
+    {
+        ExternalSyncStages.Clear();
+        var activeStage = signal.Phase switch
+        {
+            "reading" => 0,
+            "cropping" => 1,
+            "matching" or "grading" or "tool" => 2,
+            "done" => 3,
+            "error" => 2,
+            _ => isRunning ? 2 : 3,
+        };
+        if (!isRunning && signal.Phase != "error")
+            activeStage = 3;
+
+        var stepDefs = new (string Index, string Label)[]
+        {
+            ("1", "读批次"),
+            ("2", "裁区域"),
+            ("3", signal.Action is "grade" or "grade-progress" ? "并行批改" : "并行识别"),
+            ("4", "实时同步"),
+        };
+
+        for (var i = 0; i < stepDefs.Length; i++)
+        {
+            var (idx, label) = stepDefs[i];
+            var isDone = !isRunning && signal.Phase != "error" ? true : i < activeStage;
+            var isActive = isRunning && i == activeStage;
+            var isErr = signal.Phase == "error" && i == activeStage;
+
+            var bg = isErr ? ExternalAgentWorkerBadge.ErrorBg
+                : isDone ? ExternalAgentWorkerBadge.SuccessBg
+                : isActive ? ExternalAgentWorkerBadge.WarningBg
+                : ExternalAgentWorkerBadge.NeutralBg;
+            var border = isErr ? ExternalAgentWorkerBadge.ErrorBorder
+                : isDone ? ExternalAgentWorkerBadge.SuccessBorder
+                : isActive ? ExternalAgentWorkerBadge.WarningBorder
+                : ExternalAgentWorkerBadge.NeutralBorder;
+            var fg = isErr ? ExternalAgentWorkerBadge.ErrorFg
+                : isDone ? ExternalAgentWorkerBadge.SuccessFg
+                : isActive ? ExternalAgentWorkerBadge.WarningFg
+                : ExternalAgentWorkerBadge.NeutralFg;
+            var badgeText = isDone && !isActive ? "✓" : idx;
+            ExternalSyncStages.Add(new ExternalAgentStageItem(badgeText, label, bg, border, fg));
+        }
+        OnPropertyChanged(nameof(HasExternalSyncStages));
+
+        ExternalSyncWorkers.Clear();
+        if (signal.Workers is { Count: > 0 } workers)
+        {
+            foreach (var w in workers)
+            {
+                if (w is not null)
+                    ExternalSyncWorkers.Add(ExternalAgentWorkerBadge.FromWorker(w));
+            }
+        }
+        else if (isRunning && signal.ActivePageIds is { Count: > 0 } activeIds)
+        {
+            var actionText = signal.Phase == "cropping"
+                ? "裁剪区域中…"
+                : signal.Action == "grade-progress" ? "AI 批改中…" : "识别姓名中…";
+            var idx = 0;
+            foreach (var pid in activeIds.Take(8))
+            {
+                idx++;
+                var targetPage = _allPages.FirstOrDefault(p => p.Id == pid);
+                ExternalSyncWorkers.Add(ExternalAgentWorkerBadge.FromWorker(
+                    new ExternalSubagentWorker($"W{idx}", targetPage?.Label ?? $"第 {idx} 页", actionText, "running", pid)));
+            }
+        }
+        else if (isRunning && signal.ParallelAgentCount > 0)
+        {
+            var status = signal.Action == "grade-progress" ? "并行批改分片中…" : "并行识别分片中…";
+            for (var i = 0; i < Math.Min(6, signal.ParallelAgentCount); i++)
+            {
+                ExternalSyncWorkers.Add(ExternalAgentWorkerBadge.FromWorker(
+                    new ExternalSubagentWorker($"W{i + 1}", Batch.Name, status, "running")));
+            }
+        }
+        OnPropertyChanged(nameof(HasExternalSyncWorkers));
+    }
+
+    private void UpdateExternalBreakdownBar(ExternalBatchSyncSignal signal)
+    {
+        if (signal.MatchedCount > 0 || signal.SuggestedCount > 0 || signal.UnmatchedCount > 0 ||
+            signal.Action is "match" or "match-progress")
+        {
+            var matched = Math.Max(0, signal.MatchedCount);
+            var suggested = Math.Max(0, signal.SuggestedCount);
+            var unmatched = Math.Max(0, signal.UnmatchedCount);
+            var total = Math.Max(signal.TotalCount, matched + suggested + unmatched);
+            ExternalBarCorrectCount = matched;
+            ExternalBarPartialCount = suggested;
+            ExternalBarIncorrectCount = 0;
+            ExternalBarOtherCount = unmatched;
+            ExternalBarPendingCount = Math.Max(0, total - matched - suggested - unmatched);
+            return;
+        }
+
+        if (signal.GradedCount > 0 || signal.Action is "grade" or "grade-progress")
+        {
+            var graded = Math.Max(0, signal.GradedCount);
+            var total = Math.Max(signal.TotalCount, graded);
+            ExternalBarCorrectCount = graded;
+            ExternalBarPartialCount = 0;
+            ExternalBarIncorrectCount = 0;
+            ExternalBarOtherCount = 0;
+            ExternalBarPendingCount = Math.Max(0, total - graded);
+            return;
+        }
+
+        ExternalBarCorrectCount = 0;
+        ExternalBarPartialCount = 0;
+        ExternalBarIncorrectCount = 0;
+        ExternalBarOtherCount = 0;
+        ExternalBarPendingCount = 0;
     }
 
     private static string BuildExternalBreakdownText(ExternalBatchSyncSignal signal)
@@ -3570,6 +3995,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var pageId = SelectedPage.Id;
         var pageName = SelectedPage.Student?.Name ?? SelectedPage.Label;
         RecordChange("确认 AI 匹配建议", () => Batch.SetMatchSuggestion(pageId, null));
+        RequestMatchRegionCropPreview();
         if (Batch.State != HomeworkBatchState.Editing) return;
         SetStatus($"已确认「{pageName}」的 AI 匹配建议。");
     }
@@ -3709,8 +4135,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public string ManualGradingTip =>
         _selectedGradingTemplate is null
-            ? "还没有批改模板，请先在「批改模板…」里新建一个。人工批改不需要打开 AI 开关。"
-            : $"用模板「{_selectedGradingTemplate.Name}」在预览上点选题目区域逐题判定，全程不联网。";
+            ? "还没有布置作业，请先在「布置作业…」里新建。人工批改不需要打开 AI 开关。"
+            : $"按作业「{_selectedGradingTemplate.Name}」在预览上点选题目区域逐题判定，全程不联网。";
 
     /// <summary>人工批改模式：开启后在预览上叠加模板题目区域，点选即弹出判定。</summary>
     public bool IsManualGrading
@@ -3842,7 +4268,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var question = _selectedGradingTemplate?.Questions.FirstOrDefault(q => q.Id == questionId);
         if (question is null)
         {
-            SetStatus($"模板里没有第 {questionId} 题，请确认批改模板后再点选。");
+            SetStatus($"本次作业里没有第 {questionId} 题，请确认「布置作业…」里的题号后再点选。");
             return;
         }
 
@@ -3907,14 +4333,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var template = _selectedGradingTemplate;
         if (template is null)
         {
-            SetStatus("还没有批改模板，请先在「批改模板…」里新建一个。");
+            SetStatus("还没有布置作业，请先在「布置作业…」里新建。");
             return false;
         }
 
         var question = template.Questions.FirstOrDefault(q => q.Id == questionId);
         if (question is null)
         {
-            SetStatus($"模板里没有第 {questionId} 题，不能批改。");
+            SetStatus($"本次作业里没有第 {questionId} 题，不能批改。");
             return false;
         }
 
@@ -4069,8 +4495,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public string QuestionMajorTip =>
         _selectedGradingTemplate is null
-            ? "还没有批改模板，请先在「批改模板…」里新建一个。按题批不需要打开 AI 开关。"
-            : $"用模板「{_selectedGradingTemplate.Name}」把同一道题的全班答卷放在一起批。";
+            ? "还没有布置作业，请先在「布置作业…」里新建。按题批不需要打开 AI 开关。"
+            : $"按作业「{_selectedGradingTemplate.Name}」把同一道题的全班答卷放在一起批。";
 
     /// <summary>按题批模式；与人工批改互斥——两套界面都吃同一个预览与状态，同时开会互相遮挡。</summary>
     public bool IsQuestionMajor
@@ -4108,8 +4534,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public string QuestionMajorQuestionEmptyText =>
         _selectedGradingTemplate is null
-            ? "还没有批改模板，无法按题批。"
-            : "模板里还没有题目，请先在「模板…」里框选题目区域。";
+            ? "还没有布置作业，无法按题批。"
+            : "本次作业里还没有题目，请先在「布置作业…」里框选题目区域。";
 
     public bool ShowQuestionMajorCardEmptyState => QuestionMajorCards.Count == 0;
 
@@ -4627,7 +5053,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         if (hotspot is null) return;
         if (_selectedGradingTemplate is null)
         {
-            SetStatus("还没有批改模板，无法进入按题批。");
+            SetStatus("还没有布置作业，无法进入按题批。");
             return;
         }
         if (!_isQuestionMajor) IsQuestionMajor = true;
@@ -4667,7 +5093,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var template = _selectedGradingTemplate;
         if (template is null)
         {
-            SetStatus("还没有批改模板，无法去批。");
+            SetStatus("还没有布置作业，无法去批。");
             return;
         }
 

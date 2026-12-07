@@ -237,4 +237,84 @@ public sealed class HomeworkGradingResultTests
         var manual = GradingResult.Manual(GradingVerdict.Correct, 1d, Rect, null, showScore: true);
         Assert.True(manual.ShowScore);
     }
+
+    [Fact]
+    public void FromJson_ParsesAnswerRectArrayAndObject_AndMapsCropToPage()
+    {
+        const string jsonArr = """
+            {"verdict":"correct","student_answer":"B","answer_rect":[0.2, 0.4, 0.3, 0.25]}
+            """;
+        var fromArr = GradingResult.FromJson(jsonArr);
+        Assert.NotNull(fromArr.AnswerRect);
+        Assert.Equal(0.2d, fromArr.AnswerRect!.X, 4);
+        Assert.Equal(0.4d, fromArr.AnswerRect!.Y, 4);
+
+        const string jsonObj = """
+            {"verdict":"partial","student_answer":"x=2","answer_rect":{"x":0.15,"y":0.5,"width":0.25,"height":0.2}}
+            """;
+        var fromObj = GradingResult.FromJson(jsonObj);
+        Assert.NotNull(fromObj.AnswerRect);
+        Assert.Equal(0.15d, fromObj.AnswerRect!.X, 4);
+
+        const string blankJson = """
+            {"verdict":"blank","answer_rect":[0.2, 0.4, 0.3, 0.25]}
+            """;
+        Assert.Null(GradingResult.FromJson(blankJson).AnswerRect);
+
+        var qRect = new NormalizedRect(0.1, 0.2, 0.8, 0.4);
+        var mapped = GradingRegionCropper.MapCropRectToPage(qRect, 0d, fromArr.AnswerRect);
+        Assert.NotNull(mapped);
+        Assert.Equal(0.1 + 0.2 * 0.8, mapped!.X, 4);
+        Assert.Equal(0.2 + 0.4 * 0.4, mapped!.Y, 4);
+    }
+
+    [Fact]
+    public void FromJson_ParsesSubMarks_AndClearsOnBlank()
+    {
+        const string json = """
+            {
+              "verdict": "partial",
+              "student_answer": "(1) 3x (2) 18",
+              "sub_marks": [
+                { "label": "(1)", "verdict": "correct", "answer_rect": [0.1, 0.4, 0.2, 0.2] },
+                { "label": "(2)", "verdict": "incorrect", "answer_rect": { "x": 0.55, "y": 0.42, "width": 0.22, "height": 0.18 } }
+              ]
+            }
+            """;
+
+        var result = GradingResult.FromJson(json);
+        Assert.Equal(GradingVerdict.Partial, result.Verdict);
+        Assert.NotNull(result.SubMarks);
+        Assert.Equal(2, result.SubMarks!.Count);
+        Assert.Equal("(1)", result.SubMarks[0].Label);
+        Assert.Equal(GradingVerdict.Correct, result.SubMarks[0].Verdict);
+        Assert.NotNull(result.SubMarks[0].AnswerRect);
+        Assert.Equal(0.1d, result.SubMarks[0].AnswerRect!.X, 4);
+        Assert.Equal(GradingVerdict.Incorrect, result.SubMarks[1].Verdict);
+        Assert.Equal(0.55d, result.SubMarks[1].AnswerRect!.X, 4);
+        Assert.Equal(result.SubMarks[0].AnswerRect, result.EffectiveMarkRect);
+
+        const string camelJson = """
+            {
+              "verdict": "correct",
+              "subVerdicts": [
+                { "label": "1", "verdict": "correct" }
+              ]
+            }
+            """;
+        var camelResult = GradingResult.FromJson(camelJson);
+        Assert.Single(camelResult.SubMarks!);
+
+        const string blankJson = """
+            {
+              "verdict": "blank",
+              "sub_marks": [
+                { "label": "(1)", "verdict": "blank", "answer_rect": [0.1, 0.2, 0.3, 0.2] }
+              ]
+            }
+            """;
+        var blankResult = GradingResult.FromJson(blankJson);
+        Assert.Null(blankResult.SubMarks);
+        Assert.Null(blankResult.AnswerRect);
+    }
 }

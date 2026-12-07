@@ -1,29 +1,28 @@
 ---
 name: teachcraft-assistant
-description: 操作本机「知微 · TeachCraft」教师工具箱与「辑册 · WorkFolio」作业系统的技能包：读取批次明细与名单、裁剪姓名/题目区域供并发视觉识别、写入带 AI 建议与原因的匹配/批改结果并实时同步到已打开的辑册窗口（支持最多子代理并行及执行前确认）、向扫描收件箱投递作业、生成 A4 学号填涂答题卡、导出归档，以及调用 14 件本地文档工具。
+description: 操作本机「知微 · TeachCraft」教师工具箱与「辑册 · WorkFolio」作业系统的技能包：通过本机 Live IPC 直接拉起并操控运行中的软件界面完成可视化 AI 匹配/批改（优先触发软件内置引擎，需子代理看图时采用内存内联取图 + 画布逐页跟随 + 实时入软件撤销栈，严禁复制图像到临时目录）、投递扫描收件箱、生成 A4 填涂卡、导出归档及调用 14 件本地文档工具。
 ---
 
 # 知微 · TeachCraft 教学助手（WorkBuddy Skill）
 
-本技能通过本机 **MCP 连接器 `teachcraft`**（`TeachCraft.exe --mcp`）直接读取和协同知微在本机保存的作业批次与文档工具。
+本技能通过本机 **MCP 连接器 `teachcraft`**（`TeachCraft.exe --mcp`）直接协同并可视化驱动正在运行的「知微 · TeachCraft / 辑册 · WorkFolio」桌面窗口。
 
-## 严禁绕过 MCP 手改批次 JSON
+## 核心准则：直接通过软件以可视化方式工作（严禁临时目录导图 / 绕过 MCP 改 JSON）
 
-1. **禁止使用 Python / 脚本直接改写 `TeachCraft\Homework\batches\*.json`**：那样会绕过领域校验、丢失 AI 匹配建议（`MatchSuggestion`）和题目框坐标，还会让已打开的辑册窗口与磁盘不同步。
-2. 所有姓名匹配与 AI 批改**必须且只需**通过官方 MCP 工具执行：
-   - 读结构：`homework_get_batch_details`
-   - 裁区域图：`homework_prepare_page_crops`
-   - 推进度：`homework_report_external_progress`（传入 `parallelAgents`、`phase`、`completedCount`、`totalCount`、`summaryText`、`highlightPageId`、`activePageIds` 与 `entries`，让老师直接在知微主窗口底部实时活动条和辑册 HUD 中看见当前进度、并发子代理路数、正在处理的页徽标与过程流水，无需紧盯 WorkBuddy 窗口）
-   - 写回匹配：`homework_apply_ai_matches`
-   - 写回批改：`homework_apply_ai_gradings`
-3. 写回成功后，**已打开的辑册窗口会自动实时热刷新可视化**（直接显示红框、页列表橙色「AI 建议 · 待确认」徽标、画布左上角与右栏的原因卡片、过程流水条以及待复核框线），**无需也不能让老师关闭重开批次或避开保存**。
+1. **禁止使用 Python / 脚本直接改写 `TeachCraft\Homework\batches\*.json`**：那样会绕过领域校验、丢失 AI 匹配建议（`MatchSuggestion`）与撤销栈，还会与已打开的辑册窗口不同步。
+2. **禁止再把图片复制到临时目录离线看图**：做姓名匹配或 AI 批改时，**不得**通过脚本或旧兼容工具 `homework_prepare_page_crops` 往 `%TEMP%` 等临时目录复制一批 PNG 再统一回填 JSON；**必须**走软件实时可视化通道：
+   - **调度入口**：`homework_visual_ai_match` / `homework_visual_ai_grade`（自动拉起或前置知微「辑册」窗口并进入对应批次；若软件已配置好内置 AI 接口，将直接在软件内触发可视化内置引擎一步到位完成）。
+   - **子代理实时看页（无临时文件）**：`homework_inspect_live_page`（同步令在屏辑册窗口切换到目标页并点亮子代理工位槽位，同时在**内存**中直接向子代理返回 PNG 图像块，磁盘零落盘）。
+   - **实时流式入画布撤销栈**：`homework_apply_ai_matches` / `homework_apply_ai_gradings`（通过本机 Live IPC 直接写进正在打开的 `BatchWorkspaceViewModel` 撤销栈：绿标/橙色「AI 建议 · 待确认」、原因卡片、「AI 读取原区」与题框标注当场逐页亮起；中途流式提交传 `keepRunning: true`，最后一批传 `keepRunning: false`）。
+   - **进度灯牌同步**：`homework_report_external_progress`（同步更新底部活动台与 4 步管线、并发子代理工位、缩略图雷达）。
+3. 所有更改实时写入运行中的辑册窗口，**无需也不能让老师关闭重开批次或避开保存**。
 
 ## 并行子代理协作策略（姓名匹配 / AI 批改必读）
 
 只要当前任务涉及**姓名匹配**（含未匹配页、重名消歧、待确认 AI 匹配建议核对）或**AI 批改**（含多页/多题批量批改、待人工复核题目复检），必须严格遵循以下三条规则：
 
 1. **使用最多子代理跑并行**：
-   - 先用 `homework_prepare_page_crops` 切好裁剪图，再将作业页、学生分片或题目分片拆给**当前支持的最大并行数子代理（智能体团队）**并发执行，最后统一汇总写回，避免单智能体串行处理拖慢全班进度。
+   - 调用 `homework_visual_ai_match` / `homework_visual_ai_grade` 切入软件实时可视化模式后，若返回 `mode: "workbuddy_live_visual"`（软件未配 API），直接将待处理 `pageId` 拆给**当前支持的最大并行数子代理（智能体团队）**，每子代理领 1–3 页通过 `homework_inspect_live_page` 在软件画布同步高亮与内存看图，并逐页/流式调用 `homework_apply_ai_matches` / `homework_apply_ai_gradings` 实时写入软件（绝不先复制到临时文件夹）。
 2. **启动最高并行前必须询问用户是否继续**：
    - 在正式派发最高并行子代理批次之前，**必须先向用户确认是否继续**（清晰说明：拟处理的任务类型、计划拆分的子代理并行数量、分片范围以及预计消耗更多模型额度/积分），经用户明确同意后再启动并发子代理。
 3. **子代理未开启时的设置引导**：
@@ -39,24 +38,28 @@ description: 操作本机「知微 · TeachCraft」教师工具箱与「辑册 �
 
 ## 常见工作流（SOP）
 
-### 1. 协同姓名匹配（含 AI 建议与可视化同步）
+### 1. 软件内可视化协同姓名匹配（优先内置触发 + 子代理实时看页流式写回）
 
-1. 调用 `homework_get_batch_details`（传入 `onlyUnmatched: true` 可只看未匹配页）拿到准确 `batch.id`、`matchRegion`、全部 `roster`（`studentId` / `number` / `name` / `remainingCapacity`）与待匹配页 `pages`（`pageId` / `index` / `sourcePath`）。
-2. 调用 `homework_prepare_page_crops`：若已有 `matchRegion`，用 `mode: "matchRegion"` 仅裁剪姓名/学号区；若未框选，用 `mode: "fullPage"` 渲染页图。
-3. 适用上述「并行子代理协作策略」：检查子代理开关并向用户确认是否以最多子代理并行识别；子代理每完成一批分片，立即调用 `homework_report_external_progress`（`action: "match-progress"`，附带 `parallelAgents`、`completedCount`、`totalCount`、`summaryText`、`highlightPageId`、`activePageIds`、`entries`）让知微与已打开的辑册窗口同步跳出「Agent 处理中」徽标、实时进度与逐页流水。
-4. 汇总子代理结果，逐页写入真实且有依据的 `reason`（如读到的姓名/学号字迹、同音字或残缺判断）：
-   - **高度确定且唯一**：`status: "Matched"`，传入 `studentId` 和 `reason`。
-   - **字迹较糊、重名或有疑点**：`status: "Suggested"`、`needsConfirmation: true`，传入 `studentId` 和具体建议原因 `reason`（辑册将在列表标出橙色「AI 建议 · 待确认」，并在画布左上角与右栏弹出原因卡和「确认 AI 建议」按钮）。
-   - **空白 / 无法辨认 / 超出应交页数**：`status: "Unmatched"`，写入明确 `reason`（在画布与列表直接显示说明）。
-   - 若试卷每名学生应交 >= 2 页且背面没写名字、紧跟正面后，可同时传 `autoPairContinuation: true`。
-5. 调用 `homework_apply_ai_matches` 一次或分批写入；写入完成后告诉老师 **已自动实时同步到打开的辑册窗口**，重点提示老师点击窗口顶部或右栏的 **「查看下一待确认」** 复核带有橙色标记的页面即可。
+1. 第一时间调用 `homework_visual_ai_match`（可传 `batchId` 或 `batchName`、`autoPairContinuation`、`bringToFront: true`）：
+   - 知微桌面端会自动拉起或置前，打开「辑册」并切入该批次；
+   - 若返回 `executedInApp: true`（`mode: "software_builtin"`）：说明软件内已直接在画布上完成原生可视化 AI 匹配，无需子代理再看图，直接向老师汇报汇总结果即可！
+2. 若返回 `mode: "workbuddy_live_visual"`（软件尚未配置接口或未框选姓名区）：
+   - 适用上述「并行子代理协作策略」：确认子代理已开启并征得用户同意后，将 `details.pages` 拆给并行的 SubAgent（每次 1–3 页）。
+   - 每个 SubAgent **直接调用 `homework_inspect_live_page`**（传 `pageId` / `pageIds`、`mode: "matchRegion"`、`workerId`、`statusText`、`parallelAgents`、`completedCount`、`totalCount`、`bringToFront: false`）：软件画布会自动跳页并点亮对应子代理工位，同时 MCP 直接返回内存 PNG（**零临时目录文件复制**）。
+   - SubAgent 每判完 1–3 页，**立即调用 `homework_apply_ai_matches`**（流式过程传 `keepRunning: true`，末批完成后传 `keepRunning: false`，若本轮顺手补齐了未框选姓名区域可同时回传 `matchRegion`），写入真实且有依据的 `reason`：
+     - **高度确定且唯一**：`status: "Matched"`，传入 `studentId` 和 `reason`。
+     - **字迹较糊、重名或有疑点**：`status: "Suggested"`、`needsConfirmation: true`，传入 `studentId` 和具体建议原因 `reason`（辑册画布与右栏当场展示橙色「AI 建议 · 待确认」与「AI 读取原区」对照，且整步进入软件撤销栈 `Ctrl+Z`）。
+     - **空白 / 无法辨认 / 超出应交页数**：`status: "Unmatched"`，写入明确 `reason`。
+     - 若试卷每名学生应交 >= 2 页且背面没写名字、紧跟正面后，可传 `autoPairContinuation: true`。
+3. 全部完成后提示老师直接在软件内点击 **「查看下一待确认」** 复核带有橙色标记的页面，或随时用顶栏撤销回退。
 
-### 2. 协同 AI 批改（含题框标注与逐题复核可视化）
+### 2. 软件内可视化协同 AI 批改（含题框标注与逐题复核可视化）
 
-1. 调用 `homework_get_batch_details` 获取 `templates`（含每题 `id`、`label`、`standardAnswer`、`maxScore`、`region`）和已匹配学生页。
-2. 调用 `homework_prepare_page_crops`（有模板优先用 `mode: "templateQuestions"`，无模板用 `mode: "fullPage"`）。
-3. 按并行子代理规则向用户确认后并发看图批改，每批完成后立即调用 `homework_report_external_progress`（`action: "grade-progress"`，附带 `parallelAgents`、`completedCount`、`totalCount`、`summaryText`、`highlightPageId`、`activePageIds`、`entries`）同步可视化进度。
-4. 调用 `homework_apply_ai_gradings`（传入 `templateId`）写回每页每题的 `verdict`（`Correct`/`Partial`/`Incorrect`/`Blank`/`Unreadable`）、`readAnswer`、`expectedAnswer`、`errorReason`、`confidence`、`needsManualReview` 等；辑册画布将实时画出题框与对错标记并刷新「待人工审查」队列。
+1. 第一时间调用 `homework_visual_ai_grade`（拉起或切入软件内「辑册」目标批次）：
+   - 若返回 `executedInApp: true`（`mode: "software_builtin"`），软件已在当前画布完成原生逐题批改并高亮错题框，直接汇报结果。
+2. 若返回 `mode: "workbuddy_live_visual"`，按并行子代理规则向用户确认后并发拆分页面：
+   - SubAgent 调用 `homework_inspect_live_page`（`mode: "templateQuestions"` 或尚未布置作业时 `"fullPage"`）在内存看图并同步切换软件当前页（禁止复制到临时文件夹）；若作业为答题卡模式（`workMode: "AnswerCard"`），务必结合返回的 `paperContext`、`questionLabel`、`standardAnswer`、`rubric` 理解原卷题意后再对照答题卡截图判定。
+   - 每完成几页立即流式调用 `homework_apply_ai_gradings`（传 `templateId`、`keepRunning`），把每页每题 `verdict`（`Correct`/`Partial`/`Incorrect`/`Blank`/`Unreadable`）、`readAnswer`、`expectedAnswer`、`errorReason`、`confidence`、`needsManualReview`、**学生手写答案位置**（`cropAnswerRect` 或整页 `answerRect`），以及当大题包含多个小问/填空时的 **`subMarks`**（`[{label, verdict, cropAnswerRect/answerRect}, ...]`）实时写入软件画布与撤销栈，让大题里每一小题都单独把勾叉打在对应答案上。
 
 ### 3. 每日作业收齐与缺交巡检
 

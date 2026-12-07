@@ -11,11 +11,18 @@ public sealed record McpToolDefinition(
     JsonObject InputSchema,
     Func<JsonObject, CancellationToken, Task<McpToolCallResult>> Handler);
 
-public sealed record McpToolCallResult(string Text, bool IsError = false)
+public sealed record McpImageContent(string MimeType, string Base64Data);
+
+public sealed record McpToolCallResult(
+    string Text,
+    bool IsError = false,
+    IReadOnlyList<McpImageContent>? Images = null)
 {
     public static McpToolCallResult Ok(string text) => new(text, IsError: false);
     public static McpToolCallResult Json(object payload) =>
         new(JsonSerializer.Serialize(payload, McpStdioServer.PrettyOptions), IsError: false);
+    public static McpToolCallResult JsonWithImages(object payload, IReadOnlyList<McpImageContent> images) =>
+        new(JsonSerializer.Serialize(payload, McpStdioServer.PrettyOptions), IsError: false, images);
     public static McpToolCallResult Fail(string message) => new(message, IsError: true);
 }
 
@@ -56,7 +63,7 @@ public sealed class McpStdioServer
         _serverVersion = string.IsNullOrWhiteSpace(serverVersion)
             ? TeachCraftMcpEnvironment.ServerVersion
             : serverVersion;
-        _instructions = instructions ?? "知微 · TeachCraft 本地 MCP 工具集：可读写辑册作业批次、裁剪区域图、投递扫描收件箱、生成 A4 学号填涂卡、导出归档以及调用 14 件本地工具。严禁直接读取或手改 batches/*.json 原始文件——姓名匹配与 AI 批改必须先调用 homework_get_batch_details 与 homework_prepare_page_crops，再调用 homework_apply_ai_matches / homework_apply_ai_gradings 写入并实时同步到已打开的辑册窗口（不要让老师关闭重开窗口），期间每次分片完成应调用 homework_report_external_progress（传入 parallelAgents、phase、completedCount、totalCount、summaryText、highlightPageId、activePageIds 与 entries），让老师直接在知微底部活动台和辑册实时 HUD 看到子代理并发进度与页高亮，不用盯着 WorkBuddy 窗口；匹配涉及不确定的页应设 status=Suggested 与详细 reason 以便画布与右栏展示 AI 建议。重要并行规则：当任务涉及姓名匹配或 AI 批改时，请采用最多子代理（最高并行数）分片并发执行；启动最高并行子代理前必须先向用户确认是否继续；若当前子代理未开启或智能体团队不可用，请提醒用户在「WorkBuddy 设置 > 智能体」中将「智能体团队管理」切换为「开启」后再试。";
+        _instructions = instructions ?? "知微 · TeachCraft 本地 MCP 工具集：可直接在运行中的知微与辑册窗口内触发可视化 AI 匹配与批改，支持内存内联取图（禁止复制图像到临时目录）与软件画布逐页联动写入撤销栈。重要协同与并发策略：收到姓名匹配或 AI 批改任务时，必须优先调用 homework_visual_ai_match / homework_visual_ai_grade 拉起或聚焦知微辑册窗口；若软件已配置接口将直接在软件界面内置执行；若需使用 WorkBuddy 自身视觉能力，禁止用 homework_prepare_page_crops 复制文件到临时目录，必须改用 homework_inspect_live_page 在内存中返回图像并同步定位软件当前页，随后分批实时调用 homework_apply_ai_matches / homework_apply_ai_gradings 写入当前打开窗口的可撤销工作区（批改时请尽量附带 cropAnswerRect 或 answerRect 定位学生手写答案位置，使勾叉留痕直接打在答案上），并配合 homework_report_external_progress 推送实时工位进度（严禁直接读取或手改 batches/*.json）。当任务涉及姓名匹配或 AI 批改且需要子代理并发时，请采用最多子代理（最高并行数）分片并发执行；启动最高并行子代理前必须先向用户确认是否继续；若当前子代理未开启或智能体团队不可用，请提醒用户在「WorkBuddy 设置 > 智能体」中将「智能体团队管理」切换为「开启」后再试。";
     }
 
     public async Task RunAsync(TextReader input, TextWriter output, CancellationToken cancellationToken = default)
@@ -187,16 +194,30 @@ public sealed class McpStdioServer
             result = McpToolCallResult.Fail(ErrorText.Describe(ex, $"执行 {name}"));
         }
 
+        var content = new JsonArray
+        {
+            new JsonObject
+            {
+                ["type"] = "text",
+                ["text"] = result.Text,
+            },
+        };
+        if (result.Images is { Count: > 0 } images)
+        {
+            foreach (var img in images)
+            {
+                content.Add(new JsonObject
+                {
+                    ["type"] = "image",
+                    ["data"] = img.Base64Data,
+                    ["mimeType"] = img.MimeType,
+                });
+            }
+        }
+
         return OkResponse(id, new JsonObject
         {
-            ["content"] = new JsonArray
-            {
-                new JsonObject
-                {
-                    ["type"] = "text",
-                    ["text"] = result.Text,
-                },
-            },
+            ["content"] = content,
             ["isError"] = result.IsError,
         });
     }

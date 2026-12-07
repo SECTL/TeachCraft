@@ -3,6 +3,7 @@
         xmlns:vm="using:TeachCraft.App.ViewModels"
         xmlns:views="using:TeachCraft.App.Views"
         xmlns:controls="using:TeachCraft.App.Controls"
+        xmlns:hwc="using:Homework.App.Controls"
         xmlns:conv="using:TeachCraft.App.Converters"
         x:Class="TeachCraft.App.Views.MainWindow"
         x:DataType="vm:MainViewModel"
@@ -1118,7 +1119,7 @@
                 </Border>
             </ScrollViewer>
 
-            <!-- WorkBuddy Agent 实时活动条：无需切换窗口，即可看到 Agent 当前步骤、并行路数、进度与最近动作 -->
+            <!-- WorkBuddy Agent 实时活动条：无需切换窗口，即可看到 Agent 当前阶段、并行工位、分布条与最近动作 -->
             <Border Grid.Row="1" IsVisible="{Binding WorkBuddy.HasLiveActivity}"
                     Background="#FFFDF9"
                     BorderBrush="{StaticResource AccentBrush}" BorderThickness="0,1,0,0"
@@ -1126,8 +1127,18 @@
                 <StackPanel Spacing="7">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
-                            <Ellipse Width="7" Height="7" Fill="{Binding WorkBuddy.AgentStatusDotBrush}"
-                                     VerticalAlignment="Center" />
+                            <Panel VerticalAlignment="Center">
+                                <hwc:LivePulseDot IsVisible="{Binding WorkBuddy.IsAgentRunning}"
+                                                  IsActive="{Binding WorkBuddy.IsAgentRunning}"
+                                                  VerticalAlignment="Center" />
+                                <Border IsVisible="{Binding !WorkBuddy.IsAgentRunning}"
+                                        Width="15" Height="15" CornerRadius="8"
+                                        Background="#EFF4EC" BorderBrush="#B8CCA9" BorderThickness="1">
+                                    <TextBlock Text="✓" FontSize="9" FontWeight="Bold"
+                                               Foreground="#446038"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                            </Panel>
                             <TextBlock Text="{Binding WorkBuddy.AgentStepTitle}"
                                        FontSize="12" FontWeight="SemiBold"
                                        Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
@@ -1174,6 +1185,87 @@
                             <Button Content="×" Classes="mini"
                                     Click="OnDismissWorkBuddyActivity"
                                     AutomationProperties.Name="关闭 WorkBuddy 活动提示" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 阶段管线 + 作业构成分布条 -->
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="14">
+                        <ItemsControl Grid.Column="0" ItemsSource="{Binding WorkBuddy.AgentStages}"
+                                      IsVisible="{Binding WorkBuddy.HasAgentStages}"
+                                      VerticalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="5" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:WorkBuddyStageStepViewModel">
+                                    <Border Background="{Binding BadgeBackground}"
+                                            BorderBrush="{Binding BadgeBorder}"
+                                            BorderThickness="1" CornerRadius="4" Padding="6,2">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <TextBlock Text="{Binding IndexText}"
+                                                       FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="9" FontWeight="Bold"
+                                                       Foreground="{Binding TextBrush}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding Label}"
+                                                       FontSize="9.5" FontWeight="SemiBold"
+                                                       Foreground="{Binding TextBrush}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <ItemsControl Grid.Column="1" ItemsSource="{Binding WorkBuddy.CompactAgentWorkers}"
+                                      IsVisible="{Binding WorkBuddy.HasAgentWorkers}"
+                                      VerticalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <WrapPanel Orientation="Horizontal" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:WorkBuddyWorkerBadgeViewModel">
+                                    <Border Background="{Binding CardBackground}"
+                                            BorderBrush="{Binding CardBorder}"
+                                            BorderThickness="1" CornerRadius="4"
+                                            Padding="5,2" Margin="0,1,5,1">
+                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                            <Ellipse Width="5" Height="5" Fill="{Binding DotBrush}"
+                                                     VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding WorkerId}"
+                                                       FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="9" FontWeight="Bold"
+                                                       Foreground="{Binding TextForeground}"
+                                                       VerticalAlignment="Center" />
+                                            <TextBlock Text="{Binding TargetLabel}" FontSize="9.5"
+                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                       MaxWidth="86" TextTrimming="CharacterEllipsis"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+
+                        <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8"
+                                    IsVisible="{Binding WorkBuddy.HasAgentBreakdownBar}"
+                                    VerticalAlignment="Center">
+                            <hwc:GradingVerdictBar Width="120" Height="5"
+                                                   VerticalAlignment="Center"
+                                                   CorrectCount="{Binding WorkBuddy.AgentBarCorrectCount}"
+                                                   PartialCount="{Binding WorkBuddy.AgentBarPartialCount}"
+                                                   IncorrectCount="{Binding WorkBuddy.AgentBarIncorrectCount}"
+                                                   OtherCount="{Binding WorkBuddy.AgentBarOtherCount}"
+                                                   PendingCount="{Binding WorkBuddy.AgentBarPendingCount}" />
+                            <TextBlock Text="{Binding WorkBuddy.AgentBreakdownSummary}"
+                                       IsVisible="{Binding WorkBuddy.HasAgentBreakdownSummary}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                       Foreground="{StaticResource AccentDeepBrush}"
+                                       VerticalAlignment="Center" />
                         </StackPanel>
                     </Grid>
 

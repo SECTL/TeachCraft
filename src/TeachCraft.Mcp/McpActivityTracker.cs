@@ -77,7 +77,8 @@ internal sealed class McpActivityTracker
         int parallelAgentCount = 0,
         Guid? highlightPageId = null,
         IReadOnlyList<Guid>? activePageIds = null,
-        IEnumerable<ExternalActivityEntry>? prependEntries = null)
+        IEnumerable<ExternalActivityEntry>? prependEntries = null,
+        IReadOnlyList<ExternalSubagentWorker>? workers = null)
     {
         lock (_sync)
         {
@@ -93,6 +94,18 @@ internal sealed class McpActivityTracker
                     _entries.Insert(0, additions[i]);
                 if (_entries.Count > MaxEntries)
                     _entries.RemoveRange(MaxEntries, _entries.Count - MaxEntries);
+            }
+
+            IReadOnlyList<ExternalSubagentWorker>? resolvedWorkers = workers;
+            if (resolvedWorkers is null && isRunning && activePageIds is { Count: > 0 })
+            {
+                var actionText = phase == "cropping"
+                    ? "裁剪区域图…"
+                    : action == "grade-progress" ? "AI 批改中…" : "识别姓名中…";
+                resolvedWorkers = activePageIds
+                    .Take(8)
+                    .Select((pid, idx) => new ExternalSubagentWorker($"W{idx + 1}", $"页 #{idx + 1}", actionText, "running", pid))
+                    .ToArray();
             }
 
             var utc = NextMonotonicUtc();
@@ -117,7 +130,8 @@ internal sealed class McpActivityTracker
                 ToolName: toolName,
                 IsRunning: isRunning,
                 ActivePageIds: activePageIds?.ToArray(),
-                RecentEntries: _entries.ToArray());
+                RecentEntries: _entries.ToArray(),
+                Workers: resolvedWorkers?.ToArray());
 
             _store.TryWrite(signal);
         }
@@ -205,9 +219,10 @@ internal sealed class McpActivityTracker
 
     private static string ResolvePhase(string toolName) => toolName switch
     {
+        "homework_visual_ai_match" or "homework_apply_ai_matches" => "matching",
+        "homework_visual_ai_grade" or "homework_apply_ai_gradings" => "grading",
+        "homework_inspect_live_page" => "matching",
         "homework_prepare_page_crops" => "cropping",
-        "homework_apply_ai_matches" => "matching",
-        "homework_apply_ai_gradings" => "grading",
         "teachcraft_run_tool" => "tool",
         _ => "reading",
     };
@@ -221,9 +236,12 @@ internal sealed class McpActivityTracker
             "homework_list_batches" => ("正在扫描已保存作业批次", ""),
             "homework_get_batch_report" => ("正在统计全班缺交与错题报告", batchName ?? "最新批次"),
             "homework_get_batch_details" => ("正在读取批次名单与页面结构", batchName ?? "目标批次"),
+            "homework_visual_ai_match" => ("正在调度软件可视化 AI 匹配", batchName ?? "目标批次"),
+            "homework_visual_ai_grade" => ("正在调度软件可视化 AI 批改", batchName ?? "目标批次"),
+            "homework_inspect_live_page" => ("正在软件内实时定位并读取页面图像", batchName ?? "作业页"),
             "homework_prepare_page_crops" => ("正在准备高精度区域裁剪图", batchName ?? "作业页"),
-            "homework_apply_ai_matches" => ("正在写回 AI 匹配与建议", batchName ?? "目标批次"),
-            "homework_apply_ai_gradings" => ("正在写回 AI 批改坐标与得分", batchName ?? "目标批次"),
+            "homework_apply_ai_matches" => ("正在实时写入 AI 匹配到软件撤销栈", batchName ?? "目标批次"),
+            "homework_apply_ai_gradings" => ("正在实时写入 AI 批改到软件画布", batchName ?? "目标批次"),
             "homework_scan_inbox_status" => ("正在检查扫描收件箱队列", ""),
             "homework_deliver_to_scan_inbox" => ("正在安全投递作业到扫描收件箱", ""),
             "homework_create_fillin_sheet" => ("正在生成 300 DPI 学号填涂卡", Path.GetFileName(TeachCraftMcpTools.GetString(args, "outputPath") ?? "答题卡")),
@@ -246,6 +264,9 @@ internal sealed class McpActivityTracker
             "homework_list_batches" => ("列表", "已列出作业批次", "本机归档"),
             "homework_get_batch_report" => ("统计", "已生成缺交与学情报告", batchName ?? "作业批次"),
             "homework_get_batch_details" => ("读批", "已读取名单、区域与页详情", batchName ?? "作业批次"),
+            "homework_visual_ai_match" => ("匹配", "已完成软件可视化匹配调度", batchName ?? "作业批次"),
+            "homework_visual_ai_grade" => ("批改", "已完成软件可视化批改调度", batchName ?? "作业批次"),
+            "homework_inspect_live_page" => ("看页", "已聚焦并在内存中读取作业页", batchName ?? "作业页"),
             "homework_prepare_page_crops" => ("裁图", "已完成区域图片裁剪", batchName ?? "作业页"),
             "homework_scan_inbox_status" => ("扫描", "已读取扫描收件箱状态", "待导入队列"),
             "homework_deliver_to_scan_inbox" => ("投递", "已安全复制到扫描收件箱", "原件保留"),

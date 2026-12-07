@@ -349,6 +349,17 @@ public sealed class WorkBuddyIntegratorTests : IDisposable
         Assert.True(vm.AgentHasHomeworkBatch);
         Assert.Equal(2, vm.AgentTimeline.Count);
         Assert.Equal(2, vm.CompactAgentTimeline.Count);
+        Assert.True(vm.HasAgentStages);
+        Assert.Equal(4, vm.AgentStages.Count);
+        Assert.True(vm.AgentStages[0].IsDone);
+        Assert.True(vm.AgentStages[1].IsDone);
+        Assert.True(vm.AgentStages[2].IsActive);
+        Assert.True(vm.HasAgentWorkers);
+        Assert.Equal(4, vm.AgentWorkers.Count);
+        Assert.True(vm.HasAgentBreakdownBar);
+        Assert.Equal(3, vm.AgentBarCorrectCount);
+        Assert.Equal(1, vm.AgentBarPartialCount);
+        Assert.Contains("直接匹配 3 · 待确认 1 · 未匹配 4", vm.AgentBreakdownSummary);
 
         var t2 = t1.AddSeconds(2);
         Assert.True(signalStore.TryWrite(running with
@@ -367,12 +378,16 @@ public sealed class WorkBuddyIntegratorTests : IDisposable
         Assert.False(vm.IsAgentRunning);
         Assert.Equal(100, vm.AgentProgressPercent);
         Assert.Equal("实时", vm.SidebarBadgeText);
+        Assert.All(vm.AgentStages, stage => Assert.True(stage.IsDone));
 
         vm.DismissLiveActivity();
         Assert.False(vm.HasLiveActivity);
         Assert.False(vm.IsAgentRunning);
         Assert.Equal("一键", vm.SidebarBadgeText);
         Assert.Empty(vm.AgentTimeline);
+        Assert.Empty(vm.AgentStages);
+        Assert.Empty(vm.AgentWorkers);
+        Assert.False(vm.HasAgentBreakdownBar);
 
         // 同一条旧信号不会在关闭后重新弹出，只有更新的时间戳才会重新展示。
         vm.TryRefreshLiveActivity();

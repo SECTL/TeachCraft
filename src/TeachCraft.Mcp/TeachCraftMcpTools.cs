@@ -27,7 +27,7 @@ public static class TeachCraftMcpTools
         [
             new(
                 "teachcraft_overview",
-                "查看本机「知微 · TeachCraft」版本、工作目录、已保存作业批次数量、批改模板数量及扫描收件箱概况（只读，不含学生姓名与凭据）。",
+                "查看本机「知微 · TeachCraft」版本、工作目录、已保存作业批次数量、已布置作业数量及扫描收件箱概况（只读，不含学生姓名与凭据）。",
                 Schema([], required: []),
                 (args, _) => Task.FromResult(RunOverview(env))),
 
@@ -50,7 +50,7 @@ public static class TeachCraftMcpTools
                     ["batchName"] = StringProp("批次名称（精确或包含匹配）"),
                     ["includeStudentNames"] = BoolProp("是否包含学生姓名与学号明细（默认 true；设 false 可脱敏只看汇总）"),
                     ["includeQuestionBreakdown"] = BoolProp("是否返回按题错题与待人工审查分布（默认 true）"),
-                    ["templateId"] = StringProp("可选，关联的批改模板 GUID；省略时自动按题目编号匹配已有模板"),
+                    ["templateId"] = StringProp("可选，关联的已布置作业 GUID（templateId）；省略时自动按题目编号匹配已有作业信息"),
                 }, required: []),
                 (args, _) => Task.FromResult(RunBatchReport(env, args))),
 
@@ -137,8 +137,55 @@ public static class TeachCraftMcpTools
                 (args, token) => Task.FromResult(RunTool(args, token))),
 
             new(
+                "homework_visual_ai_match",
+                "直接拉起知微「辑册」窗口并打开目标批次启动可视化 AI 匹配（优先自动触发软件内置「AI 匹配」；若软件尚未配置模型接口或未框选姓名区，则返回实时工作区明细并指示并行子代理调用 homework_inspect_live_page 在内存中取图 + 同步驱动画布切页，绝不复制文件到临时目录）。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["useBuiltinWhenAvailable"] = BoolProp("若软件已配置好 AI 匹配接口，是否直接在软件内运行内置 AI 匹配（默认 true）"),
+                    ["autoPairContinuation"] = BoolProp("是否开启匹配后自动顺延背面未匹配页（默认 false）"),
+                    ["bringToFront"] = BoolProp("是否自动激活并置前知微辑册窗口（默认 true）"),
+                }, required: []),
+                (args, token) => TeachCraftMcpHomeworkSync.RunVisualAiMatchAsync(env, args, token, tracker)),
+
+            new(
+                "homework_visual_ai_grade",
+                "直接拉起知微「辑册」窗口并打开目标批次启动可视化 AI 批改（优先自动触发软件内置「AI 批改」；若软件尚未配置模型接口，则返回实时工作区与已布置作业明细，指示并行子代理调用 homework_inspect_live_page 在内存中取题图并逐页写入画布）。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["templateId"] = StringProp("可选，指定使用的已布置作业 GUID（templateId）"),
+                    ["useBuiltinWhenAvailable"] = BoolProp("若软件已配置好 AI 批改接口，是否直接在软件内运行内置 AI 批改（默认 true）"),
+                    ["bringToFront"] = BoolProp("是否自动激活并置前知微辑册窗口（默认 true）"),
+                }, required: []),
+                (args, token) => TeachCraftMcpHomeworkSync.RunVisualAiGradeAsync(env, args, token, tracker)),
+
+            new(
+                "homework_inspect_live_page",
+                "用于 WorkBuddy / SubAgent 直接在软件可视化联动模式下看图识别：立即通知已打开的知微辑册窗口切换到目标作业页、点亮子代理工位徽章并在内存里直接返回 PNG 图像块（零临时文件落盘，禁止再复制到临时目录）。建议每次取 1–3 页以便并发流式写回。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["batchId"] = StringProp("批次 GUID（与 batchName 二选一）"),
+                    ["batchName"] = StringProp("批次名称"),
+                    ["pageId"] = StringProp("单页 GUID（与 pageIds 二选一；都不传时取下一张未匹配页）"),
+                    ["pageIds"] = StringArrayProp("最多 4 页 GUID 数组；建议并行子代理各领 1–3 页并发执行"),
+                    ["mode"] = StringEnumProp("看图模式：matchRegion（优先姓名框，未框选自动回退整页）、templateQuestions（按已布置作业逐题裁图）、fullPage（整页）", ["matchRegion", "templateQuestions", "fullPage"]),
+                    ["templateId"] = StringProp("当 mode=templateQuestions 时使用的已布置作业 GUID"),
+                    ["maxEdge"] = IntProp("返回图像长边像素上限（200–2200，默认 1200）", 200, 2200),
+                    ["workerId"] = StringProp("当前子代理工位编号（如 W1），将实时显示在辑册界面上"),
+                    ["statusText"] = StringProp("当前子代理状态说明，如：正在识读第 3 页姓名框"),
+                    ["parallelAgents"] = IntProp("当前并发执行的子代理总路数（0–64）", 0, 64),
+                    ["completedCount"] = IntProp("当前累计已完成页数", 0, 100000),
+                    ["totalCount"] = IntProp("本轮总页数", 0, 100000),
+                    ["bringToFront"] = BoolProp("是否置前窗口（默认 false，避免多子代理并发时频繁抢焦点）"),
+                }, required: []),
+                (args, token) => TeachCraftMcpHomeworkSync.RunInspectLivePageAsync(env, args, token, tracker)),
+
+            new(
                 "homework_get_batch_details",
-                "读取指定作业批次的完整数据明细：包含批次元数据、已框选 MatchRegion/FillInRegion 坐标、全班学生 roster（studentId/班/学号/姓名/剩余可匹配页数）、逐页 pageId/原图路径/现有 AI 匹配建议与原因（matchSuggestion）、以及已保存的批改模板与题框坐标。严禁直接读取或手改 batches/*.json 原始文件。",
+                "读取指定作业批次的完整数据明细：包含批次元数据、已框选 MatchRegion/FillInRegion 坐标、全班学生 roster（studentId/班/学号/姓名/剩余可匹配页数）、逐页 pageId/原图路径/现有 AI 匹配建议与原因（matchSuggestion）、以及已保存的布置作业信息与题框坐标。严禁直接读取或手改 batches/*.json 原始文件。",
                 Schema(new Dictionary<string, JsonObject>
                 {
                     ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
@@ -150,14 +197,14 @@ public static class TeachCraftMcpTools
 
             new(
                 "homework_prepare_page_crops",
-                "安全解码图片或多页 PDF 作业页并按归一化坐标裁剪输出高清 PNG（支持 matchRegion 姓名框裁剪、fullPage 整页渲染、templateQuestions 按模板逐题裁剪），供 WorkBuddy / 子代理视觉识别使用。",
+                "兼容工具（导出裁图文件到目录）：仅当确需把裁剪图写入磁盘给外部脚本时使用；在 WorkBuddy SubAgent 进行 AI 匹配/批改时，请改用 homework_visual_ai_match 与 homework_inspect_live_page 直接内存取图并联动软件画布，不要复制文件到临时目录。",
                 Schema(new Dictionary<string, JsonObject>
                 {
                     ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
                     ["batchName"] = StringProp("批次名称"),
                     ["pageIds"] = StringArrayProp("指定要裁剪的页 GUID 列表；省略时 matchRegion 默认取未匹配页，其余模式取全部页"),
-                    ["mode"] = StringEnumProp("裁剪模式：matchRegion（姓名/学号框）、fullPage（整页）、templateQuestions（按模板逐题）", ["matchRegion", "fullPage", "templateQuestions"]),
-                    ["templateId"] = StringProp("当 mode=templateQuestions 时使用的批改模板 GUID"),
+                    ["mode"] = StringEnumProp("裁剪模式：matchRegion（姓名/学号框）、fullPage（整页）、templateQuestions（按已布置作业逐题）", ["matchRegion", "fullPage", "templateQuestions"]),
+                    ["templateId"] = StringProp("当 mode=templateQuestions 时使用的已布置作业 GUID"),
                     ["maxEdge"] = IntProp("输出 PNG 长边上限（200–3000，默认 1400）", 200, 3000),
                     ["outputDirectory"] = StringProp("可选输出文件夹；省略时放到本机临时目录 TeachCraft/WorkBuddyCrops 下"),
                 }, required: []),
@@ -193,17 +240,29 @@ public static class TeachCraftMcpTools
                             ["pageId"] = StringProp("关联页 GUID"),
                         },
                         required: ["targetLabel", "outcomeText"]),
+                    ["workers"] = ObjectArrayProp(
+                        "可选，并发子代理工位状态数组（不传时按 activePageIds / parallelAgents 自动生成可视工位）",
+                        new Dictionary<string, JsonObject>
+                        {
+                            ["workerId"] = StringProp("子代理标识，如 W1"),
+                            ["targetLabel"] = StringProp("处理对象，如 第1-3页 / 未知2"),
+                            ["statusText"] = StringProp("当前动作或发现，如 识别姓名中… / 疑似陈屿"),
+                            ["state"] = StringEnumProp("工位状态", ["running", "done", "warning", "error"]),
+                            ["pageId"] = StringProp("关联作业页 GUID（点击可直达该页）"),
+                        },
+                        required: ["targetLabel", "statusText"]),
                 }, required: ["action", "completedCount", "totalCount"]),
-                (args, _) => Task.FromResult(TeachCraftMcpHomeworkSync.RunReportExternalProgress(env, args, tracker))),
+                (args, token) => TeachCraftMcpHomeworkSync.RunReportExternalProgressAsync(env, args, token, tracker)),
 
             new(
                 "homework_apply_ai_matches",
-                "把 WorkBuddy AI 匹配结论通过辑册领域引擎原子写回批次，并通知已打开的辑册窗口实时刷新可视化（支持 Matched / Suggested 待确认橙标 / Unmatched 失败原因、MatchSuggestion.Reason 以及背面页顺延匹配 SequentialContinuationPlanner）。严禁直接改写批次 JSON 文件。",
+                "把 WorkBuddy AI 匹配结论实时写入知微辑册窗口（若桌面端正在运行则直接进入画布与撤销栈并即时刷新绿/橙 AI 建议徽标与原因卡片，支持流式逐页写入；桌面端未打开时自动安全写入本机快照）。严禁直接改写批次 JSON 文件。",
                 Schema(new Dictionary<string, JsonObject>
                 {
                     ["batchId"] = StringProp("批次 GUID（与 batchName 二选一）"),
                     ["batchName"] = StringProp("批次名称"),
                     ["autoPairContinuation"] = BoolProp("当每人应交 >= 2 页时，是否紧接着按顺序将背面未匹配页自动顺延配对给前页学生（默认 false）"),
+                    ["keepRunning"] = BoolProp("流式逐页写入时传 true，保持软件进度条处于并行执行中；最后一批完成后传 false"),
                     ["matchRegion"] = RectProp("可选，若由 AI 定位到了统一姓名区域则同步写入归一化坐标 {x,y,width,height}"),
                     ["summaryText"] = StringProp("可选，写入实时同步提示条的摘要文案"),
                     ["matches"] = ObjectArrayProp(
@@ -219,18 +278,19 @@ public static class TeachCraftMcpTools
                         },
                         required: ["pageId"]),
                 }, required: ["matches"]),
-                (args, _) => Task.FromResult(TeachCraftMcpHomeworkSync.RunApplyAiMatches(env, args, tracker))),
+                (args, token) => TeachCraftMcpHomeworkSync.RunApplyAiMatchesAsync(env, args, token, tracker)),
 
             new(
                 "homework_apply_ai_gradings",
-                "把 WorkBuddy AI 批改结论通过辑册领域引擎原子写回批次（含 Verdict、StudentAnswer、CorrectAnswer、Reason、Confidence、NeedsManualReview、模板题框坐标 Rect 等），并实时同步到已打开的辑册窗口画布与逐题复核栏。",
+                "把 WorkBuddy AI 批改结论实时写入知微辑册窗口（若桌面端正在运行则直接进入画布与撤销栈并实时刷新题框对错标注与逐题复核栏；桌面端未打开时自动安全写入本机快照）。",
                 Schema(new Dictionary<string, JsonObject>
                 {
                     ["batchId"] = StringProp("批次 GUID（与 batchName 二选一）"),
                     ["batchName"] = StringProp("批次名称"),
-                    ["templateId"] = StringProp("可选，关联批改模板 GUID（将自动补齐题框归一化坐标与满分值）"),
+                    ["templateId"] = StringProp("可选，关联已布置作业 GUID（将自动补齐题框归一化坐标与满分值）"),
                     ["modelName"] = StringProp("可选，记录的模型标识（默认 WorkBuddy）"),
                     ["preserveManualGrades"] = BoolProp("是否保留老师已人工确认的题目结论（默认 true）"),
+                    ["keepRunning"] = BoolProp("流式逐页写入时传 true；最后一批传 false"),
                     ["summaryText"] = StringProp("可选，实时同步摘要文案"),
                     ["gradings"] = ObjectArrayProp(
                         "按页写入的批改结论数组",
@@ -244,20 +304,32 @@ public static class TeachCraftMcpTools
                                     ["questionId"] = StringProp("题号（如 1、15.2）"),
                                     ["verdict"] = StringEnumProp("判定", ["Correct", "Partial", "Incorrect", "Blank", "Unreadable"]),
                                     ["readAnswer"] = StringProp("识别到的学生作答内容"),
-                                    ["expectedAnswer"] = StringProp("标准答案（省略时自动从模板继承）"),
+                                    ["expectedAnswer"] = StringProp("标准答案（省略时自动从已布置作业继承）"),
                                     ["errorReason"] = StringProp("错因或批改评语"),
                                     ["summary"] = StringProp("简要评语（当未传 errorReason 时使用）"),
                                     ["confidence"] = NumberProp("0..1 置信度"),
-                                    ["score"] = NumberProp("得分（省略时按模板满分与判定自动计算）"),
+                                    ["score"] = NumberProp("得分（省略时按已布置作业满分与判定自动计算）"),
                                     ["needsManualReview"] = BoolProp("是否标记为待人工复核"),
                                     ["reviewReason"] = StringProp("待复核说明"),
                                     ["region"] = RectProp("可选自定义归一化题框 {x,y,width,height}"),
+                                    ["answerRect"] = RectProp("推荐填写：学生手写答案（优先框住最终作答/结论）在整页中的归一化坐标 {x,y,width,height}，用于把批改勾叉直接打在答案上"),
+                                    ["cropAnswerRect"] = RectProp("推荐填写：若通过 homework_inspect_live_page(mode:\"templateQuestions\") 看裁图定位，传答案在该裁图内的归一化坐标 {x,y,width,height}，软件会自动换算到整页"),
+                                    ["subMarks"] = ObjectArrayProp(
+                                        "可选，大题包含多个小问/多个填空时必传：按小问逐项打 ✓ / ✕",
+                                        new Dictionary<string, JsonObject>
+                                        {
+                                            ["label"] = StringProp("小问标签，如 (1)、(2)"),
+                                            ["verdict"] = StringEnumProp("小问判定", ["Correct", "Partial", "Incorrect", "Blank", "Unreadable"]),
+                                            ["answerRect"] = RectProp("整页坐标 {x,y,width,height}"),
+                                            ["cropAnswerRect"] = RectProp("裁图内归一化坐标 {x,y,width,height}（自动换算到整页）"),
+                                        },
+                                        required: ["verdict"]),
                                 },
                                 required: ["questionId", "verdict"]),
                         },
                         required: ["pageId", "results"]),
                 }, required: ["gradings"]),
-                (args, _) => Task.FromResult(TeachCraftMcpHomeworkSync.RunApplyAiGradings(env, args, tracker))),
+                (args, token) => TeachCraftMcpHomeworkSync.RunApplyAiGradingsAsync(env, args, token, tracker)),
         ];
 
         return definitions.Select(tracker.WrapTool).ToArray();
@@ -816,7 +888,7 @@ public static class TeachCraftMcpTools
         if (!string.IsNullOrWhiteSpace(templateIdText))
         {
             if (!Guid.TryParse(templateIdText.Trim(), out var id))
-                throw new HomeworkException("批改模板编号格式不是有效的 GUID。");
+                throw new HomeworkException("布置作业编号（templateId）格式不是有效的 GUID。");
             return store.Load(id);
         }
 

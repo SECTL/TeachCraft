@@ -221,18 +221,7 @@ public static class HomeworkExporter
 
         using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
         using (var canvas = new SKCanvas(decoded.Bitmap))
-        {
-            foreach (var result in grading
-                         .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                         .Select(pair => pair.Value))
-            {
-                var box = result.Rect.ToPixelRect(decoded.Width, decoded.Height);
-                GradingMarkRenderer.Draw(
-                    canvas, box, result.Verdict,
-                    result.ShowScore ? result.Score : null,
-                    decoded.Width, result.Unstable, result.NeedsManualReview);
-            }
-        }
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height);
 
         using var image = SKImage.FromBitmap(decoded.Bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
@@ -262,22 +251,27 @@ public static class HomeworkExporter
         using (var canvas = new SKCanvas(overlay))
         {
             canvas.Clear(SKColors.Transparent);
-            foreach (var result in grading
-                         .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                         .Select(pair => pair.Value))
-            {
-                var box = result.Rect.ToPixelRect(decoded.Width, decoded.Height);
-                GradingMarkRenderer.Draw(
-                    canvas, box, result.Verdict,
-                    result.ShowScore ? result.Score : null,
-                    decoded.Width, result.Unstable, result.NeedsManualReview);
-            }
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height);
         }
 
         using var image = SKImage.FromBitmap(overlay);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
         using var stream = File.Create(target);
         data.SaveTo(stream);
+    }
+
+    private static void DrawPageMarks(
+        SKCanvas canvas,
+        IReadOnlyDictionary<string, GradingResult> grading,
+        int width,
+        int height)
+    {
+        foreach (var result in grading
+                     .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                     .Select(pair => pair.Value))
+        {
+            GradingMarkRenderer.DrawResult(canvas, result, width, height);
+        }
     }
 
     private static void WriteAtomically(string target, bool overwriteExisting, Action<string> writeTemp)

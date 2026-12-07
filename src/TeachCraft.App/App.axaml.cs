@@ -145,6 +145,15 @@ public partial class App : Application
             {
                 viewModel.WorkBuddy.StartActivityWatcher();
                 desktop.ShutdownRequested += (_, _) => viewModel.WorkBuddy.StopActivityWatcher();
+
+                var livePipeServer = new Homework.Core.Persistence.NamedPipeHomeworkLiveServer(
+                    window.HandleHomeworkLiveRequestAsync);
+                livePipeServer.Start();
+                desktop.ShutdownRequested += (_, _) =>
+                {
+                    try { Task.Run(() => livePipeServer.DisposeAsync().AsTask()).Wait(800); }
+                    catch (Exception) { }
+                };
             }
 
             if (!isWalkthrough && controlRuntime.Service is { } controlService)
@@ -1997,7 +2006,9 @@ public partial class App : Application
                         if (args.Contains("--homework-demo"))
                         {
                             var (demoImages, demoPdf) = CreateHomeworkDemoInputs(
-                                args.Contains("--homework-stress") ? 40 : 2);
+                                args.Contains("--homework-stress") ? 40 : 2,
+                                annotatedMatchDemo: args.Contains("--homework-ai-match-demo")
+                                    || args.Contains("--homework-ai-match-running"));
                             workspace.ApplyPaste(Homework.Core.Roster.RosterPasteParser.Parse(
                                 "八年级1班,01,苏晚晴\n八年级1班,02,陈屿\n八年级2班,01,许砚", "八年级1班"));
                             workspace.ImportImages(demoImages, homeworkCache, null, CancellationToken.None);
@@ -2035,7 +2046,42 @@ public partial class App : Application
                                             new("14:32:20", "AI建议", "第2页 → 陈屿", "末笔较淡，待老师确认", "warning", b.Pages[1].Id),
                                             new("14:32:18", "未匹配", "第3页", "姓名框为空白，未匹配学生", "neutral", b.Pages[2].Id),
                                             new("14:32:15", "匹配", "第1页 → 苏晚晴", "姓名框清楚写出「苏晚晴」", "success", b.Pages[0].Id),
+                                        ],
+                                        Workers:
+                                        [
+                                            new("W1", "第1页 · 苏晚晴", "已匹配确认", "done", b.Pages[0].Id),
+                                            new("W2", "第2页 · 陈屿", "待老师确认", "warning", b.Pages[1].Id),
+                                            new("W3", "第3页", "姓名框为空白", "done", b.Pages[2].Id),
                                         ]));
+                            }
+                            else if (args.Contains("--homework-ai-match-running") && workspace.Batch.Pages.Count >= 3)
+                            {
+                                var b = workspace.Batch;
+                                b.SetMatchRegion(new Homework.Core.Recognition.NormalizedRect(0.08d, 0.06d, 0.36d, 0.10d));
+                                workspace.ApplyExternalProgressSignal(new Homework.Core.Persistence.ExternalBatchSyncSignal(
+                                    b.Id, "workbuddy-mcp", "match-progress", DateTimeOffset.UtcNow,
+                                    "8 路子代理正在并发识别姓名区域：第 2、3 页分析中",
+                                    CompletedCount: 2, TotalCount: b.Pages.Count,
+                                    MatchedCount: 1, SuggestedCount: 1, UnmatchedCount: 0,
+                                    HighlightPageId: b.Pages[1].Id,
+                                    Phase: "matching",
+                                    ParallelAgentCount: 8,
+                                    CurrentStepTitle: "WorkBuddy 8 个子代理并行匹配中",
+                                    CurrentFocusLabel: $"{b.Name} · 第 2 页",
+                                    ToolName: "homework_report_external_progress",
+                                    IsRunning: true,
+                                    ActivePageIds: [b.Pages[1].Id, b.Pages[2].Id],
+                                    RecentEntries:
+                                    [
+                                        new("14:32:18", "AI建议", "第2页 → 陈屿", "字迹略淡，疑似陈屿", "warning", b.Pages[1].Id),
+                                        new("14:32:15", "匹配", "第1页 → 苏晚晴", "精确匹配", "success", b.Pages[0].Id),
+                                    ],
+                                    Workers:
+                                    [
+                                        new("W1", "第1页", "已完成 · 苏晚晴", "done", b.Pages[0].Id),
+                                        new("W2", "第2页", "疑似陈屿，复核字迹", "warning", b.Pages[1].Id),
+                                        new("W3", "第3页", "并发识别姓名区…", "running", b.Pages[2].Id),
+                                    ]));
                             }
                             else
                             {
@@ -2080,9 +2126,44 @@ public partial class App : Application
                     }
                     else
                     {
+                        if (args.Contains("--homework-home-live"))
+                        {
+                            var b1 = Homework.Core.Models.HomeworkBatch.Create("物理周测 · 第五章");
+                            var cls1 = new Homework.Core.Models.HomeworkClass(Guid.NewGuid(), "八年级1班");
+                            var st1 = new Homework.Core.Models.HomeworkStudent(Guid.NewGuid(), cls1.Id, "01", "苏晚晴");
+                            var st2 = new Homework.Core.Models.HomeworkStudent(Guid.NewGuid(), cls1.Id, "02", "陈屿");
+                            b1.LoadRoster([cls1], [st1, st2]);
+                            var (demoImgs, _) = CreateHomeworkDemoInputs(3, annotatedMatchDemo: true);
+                            b1.TryAddPage(demoImgs[0], Homework.Core.Models.HomeworkPageKind.Image, 1, "未知1", 800, 1100, out var hp1, out _);
+                            b1.TryAddPage(demoImgs[1], Homework.Core.Models.HomeworkPageKind.Image, 1, "未知2", 800, 1100, out var hp2, out _);
+                            b1.TryAddPage(demoImgs[2], Homework.Core.Models.HomeworkPageKind.Image, 1, "未知3", 800, 1100, out _, out _);
+                            b1.Match(hp1!.Id, st1.Id);
+                            b1.Match(hp2!.Id, st2.Id);
+                            b1.SetMatchSuggestion(hp2.Id, new Homework.Core.Models.PageMatchSuggestion(true, "疑似陈屿，请确认"));
+                            var sum1 = new Homework.App.BatchSummaryViewModel(b1);
+                            sum1.Refresh();
+                            sum1.ApplyExternalSignal(new Homework.Core.Persistence.ExternalBatchSyncSignal(
+                                b1.Id, "workbuddy-mcp", "match-progress", DateTimeOffset.UtcNow,
+                                "8 个子代理并行识别中",
+                                CompletedCount: 2, TotalCount: 3, MatchedCount: 1, SuggestedCount: 1, UnmatchedCount: 1,
+                                Phase: "matching", ParallelAgentCount: 8, CurrentStepTitle: "WorkBuddy 8 子代理并行中",
+                                IsRunning: true));
+                            viewModel.Batches.Add(sum1);
+
+                            var b2 = Homework.Core.Models.HomeworkBatch.Create("几何随堂练");
+                            b2.LoadRoster([cls1], [st1, st2]);
+                            b2.TryAddPage(demoImgs[0], Homework.Core.Models.HomeworkPageKind.Image, 1, "未知1", 800, 1100, out var bp1, out _);
+                            b2.Match(bp1!.Id, st1.Id);
+                            var sum2 = new Homework.App.BatchSummaryViewModel(b2);
+                            sum2.Refresh();
+                            viewModel.Batches.Add(sum2);
+                            viewModel.SetStatus("WorkBuddy 正在协同处理「物理周测 · 第五章」");
+
+                            await Task.Delay(350);
+                        }
                         homeworkWindow.CaptureTo(homeworkTarget);
                         File.WriteAllText(homeworkTarget + ".state.txt",
-                            $"home={viewModel.IsHomeVisible}; window={homeworkWindow.Bounds.Size}");
+                            $"home={viewModel.IsHomeVisible}; batches={viewModel.Batches.Count}; window={homeworkWindow.Bounds.Size}");
                     }
                 }
                 catch (Exception ex)
@@ -2113,7 +2194,7 @@ public partial class App : Application
                     Directory.CreateDirectory(Path.GetDirectoryName(gradingTarget)!);
                     var (demoImages, _) = CreateHomeworkDemoInputs(1);
                     var template = new Homework.Core.Grading.GradingTemplate(
-                        Guid.NewGuid(), "演示批改模板", 800, 1100,
+                        Guid.NewGuid(), "演示布置作业", 800, 1100,
                         Homework.Core.Grading.GradingAnswerSource.TeacherAnswerSheet,
                         Homework.Core.Grading.GradingAnswerSheetForm.SameLayoutAsPaper,
                         Homework.Core.Grading.GradingScoreMode.Correctness,
@@ -2183,11 +2264,11 @@ public partial class App : Application
                     while (gradingViewModel.IsBusy && DateTime.UtcNow < deadline) await Task.Delay(20);
                     var busyAfterFinish = gradingViewModel.IsBusy;
 
-                    // —— todo 31：三条入口（批改模板 / 批改设置 / 云存档）——
+                    // —— todo 31：三条入口（布置作业 / 批改设置 / 云存档）——
                     var entryButtons = gradingWindow.GetVisualDescendants().OfType<Button>().ToList();
                     var templateEntryButton = entryButtons.FirstOrDefault(b => string.Equals(
-                            AutomationProperties.GetName(b), "批改模板", StringComparison.Ordinal))
-                        ?? throw new InvalidOperationException("走查找不到「批改模板…」入口按钮。");
+                            AutomationProperties.GetName(b), "布置作业", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException("走查找不到「布置作业…」入口按钮。");
                     var settingsEntryButton = entryButtons.FirstOrDefault(b => string.Equals(
                             AutomationProperties.GetName(b), "批改设置", StringComparison.Ordinal))
                         ?? throw new InvalidOperationException("走查找不到「批改设置」入口按钮。");
@@ -2248,7 +2329,7 @@ public partial class App : Application
                     }
 
                     if (editorWindow is null)
-                        throw new InvalidOperationException("批改模板入口没有打开编辑器。");
+                        throw new InvalidOperationException("布置作业入口没有打开编辑器。");
                     var editorVm = editorWindow.ViewModel;
                     var importCallbackAssigned = editorVm.ImportAnswerSheetAsync is not null;
                     editorVm.AddRegion(new Homework.Core.Recognition.NormalizedRect(0.12, 0.12, 0.6, 0.2));
@@ -2259,7 +2340,7 @@ public partial class App : Application
                     while (manualButton.IsEnabled == manualBeforeTemplate && DateTime.UtcNow < deadline) await Task.Delay(20);
                     await Task.Delay(250);
                     var templateCombo = gradingWindow.GetVisualDescendants().OfType<ComboBox>()
-                        .FirstOrDefault(c => string.Equals(AutomationProperties.GetName(c), "批改模板", StringComparison.Ordinal));
+                        .FirstOrDefault(c => string.Equals(AutomationProperties.GetName(c), "已布置作业", StringComparison.Ordinal));
                     var templateCount = templateCombo?.ItemsSource?
                         .OfType<Homework.Core.Grading.GradingTemplate>().Count() ?? 0;
                     // 这里必须先拍下解锁结果：后面的 noTemplate 探针会清空模板，把人工批改重新置灰。
@@ -2361,7 +2442,7 @@ public partial class App : Application
                     var q3Rect = new Homework.Core.Recognition.NormalizedRect(0.08, 0.52, 0.76, 0.18);
                     var q4Rect = new Homework.Core.Recognition.NormalizedRect(0.08, 0.74, 0.76, 0.16);
                     var template = new Homework.Core.Grading.GradingTemplate(
-                        Guid.NewGuid(), "八年级数学练习模板", 900, 1260,
+                        Guid.NewGuid(), "八年级数学第 3 次作业", 900, 1260,
                         Homework.Core.Grading.GradingAnswerSource.TeacherAnswerSheet,
                         Homework.Core.Grading.GradingAnswerSheetForm.SameLayoutAsPaper,
                         Homework.Core.Grading.GradingScoreMode.Points,
@@ -2467,6 +2548,108 @@ public partial class App : Application
                 {
                     exitCode = 1;
                     File.WriteAllText(vizPrefix + ".error.txt", ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
+
+        // 布置作业窗口 UI 走查（含原卷作答 + 答题卡模式）：生成合成答题卡样页并截取两种形态，验证版面无裁切。
+        var assignShotIndex = Array.IndexOf(args, "--homework-assignment-shot");
+        if (assignShotIndex >= 0 && assignShotIndex + 1 < args.Length)
+        {
+            var assignPrefix = Path.GetFullPath(args[assignShotIndex + 1]);
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(assignPrefix)!);
+                    var sampleDir = Path.Combine(Path.GetTempPath(), "TeachCraft", "assign-shot", Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(sampleDir);
+                    var cardPath = Path.Combine(sampleDir, "answer-card.png");
+                    using (var bmp = new SkiaSharp.SKBitmap(900, 1260))
+                    using (var canvas = new SkiaSharp.SKCanvas(bmp))
+                    using (var tf = SkiaSharp.SKFontManager.Default.MatchCharacter('答')
+                        ?? SkiaSharp.SKTypeface.FromFamilyName("Microsoft YaHei")
+                        ?? SkiaSharp.SKTypeface.Default)
+                    using (var titleFont = new SkiaSharp.SKFont(tf, 24))
+                    using (var bodyFont = new SkiaSharp.SKFont(tf, 20))
+                    using (var penFont = new SkiaSharp.SKFont(tf, 22))
+                    using (var ink = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#1F1D1A"), IsAntialias = true })
+                    using (var border = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#B8B2A6"), Style = SkiaSharp.SKPaintStyle.Stroke, StrokeWidth = 2, IsAntialias = true })
+                    using (var fillDark = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#1F3A5F"), Style = SkiaSharp.SKPaintStyle.Fill, IsAntialias = true })
+                    using (var pen = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#23447A"), IsAntialias = true })
+                    {
+                        canvas.Clear(SkiaSharp.SKColor.Parse("#FFFDF9"));
+                        canvas.DrawText("八年级数学周测 · 学生答题卡（示例）", 70, 82, SkiaSharp.SKTextAlign.Left, titleFont, ink);
+                        canvas.DrawRect(64, 130, 772, 160, border);
+                        canvas.DrawText("1.   [A]   [B]   [C]   [D]", 96, 218, SkiaSharp.SKTextAlign.Left, bodyFont, ink);
+                        canvas.DrawRect(210, 198, 34, 24, fillDark);
+
+                        canvas.DrawRect(64, 326, 772, 160, border);
+                        canvas.DrawText("2.   [A]   [B]   [C]   [D]", 96, 414, SkiaSharp.SKTextAlign.Left, bodyFont, ink);
+                        canvas.DrawRect(272, 394, 34, 24, fillDark);
+
+                        canvas.DrawRect(64, 522, 772, 310, border);
+                        canvas.DrawText("3. 解答题答题区：", 96, 562, SkiaSharp.SKTextAlign.Left, bodyFont, ink);
+                        canvas.DrawText("解：当 x = 2 时，原式 = 2×(2+3)-4 = 6", 118, 650, SkiaSharp.SKTextAlign.Left, penFont, pen);
+
+                        using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+                        using var enc = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 95);
+                        using var fs = File.Create(cardPath);
+                        enc.SaveTo(fs);
+                    }
+
+                    var tpl = new Homework.Core.Grading.GradingTemplate(
+                        Guid.NewGuid(),
+                        "八年级数学第 3 次作业",
+                        900, 1260,
+                        Homework.Core.Grading.GradingAnswerSource.TeacherAnswerSheet,
+                        Homework.Core.Grading.GradingAnswerSheetForm.SameLayoutAsPaper,
+                        Homework.Core.Grading.GradingScoreMode.Points,
+                        [
+                            new Homework.Core.Grading.GradingQuestion("1", "下列一次函数图像经过第一、二、四象限的是（ ）。A. y=x+1  B. y=-x+2  C. y=x-1  D. y=-x-2",
+                                new Homework.Core.Recognition.NormalizedRect(0.07, 0.10, 0.86, 0.13), "B", 3d, "涂黑 B 得 3 分"),
+                            new Homework.Core.Grading.GradingQuestion("2", "解方程 x² - 4 = 0，方程的解为（ ）。A. 2  B. -2  C. ±2  D. 4",
+                                new Homework.Core.Recognition.NormalizedRect(0.07, 0.26, 0.86, 0.13), "C", 4d, "漏选不得分"),
+                        ]);
+                    var store = new CaptureGradingTemplateStore([tpl]);
+                    var sample = new Homework.App.Grading.GradingSamplePage(cardPath, 900, 1260, "第 1 页 · 答题卡样例");
+                    var vm = new Homework.App.Grading.GradingTemplateViewModel(store, sample);
+                    var editor = new Homework.App.Grading.GradingTemplateWindow(vm);
+                    editor.Show();
+                    await Task.Delay(250);
+                    vm.OpenTemplate(tpl.Id);
+                    vm.SelectRegion(vm.Questions[0]);
+                    await Task.Delay(200);
+                    CaptureWindowTo(editor, assignPrefix + ".paper.png");
+
+                    vm.WorkMode = Homework.Core.Grading.GradingWorkMode.AnswerCard;
+                    vm.ApplyReferenceExtraction(
+                        new Homework.Core.Grading.ReferencePaperExtraction(
+                            "八年级数学期中周测原卷：1-2题为单选涂卡题，第3题为化简求值解答题（6分）。",
+                            [
+                                new Homework.Core.Grading.ExtractedReferenceQuestion(
+                                    "1", "（单选）下列一次函数经过一、二、四象限的是（ ）。A. y=x+1  B. y=-x+2  C. y=x-1  D. y=-x-2",
+                                    "B", 3d, "涂对B得3分"),
+                                new Homework.Core.Grading.ExtractedReferenceQuestion(
+                                    "2", "（单选）方程 x²-4=0 的解为（ ）。A. 2  B. -2  C. ±2  D. 4",
+                                    "C", 4d, "选C得4分"),
+                                new Homework.Core.Grading.ExtractedReferenceQuestion(
+                                    "3", "化简并求值：2a(a+3)-a²，当 a=2 时求值。",
+                                    "6", 6d, "展开化简得a²+6a（得3分? 不，2a²+6a-a²=a²+6a；a=2时4+12=16，此处示例步骤给分）"),
+                            ]),
+                        "八年级数学周测原卷.pdf");
+                    await Task.Delay(220);
+                    CaptureWindowTo(editor, assignPrefix + ".answercard.png");
+
+                    editor.Close();
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(assignPrefix + ".error.txt", ex.ToString());
                 }
                 finally { desktop.Shutdown(exitCode); }
             });
@@ -2705,6 +2888,95 @@ public partial class App : Application
             return;
         }
 
+        var masterAgentShotIndex = Array.IndexOf(args, "--master-agent-shot");
+        if (masterAgentShotIndex >= 0 && masterAgentShotIndex + 1 < args.Length)
+        {
+            var agentTarget = Path.GetFullPath(args[masterAgentShotIndex + 1]);
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(agentTarget)!);
+                    var batch = Homework.Core.Models.HomeworkBatch.Create("物理周测 · 第五章");
+                    var cls = new Homework.Core.Models.HomeworkClass(Guid.NewGuid(), "八年级1班");
+                    var st1 = new Homework.Core.Models.HomeworkStudent(Guid.NewGuid(), cls.Id, "01", "苏晚晴");
+                    var st2 = new Homework.Core.Models.HomeworkStudent(Guid.NewGuid(), cls.Id, "02", "陈屿");
+                    batch.LoadRoster([cls], [st1, st2]);
+                    var (demoImages, _) = CreateHomeworkDemoInputs(2, annotatedMatchDemo: true);
+                    batch.TryAddPage(demoImages[0], Homework.Core.Models.HomeworkPageKind.Image, 1, "未知1", 800, 1100, out var hp1, out _);
+                    batch.TryAddPage(demoImages[1], Homework.Core.Models.HomeworkPageKind.Image, 1, "未知2", 800, 1100, out var hp2, out _);
+                    batch.Match(hp1!.Id, st1.Id);
+                    batch.Match(hp2!.Id, st2.Id);
+
+                    var workspace = new Homework.App.BatchWorkspaceViewModel(batch);
+                    var template = new Homework.Core.Grading.GradingTemplate(
+                        Guid.NewGuid(), "物理周测", 800, 1100,
+                        Homework.Core.Grading.GradingAnswerSource.TeacherAnswerSheet,
+                        Homework.Core.Grading.GradingAnswerSheetForm.SameLayoutAsPaper,
+                        Homework.Core.Grading.GradingScoreMode.Points,
+                        [
+                            new Homework.Core.Grading.GradingQuestion("1", "第 1 题", new Homework.Core.Recognition.NormalizedRect(0.1, 0.12, 0.8, 0.2), "A", 4),
+                            new Homework.Core.Grading.GradingQuestion("2", "第 2 题", new Homework.Core.Recognition.NormalizedRect(0.1, 0.36, 0.8, 0.2), "B", 4),
+                        ]);
+                    var settingsStore = new CaptureGradingSettingsStore(
+                        new Homework.Core.Grading.HomeworkGradingSettings(
+                            Enabled: true,
+                            BaseUrl: "https://grader.example.test/v1",
+                            Model: "vision-grading",
+                            ApiKey: "sk-walkthrough",
+                            ConfirmBeforeRun: false,
+                            DoublePass: true,
+                            MaxParallelism: 16));
+                    var templateStore = new CaptureGradingTemplateStore([template]);
+                    workspace.ConfigureGrading(settingsStore.Load(), [template]);
+                    workspace.ApplyExternalMutation("设置批改结果", b =>
+                    {
+                        b.SetGrading(hp1.Id, new Dictionary<string, Homework.Core.Grading.GradingResult>(StringComparer.Ordinal)
+                        {
+                            ["1"] = new(Homework.Core.Grading.GradingVerdict.Correct, "A", "A", "A", 0.99, "与标准答案一致", "vision-grading", DateTimeOffset.UtcNow, new Homework.Core.Recognition.NormalizedRect(0.1, 0.12, 0.8, 0.2), 4),
+                            ["2"] = new(Homework.Core.Grading.GradingVerdict.Correct, "B", "B", "B", 0.96, "等价答案已判对", "vision-grading", DateTimeOffset.UtcNow, new Homework.Core.Recognition.NormalizedRect(0.1, 0.36, 0.8, 0.2), 4),
+                        });
+                        b.SetGrading(hp2.Id, new Dictionary<string, Homework.Core.Grading.GradingResult>(StringComparer.Ordinal)
+                        {
+                            ["1"] = new(Homework.Core.Grading.GradingVerdict.Correct, "A", "A", "A", 0.99, "与标准答案一致", "vision-grading", DateTimeOffset.UtcNow, new Homework.Core.Recognition.NormalizedRect(0.1, 0.12, 0.8, 0.2), 4),
+                            ["2"] = new(Homework.Core.Grading.GradingVerdict.Correct, "B", "B", "B", 0.98, "双遍复核一致", "vision-grading", DateTimeOffset.UtcNow, new Homework.Core.Recognition.NormalizedRect(0.1, 0.36, 0.8, 0.2), 4),
+                        });
+                    });
+
+                    var agentVm = new Homework.App.Agent.MasterAgentViewModel(
+                        workspace: workspace,
+                        settingsStore: settingsStore,
+                        templateStore: templateStore,
+                        createAgentClient: s => Homework.App.Grading.HomeworkGradingWiring.CreateMasterAgent(isWalkthrough: true, s),
+                        createGradingEngine: s => Homework.App.Grading.HomeworkGradingWiring.Create(isWalkthrough: true, s),
+                        createRosterReader: s => Homework.App.Grading.HomeworkGradingWiring.CreateRosterReader(isWalkthrough: true, s),
+                        reloadGradingOptions: () => { });
+                    if (args.Contains("--master-agent-live"))
+                        agentVm.SeedLiveThinkingDemo();
+                    else if (args.Contains("--master-agent-demo"))
+                        agentVm.SeedDemoConversation(expandDetails: args.Contains("--master-agent-expand"));
+
+                    var agentWindow = new Homework.App.Agent.MasterAgentWindow(agentVm);
+                    agentWindow.Show();
+                    await Task.Delay(450);
+                    CaptureWindowTo(agentWindow, agentTarget);
+                    File.WriteAllText(agentTarget + ".state.txt",
+                        $"messages={agentVm.Messages.Count}; traces={agentVm.TraceEntries.Count}; " +
+                        $"workers={agentVm.LiveWorkers.Count}; configured={agentVm.IsAiConfigured}; " +
+                        $"canUndo={agentVm.CanUndoWorkspace}; window={agentWindow.Bounds.Size}");
+                    agentWindow.Close();
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(agentTarget + ".error.txt", ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
+
         var certificateShotIndex = Array.IndexOf(args, "--certificate-shot");
         if (certificateShotIndex >= 0 && certificateShotIndex + 1 < args.Length)
         {
@@ -2897,6 +3169,13 @@ public partial class App : Application
                             new("14:32:18", "AI建议", "第6页 → 陈屿", "字迹较淡疑似陈屿，待老师确认", "warning"),
                             new("14:32:16", "匹配", "第5页 → 苏晚晴", "姓名框清楚写出「苏晚晴」", "success"),
                             new("14:32:12", "裁图", "周测一 (matchRegion)", "完成 12 张姓名区高清裁剪图", "success"),
+                        ],
+                        Workers:
+                        [
+                            new("W1", "第1–4页", "完成 · 直接匹配 4 页", "done"),
+                            new("W2", "第5页", "苏晚晴 · 精确确认", "done"),
+                            new("W3", "第6页", "陈屿 · 待老师核对", "warning"),
+                            new("W4", "第7–12页", "并发识别姓名区…", "running"),
                         ]));
                     await Task.Delay(300);
                 }
@@ -3136,7 +3415,7 @@ public partial class App : Application
         bitmap.Save(stream, new PngBitmapEncoderOptions());
     }
 
-    private static (string[] Images, string Pdf) CreateHomeworkDemoInputs(int imageCount = 2)
+    private static (string[] Images, string Pdf) CreateHomeworkDemoInputs(int imageCount = 2, bool annotatedMatchDemo = false)
     {
         var directory = Path.Combine(Path.GetTempPath(), "TeachCraft", "homework-shot", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -3148,13 +3427,43 @@ public partial class App : Application
             using (var canvas = new SkiaSharp.SKCanvas(bitmap))
             {
                 canvas.Clear(SkiaSharp.SKColor.Parse("#FBF7EE"));
-                using var line = new SkiaSharp.SKPaint
+                using var borderPaint = new SkiaSharp.SKPaint
                 {
                     Color = SkiaSharp.SKColor.Parse("#D97757"),
+                    Style = annotatedMatchDemo ? SkiaSharp.SKPaintStyle.Stroke : SkiaSharp.SKPaintStyle.Fill,
                     StrokeWidth = 3,
                     IsAntialias = true,
                 };
-                canvas.DrawRect(new SkiaSharp.SKRect(40, 40, 760, 1060), line);
+                canvas.DrawRect(new SkiaSharp.SKRect(40, 40, 760, 1060), borderPaint);
+
+                if (annotatedMatchDemo)
+                {
+                    using var inkPaint = new SkiaSharp.SKPaint
+                    {
+                        Color = SkiaSharp.SKColor.Parse("#2B2925"),
+                        IsAntialias = true,
+                    };
+                    using var rulePaint = new SkiaSharp.SKPaint
+                    {
+                        Color = SkiaSharp.SKColor.Parse("#DFDBD0"),
+                        Style = SkiaSharp.SKPaintStyle.Stroke,
+                        StrokeWidth = 1.5f,
+                        IsAntialias = true,
+                    };
+                    for (var y = 210; y <= 980; y += 70)
+                        canvas.DrawLine(64, y, 736, y, rulePaint);
+
+                    using var headerFont = new SkiaSharp.SKFont(
+                        SkiaSharp.SKTypeface.FromFamilyName("Microsoft YaHei") ?? SkiaSharp.SKTypeface.Default,
+                        28);
+                    var label = index switch
+                    {
+                        1 => "姓名：苏晚晴  学号：01",
+                        2 => "姓名：陈 屿  学号：02",
+                        _ => $"物理周测 · 第 {index} 页",
+                    };
+                    canvas.DrawText(label, 72, 128, headerFont, inkPaint);
+                }
             }
             using var stream = File.Create(path);
             bitmap.Encode(stream, SkiaSharp.SKEncodedImageFormat.Png, 100);
@@ -3327,32 +3636,56 @@ public partial class App : Application
             return call switch
             {
                 1 => new(Homework.Core.Grading.GradingVerdict.Correct, "B", question.Answer, null, 0.96,
-                    "选项 B 与标准答案完全一致。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score),
+                    "选项 B 与标准答案完全一致。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.11, 0.45, 0.12, 0.24)),
                 2 => new(Homework.Core.Grading.GradingVerdict.Partial, "x = 2", question.Answer, "x = ±2", 0.72,
                     "求得正根 2，漏解负根 -2。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 2d,
-                    NeedsManualReview: true, ReviewReason: "仅写出正根，建议人工核对扣分。"),
-                3 => new(Homework.Core.Grading.GradingVerdict.Incorrect, "18", question.Answer, "24", 0.89,
-                    "末步乘法系数代入有误，应为 24。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 0d),
+                    NeedsManualReview: true, ReviewReason: "仅写出正根，建议人工核对扣分。",
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.10, 0.42, 0.18, 0.22)),
+                3 => new(Homework.Core.Grading.GradingVerdict.Partial, "(1) 3x   (2) a²+3a   (3) 18", "(1) 3x   (2) a²+3a   (3) 24", "(1) 3x   (2) a²+3a   (3) 24", 0.92,
+                    "第 (1)(2) 小题正确，第 (3) 小题代入计算有误，应为 24。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 4d,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.14, 0.42, 0.48, 0.22),
+                    SubMarks:
+                    [
+                        new Homework.Core.Grading.GradingSubMark("(1)", Homework.Core.Grading.GradingVerdict.Correct, new Homework.Core.Recognition.NormalizedRect(0.14, 0.42, 0.13, 0.22)),
+                        new Homework.Core.Grading.GradingSubMark("(2)", Homework.Core.Grading.GradingVerdict.Correct, new Homework.Core.Recognition.NormalizedRect(0.32, 0.42, 0.15, 0.22)),
+                        new Homework.Core.Grading.GradingSubMark("(3)", Homework.Core.Grading.GradingVerdict.Incorrect, new Homework.Core.Recognition.NormalizedRect(0.51, 0.42, 0.12, 0.22))
+                    ]),
                 4 => new(Homework.Core.Grading.GradingVerdict.Correct, "12 cm", question.Answer, null, 0.95,
-                    "推导完整且单位准确。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score),
+                    "推导完整且单位准确。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.14, 0.42, 0.36, 0.22)),
                 5 => new(Homework.Core.Grading.GradingVerdict.Correct, "B", question.Answer, null, 0.94,
-                    "选择正确。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score),
+                    "选择正确。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.11, 0.45, 0.12, 0.24)),
                 6 => new(Homework.Core.Grading.GradingVerdict.Incorrect, "x = -2", question.Answer, null, 0.88,
-                    "符号漏写 ±。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 0d),
-                7 => new(Homework.Core.Grading.GradingVerdict.Incorrect, "20", question.Answer, "24", 0.91,
-                    "通分计算偏差。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 0d),
+                    "符号漏写 ±。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 0d,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.10, 0.42, 0.18, 0.22)),
+                7 => new(Homework.Core.Grading.GradingVerdict.Partial, "(1) 3x   (2) a²+3a   (3) 20", "(1) 3x   (2) a²+3a   (3) 24", "(1) 3x   (2) a²+3a   (3) 24", 0.91,
+                    "前两小题正确，第 (3) 小题计算偏差。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 4d,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.14, 0.42, 0.48, 0.22),
+                    SubMarks:
+                    [
+                        new Homework.Core.Grading.GradingSubMark("(1)", Homework.Core.Grading.GradingVerdict.Correct, new Homework.Core.Recognition.NormalizedRect(0.14, 0.42, 0.13, 0.22)),
+                        new Homework.Core.Grading.GradingSubMark("(2)", Homework.Core.Grading.GradingVerdict.Correct, new Homework.Core.Recognition.NormalizedRect(0.32, 0.42, 0.15, 0.22)),
+                        new Homework.Core.Grading.GradingSubMark("(3)", Homework.Core.Grading.GradingVerdict.Incorrect, new Homework.Core.Recognition.NormalizedRect(0.51, 0.42, 0.12, 0.22))
+                    ]),
                 8 => new(Homework.Core.Grading.GradingVerdict.Partial, "12", question.Answer, null, 0.76,
                     "缺少长度单位 cm。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 4d,
-                    NeedsManualReview: true, ReviewReason: "漏写单位，请确认是否扣 2 分。"),
+                    NeedsManualReview: true, ReviewReason: "漏写单位，请确认是否扣 2 分。",
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.14, 0.42, 0.28, 0.22)),
                 9 => new(Homework.Core.Grading.GradingVerdict.Correct, "B", question.Answer, null, 0.97,
-                    "选择正确。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score),
+                    "选择正确。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.11, 0.45, 0.12, 0.24)),
                 10 => new(Homework.Core.Grading.GradingVerdict.Correct, "x = ±2", question.Answer, null, 0.93,
-                    "两根齐全。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score),
+                    "两根齐全。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.10, 0.42, 0.18, 0.22)),
                 11 => new(Homework.Core.Grading.GradingVerdict.Partial, "24", question.Answer, "24", 0.61,
                     "结果正确但中间化简跳步。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, 3d,
-                    Unstable: true, NeedsManualReview: true, ReviewReason: "两遍复核结果不一致，建议人工查看。"),
+                    Unstable: true, NeedsManualReview: true, ReviewReason: "两遍复核结果不一致，建议人工查看。",
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.14, 0.38, 0.22, 0.22)),
                 _ => new(Homework.Core.Grading.GradingVerdict.Correct, "12 cm", question.Answer, null, 0.96,
-                    "解答规范。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score),
+                    "解答规范。", "walkthrough", DateTimeOffset.UtcNow, question.Rect, question.Score,
+                    AnswerRect: new Homework.Core.Recognition.NormalizedRect(0.14, 0.42, 0.36, 0.22)),
             };
         }
     }
@@ -3365,7 +3698,7 @@ public partial class App : Application
         var paths = new List<string>(3);
         string[] labels = ["卷一（合成示例）", "卷二（合成示例）", "卷三（合成示例）"];
         string[] q2Answers = ["x = 2", "x = -2", "x = ±2"];
-        string[] q3Answers = ["原式 = 3 × 6 = 18", "原式 = 4 × 5 = 20", "解得 = 24"];
+        string[] q3Answers = ["(1) 3x        (2) a²+3a        (3) 18", "(1) 3x        (2) a²+3a        (3) 20", "(1) 3x        (2) a²+3a        (3) 24"];
         string[] q4Answers = ["答：矩形周长为 12 cm。", "答：周长 = 12", "答：周长为 12 cm。"];
 
         for (var i = 0; i < 3; i++)
@@ -3397,7 +3730,7 @@ public partial class App : Application
             {
                 (176, 176, "1. 下列一次函数图象经过第一、二、四象限的是（    ）", "  B"),
                 (403, 202, "2. 解方程 x² - 4 = 0，则方程的解为：", $"  {q2Answers[i]}"),
-                (655, 227, "3. 化简并求值：2a(a + 3) - a² ，当 a = 3 时求结果。", $"  {q3Answers[i]}"),
+                (655, 227, "3. 化简与求值：(1) x + 2x   (2) a(a + 3)   (3) 当 a = 3 时求 2a(a + 3) - a²。", $"  {q3Answers[i]}"),
                 (932, 202, "4. 已知矩形一边长 4 cm，面积 8 cm²，求该矩形周长。", $"  {q4Answers[i]}"),
             };
             foreach (var (y, h, stem, ans) in boxes)

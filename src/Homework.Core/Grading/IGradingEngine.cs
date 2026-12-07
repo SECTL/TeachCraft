@@ -2,6 +2,11 @@ using SkiaSharp;
 
 namespace Homework.Core.Grading;
 
+/// <summary>单次批改上下文：记录作答载体（原卷 / 答题卡）以及可选的原卷背景说明。</summary>
+public sealed record GradingRunContext(
+    GradingWorkMode WorkMode = GradingWorkMode.Paper,
+    string? PaperContext = null);
+
 /// <summary>
 /// 可注入的批改引擎。App 层编排只依赖此接口，测试可注入假引擎返回确定结果，
 /// 不依赖真实模型服务或网络。
@@ -13,6 +18,12 @@ public interface IGradingEngine
     /// </summary>
     Task<GradingResult> GradeAsync(
         SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token);
+
+    /// <summary>带作答载体上下文的单题批改入口；默认转发到既有三参入口，保证所有已有假引擎无需改动。</summary>
+    Task<GradingResult> GradeWithContextAsync(
+        SKBitmap crop, GradingQuestion question, GradingAnswerSource source,
+        GradingRunContext context, CancellationToken token) =>
+        GradeAsync(crop, question, source, token);
 
     /// <summary>
     /// 批量批改：一次调用处理多个裁切图。默认实现逐项调用 <see cref="GradeAsync"/>，
@@ -32,6 +43,12 @@ public interface IGradingEngine
         }
         return results;
     }
+
+    /// <summary>带作答载体上下文的批量批改入口；默认转发到既有三参入口。</summary>
+    Task<IReadOnlyList<GradingBatchResult>> GradeBatchWithContextAsync(
+        IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source,
+        GradingRunContext context, CancellationToken token) =>
+        GradeBatchAsync(items, source, token);
 }
 
 /// <summary>
@@ -60,7 +77,7 @@ public static class GradingOptions
 }
 
 /// <summary>批改未启用时的默认引擎：恒返回可复核的 Unreadable 与空读数，且尊重取消。</summary>
-public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader
+public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader
 {
     public Task<GradingResult> GradeAsync(
         SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
@@ -73,5 +90,12 @@ public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader
     {
         token.ThrowIfCancellationRequested();
         return Task.FromResult(RosterMatchReading.Empty(string.Empty));
+    }
+
+    public Task<ReferencePaperExtraction> ReadPaperAsync(
+        IReadOnlyList<SKBitmap> pages, IReadOnlyList<string> hintQuestionIds, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult(ReferencePaperExtraction.Empty);
     }
 }

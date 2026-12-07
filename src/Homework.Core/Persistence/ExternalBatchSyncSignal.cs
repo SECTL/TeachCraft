@@ -13,10 +13,18 @@ public sealed record ExternalActivityEntry(
     string Tone = "neutral",
     Guid? PageId = null);
 
+/// <summary>WorkBuddy 并发子代理单个工位的实时状态。</summary>
+public sealed record ExternalSubagentWorker(
+    string WorkerId,
+    string TargetLabel,
+    string StatusText,
+    string State = "running",
+    Guid? PageId = null);
+
 /// <summary>
 /// 外部协同写入 / 实时进度信号（由 TeachCraft.Mcp 等本机工具写入 batches 目录旁的隐藏信号文件，
 /// 不使用 .json 后缀，避免被批次快照枚举误扫）。
-/// 知微主窗口与已打开的辑册窗口共同监听此文件，零延迟呈现 Agent 当前操作、并行路数、活跃页与实时流水。
+/// 知微主窗口与已打开的辑册窗口共同监听此文件，零延迟呈现 Agent 当前操作、并行路数、子代理工位、活跃页与实时流水。
 /// </summary>
 public sealed record ExternalBatchSyncSignal(
     Guid BatchId,
@@ -38,7 +46,8 @@ public sealed record ExternalBatchSyncSignal(
     string? ToolName = null,
     bool IsRunning = false,
     IReadOnlyList<Guid>? ActivePageIds = null,
-    IReadOnlyList<ExternalActivityEntry>? RecentEntries = null);
+    IReadOnlyList<ExternalActivityEntry>? RecentEntries = null,
+    IReadOnlyList<ExternalSubagentWorker>? Workers = null);
 
 public sealed class ExternalBatchSyncSignalStore
 {

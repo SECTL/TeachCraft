@@ -571,7 +571,7 @@ public sealed class HomeworkGradingEntryWiringTests : IDisposable
     {
         var xaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml"));
 
-        Assert.Contains("Content=\"批改模板…\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Content=\"布置作业…\"", xaml, StringComparison.Ordinal);
         Assert.Contains("OnOpenGradingTemplate", xaml, StringComparison.Ordinal);
         Assert.Contains("Content=\"批改设置\"", xaml, StringComparison.Ordinal);
         Assert.Contains("OnToggleGradingSettings", xaml, StringComparison.Ordinal);
@@ -591,12 +591,14 @@ public sealed class HomeworkGradingEntryWiringTests : IDisposable
     {
         var vm = RepoRoot.Read(Path.Combine("src", "Homework.App", "BatchWorkspaceViewModel.cs"));
         Assert.DoesNotContain("「模板…」里新建", vm, StringComparison.Ordinal);
-        Assert.Contains("「批改模板…」里新建", vm, StringComparison.Ordinal);
+        Assert.DoesNotContain("「批改模板…」", vm, StringComparison.Ordinal);
+        Assert.Contains("「布置作业…」里新建", vm, StringComparison.Ordinal);
         Assert.Contains("「批改设置」里打开开关", vm, StringComparison.Ordinal);
 
         var window = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml.cs"));
         Assert.DoesNotContain("「模板…」里新建", window, StringComparison.Ordinal);
-        Assert.Contains("「批改模板…」里新建", window, StringComparison.Ordinal);
+        Assert.DoesNotContain("「批改模板…」", window, StringComparison.Ordinal);
+        Assert.Contains("「布置作业…」里新建", window, StringComparison.Ordinal);
         Assert.Contains("「批改设置」里打开开关", window, StringComparison.Ordinal);
     }
 

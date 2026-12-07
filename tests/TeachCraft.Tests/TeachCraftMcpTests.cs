@@ -160,6 +160,9 @@ public sealed class TeachCraftMcpTests : IDisposable
         Assert.Contains("teachcraft_overview", tools);
         Assert.Contains("homework_list_batches", tools);
         Assert.Contains("homework_get_batch_report", tools);
+        Assert.Contains("homework_visual_ai_match", tools);
+        Assert.Contains("homework_visual_ai_grade", tools);
+        Assert.Contains("homework_inspect_live_page", tools);
         Assert.Contains("homework_get_batch_details", tools);
         Assert.Contains("homework_prepare_page_crops", tools);
         Assert.Contains("homework_report_external_progress", tools);

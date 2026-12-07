@@ -166,7 +166,7 @@ public sealed class TemplateEditorUsableTests
         vm.SelectedAnswerSourceOption = vm.AnswerSources.First(o => o.Value == GradingAnswerSource.AiSolved);
 
         Assert.Contains("无需答案卷", vm.AnswerSourceHint, StringComparison.Ordinal);
-        Assert.Contains("仍需先框选题目并保存模板", vm.AnswerSourceHint, StringComparison.Ordinal);
+        Assert.Contains("仍需先框选题目并保存作业", vm.AnswerSourceHint, StringComparison.Ordinal);
         Assert.False(vm.ShowImportAnswerSheet);
         // ComboBox 选择必须立即刷新提示与导入按钮，不允许「点了没反应」。
         Assert.Contains(nameof(GradingTemplateViewModel.AnswerSourceHint), raised);

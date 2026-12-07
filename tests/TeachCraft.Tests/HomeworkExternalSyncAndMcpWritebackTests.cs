@@ -291,7 +291,21 @@ public sealed class HomeworkExternalSyncAndMcpWritebackTests : IDisposable
                     results = new object[]
                     {
                         new { questionId = "1", verdict = "Correct", readAnswer = "A", confidence = 0.99 },
-                        new { questionId = "2", verdict = "Partial", readAnswer = "v=s", errorReason = "漏写除以时间 t", confidence = 0.72, needsManualReview = true },
+                        new
+                        {
+                            questionId = "2",
+                            verdict = "Partial",
+                            readAnswer = "v=s",
+                            errorReason = "漏写除以时间 t",
+                            confidence = 0.72,
+                            needsManualReview = true,
+                            cropAnswerRect = new { x = 0.25, y = 0.50, width = 0.30, height = 0.20 },
+                            subMarks = new object[]
+                            {
+                                new { label = "(1)", verdict = "Correct", cropAnswerRect = new { x = 0.15, y = 0.30, width = 0.20, height = 0.18 } },
+                                new { label = "(2)", verdict = "Incorrect", answerRect = new { x = 0.52, y = 0.58, width = 0.14, height = 0.08 } },
+                            },
+                        },
                     },
                 },
             },
@@ -304,6 +318,15 @@ public sealed class HomeworkExternalSyncAndMcpWritebackTests : IDisposable
         Assert.Equal(GradingVerdict.Incorrect, p0Grading["1"].Verdict);
         Assert.Equal(GradingVerdict.Partial, p0Grading["2"].Verdict);
         Assert.Equal(template.Questions[1].Rect, p0Grading["2"].Rect); // 自动继承模板坐标框以供画布渲染！
+        Assert.NotNull(p0Grading["2"].AnswerRect);
+        Assert.NotNull(p0Grading["2"].SubMarks);
+        Assert.Equal(2, p0Grading["2"].SubMarks!.Count);
+        Assert.Equal("(1)", p0Grading["2"].SubMarks![0].Label);
+        Assert.Equal(GradingVerdict.Correct, p0Grading["2"].SubMarks![0].Verdict);
+        Assert.NotNull(p0Grading["2"].SubMarks![0].AnswerRect);
+        Assert.InRange(p0Grading["2"].SubMarks![0].AnswerRect!.X, template.Questions[1].Rect.X, template.Questions[1].Rect.X + template.Questions[1].Rect.Width);
+        Assert.Equal(GradingVerdict.Incorrect, p0Grading["2"].SubMarks![1].Verdict);
+        Assert.Equal(0.52d, p0Grading["2"].SubMarks![1].AnswerRect!.X, 4);
         Assert.True(p0Grading["2"].NeedsManualReview);
     }
 
@@ -376,7 +399,7 @@ public sealed class HomeworkExternalSyncAndMcpWritebackTests : IDisposable
     [Fact]
     public async Task LiveTelemetry_McpActivityTracker_DrivesActivePageHighlightsFocusFollowingAndTimeline()
     {
-        var (batch, s1, _, _, pages) = SeedFixture();
+        var (batch, s1, s2, _, pages) = SeedFixture();
         var env = Env();
         var store = new FileHomeworkBatchStore(_batchesDir);
         var signalStore = new ExternalBatchSyncSignalStore(_batchesDir);
@@ -463,13 +486,24 @@ public sealed class HomeworkExternalSyncAndMcpWritebackTests : IDisposable
         Assert.Equal(pages[2].Id, ws.SelectedPage?.Id); // FollowExternalAgentFocus=true 自动切到焦点页
         Assert.Contains(ws.ExternalSyncEntries, e => e.Tag == "AI建议" && e.PageId == pages[2].Id);
         Assert.Contains(ws.ExternalSyncEntries, e => e.Tag == "裁图");
+        Assert.True(ws.HasExternalSyncStages);
+        Assert.Equal(4, ws.ExternalSyncStages.Count);
+        Assert.True(ws.HasExternalSyncWorkers);
+        Assert.Equal(2, ws.ExternalSyncWorkers.Count);
+        Assert.True(ws.HasExternalBreakdownBar);
+        Assert.Equal(1, ws.ExternalBarCorrectCount);
+        Assert.Equal(1, ws.ExternalBarPartialCount);
+        Assert.True(ws.IsSelectedPageExternalAgentActive);
+        Assert.Contains("WorkBuddy", ws.SelectedPageExternalWorkerText);
+        Assert.True(Assert.Single(vm.Batches).IsAgentActive);
 
         Assert.False(ws.VisiblePages.Single(p => p.Id == pages[0].Id).IsExternalAgentActive);
         Assert.True(ws.VisiblePages.Single(p => p.Id == pages[1].Id).IsExternalAgentActive);
         Assert.True(ws.VisiblePages.Single(p => p.Id == pages[2].Id).IsExternalAgentActive);
+        Assert.Equal("Agent", ws.VisiblePages.Single(p => p.Id == pages[2].Id).ThumbnailBadgeText);
         Assert.False(ws.VisiblePages.Single(p => p.Id == pages[3].Id).IsExternalAgentActive);
 
-        // 3) 关闭跟随焦点后，下一批进度不得强行抢占老师正在看的页面；点击流水项与收起按钮均可用
+        // 3) 关闭跟随焦点后，下一批进度不得强行抢占老师正在看的页面；点击流水/工位项与收起按钮均可用
         ws.FollowExternalAgentFocus = false;
         await SendAsync("homework_report_external_progress", new
         {
@@ -481,9 +515,17 @@ public sealed class HomeworkExternalSyncAndMcpWritebackTests : IDisposable
             highlightPageId = pages[1].Id.ToString(),
             activePageIds = new[] { pages[1].Id.ToString() },
             summaryText = "正在核对第 2 页",
+            workers = new object[]
+            {
+                new { workerId = "W-A", targetLabel = "第2页", statusText = "重名消歧中", state = "warning", pageId = pages[1].Id.ToString() },
+            },
         });
         vm.TrySyncExternalChanges();
         Assert.Equal(pages[2].Id, ws.SelectedPage?.Id);
+        Assert.Contains(ws.ExternalSyncWorkers, w => w.WorkerId == "W-A" && w.StatusText == "重名消歧中");
+
+        ws.SelectExternalWorkerPage(pages[1].Id);
+        Assert.Equal(pages[1].Id, ws.SelectedPage?.Id);
 
         ws.SelectExternalLogPage(pages[0].Id);
         Assert.Equal(pages[0].Id, ws.SelectedPage?.Id);
@@ -492,26 +534,239 @@ public sealed class HomeworkExternalSyncAndMcpWritebackTests : IDisposable
         ws.ToggleExternalSyncLogExpanded();
         Assert.False(ws.ShowExternalSyncLogPanel);
 
-        // 4) 最终写回完成后，所有「Agent 处理中」页徽标自动清除
+        // 4) 最终写回完成后，所有「Agent 处理中」页徽标自动清除，并且待确认页生成「AI 读取原区」局部裁剪预览
         var applyResp = await SendAsync("homework_apply_ai_matches", new
         {
             batchId = batch.Id.ToString(),
             matches = new object[]
             {
                 new { pageId = pages[0].Id.ToString(), studentId = s1.Id.ToString(), status = "Matched", reason = "清晰写有苏晚晴" },
+                new { pageId = pages[2].Id.ToString(), studentId = s2.Id.ToString(), status = "Suggested", needsConfirmation = true, reason = "疑似陈屿" },
             },
         });
         Assert.False(applyResp["result"]!["isError"]!.GetValue<bool>());
 
         vm.TrySyncExternalChanges();
+        await ws.WaitForBackgroundWorkAsync();
         Assert.False(ws.IsExternalSyncRunning);
         Assert.All(ws.VisiblePages, p => Assert.False(p.IsExternalAgentActive));
+        Assert.False(Assert.Single(vm.Batches).IsAgentActive);
+        Assert.Equal(pages[2].Id, ws.SelectedPage?.Id);
+        Assert.Equal("陈屿", ws.SelectedPage!.ThumbnailCaption);
+        Assert.Equal("待确认", ws.SelectedPage!.ThumbnailBadgeText);
+        Assert.True(ws.HasSelectedPageMatchCrop);
+        Assert.True(File.Exists(ws.SelectedPageMatchCropPath));
+        Assert.Equal("✓", ws.VisiblePages.Single(p => p.Id == pages[0].Id).ThumbnailBadgeText);
+        Assert.Equal("苏晚晴", ws.VisiblePages.Single(p => p.Id == pages[0].Id).ThumbnailCaption);
         var diskSignal = signalStore.TryRead();
         Assert.NotNull(diskSignal);
         Assert.False(diskSignal!.IsRunning);
 
         vm.BackToHome();
         await ws.WaitForBackgroundWorkAsync();
+        vm.DisposeCaches();
+    }
+
+    private sealed class FakeBuiltinMatchReader(string name, string number) : IRosterMatchReader
+    {
+        public Task<RosterMatchReading> ReadAsync(SKBitmap crop, CancellationToken token) =>
+            Task.FromResult(new RosterMatchReading(name, number, 0.96, false, "清楚读出", "fake-builtin", DateTimeOffset.UtcNow));
+    }
+
+    [Fact]
+    public async Task NamedPipeLiveIpc_VisualInspectAndStreamingCommit_NoTempFilesAndSupportsUndo()
+    {
+        var (batch, s1, s2, _, pages) = SeedFixture();
+        var store = new FileHomeworkBatchStore(_batchesDir);
+        var vm = new HomeworkViewModel();
+        vm.AttachStore(store);
+
+        var pipeName = "teachcraft-live-test-" + Guid.NewGuid().ToString("N");
+        var uiGate = new SemaphoreSlim(1, 1);
+
+        await using var server = new NamedPipeHomeworkLiveServer(async (req, _) =>
+        {
+            await uiGate.WaitAsync();
+            try
+            {
+                if (req.Action == HomeworkLiveActions.OpenBatch)
+                {
+                    var opened = vm.OpenBatchByIdOrName(req.BatchId, req.BatchName);
+                    return new HomeworkLiveResponse(opened is not null, "ok", "已打开", new JsonObject
+                    {
+                        ["isHomeworkOpen"] = true,
+                        ["hasAiMatchConfigured"] = false,
+                        ["matchRegionSet"] = opened?.Batch.MatchRegion is { IsUsable: true },
+                    });
+                }
+
+                var ws = vm.OpenBatchByIdOrName(req.BatchId, req.BatchName)!;
+                if (req.Action == HomeworkLiveActions.FocusPage && req.PageId is { } pid)
+                {
+                    ws.FocusPageAndQuestion(pid, req.QuestionId);
+                    var sig = req.Payload?["signal"]?.Deserialize<ExternalBatchSyncSignal>(HomeworkLiveIpc.WireOptions);
+                    if (sig is not null) ws.ApplyExternalProgressSignal(sig);
+                    return new HomeworkLiveResponse(true, "ok", "focused");
+                }
+
+                if (req.Action == HomeworkLiveActions.ApplyLiveMatches && req.Payload is { } payload)
+                {
+                    HomeworkExternalMatchApplyResult? res = null;
+                    ws.ApplyExternalMutation("WorkBuddy 实时匹配", b =>
+                    {
+                        res = HomeworkExternalSyncApplicator.ApplyAiMatches(b, payload, req.AutoPairContinuation);
+                    });
+                    if (res?.HighlightPageId is { } hid) ws.FocusPageAndQuestion(hid);
+                    vm.SaveBatchSnapshotImmediate(ws.Batch);
+                    return new HomeworkLiveResponse(true, "applied_live", "已实时入栈", new JsonObject
+                    {
+                        ["saved"] = true,
+                        ["appliedInLiveWindow"] = true,
+                        ["recordedInUndoStack"] = true,
+                        ["appliedCount"] = res!.AppliedCount,
+                        ["matchedCount"] = res.MatchedCount,
+                        ["suggestedCount"] = res.SuggestedCount,
+                        ["remainingUnmatchedPages"] = ws.Batch.UnmatchedCount,
+                    });
+                }
+
+                return new HomeworkLiveResponse(false, "unsupported", "unsupported");
+            }
+            finally
+            {
+                uiGate.Release();
+            }
+        }, pipeName);
+        server.Start();
+
+        var liveEnv = new TeachCraftMcpEnvironment(
+            _batchesDir,
+            _templatesDir,
+            _scanPrefsPath,
+            new NamedPipeHomeworkLiveClient(pipeName, allowAutoLaunch: false));
+
+        // 1) 调用视觉调度入口：打开软件并进入目标批次，同时提示无需临时目录、改用内存看页 + 流式写回
+        var startResp = await CallToolAsync(liveEnv, "homework_visual_ai_match", new
+        {
+            batchId = batch.Id.ToString(),
+        });
+        Assert.False(startResp["result"]!["isError"]!.GetValue<bool>());
+        var startPayload = JsonNode.Parse(startResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        Assert.False(startPayload["executedInApp"]!.GetValue<bool>());
+        Assert.Equal("workbuddy_live_visual", startPayload["mode"]!.GetValue<string>());
+        Assert.True(startPayload["liveUiConnected"]!.GetValue<bool>());
+        Assert.True(startPayload["workflow"]!["doNotCopyFilesToTempDir"]!.GetValue<bool>());
+        Assert.NotNull(vm.Workspace);
+        Assert.Equal(batch.Id, vm.Workspace!.Batch.Id);
+
+        // 2) SubAgent 通过 homework_inspect_live_page 看第 2 页：内存返回 PNG 块、磁盘零临时文件、画布实时选中第 2 页
+        var inspectResp = await CallToolAsync(liveEnv, "homework_inspect_live_page", new
+        {
+            batchId = batch.Id.ToString(),
+            pageId = pages[1].Id.ToString(),
+            mode = "matchRegion",
+            workerId = "W1",
+            statusText = "正在软件画布核对第2页",
+        });
+        Assert.False(inspectResp["result"]!["isError"]!.GetValue<bool>());
+        var contentArr = inspectResp["result"]!["content"]!.AsArray();
+        Assert.Equal(2, contentArr.Count);
+        var inspectMeta = JsonNode.Parse(contentArr[0]!["text"]!.GetValue<string>())!;
+        Assert.True(inspectMeta["liveUiFocused"]!.GetValue<bool>());
+        Assert.Equal(0, inspectMeta["tempFilesCreated"]!.GetValue<int>());
+        Assert.Equal("image", contentArr[1]!["type"]!.GetValue<string>());
+        Assert.Equal("image/png", contentArr[1]!["mimeType"]!.GetValue<string>());
+        var pngBytes = Convert.FromBase64String(contentArr[1]!["data"]!.GetValue<string>());
+        Assert.True(pngBytes.Length > 100);
+        Assert.Equal(pages[1].Id, vm.Workspace.SelectedPage?.Id);
+        Assert.Contains(vm.Workspace.ExternalSyncWorkers, w => w.WorkerId == "W1");
+
+        // 3) 流式逐页写入：直接通过 NamedPipe 注入运行中工作区并进入撤销栈！
+        var applyResp = await CallToolAsync(liveEnv, "homework_apply_ai_matches", new
+        {
+            batchId = batch.Id.ToString(),
+            keepRunning = false,
+            matches = new object[]
+            {
+                new { pageId = pages[1].Id.ToString(), studentId = s1.Id.ToString(), status = "Matched", reason = "实时识别苏晚晴" },
+            },
+        });
+        Assert.False(applyResp["result"]!["isError"]!.GetValue<bool>());
+        var applyPayload = JsonNode.Parse(applyResp["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        Assert.True(applyPayload["appliedInLiveWindow"]!.GetValue<bool>());
+        Assert.True(applyPayload["recordedInUndoStack"]!.GetValue<bool>());
+        Assert.Equal(s1.Id, vm.Workspace.Batch.Pages.Single(p => p.Id == pages[1].Id).StudentId);
+        Assert.True(vm.Workspace.CanUndo);
+
+        // 4) 老师按一键撤销可完整回退刚才 SubAgent 写入的那页！
+        vm.Workspace.Undo();
+        Assert.Null(vm.Workspace.Batch.Pages.Single(p => p.Id == pages[1].Id).StudentId);
+
+        _ = s2;
+        vm.BackToHome();
+        vm.DisposeCaches();
+    }
+
+    [Fact]
+    public async Task VisualAiMatch_WhenBuiltinConfigured_TriggersBuiltinEngineDirectlyInsideApp()
+    {
+        var (batch, s1, _, _, _) = SeedFixture();
+        var store = new FileHomeworkBatchStore(_batchesDir);
+        var vm = new HomeworkViewModel();
+        vm.AttachStore(store);
+
+        var pipeName = "teachcraft-builtin-test-" + Guid.NewGuid().ToString("N");
+        await using var server = new NamedPipeHomeworkLiveServer(async (req, ct) =>
+        {
+            var ws = vm.OpenBatchByIdOrName(req.BatchId, req.BatchName)!;
+            if (req.Action == HomeworkLiveActions.OpenBatch)
+            {
+                return new HomeworkLiveResponse(true, "ok", "已打开", new JsonObject
+                {
+                    ["isHomeworkOpen"] = true,
+                    ["hasAiMatchConfigured"] = true,
+                    ["matchRegionSet"] = ws.Batch.MatchRegion is { IsUsable: true },
+                });
+            }
+
+            if (req.Action == HomeworkLiveActions.TriggerBuiltinMatching)
+            {
+                var reader = new FakeBuiltinMatchReader(s1.Name, s1.Number);
+                var settings = new HomeworkGradingSettings(
+                    Enabled: false, AiMatchingEnabled: true,
+                    BaseUrl: "https://builtin.example.test/v1", Model: "builtin-v1", ApiKey: "sk-test", MaxParallelism: 2);
+                await ws.RunAiMatchingAsync(reader, settings, null, ct);
+                vm.SaveBatchSnapshotImmediate(ws.Batch);
+                return new HomeworkLiveResponse(true, "builtin_completed", "已在软件内置引擎完成匹配", new JsonObject
+                {
+                    ["executedInApp"] = true,
+                    ["matchedCount"] = ws.Batch.Pages.Count(p => p.StudentId is not null),
+                    ["suggestedCount"] = ws.PendingAiMatchSuggestionCount,
+                    ["unmatchedCount"] = ws.Batch.UnmatchedCount,
+                });
+            }
+
+            return new HomeworkLiveResponse(false, "unsupported", "unsupported");
+        }, pipeName);
+        server.Start();
+
+        var liveEnv = new TeachCraftMcpEnvironment(
+            _batchesDir,
+            _templatesDir,
+            _scanPrefsPath,
+            new NamedPipeHomeworkLiveClient(pipeName, allowAutoLaunch: false));
+
+        var resp = await CallToolAsync(liveEnv, "homework_visual_ai_match", new
+        {
+            batchId = batch.Id.ToString(),
+        });
+        Assert.False(resp["result"]!["isError"]!.GetValue<bool>());
+        var json = JsonNode.Parse(resp["result"]!["content"]![0]!["text"]!.GetValue<string>())!;
+        Assert.True(json["executedInApp"]!.GetValue<bool>());
+        Assert.Equal("software_builtin", json["mode"]!.GetValue<string>());
+        Assert.Equal(2, json["result"]!["matchedCount"]!.GetValue<int>()); // s1 应交 2 页上限
+
+        vm.BackToHome();
         vm.DisposeCaches();
     }
 }

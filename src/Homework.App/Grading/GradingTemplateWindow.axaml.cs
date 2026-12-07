@@ -47,6 +47,21 @@ public sealed partial class GradingTemplateWindow : Window
     private void OnPointsMode(object? sender, RoutedEventArgs e) =>
         ViewModel.ScoreMode = GradingScoreMode.Points;
 
+    private void OnPaperMode(object? sender, RoutedEventArgs e) =>
+        ViewModel.WorkMode = GradingWorkMode.Paper;
+
+    private void OnAnswerCardMode(object? sender, RoutedEventArgs e) =>
+        ViewModel.WorkMode = GradingWorkMode.AnswerCard;
+
+    private async void OnImportReferencePaper(object? sender, RoutedEventArgs e) =>
+        await ViewModel.RunImportReferencePaperAsync();
+
+    private void OnPickReferenceQuestion(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is ExtractedReferenceQuestion q)
+            ViewModel.BeginBoxReferenceQuestion(q);
+    }
+
     private void OnSameLayoutForm(object? sender, RoutedEventArgs e) =>
         ViewModel.AnswerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
 
@@ -99,7 +114,7 @@ public sealed partial class GradingTemplateWindow : Window
     {
         if (ViewModel.SelectedTemplate is not { } template)
         {
-            ViewModel.StatusText = "请先选择要打开的模板。";
+            ViewModel.StatusText = "请先选择要打开的作业。";
             return;
         }
         ViewModel.OpenTemplate(template.Id);
@@ -107,7 +122,7 @@ public sealed partial class GradingTemplateWindow : Window
 
     private void OnSave(object? sender, RoutedEventArgs e) => ViewModel.SaveTemplate();
 
-    /// <summary>完成即以 true 关闭对话框，宿主收到结果后刷新工作区模板下拉。</summary>
+    /// <summary>完成即以 true 关闭对话框，宿主收到结果后刷新工作区已布置作业下拉。</summary>
     private void OnFinish(object? sender, RoutedEventArgs e) => Close(true);
 
     private void OnSaveAs(object? sender, RoutedEventArgs e) =>
@@ -117,13 +132,13 @@ public sealed partial class GradingTemplateWindow : Window
     {
         if (ViewModel.SelectedTemplate is not { } template)
         {
-            ViewModel.StatusText = "请先选择要删除的模板。";
+            ViewModel.StatusText = "请先选择要删除的作业。";
             return;
         }
 
         var confirmed = await ConfirmDialog.ShowAsync(
             this,
-            "删除批改模板",
+            "删除作业信息",
             $"确定删除「{template.Name}」？删除后无法恢复，当前编辑内容不会自动保存。",
             "删除",
             danger: true);

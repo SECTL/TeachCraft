@@ -48,7 +48,7 @@ public sealed class HomeworkGradingActionTests
         vm.ConfigureGrading(new HomeworkGradingSettings(Enabled: true), Array.Empty<GradingTemplate>());
 
         Assert.False(vm.CanRunGrading);
-        Assert.Contains("模板", vm.GradingButtonTip, StringComparison.Ordinal);
+        Assert.Contains("布置作业", vm.GradingButtonTip, StringComparison.Ordinal);
     }
 
     [Fact]
