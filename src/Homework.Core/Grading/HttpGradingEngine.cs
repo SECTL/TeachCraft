@@ -14,7 +14,7 @@ namespace Homework.Core.Grading;
 /// 便于测试桩接管、绝不自行建默认 handler。
 /// <para>API key 只进 Authorization 头，不进任何异常消息、日志或 ToString。</para>
 /// </summary>
-public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IDisposable
+public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IDictationGenerator, IDisposable
 {
     /// <summary>与原型一致：初次请求 + 2 次重试，总共最多 3 次。</summary>
     private const int MaxAttempts = 3;
@@ -82,7 +82,7 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
 
         var parts = new List<object>(items.Count + 1)
         {
-            new { type = "text", text = GradingBatchPrompt.BuildUser(items, source, context.WorkMode, context.PaperContext) },
+            new { type = "text", text = GradingBatchPrompt.BuildUser(items, source, context) },
         };
         foreach (var item in items)
         {
@@ -93,9 +93,13 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             parts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
         }
 
-        var systemPrompt = context.WorkMode == GradingWorkMode.AnswerCard
-            ? GradingBatchPrompt.AnswerCardSystem
-            : GradingBatchPrompt.System;
+        var systemPrompt = context.WorkMode switch
+        {
+            GradingWorkMode.AnswerCard => GradingBatchPrompt.AnswerCardSystem,
+            GradingWorkMode.Essay => GradingBatchPrompt.EssaySystem,
+            GradingWorkMode.Dictation => GradingBatchPrompt.DictationSystem,
+            _ => GradingBatchPrompt.System,
+        };
         var payload = BuildPayload(
             new { role = "system", content = systemPrompt },
             new { role = "user", content = parts.ToArray() });
@@ -122,9 +126,13 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
         using var encoded = crop.Encode(SKEncodedImageFormat.Jpeg, 90);
         var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
 
-        var systemPrompt = context.WorkMode == GradingWorkMode.AnswerCard
-            ? GradingPrompt.AnswerCardSystem
-            : GradingPrompt.System;
+        var systemPrompt = context.WorkMode switch
+        {
+            GradingWorkMode.AnswerCard => GradingPrompt.AnswerCardSystem,
+            GradingWorkMode.Essay => GradingPrompt.EssaySystem,
+            GradingWorkMode.Dictation => GradingPrompt.DictationSystem,
+            _ => GradingPrompt.System,
+        };
         var payload = BuildPayload(
             new { role = "system", content = systemPrompt },
             new
@@ -132,7 +140,7 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
                 role = "user",
                 content = new object[]
                 {
-                    new { type = "text", text = GradingPrompt.BuildUser(question, source, context.WorkMode, context.PaperContext) },
+                    new { type = "text", text = GradingPrompt.BuildUser(question, source, context) },
                     new { type = "image_url", image_url = new { url = imageUrl } },
                 },
             });

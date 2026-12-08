@@ -9,9 +9,17 @@ namespace Homework.Core.Grading;
 /// </summary>
 public sealed partial class HttpGradingEngine
 {
-    public async Task<ReferencePaperExtraction> ReadPaperAsync(
+    public Task<ReferencePaperExtraction> ReadPaperAsync(
         IReadOnlyList<SKBitmap> pages,
         IReadOnlyList<string> hintQuestionIds,
+        CancellationToken token) =>
+        ReadPaperWithModeAsync(pages, hintQuestionIds, GradingWorkMode.AnswerCard, null, token);
+
+    public async Task<ReferencePaperExtraction> ReadPaperWithModeAsync(
+        IReadOnlyList<SKBitmap> pages,
+        IReadOnlyList<string> hintQuestionIds,
+        GradingWorkMode workMode,
+        string? topicHint,
         CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(pages);
@@ -21,7 +29,7 @@ public sealed partial class HttpGradingEngine
 
         var parts = new List<object>(pages.Count + 1)
         {
-            new { type = "text", text = GradingReferencePaperPrompt.BuildUser(hintQuestionIds) },
+            new { type = "text", text = GradingReferencePaperPrompt.BuildUser(hintQuestionIds, workMode, topicHint) },
         };
         foreach (var page in pages)
         {
@@ -31,12 +39,34 @@ public sealed partial class HttpGradingEngine
             parts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
         }
 
+        var system = workMode == GradingWorkMode.Dictation
+            ? GradingReferencePaperPrompt.DictationSystem
+            : GradingReferencePaperPrompt.System;
+        var label = workMode == GradingWorkMode.Dictation ? "默写参考卷识读" : "原卷识读";
         var payload = BuildPayload(
-            new { role = "system", content = GradingReferencePaperPrompt.System },
+            new { role = "system", content = system },
             new { role = "user", content = parts.ToArray() });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 
-        var raw = await PostChatAsync(body, "原卷识读", token).ConfigureAwait(false);
+        var raw = await PostChatAsync(body, label, token).ConfigureAwait(false);
         return GradingReferencePaperPrompt.ParseExtraction(ReadMessageContent(raw));
+    }
+
+    public async Task<IReadOnlyList<DictationItem>> GenerateAsync(
+        string topicOrSourceText,
+        DictationSubject subject,
+        int itemCount,
+        CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(topicOrSourceText)) return [];
+
+        var payload = BuildPayload(
+            new { role = "system", content = GradingDictationListHelper.GeneratorSystem },
+            new { role = "user", content = GradingDictationListHelper.BuildGenerateUser(topicOrSourceText, subject, itemCount) });
+        var body = JsonSerializer.Serialize(payload, WireOptions);
+
+        var raw = await PostChatAsync(body, "生成默写清单", token).ConfigureAwait(false);
+        return GradingDictationListHelper.ParseGeneratedItems(ReadMessageContent(raw));
     }
 }

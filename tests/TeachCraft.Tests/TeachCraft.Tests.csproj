@@ -30,6 +30,8 @@
     <ProjectReference Include="..\..\src\Homework.Core\Homework.Core.csproj" />
     <ProjectReference Include="..\..\src\Homework.App\Homework.App.csproj" />
     <ProjectReference Include="..\..\src\GradeStrip.App\GradeStrip.App.csproj" />
+    <ProjectReference Include="..\..\src\PaperCraft.Core\PaperCraft.Core.csproj" />
+    <ProjectReference Include="..\..\src\PaperCraft.App\PaperCraft.App.csproj" />
     <ProjectReference Include="..\..\src\TeachCraft.App\TeachCraft.App.csproj" />
   </ItemGroup>
 

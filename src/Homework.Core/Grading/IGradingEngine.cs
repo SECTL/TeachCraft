@@ -2,10 +2,12 @@ using SkiaSharp;
 
 namespace Homework.Core.Grading;
 
-/// <summary>单次批改上下文：记录作答载体（原卷 / 答题卡）以及可选的原卷背景说明。</summary>
+/// <summary>单次批改上下文：记录作业类型（原卷 / 答题卡 / 作文 / 默写听写）及对应专项配置。</summary>
 public sealed record GradingRunContext(
     GradingWorkMode WorkMode = GradingWorkMode.Paper,
-    string? PaperContext = null);
+    string? PaperContext = null,
+    EssayGradingConfig? EssayConfig = null,
+    DictationGradingConfig? DictationConfig = null);
 
 /// <summary>
 /// 可注入的批改引擎。App 层编排只依赖此接口，测试可注入假引擎返回确定结果，
@@ -76,8 +78,18 @@ public static class GradingOptions
     public const int MaxImagesPerRequest = 10;
 }
 
+/// <summary>AI 默写/听写清单生成接口；仅在用户在「布置作业 · 默写/听写」显式点 AI 生成时调用。</summary>
+public interface IDictationGenerator
+{
+    Task<IReadOnlyList<DictationItem>> GenerateAsync(
+        string topicOrSourceText,
+        DictationSubject subject,
+        int itemCount,
+        CancellationToken token);
+}
+
 /// <summary>批改未启用时的默认引擎：恒返回可复核的 Unreadable 与空读数，且尊重取消。</summary>
-public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader
+public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IDictationGenerator
 {
     public Task<GradingResult> GradeAsync(
         SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
@@ -97,5 +109,12 @@ public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader, IRef
     {
         token.ThrowIfCancellationRequested();
         return Task.FromResult(ReferencePaperExtraction.Empty);
+    }
+
+    public Task<IReadOnlyList<DictationItem>> GenerateAsync(
+        string topicOrSourceText, DictationSubject subject, int itemCount, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<DictationItem>>([]);
     }
 }

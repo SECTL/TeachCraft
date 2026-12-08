@@ -413,12 +413,15 @@ public sealed class HomeworkAnswerCardTests
     {
         var xaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml"));
 
-        Assert.Contains("Content=\"答题卡模式（按原卷判卡）\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("OnPaperMode", xaml, StringComparison.Ordinal);
-        Assert.Contains("OnAnswerCardMode", xaml, StringComparison.Ordinal);
+        Assert.Contains("Text=\"答题卡模式（按原卷判卡）\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("OnPickPaperType", xaml, StringComparison.Ordinal);
+        Assert.Contains("OnPickAnswerCardType", xaml, StringComparison.Ordinal);
         Assert.Contains("OnImportReferencePaper", xaml, StringComparison.Ordinal);
         Assert.Contains("IsAnswerCardMode", xaml, StringComparison.Ordinal);
         Assert.Contains("PaperContext", xaml, StringComparison.Ordinal);
         Assert.Contains("SelectedQuestion.Rubric", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsTypeStage", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsEssayMode", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsDictationMode", xaml, StringComparison.Ordinal);
     }
 }

@@ -42,6 +42,7 @@ public partial class MainWindow : Window
     private GradeWeave.App.GradeWeaveWindow? _gradeWeaveWindow;
     private MeetRoster.App.MeetRosterWindow? _meetRosterWindow;
     private Homework.App.HomeworkWindow? _homeworkWindow;
+    private PaperCraft.App.PaperCraftWindow? _paperCraftWindow;
     private GradeStrip.App.Views.MainWindow? _gradeStripWindow;
     private bool _runDialogOpen;   // 输出对话框 / 任务运行期间的重入守卫
     private OobeViewModel? _oobeHooked; // 引导关闭焦点归还的订阅目标（随 DataContext 换绑）
@@ -1542,6 +1543,30 @@ public partial class MainWindow : Window
         catch (Exception ex)
         {
             ViewModel.SetStatus(ErrorText.Describe(ex, "打开辑册"), true);
+        }
+    }
+
+    private void OnLaunchPaperCraft(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            if (_paperCraftWindow is { IsVisible: true })
+            {
+                _paperCraftWindow.Activate();
+                return;
+            }
+
+            var vm = new PaperCraft.App.PaperCraftViewModel();
+            _paperCraftWindow = new PaperCraft.App.PaperCraftWindow(
+                vm,
+                openHomeworkRequested: _ => EnsureHomeworkWindowOpen(bringToFront: true));
+            _paperCraftWindow.Closed += (_, _) => _paperCraftWindow = null;
+            _paperCraftWindow.Show();
+            ViewModel.SetStatus("已打开 成卷 · PaperCraft");
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "打开成卷"), true);
         }
     }
 

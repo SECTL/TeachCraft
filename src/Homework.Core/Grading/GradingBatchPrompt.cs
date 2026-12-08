@@ -61,11 +61,45 @@ public static class GradingBatchPrompt
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
         """;
 
+    /// <summary>作文模式批量系统提示：逐篇批改学生作文，保持 page / question_id 路由键一致。</summary>
+    public const string EssaySystem = """
+        你是一位经验丰富的中学语文/英语作文教师，正在批量批改学生手写作文。
+        用户会给你本次作文配置（科目、体裁、评分标准、总分、写作要求）以及按顺序列出的各份作文项（页号、题号），后面按相同顺序附上对应的手写作文截图。
+
+        规则：
+        1. 第 i 张截图对应文本中第 i 项，逐篇独立评阅并输出，绝不合并、绝不跳过。
+        2. 遵守评分标准：「宽松（鼓励模式）」重激励与发掘亮点、从宽处理细微瑕疵；「严格（考试模式）」严格按审题、体裁、结构、表达、错别字/语法和字数扣分。空白返回 blank，大面积看不清将 needs_manual_review 置为 true 并写明原因，绝不强行给出判定。
+        3. reason 中给出建议得分、亮点与改进建议；answer_rect 定位总评落笔位置；如有明确句段可标记可在 sub_marks 列出。
+
+        输出 JSON 必须包含以下键：
+        {"results": [{"page": 0, "question_id": "题号", "student_answer": "学生作文核心摘要", "correct_answer": "满分与评分要点概括", "model_solved_answer": "建议得分与写作评估总结", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "建议得分+亮点与修改建议", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}]}
+
+        results 数组必须按文本顺序覆盖每一个列出的项：page 填文本里给的页号，question_id 填文本里给的题号，一项都不能少。
+        只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
+        """;
+
+    /// <summary>默写/听写批量系统提示：逐份对照标准清单严格核对错别字/漏字并在 sub_marks 逐条留痕。</summary>
+    public const string DictationSystem = """
+        你是一位严谨细致的中学教师，正在批量批改学生的【默写 / 听写】作业。
+        用户会给你默写主题、核对严格度与标准答案清单，并按顺序列出各项（页号、题号）及其对应手写截图。
+
+        规则：
+        1. 第 i 张截图对应文本中第 i 项，绝不合并、绝不跳过。
+        2. 严格按指定的严格度逐字逐词比对错别字、漏字、添字与拼写/大小写；看不清不要猜，模糊难辨时将 needs_manual_review 置为 true，绝不强行给出判定；完全空白返回 blank。
+        3. 若每张图包含多条默写/听写，请在对应项的 sub_marks 中按顺序列出每一条的判定与手写定位 answer_rect，使每一小条都单独标出 ✓ 或 ✕。
+
+        输出 JSON 必须包含以下键：
+        {"results": [{"page": 0, "question_id": "题号", "student_answer": "学生手写内容转录", "correct_answer": "标准默写内容", "model_solved_answer": "逐条核对结论", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "写对条数与错别字/漏字说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}]}
+
+        results 数组必须按文本顺序覆盖每一个列出的项：page 填文本里给的页号，question_id 填文本里给的题号，一项都不能少。
+        只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
+        """;
+
     /// <summary>
     /// 构造用户消息：按顺序列出每一项的页号 / 题号 / 题面 / 标准答案（或「（未提供，请自行解题）」）/ 分值。
     /// </summary>
     public static string BuildUser(IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source) =>
-        BuildUser(items, source, GradingWorkMode.Paper, null);
+        BuildUser(items, source, new GradingRunContext());
 
     /// <summary>
     /// 构造批量批改用户消息（支持答题卡模式附带原卷背景、原卷题面与评分细则）。
@@ -74,23 +108,61 @@ public static class GradingBatchPrompt
         IReadOnlyList<GradingBatchItem> items,
         GradingAnswerSource source,
         GradingWorkMode workMode,
-        string? paperContext = null)
+        string? paperContext = null) =>
+        BuildUser(items, source, new GradingRunContext(workMode, paperContext));
+
+    /// <summary>构造批量批改用户消息（支持原卷 / 答题卡 / 作文 / 默写听写四种作业模式）。</summary>
+    public static string BuildUser(
+        IReadOnlyList<GradingBatchItem> items,
+        GradingAnswerSource source,
+        GradingRunContext context)
     {
+        ArgumentNullException.ThrowIfNull(items);
+        ArgumentNullException.ThrowIfNull(context);
+
         var lines = new List<string>();
-        if (workMode == GradingWorkMode.AnswerCard)
+        if (context.WorkMode == GradingWorkMode.AnswerCard)
         {
             lines.Add("作答载体：学生答题卡（各截图仅含学生答题卡填涂/作答区，请结合下列原卷信息判分）");
-            if (!string.IsNullOrWhiteSpace(paperContext))
-                lines.Add($"原卷背景：{paperContext.Trim()}");
+            if (!string.IsNullOrWhiteSpace(context.PaperContext))
+                lines.Add($"原卷背景：{context.PaperContext.Trim()}");
+        }
+        else if (context.WorkMode == GradingWorkMode.Essay)
+        {
+            var essay = context.EssayConfig ?? new EssayGradingConfig();
+            lines.Add($"批改类型：作文批改（{(essay.Subject == EssaySubject.English ? "英语" : "语文")}作文）");
+            lines.Add($"评分标准：{(essay.Strictness == EssayGradingStrictness.Lenient ? "宽松（鼓励模式）" : "严格（考试模式）")}");
+            if (!string.IsNullOrWhiteSpace(essay.Genre)) lines.Add($"作文体裁：{essay.Genre.Trim()}");
+            if (essay.MinWordCount is > 0) lines.Add($"最低字/词数：{essay.MinWordCount.Value}");
+            if (!string.IsNullOrWhiteSpace(essay.Requirements)) lines.Add($"写作要求：{essay.Requirements.Trim()}");
+        }
+        else if (context.WorkMode == GradingWorkMode.Dictation)
+        {
+            var dict = context.DictationConfig ?? new DictationGradingConfig();
+            lines.Add($"批改类型：默写 / 听写（{(dict.Subject == DictationSubject.English ? "英语听写" : "语文默写")}）");
+            lines.Add($"核对严格度：{(dict.Strictness == DictationStrictness.ExactCharacter ? "严格核对错别字/漏字/大小写" : "宽容标点与英语大小写")}");
+            if (!string.IsNullOrWhiteSpace(dict.SourceTopic)) lines.Add($"默写主题：{dict.SourceTopic.Trim()}");
+            if (!string.IsNullOrWhiteSpace(dict.CustomGuidance)) lines.Add($"补充说明：{dict.CustomGuidance.Trim()}");
+            if (dict.Items is { Count: > 0 })
+            {
+                lines.Add("标准默写/听写清单：");
+                foreach (var d in dict.Items)
+                {
+                    var p = string.IsNullOrWhiteSpace(d.Prompt) ? string.Empty : $"（提示：{d.Prompt.Trim()}）";
+                    lines.Add($"  {d.Id}. {p}{d.Answer}（{d.Score:G}分）");
+                }
+            }
         }
 
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
             var noAnswer = item.Question.Answer is null || source == GradingAnswerSource.AiSolved;
-            var answer = noAnswer ? "（未提供，请自行解题）" : item.Question.Answer!;
+            var answer = noAnswer
+                ? (context.WorkMode == GradingWorkMode.Essay ? "（作文按写作要求与评分标准综合评估）" : "（未提供，请自行解题）")
+                : item.Question.Answer!;
             lines.Add($"第 {i + 1} 项：页号 {item.PageIndex}，题号 {item.Question.Id}");
-            lines.Add(workMode == GradingWorkMode.AnswerCard
+            lines.Add(context.WorkMode == GradingWorkMode.AnswerCard
                 ? $"原卷题目：{item.Question.Label}"
                 : $"题目：{item.Question.Label}");
             lines.Add($"标准答案：{answer}");
@@ -98,11 +170,15 @@ public static class GradingBatchPrompt
                 lines.Add($"评分细则：{item.Question.Rubric.Trim()}");
             lines.Add($"分值：{item.Question.Score:G}");
         }
-        if (source == GradingAnswerSource.AiSolved)
+        if (source == GradingAnswerSource.AiSolved && context.WorkMode is GradingWorkMode.Paper or GradingWorkMode.AnswerCard)
             lines.Add("以上各项都没有标准答案，请逐项自行解题，并把你算出的结果填进对应的 model_solved_answer 与 correct_answer。");
-        lines.Add(workMode == GradingWorkMode.AnswerCard
-            ? "请按顺序批改每张答题卡截图对应的作答，结合原卷题目与标准答案，在 results 数组中按文本顺序给出每一项的结论。"
-            : "请按顺序批改每张截图对应的题目，results 数组按文本顺序给出每一项的结论。");
+        lines.Add(context.WorkMode switch
+        {
+            GradingWorkMode.AnswerCard => "请按顺序批改每张答题卡截图对应的作答，结合原卷题目与标准答案，在 results 数组中按文本顺序给出每一项的结论。",
+            GradingWorkMode.Essay => "请按顺序评阅每篇作文截图，在 results 数组中按文本顺序给出建议得分、亮点与修改建议及落笔位置。",
+            GradingWorkMode.Dictation => "请按顺序逐条核对每份默写/听写截图，多条时在对应项 sub_marks 列出逐条判定与坐标。",
+            _ => "请按顺序批改每张截图对应的题目，results 数组按文本顺序给出每一项的结论。",
+        });
         return string.Join("\n", lines);
     }
 

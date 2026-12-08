@@ -34,12 +34,21 @@ namespace Homework.App.Grading
                 ?? new NoopGradingEngine();
         }
 
-        /// <summary>原卷识读引擎唯一装配点：未开启 AI、走查模式或接口配置不全时恒返回 Noop（零网络请求）。</summary>
+        /// <summary>原卷/默写参考卷识读引擎唯一装配点：未开启 AI、走查模式或接口配置不全时恒返回 Noop（零网络请求）。</summary>
         public static IReferencePaperReader CreateReferencePaperReader(
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
             return (IReferencePaperReader?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler)
+                ?? new NoopGradingEngine();
+        }
+
+        /// <summary>默写/听写清单 AI 生成引擎唯一装配点：未开启 AI 或走查时返回 Noop（零网络请求）。</summary>
+        public static IDictationGenerator CreateDictationGenerator(
+            bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            return (IDictationGenerator?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler)
                 ?? new NoopGradingEngine();
         }
 

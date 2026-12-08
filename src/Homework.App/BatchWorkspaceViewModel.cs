@@ -2700,7 +2700,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
 
         settings = settings.Normalized();
-        var runContext = new GradingRunContext(template.WorkMode, template.PaperContext);
+        var runContext = new GradingRunContext(template.WorkMode, template.PaperContext, template.EssayConfig, template.DictationConfig);
         var showScore = template.ScoreMode == GradingScoreMode.Points;
         var questionCount = template.Questions.Count;
         var parallelism = Math.Clamp(

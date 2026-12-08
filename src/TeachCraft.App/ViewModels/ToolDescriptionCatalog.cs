@@ -16,6 +16,7 @@ public static class ToolDescriptionCatalog
     public const string GradeWeaveKey = "gradeweave";
     public const string MeetRosterKey = "meetroster";
     public const string HomeworkKey = "homework";
+    public const string PaperCraftKey = "papercraft";
 
     public static IReadOnlyList<string> ToolIds { get; } = new[]
     {
@@ -35,7 +36,7 @@ public static class ToolDescriptionCatalog
         "certificate-batch",
     };
 
-    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册。</summary>
+    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷。</summary>
     public static IReadOnlyList<string> AppKeys { get; } = new[]
     {
         GradeStripKey,
@@ -44,6 +45,7 @@ public static class ToolDescriptionCatalog
         GradeWeaveKey,
         MeetRosterKey,
         HomeworkKey,
+        PaperCraftKey,
     };
 
     private static readonly Dictionary<string, ToolDescription> Tools = new(StringComparer.Ordinal)
@@ -330,6 +332,20 @@ public static class ToolDescriptionCatalog
                 "导入即拆页，缩略图按文件名自然排序，扫描顺序不对可手动调整。",
                 "名单支持 Excel 与粘贴录入，可混多个班级，按班级分文件夹导出。",
                 "四种导出：改名归档、每人合并 PDF、归档加索引、仅分文件夹。",
+            }),
+
+        [PaperCraftKey] = new ToolDescription(
+            "成卷",
+            "在浏览器打开学科网登录组卷并下载后，自动清除水印、重排双栏/三栏密封线考卷、生成答题卡并一键同步到「辑册 · 布置作业」。",
+            new[] { "学科网衔接", "B4/A3 多栏密封线", "题答分离 Word/PDF", "配套答题卡", "直通辑册批改" },
+            "学科网 / 组卷网下载的 .docx / .pdf 试卷（或手动监听浏览器下载目录）",
+            "精排考卷 PDF & Word + 教师答案解析卷 + 配套 A4 答题卡 + 2 合 1 / 小册子 PDF",
+            "外部组卷页面由老师本人在系统浏览器打开操作；文档解析、排版、Word/PDF 导出与答题卡生成在本机处理",
+            new[]
+            {
+                "一键打开学科网组卷网，老师自行登录选题下载；也可开启下载目录监听自动接管新下载试卷。",
+                "自动剥离页眉水印与随题答案解析，支持 A4 单双栏、B4 横版双栏、A3 三栏、16K 与左侧装订密封线、总分表。",
+                "支持生成配套 A4 答题卡（含精确判卡框）并一键写入「辑册 · 布置作业」，形成出卷到 AI 批改闭环。",
             }),
     };
 

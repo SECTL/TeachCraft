@@ -35,6 +35,64 @@ public sealed partial class GradingTemplateWindow : Window
     private void OnStep2(object? sender, RoutedEventArgs e) => ViewModel.SetStep(2);
     private void OnStep3(object? sender, RoutedEventArgs e) => ViewModel.SetStep(3);
 
+    private void OnPickPaperType(object? sender, RoutedEventArgs e) =>
+        ViewModel.SelectWorkModeAndEnterSettings(GradingWorkMode.Paper);
+
+    private void OnPickAnswerCardType(object? sender, RoutedEventArgs e) =>
+        ViewModel.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+
+    private void OnPickEssayType(object? sender, RoutedEventArgs e) =>
+        ViewModel.SelectWorkModeAndEnterSettings(GradingWorkMode.Essay);
+
+    private void OnPickDictationType(object? sender, RoutedEventArgs e) =>
+        ViewModel.SelectWorkModeAndEnterSettings(GradingWorkMode.Dictation);
+
+    private void OnContinueToSettings(object? sender, RoutedEventArgs e) => ViewModel.SetStep(2);
+
+    private void OnBackToTypeStage(object? sender, RoutedEventArgs e) => ViewModel.SetStep(1);
+
+    private void OnChineseEssay(object? sender, RoutedEventArgs e) =>
+        ViewModel.EssaySubject = EssaySubject.Chinese;
+
+    private void OnEnglishEssay(object? sender, RoutedEventArgs e) =>
+        ViewModel.EssaySubject = EssaySubject.English;
+
+    private void OnEssayLenient(object? sender, RoutedEventArgs e) =>
+        ViewModel.EssayStrictness = EssayGradingStrictness.Lenient;
+
+    private void OnEssayStrict(object? sender, RoutedEventArgs e) =>
+        ViewModel.EssayStrictness = EssayGradingStrictness.Strict;
+
+    private void OnEnsureEssayRegion(object? sender, RoutedEventArgs e) =>
+        ViewModel.EnsureWholePageEssayRegion();
+
+    private void OnChineseDictation(object? sender, RoutedEventArgs e) =>
+        ViewModel.DictationSubject = DictationSubject.Chinese;
+
+    private void OnEnglishDictation(object? sender, RoutedEventArgs e) =>
+        ViewModel.DictationSubject = DictationSubject.English;
+
+    private void OnDictationExact(object? sender, RoutedEventArgs e) =>
+        ViewModel.DictationStrictness = DictationStrictness.ExactCharacter;
+
+    private void OnDictationRelaxed(object? sender, RoutedEventArgs e) =>
+        ViewModel.DictationStrictness = DictationStrictness.IgnoreCaseAndPunctuation;
+
+    private void OnParseDictationLines(object? sender, RoutedEventArgs e) =>
+        ViewModel.ParseDictationInputLines();
+
+    private void OnAddDictationItem(object? sender, RoutedEventArgs e) =>
+        ViewModel.AddBlankDictationItem();
+
+    private void OnRemoveDictationItem(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is DictationItemRow row)
+            ViewModel.RemoveDictationItem(row);
+    }
+
+    private async void OnGenerateDictationList(object? sender, RoutedEventArgs e) =>
+        await ViewModel.RunGenerateDictationAsync();
+
     private void OnStartSelection(object? sender, RoutedEventArgs e) => ViewModel.StartRegionSelection();
     private void OnApplyRegion(object? sender, RoutedEventArgs e) => ViewModel.ApplyDraftRegion();
     private void OnFinishSelection(object? sender, RoutedEventArgs e) => ViewModel.FinishRegionSelection();

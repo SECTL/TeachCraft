@@ -40,7 +40,7 @@ public enum GradingScoreMode
     Points,
 }
 
-/// <summary>学生提交纸张形态：原卷作答（题干与作答同页）或答题卡作答（需结合原卷题意判分）。</summary>
+/// <summary>学生提交纸张形态 / 批改作业类型。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum GradingWorkMode
 {
@@ -49,7 +49,85 @@ public enum GradingWorkMode
 
     /// <summary>答题卡作答：作业页只有题号、涂卡区或作答框，批改时结合原卷题目与标准答案判分。</summary>
     AnswerCard,
+
+    /// <summary>作文批改：语文 / 英语作文，结合体裁、鼓励/考试评分标准、总分与写作要求综合评阅。</summary>
+    Essay,
+
+    /// <summary>默写 / 听写：字词、古诗文默写或英语听写，支持严格字词拼写逐条打分与留痕。</summary>
+    Dictation,
 }
+
+/// <summary>作文科目。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum EssaySubject
+{
+    Chinese,
+    English,
+}
+
+/// <summary>作文评分标准：宽松鼓励模式 vs 严格考试模式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum EssayGradingStrictness
+{
+    /// <summary>宽松（鼓励模式）：肯定亮点与表达意图，对轻微瑕疵从宽。</summary>
+    Lenient,
+
+    /// <summary>严格（考试模式）：严格对标立意、结构、用词、错别字/语法与字数扣分。</summary>
+    Strict,
+}
+
+/// <summary>作文模式专属配置。</summary>
+public sealed record EssayGradingConfig(
+    EssaySubject Subject = EssaySubject.Chinese,
+    string? Genre = null,
+    EssayGradingStrictness Strictness = EssayGradingStrictness.Strict,
+    double TotalScore = 50d,
+    string? Requirements = null,
+    int? MinWordCount = null);
+
+/// <summary>默写 / 听写科目。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum DictationSubject
+{
+    Chinese,
+    English,
+}
+
+/// <summary>默写 / 听写批改严格度。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum DictationStrictness
+{
+    /// <summary>严格核对：错别字、漏字、添字、拼写及大小写差异均判错。</summary>
+    ExactCharacter,
+
+    /// <summary>宽容细节：重点看核心词句正确性，忽略常见标点与英语大小写。</summary>
+    IgnoreCaseAndPunctuation,
+}
+
+/// <summary>默写 / 听写清单创建来源。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum DictationCreationMethod
+{
+    ManualList,
+    ReferencePaper,
+    AiGenerated,
+}
+
+/// <summary>单条默写 / 听写条目。</summary>
+public sealed record DictationItem(
+    string Id,
+    string? Prompt,
+    string Answer,
+    double Score = 1d);
+
+/// <summary>默写 / 听写模式专属配置。</summary>
+public sealed record DictationGradingConfig(
+    DictationSubject Subject = DictationSubject.Chinese,
+    DictationStrictness Strictness = DictationStrictness.ExactCharacter,
+    DictationCreationMethod CreationMethod = DictationCreationMethod.ManualList,
+    string? SourceTopic = null,
+    string? CustomGuidance = null,
+    IReadOnlyList<DictationItem>? Items = null);
 
 /// <summary>
 /// 一道题（或一个小问）的批改区域与答案。Id 支持小问编号（"15"、"15.2"、"16.3"），
@@ -78,7 +156,9 @@ public sealed record GradingTemplate(
     IReadOnlyList<GradingQuestion> Questions,
     GradingWorkMode WorkMode = GradingWorkMode.Paper,
     string? PaperContext = null,
-    string? ReferencePaperName = null)
+    string? ReferencePaperName = null,
+    EssayGradingConfig? EssayConfig = null,
+    DictationGradingConfig? DictationConfig = null)
 {
     /// <summary>新建模板时的默认答案来源。</summary>
     public const GradingAnswerSource DefaultAnswerSource = GradingAnswerSource.TeacherAnswerSheet;
@@ -132,7 +212,10 @@ public sealed record GradingTemplate(
                 throw new HomeworkException($"题号“{question.Id}”重复，题号必须全局唯一。");
         }
 
-        if (requireAnswers && AnswerSource != GradingAnswerSource.AiSolved && !Questions.Any(q => q.Answer is not null))
+        if (requireAnswers
+            && WorkMode != GradingWorkMode.Essay
+            && AnswerSource != GradingAnswerSource.AiSolved
+            && !Questions.Any(q => q.Answer is not null))
             throw new HomeworkException("所选答案来源没有任何答案");
 
         return this;

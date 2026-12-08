@@ -36,6 +36,7 @@ public sealed class ToolDescriptionTests
         "gradeweave",
         "meetroster",
         "homework",
+        "papercraft",
     };
 
     [Fact]
@@ -55,7 +56,7 @@ public sealed class ToolDescriptionTests
             .Concat(viewModel.VisibleFileTools)
             .Concat(viewModel.VisibleTeachTools)
             .Select(tool => tool.Id));
-        Assert.Equal("14 件工具 · 6 件常备", viewModel.ToolboxCountLabel);
+        Assert.Equal("14 件工具 · 7 件常备", viewModel.ToolboxCountLabel);
     }
 
     [Fact]
@@ -228,6 +229,7 @@ public sealed class ToolDescriptionTests
             (ToolDescriptionCatalog.GradeWeaveKey, "织序", viewModel.GradeWeaveCard),
             (ToolDescriptionCatalog.MeetRosterKey, "竞名", viewModel.MeetRosterCard),
             (ToolDescriptionCatalog.HomeworkKey, "辑册", viewModel.HomeworkCard),
+            (ToolDescriptionCatalog.PaperCraftKey, "成卷", viewModel.PaperCraftCard),
         };
 
         foreach (var (key, name, card) in cards)

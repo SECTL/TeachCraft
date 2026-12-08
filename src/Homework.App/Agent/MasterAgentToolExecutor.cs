@@ -145,12 +145,12 @@ public sealed class MasterAgentToolExecutor
             })),
         new(
             "update_template_options",
-            "修改当前或指定已布置作业的名称、作答模式（Paper=原卷作答 / AnswerCard=答题卡作答）、原卷背景说明、答案来源、答案卷形态或判分模式。",
+            "修改当前或指定已布置作业的名称、作业类型（Paper=原卷作答 / AnswerCard=答题卡模式 / Essay=作文批改 / Dictation=默写听写）、原卷背景说明、答案来源、答案卷形态或判分模式。",
             ObjSchema(new Dictionary<string, JsonObject>
             {
                 ["templateId"] = Str("可选，已布置作业 GUID（templateId）；省略时作用于当前选中的作业"),
                 ["name"] = Str("新的作业名称"),
-                ["workMode"] = StrEnum("作答模式（Paper=原卷作答, AnswerCard=答题卡作答）", ["Paper", "AnswerCard"]),
+                ["workMode"] = StrEnum("作业类型（Paper=原卷作答, AnswerCard=答题卡模式, Essay=作文批改, Dictation=默写/听写）", ["Paper", "AnswerCard", "Essay", "Dictation"]),
                 ["paperContext"] = Str("可选，答题卡模式原卷整体背景与题目说明"),
                 ["answerSource"] = StrEnum("答案来源", ["TeacherAnswerSheet", "TeacherOnPaper", "AiSolved"]),
                 ["answerSheetForm"] = StrEnum("答案卷形态", ["SameLayoutAsPaper", "SeparateDocument"]),
@@ -583,6 +583,8 @@ public sealed class MasterAgentToolExecutor
                     workMode = t.WorkMode.ToString(),
                     t.PaperContext,
                     t.ReferencePaperName,
+                    essayConfig = t.EssayConfig,
+                    dictationConfig = t.DictationConfig,
                     answerSource = t.AnswerSource.ToString(),
                     answerSheetForm = t.AnswerSheetForm.ToString(),
                     scoreMode = t.ScoreMode.ToString(),
@@ -747,7 +749,7 @@ public sealed class MasterAgentToolExecutor
             AnswerSource = answerSource,
             AnswerSheetForm = answerSheetForm,
             ScoreMode = scoreMode,
-        }).Normalize(requireAnswers: answerSource != GradingAnswerSource.AiSolved);
+        }).Normalize(requireAnswers: workMode != GradingWorkMode.Essay && answerSource != GradingAnswerSource.AiSolved);
 
         _templateStore.Save(updated);
         if (!string.IsNullOrEmpty(_templateStore.LastError))
@@ -988,7 +990,7 @@ public sealed class MasterAgentToolExecutor
             var newResults = new Dictionary<(Guid PageId, string QuestionId), GradingResult>();
             var diffs = new List<object>();
 
-            var runContext = new GradingRunContext(template.WorkMode, template.PaperContext);
+            var runContext = new GradingRunContext(template.WorkMode, template.PaperContext, template.EssayConfig, template.DictationConfig);
             using var gate = new SemaphoreSlim(parallelism, parallelism);
             var tasks = crops.Select(async (slot, idx) =>
             {

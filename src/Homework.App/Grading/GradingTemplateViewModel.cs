@@ -16,6 +16,56 @@ public sealed record GradingAnswerSourceOption(GradingAnswerSource Value, string
 /// <summary>答案卷形态下拉的一行（枚举值 + 中文显示）。</summary>
 public sealed record GradingAnswerSheetFormOption(GradingAnswerSheetForm Value, string Label);
 
+/// <summary>默写 / 听写清单可编辑行。</summary>
+public sealed partial class DictationItemRow : ObservableObject
+{
+    private string _id;
+    private string _prompt;
+    private string _answer;
+    private double _score;
+
+    public DictationItemRow(string id, string? prompt, string answer, double score = 1d)
+    {
+        _id = id;
+        _prompt = prompt ?? string.Empty;
+        _answer = answer;
+        _score = score;
+    }
+
+    public string Id
+    {
+        get => _id;
+        set => SetProperty(ref _id, value);
+    }
+
+    public string Prompt
+    {
+        get => _prompt;
+        set => SetProperty(ref _prompt, value);
+    }
+
+    public string Answer
+    {
+        get => _answer;
+        set => SetProperty(ref _answer, value);
+    }
+
+    public double Score
+    {
+        get => _score;
+        set => SetProperty(ref _score, value);
+    }
+
+    public DictationItem ToItem() =>
+        new(string.IsNullOrWhiteSpace(Id) ? "1" : Id.Trim(),
+            string.IsNullOrWhiteSpace(Prompt) ? null : Prompt.Trim(),
+            Answer.Trim(),
+            Math.Max(0, Score));
+
+    public static DictationItemRow FromItem(DictationItem item) =>
+        new(item.Id, item.Prompt, item.Answer, item.Score);
+}
+
 /// <summary>
 /// 右侧题目表的一行：题号 / 题面 / 答案 / 分值 / 区域。答案可直接编辑，
 /// 空答案在写回 Core 时归一成 null，让「老师来源必须有答案」的校验只认真实内容。
@@ -169,7 +219,23 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private int _currentStep = 1;
     private Func<Task>? _importAnswerSheetAsync;
     private Func<Task>? _importReferencePaperAsync;
+    private Func<Task>? _generateDictationAsync;
     private readonly Dictionary<string, ExtractedReferenceQuestion> _extractedByQuestionId = new(StringComparer.Ordinal);
+    private EssaySubject _essaySubject = EssaySubject.Chinese;
+    private string _essayGenre = "记叙文";
+    private EssayGradingStrictness _essayStrictness = EssayGradingStrictness.Strict;
+    private double _essayTotalScore = 50d;
+    private int _essayMinWordCount = 600;
+    private string _essayRequirements = string.Empty;
+    private DictationSubject _dictationSubject = DictationSubject.Chinese;
+    private DictationStrictness _dictationStrictness = DictationStrictness.ExactCharacter;
+    private DictationCreationMethod _dictationCreationMethod = DictationCreationMethod.ManualList;
+    private string _dictationTopic = string.Empty;
+    private string _dictationGuidance = string.Empty;
+    private string _dictationInputText = string.Empty;
+    private bool _isDictationBusy;
+
+    private static readonly NormalizedRect FullPageWritingRect = new(0.05d, 0.08d, 0.90d, 0.86d);
 
     public GradingTemplateViewModel(IGradingTemplateStore store, GradingSamplePage? samplePage = null)
     {
@@ -183,6 +249,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _scoreMode = GradingTemplate.DefaultScoreMode;
         _workMode = GradingWorkMode.Paper;
         Questions.CollectionChanged += (_, _) => RaiseSummaryProperties();
+        DictationItems.CollectionChanged += (_, _) => RaiseSummaryProperties();
         PendingRegionId = NextId();
     }
 
@@ -285,12 +352,163 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             if (!SetProperty(ref _workMode, value)) return;
             OnPropertyChanged(nameof(IsPaperMode));
             OnPropertyChanged(nameof(IsAnswerCardMode));
+            OnPropertyChanged(nameof(IsEssayMode));
+            OnPropertyChanged(nameof(IsDictationMode));
+            OnPropertyChanged(nameof(IsPaperOrCardMode));
+            OnPropertyChanged(nameof(ShowQuestionsCard));
             OnPropertyChanged(nameof(WorkModeBadgeText));
             OnPropertyChanged(nameof(CanvasTitleText));
             OnPropertyChanged(nameof(CanvasGuideText));
             OnPropertyChanged(nameof(QuestionPromptLabel));
+            RaiseSummaryProperties();
         }
     }
+
+    public EssaySubject EssaySubject
+    {
+        get => _essaySubject;
+        set
+        {
+            if (!SetProperty(ref _essaySubject, value)) return;
+            if (value == EssaySubject.English)
+            {
+                if (_essayGenre is "记叙文" or "议论文" or "说明文" or "散文随笔" or "读后感")
+                    EssayGenre = "书信 / 电子邮件";
+                if (Math.Abs(_essayTotalScore - 50d) < 0.01) EssayTotalScore = 15d;
+                if (_essayMinWordCount == 600) EssayMinWordCount = 100;
+            }
+            else
+            {
+                if (_essayGenre is "书信 / 电子邮件" or "看图写话 / 话题作文" or "读后续写 / 概要")
+                    EssayGenre = "记叙文";
+                if (Math.Abs(_essayTotalScore - 15d) < 0.01) EssayTotalScore = 50d;
+                if (_essayMinWordCount == 100) EssayMinWordCount = 600;
+            }
+            OnPropertyChanged(nameof(IsChineseEssay));
+            OnPropertyChanged(nameof(IsEnglishEssay));
+            OnPropertyChanged(nameof(EssayGenreOptions));
+            OnPropertyChanged(nameof(EssayWordCountUnit));
+            RaiseSummaryProperties();
+        }
+    }
+
+    public string EssayGenre
+    {
+        get => _essayGenre;
+        set => SetProperty(ref _essayGenre, value);
+    }
+
+    public EssayGradingStrictness EssayStrictness
+    {
+        get => _essayStrictness;
+        set
+        {
+            if (!SetProperty(ref _essayStrictness, value)) return;
+            OnPropertyChanged(nameof(IsEssayLenient));
+            OnPropertyChanged(nameof(IsEssayStrict));
+            OnPropertyChanged(nameof(EssayStrictnessHint));
+        }
+    }
+
+    public double EssayTotalScore
+    {
+        get => _essayTotalScore;
+        set
+        {
+            if (!SetProperty(ref _essayTotalScore, value)) return;
+            RaiseSummaryProperties();
+        }
+    }
+
+    public int EssayMinWordCount
+    {
+        get => _essayMinWordCount;
+        set => SetProperty(ref _essayMinWordCount, value);
+    }
+
+    public string EssayRequirements
+    {
+        get => _essayRequirements;
+        set => SetProperty(ref _essayRequirements, value);
+    }
+
+    public DictationSubject DictationSubject
+    {
+        get => _dictationSubject;
+        set
+        {
+            if (!SetProperty(ref _dictationSubject, value)) return;
+            OnPropertyChanged(nameof(IsChineseDictation));
+            OnPropertyChanged(nameof(IsEnglishDictation));
+        }
+    }
+
+    public DictationStrictness DictationStrictness
+    {
+        get => _dictationStrictness;
+        set
+        {
+            if (!SetProperty(ref _dictationStrictness, value)) return;
+            OnPropertyChanged(nameof(IsDictationExact));
+            OnPropertyChanged(nameof(IsDictationRelaxed));
+        }
+    }
+
+    public DictationCreationMethod DictationCreationMethod
+    {
+        get => _dictationCreationMethod;
+        set => SetProperty(ref _dictationCreationMethod, value);
+    }
+
+    public string DictationTopic
+    {
+        get => _dictationTopic;
+        set => SetProperty(ref _dictationTopic, value);
+    }
+
+    public string DictationGuidance
+    {
+        get => _dictationGuidance;
+        set => SetProperty(ref _dictationGuidance, value);
+    }
+
+    public string DictationInputText
+    {
+        get => _dictationInputText;
+        set => SetProperty(ref _dictationInputText, value);
+    }
+
+    public bool IsDictationBusy
+    {
+        get => _isDictationBusy;
+        private set => SetProperty(ref _isDictationBusy, value);
+    }
+
+    public ObservableCollection<DictationItemRow> DictationItems { get; } = [];
+
+    public bool HasDictationItems => DictationItems.Count > 0;
+
+    public bool IsChineseEssay => _essaySubject == EssaySubject.Chinese;
+    public bool IsEnglishEssay => _essaySubject == EssaySubject.English;
+    public bool IsEssayLenient => _essayStrictness == EssayGradingStrictness.Lenient;
+    public bool IsEssayStrict => _essayStrictness == EssayGradingStrictness.Strict;
+    public string EssayWordCountUnit => _essaySubject == EssaySubject.English ? "最少词数（0 不限）" : "最少字数（0 不限）";
+    public string EssayStrictnessHint => IsEssayLenient
+        ? "宽松（鼓励模式）：肯定写作亮点与真情实感，对轻微错别字或小语法瑕疵从宽，以正向激励评语为主。"
+        : "严格（考试模式）：严格对照审题立意、体裁规范、结构逻辑、错别字/语法拼写与字数下限进行扣分。";
+    public IReadOnlyList<string> EssayGenreOptions => _essaySubject == EssaySubject.English
+        ? ["书信 / 电子邮件", "记叙文", "议论文", "看图写话 / 话题作文", "读后续写 / 概要", "自由体裁"]
+        : ["记叙文", "议论文", "说明文", "散文随笔", "读后感", "应用文 / 演讲稿", "自由体裁"];
+
+    public bool IsChineseDictation => _dictationSubject == DictationSubject.Chinese;
+    public bool IsEnglishDictation => _dictationSubject == DictationSubject.English;
+    public bool IsDictationExact => _dictationStrictness == DictationStrictness.ExactCharacter;
+    public bool IsDictationRelaxed => _dictationStrictness == DictationStrictness.IgnoreCaseAndPunctuation;
+
+    public bool IsTypeStage => _currentStep == 1;
+    public bool IsConfigStage => _currentStep >= 2;
+    public bool IsPaperOrCardMode => _workMode is GradingWorkMode.Paper or GradingWorkMode.AnswerCard;
+    public bool ShowQuestionsCard => IsPaperOrCardMode || Questions.Count > 0;
 
     public string PaperContext
     {
@@ -317,19 +535,37 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
     public bool IsPaperMode => _workMode == GradingWorkMode.Paper;
     public bool IsAnswerCardMode => _workMode == GradingWorkMode.AnswerCard;
-    public string WorkModeBadgeText => IsAnswerCardMode ? "答题卡模式" : "原卷作答";
-    public string CanvasTitleText => IsAnswerCardMode ? "答题卡样例画布" : "原卷样例画布";
-    public string CanvasGuideText => IsAnswerCardMode
-        ? "在学生答题卡上拖动框出每道题的填涂或书写区域；右栏填写或识读原卷题目与标准答案。"
-        : "空白处拖动框选题目；矩形内拖动可移动，八个手柄可缩放；可连续框画多题。";
+    public bool IsEssayMode => _workMode == GradingWorkMode.Essay;
+    public bool IsDictationMode => _workMode == GradingWorkMode.Dictation;
+    public string WorkModeBadgeText => _workMode switch
+    {
+        GradingWorkMode.AnswerCard => "答题卡模式",
+        GradingWorkMode.Essay => "作文批改",
+        GradingWorkMode.Dictation => "默写 / 听写",
+        _ => "原卷作答",
+    };
+    public string CanvasTitleText => _workMode switch
+    {
+        GradingWorkMode.AnswerCard => "答题卡样例画布",
+        GradingWorkMode.Essay => "作文纸样例画布（可选框选正文区）",
+        GradingWorkMode.Dictation => "默写 / 听写样例画布（可选框选各空）",
+        _ => "原卷样例画布",
+    };
+    public string CanvasGuideText => _workMode switch
+    {
+        GradingWorkMode.AnswerCard => "在学生答题卡上拖动框出每道题的填涂或书写区域；右栏填写或识读原卷题目与标准答案。",
+        GradingWorkMode.Essay => "可在左侧框选作文正文区域；若不单独框选，保存时会自动覆盖整页正文区域。",
+        GradingWorkMode.Dictation => "右侧添加默写清单或上传参考卷即可全页逐条打勾；如需只批局部栏位也可手动框选。",
+        _ => "空白处拖动框选题目；矩形内拖动可移动，八个手柄可缩放；可连续框画多题。",
+    };
     public string QuestionPromptLabel => IsAnswerCardMode
         ? "原卷题面与条件（模型按此理解题意并判答题卡）"
         : "题面";
 
     public bool HasReferencePaper => !string.IsNullOrWhiteSpace(_referencePaperName);
     public string ReferencePaperStatusText => HasReferencePaper
-        ? $"已识读原卷：{_referencePaperName}"
-        : "可导入原卷图片 / PDF，自动提取每题题干、答案与细则";
+        ? $"已识读参考卷：{_referencePaperName}"
+        : (IsDictationMode ? "上传手写答案卷或空白默写卷，自动提取各条目" : "可导入原卷图片 / PDF，自动提取每题题干、答案与细则");
 
     public ObservableCollection<ExtractedReferenceQuestion> UnboxedReferenceQuestions { get; } = [];
     public bool HasUnboxedReferenceQuestions => UnboxedReferenceQuestions.Count > 0;
@@ -338,6 +574,16 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         get
         {
+            if (IsEssayMode)
+            {
+                var subj = IsEnglishEssay ? "英语作文" : "语文作文";
+                return $"{subj} · {EssayGenre} · 共 {Math.Max(0, EssayTotalScore):0.##} 分";
+            }
+            if (IsDictationMode && DictationItems.Count > 0)
+            {
+                var dictTotal = DictationItems.Sum(i => Math.Max(0, i.Score));
+                return $"{DictationItems.Count} 条 · 共 {dictTotal:0.##} 分";
+            }
             if (Questions.Count == 0) return "尚未框选题目";
             var totalScore = Questions.Sum(q => Math.Max(0, q.Score));
             return $"{Questions.Count} 题 · 共 {totalScore:0.##} 分";
@@ -417,6 +663,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             OnPropertyChanged(nameof(IsStep1Active));
             OnPropertyChanged(nameof(IsStep2Active));
             OnPropertyChanged(nameof(IsStep3Active));
+            OnPropertyChanged(nameof(IsTypeStage));
+            OnPropertyChanged(nameof(IsConfigStage));
         }
     }
 
@@ -450,11 +698,20 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     /// <summary>批量设置来源时用的下拉项，与模板当前来源分开，避免误改。</summary>
     public GradingAnswerSourceOption? BulkAnswerSourceOption { get; set; }
 
-    /// <summary>至少一道题才能保存；按钮置灰与保存校验共用这一条。</summary>
-    public bool CanSave => Questions.Count > 0;
+    /// <summary>至少满足各自作业类型的最小配置才能保存。</summary>
+    public bool CanSave => WorkMode switch
+    {
+        GradingWorkMode.Essay => true,
+        GradingWorkMode.Dictation => Questions.Count > 0 || DictationItems.Count > 0,
+        _ => Questions.Count > 0,
+    };
 
     /// <summary>保存被闸住时挨着保存按钮的可见原因；可保存时留空。</summary>
-    public string SaveHint => CanSave ? string.Empty : "先框选至少一题才能保存";
+    public string SaveHint => CanSave ? string.Empty : WorkMode switch
+    {
+        GradingWorkMode.Dictation => "先上传参考卷或录入至少一条默写内容",
+        _ => "先框选至少一题才能保存",
+    };
 
     /// <summary>SaveHint 的可见性；与 CanSave 反向，避免空文案占位。</summary>
     public bool ShowSaveHint => !CanSave;
@@ -499,12 +756,46 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 原试卷识读回调：仅在答题卡模式下由老师点「识读原卷…」触发，读出原卷题目、标准答案与细则。
+    /// 原试卷 / 默写卷识读回调：由老师显式触发。
     /// </summary>
     public Func<Task>? ImportReferencePaperAsync
     {
         get => _importReferencePaperAsync;
         set => SetProperty(ref _importReferencePaperAsync, value);
+    }
+
+    /// <summary>默写 / 听写清单 AI 生成回调：仅在配置了 AI 时运行。</summary>
+    public Func<Task>? GenerateDictationAsync
+    {
+        get => _generateDictationAsync;
+        set => SetProperty(ref _generateDictationAsync, value);
+    }
+
+    public void SelectWorkModeAndEnterSettings(GradingWorkMode mode)
+    {
+        WorkMode = mode;
+        if (mode == GradingWorkMode.Essay)
+        {
+            AnswerSource = GradingAnswerSource.AiSolved;
+            ScoreMode = GradingScoreMode.Points;
+            if (_name is "新布置作业" or "未命名作业")
+                Name = IsEnglishEssay ? "英语写作练习" : "语文作文练习";
+        }
+        else if (mode == GradingWorkMode.Dictation)
+        {
+            AnswerSource = GradingAnswerSource.TeacherAnswerSheet;
+            ScoreMode = GradingScoreMode.Points;
+            if (_name is "新布置作业" or "未命名作业")
+                Name = IsEnglishDictation ? "英语听写练习" : "语文默写练习";
+        }
+        SetStep(2);
+        StatusText = mode switch
+        {
+            GradingWorkMode.Essay => "已进入作文批改设置：请填写科目、体裁、评分标准与写作要求。",
+            GradingWorkMode.Dictation => "已进入默写/听写设置：可上传参考卷识读、输入清单或由 AI 生成默写单。",
+            GradingWorkMode.AnswerCard => "已进入答题卡设置：先在画布框选答题区，再导入或填写原卷题目与答案。",
+            _ => "已进入原卷设置：请在样例页框选题目并填写或导入标准答案。",
+        };
     }
 
     public void SetStep(int step) => CurrentStep = Math.Clamp(step, 1, 3);
@@ -524,6 +815,19 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _referencePaperName = string.Empty;
         _extractedByQuestionId.Clear();
         UnboxedReferenceQuestions.Clear();
+        _essaySubject = EssaySubject.Chinese;
+        _essayGenre = "记叙文";
+        _essayStrictness = EssayGradingStrictness.Strict;
+        _essayTotalScore = 50d;
+        _essayMinWordCount = 600;
+        _essayRequirements = string.Empty;
+        _dictationSubject = DictationSubject.Chinese;
+        _dictationStrictness = DictationStrictness.ExactCharacter;
+        _dictationCreationMethod = DictationCreationMethod.ManualList;
+        _dictationTopic = string.Empty;
+        _dictationGuidance = string.Empty;
+        _dictationInputText = string.Empty;
+        DictationItems.Clear();
         Questions.Clear();
         SelectedQuestion = null;
         DraftRect = null;
@@ -532,7 +836,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         CurrentStep = 1;
         RaiseAllProperties();
         OnPropertyChanged(nameof(Id));
-        StatusText = "已新建空白作业，请先在样例页上框选题目。";
+        StatusText = "请先选择本次作业的批改类型，再进入详细设置。";
     }
 
     public void LoadTemplates()
@@ -636,13 +940,77 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private bool TryBuild(out GradingTemplate? template, out string? error, bool requireTeacherAnswers)
     {
         template = null;
-        if (Questions.Count == 0)
+        var dictationItems = DictationItems
+            .Select(i => i.ToItem())
+            .Where(i => !string.IsNullOrWhiteSpace(i.Answer))
+            .ToArray();
+
+        if (_workMode == GradingWorkMode.Dictation && Questions.Count == 0 && dictationItems.Length == 0)
+        {
+            error = "请先上传练习卷、生成或录入至少一条默写/听写内容后再保存。";
+            return false;
+        }
+
+        if (_workMode is GradingWorkMode.Paper or GradingWorkMode.AnswerCard && Questions.Count == 0)
         {
             error = "请至少框选一道题后再保存。";
             return false;
         }
 
+        var essayConfig = _workMode == GradingWorkMode.Essay
+            ? new EssayGradingConfig(
+                _essaySubject,
+                string.IsNullOrWhiteSpace(_essayGenre) ? null : _essayGenre.Trim(),
+                _essayStrictness,
+                Math.Max(1d, _essayTotalScore),
+                string.IsNullOrWhiteSpace(_essayRequirements) ? null : _essayRequirements.Trim(),
+                _essayMinWordCount > 0 ? _essayMinWordCount : null)
+            : null;
+
+        var dictationConfig = _workMode == GradingWorkMode.Dictation
+            ? new DictationGradingConfig(
+                _dictationSubject,
+                _dictationStrictness,
+                _dictationCreationMethod,
+                string.IsNullOrWhiteSpace(_dictationTopic) ? null : _dictationTopic.Trim(),
+                string.IsNullOrWhiteSpace(_dictationGuidance) ? null : _dictationGuidance.Trim(),
+                dictationItems)
+            : null;
+
         var questions = Questions.Select(q => q.ToQuestion()).ToArray();
+        if (_workMode == GradingWorkMode.Essay)
+        {
+            if (questions.Length == 0)
+            {
+                var essayTitle = string.IsNullOrWhiteSpace(_name) ? "作文正文" : _name.Trim();
+                var essayScore = Math.Max(1d, _essayTotalScore);
+                questions =
+                [
+                    new GradingQuestion("1", essayTitle, FullPageWritingRect, null, essayScore,
+                        string.IsNullOrWhiteSpace(_essayRequirements) ? null : _essayRequirements.Trim()),
+                ];
+            }
+            else if (questions.Length == 1)
+            {
+                questions[0] = questions[0] with
+                {
+                    Score = Math.Max(1d, _essayTotalScore),
+                    Rubric = string.IsNullOrWhiteSpace(_essayRequirements) ? questions[0].Rubric : _essayRequirements.Trim(),
+                };
+            }
+        }
+        else if (_workMode == GradingWorkMode.Dictation && questions.Length == 0 && dictationItems.Length > 0)
+        {
+            var dictTitle = string.IsNullOrWhiteSpace(_dictationTopic) ? "默写 / 听写全卷" : _dictationTopic.Trim();
+            var dictScore = dictationItems.Sum(i => Math.Max(0, i.Score));
+            questions =
+            [
+                new GradingQuestion("1", dictTitle, FullPageWritingRect,
+                    GradingDictationListHelper.FormatConsolidatedAnswer(dictationItems),
+                    dictScore > 0 ? dictScore : dictationItems.Length,
+                    string.IsNullOrWhiteSpace(_dictationGuidance) ? null : _dictationGuidance.Trim()),
+            ];
+        }
 
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var question in questions)
@@ -655,6 +1023,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
 
         if (requireTeacherAnswers
+            && _workMode != GradingWorkMode.Essay
             && _answerSource != GradingAnswerSource.AiSolved
             && !questions.Any(q => q.Answer is not null))
         {
@@ -662,20 +1031,26 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             return false;
         }
 
+        var effectiveSource = _workMode == GradingWorkMode.Essay
+            ? GradingAnswerSource.AiSolved
+            : _answerSource;
+
         var candidate = new GradingTemplate(
             _id,
             string.IsNullOrWhiteSpace(_name) ? "未命名作业" : _name.Trim(),
             _pageWidth,
             _pageHeight,
-            _answerSource,
-            _answerSource == GradingAnswerSource.TeacherOnPaper
+            effectiveSource,
+            effectiveSource == GradingAnswerSource.TeacherOnPaper
                 ? GradingAnswerSheetForm.SameLayoutAsPaper
                 : _answerSheetForm,
             _scoreMode,
             questions,
             _workMode,
             string.IsNullOrWhiteSpace(_paperContext) ? null : _paperContext.Trim(),
-            string.IsNullOrWhiteSpace(_referencePaperName) ? null : _referencePaperName.Trim());
+            string.IsNullOrWhiteSpace(_referencePaperName) ? null : _referencePaperName.Trim(),
+            essayConfig,
+            dictationConfig);
 
         try
         {
@@ -708,6 +1083,28 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _extractedByQuestionId.Clear();
         UnboxedReferenceQuestions.Clear();
 
+        var essay = template.EssayConfig;
+        _essaySubject = essay?.Subject ?? EssaySubject.Chinese;
+        _essayGenre = essay?.Genre ?? (_essaySubject == EssaySubject.English ? "书信 / 电子邮件" : "记叙文");
+        _essayStrictness = essay?.Strictness ?? EssayGradingStrictness.Strict;
+        _essayTotalScore = essay?.TotalScore ?? (template.WorkMode == GradingWorkMode.Essay && template.Questions.Count > 0 ? template.Questions.Sum(q => q.Score) : 50d);
+        _essayMinWordCount = essay?.MinWordCount ?? (_essaySubject == EssaySubject.English ? 100 : 600);
+        _essayRequirements = essay?.Requirements ?? (template.WorkMode == GradingWorkMode.Essay ? template.Questions.FirstOrDefault()?.Rubric ?? string.Empty : string.Empty);
+
+        var dict = template.DictationConfig;
+        _dictationSubject = dict?.Subject ?? DictationSubject.Chinese;
+        _dictationStrictness = dict?.Strictness ?? DictationStrictness.ExactCharacter;
+        _dictationCreationMethod = dict?.CreationMethod ?? DictationCreationMethod.ManualList;
+        _dictationTopic = dict?.SourceTopic ?? string.Empty;
+        _dictationGuidance = dict?.CustomGuidance ?? string.Empty;
+        _dictationInputText = string.Empty;
+        DictationItems.Clear();
+        if (dict?.Items is { Count: > 0 } savedItems)
+        {
+            foreach (var it in savedItems)
+                DictationItems.Add(DictationItemRow.FromItem(it));
+        }
+
         Questions.Clear();
         foreach (var question in template.Questions)
             Questions.Add(GradingQuestionRow.FromQuestion(question));
@@ -717,7 +1114,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         DraftRect = null;
         IsSelectingRegion = false;
         PendingRegionId = NextId();
-        CurrentStep = 1;
+        CurrentStep = 2;
         RaiseAllProperties();
         OnPropertyChanged(nameof(Id));
     }
@@ -983,6 +1380,17 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         if (!string.IsNullOrWhiteSpace(referencePaperName))
             ReferencePaperName = referencePaperName.Trim();
 
+        if (IsDictationMode)
+        {
+            if (!string.IsNullOrWhiteSpace(extraction.PaperSummary) && string.IsNullOrWhiteSpace(DictationTopic))
+                DictationTopic = extraction.PaperSummary;
+            DictationCreationMethod = DictationCreationMethod.ReferencePaper;
+            ApplyDictationItems(extraction.Questions.Select(q =>
+                new DictationItem(q.Id, q.Label, q.Answer ?? string.Empty, q.Score ?? 1d)).ToArray());
+            StatusText = $"已从参考卷识别 {extraction.Questions.Count} 条默写 / 听写内容，可在右侧直接核对或补充。";
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(extraction.PaperSummary))
             PaperContext = extraction.PaperSummary;
 
@@ -1044,12 +1452,96 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
     }
 
+    // ------------------------------ 作文 & 默写辅助 ------------------------------
+
+    public void EnsureWholePageEssayRegion()
+    {
+        if (Questions.Count > 0)
+        {
+            SelectRegion(Questions[0]);
+            StatusText = "已选中第 1 题写作区，可在左侧拖动边框调整范围。";
+            return;
+        }
+        var title = string.IsNullOrWhiteSpace(_name) ? "作文正文" : _name.Trim();
+        AddRegion(FullPageWritingRect, "1", title, Math.Max(1d, _essayTotalScore), null,
+            string.IsNullOrWhiteSpace(_essayRequirements) ? null : _essayRequirements.Trim());
+        StatusText = "已添加整页作文正文区域，可根据作文纸版面微调边框。";
+    }
+
+    public void ParseDictationInputLines()
+    {
+        var items = GradingDictationListHelper.ParseTextLines(DictationInputText);
+        if (items.Count == 0)
+        {
+            StatusText = "请先在下方输入或粘贴默写/听写条目（每行一条，支持「提示 -> 标准答案」）。";
+            return;
+        }
+        DictationCreationMethod = DictationCreationMethod.ManualList;
+        ApplyDictationItems(items);
+        StatusText = $"已解析并写入 {items.Count} 条默写 / 听写标准答案。";
+    }
+
+    public void AddBlankDictationItem()
+    {
+        var next = (DictationItems.Count + 1).ToString();
+        DictationItems.Add(new DictationItemRow(next, string.Empty, string.Empty, 1d));
+        OnPropertyChanged(nameof(HasDictationItems));
+        RaiseSummaryProperties();
+    }
+
+    public void RemoveDictationItem(DictationItemRow? row)
+    {
+        if (row is null || !DictationItems.Remove(row)) return;
+        OnPropertyChanged(nameof(HasDictationItems));
+        RaiseSummaryProperties();
+    }
+
+    public void ApplyDictationItems(IReadOnlyList<DictationItem> items)
+    {
+        DictationItems.Clear();
+        foreach (var item in items)
+            DictationItems.Add(DictationItemRow.FromItem(item));
+        OnPropertyChanged(nameof(HasDictationItems));
+        RaiseSummaryProperties();
+    }
+
+    public async Task RunGenerateDictationAsync()
+    {
+        var callback = GenerateDictationAsync;
+        if (callback is null)
+        {
+            StatusText = "尚未开启 AI 生成或接口未配置；可在上方直接逐行输入或上传手写标准卷。";
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(DictationInputText) && string.IsNullOrWhiteSpace(DictationTopic))
+        {
+            StatusText = "请先填写课文标题、古诗文名篇或词汇范围后再点「AI 生成默写单」。";
+            return;
+        }
+
+        IsDictationBusy = true;
+        try
+        {
+            StatusText = "正在由 AI 生成标准默写 / 听写清单…";
+            await callback();
+        }
+        catch (Exception ex)
+        {
+            StatusText = ErrorText.Describe(ex, "生成默写清单");
+        }
+        finally
+        {
+            IsDictationBusy = false;
+        }
+    }
+
     private void RaiseSummaryProperties()
     {
         OnPropertyChanged(nameof(QuestionSummaryText));
         OnPropertyChanged(nameof(CanSave));
         OnPropertyChanged(nameof(SaveHint));
         OnPropertyChanged(nameof(ShowSaveHint));
+        OnPropertyChanged(nameof(ShowQuestionsCard));
     }
 
     // ------------------------------ 答案卷导入 ------------------------------
@@ -1157,6 +1649,12 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(WorkMode));
         OnPropertyChanged(nameof(IsPaperMode));
         OnPropertyChanged(nameof(IsAnswerCardMode));
+        OnPropertyChanged(nameof(IsEssayMode));
+        OnPropertyChanged(nameof(IsDictationMode));
+        OnPropertyChanged(nameof(IsPaperOrCardMode));
+        OnPropertyChanged(nameof(ShowQuestionsCard));
+        OnPropertyChanged(nameof(IsTypeStage));
+        OnPropertyChanged(nameof(IsConfigStage));
         OnPropertyChanged(nameof(WorkModeBadgeText));
         OnPropertyChanged(nameof(CanvasTitleText));
         OnPropertyChanged(nameof(CanvasGuideText));
@@ -1166,6 +1664,29 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(HasReferencePaper));
         OnPropertyChanged(nameof(ReferencePaperStatusText));
         OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
+        OnPropertyChanged(nameof(EssaySubject));
+        OnPropertyChanged(nameof(IsChineseEssay));
+        OnPropertyChanged(nameof(IsEnglishEssay));
+        OnPropertyChanged(nameof(EssayGenre));
+        OnPropertyChanged(nameof(EssayGenreOptions));
+        OnPropertyChanged(nameof(EssayStrictness));
+        OnPropertyChanged(nameof(IsEssayLenient));
+        OnPropertyChanged(nameof(IsEssayStrict));
+        OnPropertyChanged(nameof(EssayTotalScore));
+        OnPropertyChanged(nameof(EssayMinWordCount));
+        OnPropertyChanged(nameof(EssayWordCountUnit));
+        OnPropertyChanged(nameof(EssayRequirements));
+        OnPropertyChanged(nameof(EssayStrictnessHint));
+        OnPropertyChanged(nameof(DictationSubject));
+        OnPropertyChanged(nameof(IsChineseDictation));
+        OnPropertyChanged(nameof(IsEnglishDictation));
+        OnPropertyChanged(nameof(DictationStrictness));
+        OnPropertyChanged(nameof(IsDictationExact));
+        OnPropertyChanged(nameof(IsDictationRelaxed));
+        OnPropertyChanged(nameof(DictationTopic));
+        OnPropertyChanged(nameof(DictationGuidance));
+        OnPropertyChanged(nameof(DictationInputText));
+        OnPropertyChanged(nameof(HasDictationItems));
         OnPropertyChanged(nameof(Questions));
         OnPropertyChanged(nameof(HasSelectedTemplate));
         NotifySaveGate();

@@ -88,6 +88,8 @@ private readonly List<ToolItemViewModel> _teachTools;
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.MeetRosterKey)!),
         new(ToolDescriptionCatalog.HomeworkKey, "辑册",
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.HomeworkKey)!, "WorkFolio"),
+        new(ToolDescriptionCatalog.PaperCraftKey, "成卷",
+            ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.PaperCraftKey)!, "PaperCraft"),
     };
 
     public AppCardViewModel GradeStripCard => _appCards[0];
@@ -96,6 +98,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public AppCardViewModel GradeWeaveCard => _appCards[3];
     public AppCardViewModel MeetRosterCard => _appCards[4];
     public AppCardViewModel HomeworkCard => _appCards[5];
+    public AppCardViewModel PaperCraftCard => _appCards[6];
 
     public bool IsGradeStripVisible { get; private set; } = true;
     public bool IsSeatGridVisible { get; private set; } = true;
@@ -103,6 +106,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool IsGradeWeaveVisible { get; private set; } = true;
     public bool IsMeetRosterVisible { get; private set; } = true;
     public bool IsHomeworkVisible { get; private set; } = true;
+    public bool IsPaperCraftVisible { get; private set; } = true;
     public bool HasPinnedResults { get; private set; } = true;
 
     public MainViewModel()
@@ -1092,12 +1096,13 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsGradeWeaveVisible = Matches(GradeWeaveCard, query);
         IsMeetRosterVisible = Matches(MeetRosterCard, query);
         IsHomeworkVisible = Matches(HomeworkCard, query);
+        IsPaperCraftVisible = Matches(PaperCraftCard, query);
         HasPinnedResults = IsGradeStripVisible || IsSeatGridVisible || IsClassBlockVisible ||
-                           IsGradeWeaveVisible || IsMeetRosterVisible || IsHomeworkVisible;
+                           IsGradeWeaveVisible || IsMeetRosterVisible || IsHomeworkVisible || IsPaperCraftVisible;
         _visibleAppCardCount = new[]
         {
             IsGradeStripVisible, IsSeatGridVisible, IsClassBlockVisible, IsGradeWeaveVisible, IsMeetRosterVisible,
-            IsHomeworkVisible,
+            IsHomeworkVisible, IsPaperCraftVisible,
         }.Count(visible => visible);
 
         OnPropertyChanged(nameof(IsGradeStripVisible));
@@ -1106,6 +1111,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         OnPropertyChanged(nameof(IsGradeWeaveVisible));
         OnPropertyChanged(nameof(IsMeetRosterVisible));
         OnPropertyChanged(nameof(IsHomeworkVisible));
+        OnPropertyChanged(nameof(IsPaperCraftVisible));
         OnPropertyChanged(nameof(HasPinnedResults));
         OnPropertyChanged(nameof(PinnedCountLabel));
     }

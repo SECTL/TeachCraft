@@ -625,6 +625,8 @@ internal static class TeachCraftMcpHomeworkSync
                 workMode = t.WorkMode.ToString(),
                 paperContext = t.PaperContext,
                 referencePaperName = t.ReferencePaperName,
+                essayConfig = t.EssayConfig,
+                dictationConfig = t.DictationConfig,
                 answerSource = t.AnswerSource.ToString(),
                 scoreMode = t.ScoreMode.ToString(),
                 questionCount = t.Questions.Count,

@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <Version>1.47.0</Version>
+    <Version>1.48.0</Version>
     <Product>知微 · TeachCraft</Product>
     <Company>Evan0148</Company>
     <Authors>Evan0148</Authors>
@@ -17,7 +17,7 @@
   </PropertyGroup>
 
   <!-- 共享 UI 工具：以链接文件编入各 App 项目（internal 类型，各程序集独立，不产生跨程序集冲突） -->
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TeachCraft.App' Or '$(MSBuildProjectName)' == 'SeatGrid.App' Or '$(MSBuildProjectName)' == 'ClassBlock.App' Or '$(MSBuildProjectName)' == 'GradeWeave.App' Or '$(MSBuildProjectName)' == 'GradeStrip.App' Or '$(MSBuildProjectName)' == 'MeetRoster.App' Or '$(MSBuildProjectName)' == 'Homework.App'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TeachCraft.App' Or '$(MSBuildProjectName)' == 'SeatGrid.App' Or '$(MSBuildProjectName)' == 'ClassBlock.App' Or '$(MSBuildProjectName)' == 'GradeWeave.App' Or '$(MSBuildProjectName)' == 'GradeStrip.App' Or '$(MSBuildProjectName)' == 'MeetRoster.App' Or '$(MSBuildProjectName)' == 'Homework.App' Or '$(MSBuildProjectName)' == 'PaperCraft.App'">
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/WindowFit.cs" Link="Shared/WindowFit.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/ErrorText.cs" Link="Shared/ErrorText.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/ConfirmDialog.cs" Link="Shared/ConfirmDialog.cs" />
@@ -27,7 +27,7 @@
 
   <!-- Core 内嵌一份 ErrorText：TeachCraft.Core 供 CloudErrorText.DescribeForUi 单测入口调用；
        其余 Core 用于把导入 / 导出时的异常翻译成中文（ErrorText 是 internal，测试程序集不可见）。 -->
-  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TeachCraft.Core' Or '$(MSBuildProjectName)' == 'SeatGrid.Core' Or '$(MSBuildProjectName)' == 'ClassBlock.Core' Or '$(MSBuildProjectName)' == 'Homework.Core' Or '$(MSBuildProjectName)' == 'GradeStrip.Core' Or '$(MSBuildProjectName)' == 'GradeWeave.Core' Or '$(MSBuildProjectName)' == 'MeetRoster.Core' Or '$(MSBuildProjectName)' == 'TeachCraft.Mcp'">
+  <ItemGroup Condition="'$(MSBuildProjectName)' == 'TeachCraft.Core' Or '$(MSBuildProjectName)' == 'SeatGrid.Core' Or '$(MSBuildProjectName)' == 'ClassBlock.Core' Or '$(MSBuildProjectName)' == 'Homework.Core' Or '$(MSBuildProjectName)' == 'GradeStrip.Core' Or '$(MSBuildProjectName)' == 'GradeWeave.Core' Or '$(MSBuildProjectName)' == 'MeetRoster.Core' Or '$(MSBuildProjectName)' == 'TeachCraft.Mcp' Or '$(MSBuildProjectName)' == 'PaperCraft.Core'">
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/ErrorText.cs" Link="Shared/ErrorText.cs" />
   </ItemGroup>
 </Project>

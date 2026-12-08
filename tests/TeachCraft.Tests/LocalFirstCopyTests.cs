@@ -35,6 +35,7 @@ public sealed class LocalFirstCopyTests
             .Concat(RepoRoot.ReadAll(Path.Combine("src", "GradeWeave.App"), ".axaml", ".cs"))
             .Concat(RepoRoot.ReadAll(Path.Combine("src", "MeetRoster.App"), ".axaml", ".cs"))
             .Concat(RepoRoot.ReadAll(Path.Combine("src", "Homework.App"), ".axaml", ".cs"))
+            .Concat(RepoRoot.ReadAll(Path.Combine("src", "PaperCraft.App"), ".axaml", ".cs"))
             .Concat(RepoRoot.ReadAll(Path.Combine("src", "GradeStrip.App"), ".axaml", ".cs"));
 
         var offenders = surface

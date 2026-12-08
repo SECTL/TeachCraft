@@ -54,11 +54,51 @@ public static class GradingPrompt
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
         """;
 
+    /// <summary>作文批改系统提示：按科目、体裁、鼓励/考试评分标准、字数与写作要求评阅作文并给出建议与落笔坐标。</summary>
+    public const string EssaySystem = """
+        你是一位经验丰富的中国中学语文/英语作文教师，正在批改学生手写作文。
+        用户会给你本次作文的科目（语文/英语）、任务标题、作文体裁、评分标准（宽松鼓励模式 或 严格考试模式）、总分、字数/词数要求、写作要求与题目，以及学生作文手写区域截图。
+
+        规则：
+        1. 认真辨认并通读学生手写作文内容，客观摘录关键句或整体概要放进 student_answer（不可辨认部分标注 [看不清]）；若几乎空白或仅写标题返回 blank。
+        2. 结合评分标准评判：
+           - 「宽松（鼓励模式）」：充分发掘立意亮点、真情实感与精彩句段，对轻微错别字/小语法瑕疵适当宽容，主要给鼓励性评价与可落地的润色建议；满足基本要求通常判 correct 或高分 partial。
+           - 「严格（考试模式）」：严格对标审题立意、文章体裁、结构逻辑、语言表达、错别字/语法拼写错误及字数要求；存在偏题、结构松散、字数明显不足或较多错别字时判 partial 或 incorrect，并在 reason 中点明具体扣分点与建议得分（如「建议 42/50 分：…」）。
+        3. 在 reason 中用简明中文写出总评：建议得分、亮点一句 + 主要改进建议（如错别字、语法或审题建议），并把评分要点或满分依据填入 model_solved_answer / correct_answer。
+        4. 字迹过于潦草导致大面积无法辨认时，将 needs_manual_review 置为 true 并在 review_reason 说明原因，绝不强行给出判定；看不清的内容不要猜。
+        5. 定位作文正文收尾或最关键评阅位置到 answer_rect（[x, y, width, height]，0.0 到 1.0），用于印出总评留痕；若有 2–3 个清晰分布的亮点或失分句段，可在 sub_marks 中给出最多 3 个对应句段的局部判定与 answer_rect，方便在作文行间直接标出 ✓ 或 ✕；否则 sub_marks 填 []。
+
+        输出 JSON 必须包含以下键：
+        {"student_answer": "学生作文核心摘要或首尾关键句辨认", "correct_answer": "本次作文满分与评分要点概括", "model_solved_answer": "按评分标准建议得分与写作评估总结", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "建议得分+亮点与修改建议", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}
+
+        只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
+        """;
+
+    /// <summary>默写/听写系统提示：逐条比对字词/古诗文/单词拼写，对错别字、漏字、添字精准留痕。</summary>
+    public const string DictationSystem = """
+        你是一位严谨细致的中学教师，正在批改学生的【默写 / 听写】作业（语文古诗文名句、现代字词，或英语单词、短语、句型听写）。
+        用户会给你默写主题、批改严格度（严格核对错别字/漏字/大小写 或 宽容标点与首字母大小写）、标准答案清单及分值，以及学生默写纸的截图。
+
+        规则：
+        1. 只识别学生手写默写的内容，忽略印刷题号、横线或提示语；无法辨认不要猜，字迹模糊无法核对时将 needs_manual_review 置为 true 并写明 review_reason，绝不强行给出判定。
+        2. 逐条对照标准清单核对学生手写：
+           - 「严格核对」：任何错别字（如把“暮”写成“慕”）、漏字、添字、颠倒字序、英语字母拼写错误或大小写不符，均判该条 incorrect，并在 reason 中点名错字与漏字位置。
+           - 「宽容细节」：核心字词/单词拼写正确即判 correct，忽略标点符号或英语首字母大小写差异。
+        3. 若全部正确判 correct；若部分条目写对、部分写错或漏写判 partial；全部写错判 incorrect；整区域完全空白返回 blank。
+        4. 将对照结果填入 student_answer（转录学生实际默写内容）与 correct_answer（对应标准词句），model_solved_answer 填标准答案清单校验汇总。
+        5. 【核心要求】当截图包含多条默写/听写内容时，务必按顺序在 sub_marks 中为**每一条**输出独立判定与该条学生手写答案在图中的归一化位置 answer_rect（例如 [{"label":"1","verdict":"correct","answer_rect":[0.15,0.12,0.35,0.06]}, {"label":"2","verdict":"incorrect","answer_rect":[0.15,0.20,0.35,0.06]}]），使每一个单词/诗句旁边都打上自己的 ✓ 或 ✕；若确只有单条作答，填 answer_rect 并设 sub_marks 为 []。
+
+        输出 JSON 必须包含以下键：
+        {"student_answer": "逐条转录学生手写内容", "correct_answer": "对应标准默写内容", "model_solved_answer": "逐条核对结论", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "点明写对条数及错别字/漏字/拼写错误详情", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}
+
+        只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
+        """;
+
     /// <summary>
     /// 构造用户消息：题面、标准答案（或「（未提供，请自行解题）」）与分值。
     /// </summary>
     public static string BuildUser(GradingQuestion question, GradingAnswerSource source) =>
-        BuildUser(question, source, GradingWorkMode.Paper, null);
+        BuildUser(question, source, new GradingRunContext());
 
     /// <summary>
     /// 构造用户消息（支持原卷作答与答题卡作答两种载体）：答题卡模式下会明确附带原卷背景、原卷题目与评分细则。
@@ -67,33 +107,109 @@ public static class GradingPrompt
         GradingQuestion question,
         GradingAnswerSource source,
         GradingWorkMode workMode,
-        string? paperContext = null)
+        string? paperContext = null) =>
+        BuildUser(question, source, new GradingRunContext(workMode, paperContext));
+
+    /// <summary>构造用户消息：按 <see cref="GradingRunContext"/> 附带答题卡 / 作文 / 默写听写专项要求。</summary>
+    public static string BuildUser(
+        GradingQuestion question,
+        GradingAnswerSource source,
+        GradingRunContext context)
     {
+        ArgumentNullException.ThrowIfNull(question);
+        ArgumentNullException.ThrowIfNull(context);
+
+        if (context.WorkMode == GradingWorkMode.Essay)
+        {
+            var essay = context.EssayConfig ?? new EssayGradingConfig();
+            var subjectText = essay.Subject == EssaySubject.English ? "英语作文" : "语文作文";
+            var strictText = essay.Strictness == EssayGradingStrictness.Lenient
+                ? "宽松（鼓励模式：突出亮点，对轻微细节从宽）"
+                : "严格（考试模式：按审题、结构、表达、错别字与字数严格扣分）";
+            var total = essay.TotalScore > 0 ? essay.TotalScore : question.Score;
+            var lines = new List<string>
+            {
+                $"批改类型：作文批改（{subjectText}）",
+                $"评分标准：{strictText}",
+                $"作文总分：{total:G} 分",
+            };
+            if (!string.IsNullOrWhiteSpace(essay.Genre))
+                lines.Add($"作文体裁：{essay.Genre.Trim()}");
+            if (essay.MinWordCount is > 0)
+                lines.Add($"字数/词数要求：不少于 {essay.MinWordCount.Value} {(essay.Subject == EssaySubject.English ? "词" : "字")}");
+            if (!string.IsNullOrWhiteSpace(question.Label))
+                lines.Add($"题目/标题：{question.Label.Trim()}");
+            if (!string.IsNullOrWhiteSpace(essay.Requirements))
+                lines.Add($"写作要求：{essay.Requirements.Trim()}");
+            if (!string.IsNullOrWhiteSpace(question.Rubric))
+                lines.Add($"附加评分细则：{question.Rubric.Trim()}");
+            lines.Add("请结合以上要求评阅截图中学生的手写作文，给出建议得分、评价建议及落笔位置。");
+            return string.Join("\n", lines);
+        }
+
+        if (context.WorkMode == GradingWorkMode.Dictation)
+        {
+            var dict = context.DictationConfig ?? new DictationGradingConfig();
+            var subjectText = dict.Subject == DictationSubject.English ? "英语听写（单词/短语/句子）" : "语文默写（字词/古诗文）";
+            var strictText = dict.Strictness == DictationStrictness.ExactCharacter
+                ? "严格核对（错别字、漏字、添字、拼写及大小写差异均计错）"
+                : "宽容细节（核心字词拼写准确即对，忽略标点与英语首字母大小写）";
+            var lines = new List<string>
+            {
+                $"批改类型：默写 / 听写（{subjectText}）",
+                $"核对严格度：{strictText}",
+            };
+            if (!string.IsNullOrWhiteSpace(dict.SourceTopic))
+                lines.Add($"默写主题/范围：{dict.SourceTopic.Trim()}");
+            if (!string.IsNullOrWhiteSpace(dict.CustomGuidance))
+                lines.Add($"补充说明：{dict.CustomGuidance.Trim()}");
+            lines.Add($"区域说明：{question.Label}");
+            if (dict.Items is { Count: > 0 } && question.Id == "1" && (question.Answer?.Contains('\n') == true || dict.Items.Count > 1))
+            {
+                lines.Add("标准默写/听写清单：");
+                foreach (var item in dict.Items)
+                {
+                    var promptPart = string.IsNullOrWhiteSpace(item.Prompt) ? string.Empty : $"（提示：{item.Prompt.Trim()}）";
+                    lines.Add($"  {item.Id}. {promptPart}{item.Answer}（{item.Score:G}分）");
+                }
+                lines.Add("请逐条对照学生手写内容判分，并在 sub_marks 中为每一条分别标出判定与手写位置 answer_rect。");
+            }
+            else
+            {
+                lines.Add($"标准答案：{(question.Answer ?? "（未提供，请自行核对原文）")}");
+                lines.Add($"分值：{question.Score:G}");
+                if (!string.IsNullOrWhiteSpace(question.Rubric))
+                    lines.Add($"细则：{question.Rubric.Trim()}");
+                lines.Add("请对照标准答案逐字逐词批改截图中的默写/听写内容；若图内含多条默写，请在 sub_marks 逐条给出判定与定位。");
+            }
+            return string.Join("\n", lines);
+        }
+
         var noAnswer = question.Answer is null || source == GradingAnswerSource.AiSolved;
         var answer = noAnswer ? "（未提供，请自行解题）" : question.Answer!;
-        var lines = new List<string>();
-        if (workMode == GradingWorkMode.AnswerCard)
+        var defaultLines = new List<string>();
+        if (context.WorkMode == GradingWorkMode.AnswerCard)
         {
-            lines.Add("作答载体：学生答题卡（截图内通常仅含题号、填涂格或手写解答，不含原卷题面，请根据下方原卷信息判分）");
-            if (!string.IsNullOrWhiteSpace(paperContext))
-                lines.Add($"原卷背景：{paperContext.Trim()}");
-            lines.Add($"原卷题目（题 {question.Id}）：{question.Label}");
+            defaultLines.Add("作答载体：学生答题卡（截图内通常仅含题号、填涂格或手写解答，不含原卷题面，请根据下方原卷信息判分）");
+            if (!string.IsNullOrWhiteSpace(context.PaperContext))
+                defaultLines.Add($"原卷背景：{context.PaperContext.Trim()}");
+            defaultLines.Add($"原卷题目（题 {question.Id}）：{question.Label}");
         }
         else
         {
-            lines.Add($"题目：{question.Label}");
+            defaultLines.Add($"题目：{question.Label}");
         }
 
-        lines.Add($"标准答案：{answer}");
+        defaultLines.Add($"标准答案：{answer}");
         if (!string.IsNullOrWhiteSpace(question.Rubric))
-            lines.Add($"评分细则：{question.Rubric.Trim()}");
-        lines.Add($"分值：{question.Score:G}");
+            defaultLines.Add($"评分细则：{question.Rubric.Trim()}");
+        defaultLines.Add($"分值：{question.Score:G}");
 
         if (source == GradingAnswerSource.AiSolved)
-            lines.Add("本题没有标准答案，请自行解题，并把你算出的结果填进 model_solved_answer 与 correct_answer。");
-        lines.Add(workMode == GradingWorkMode.AnswerCard
+            defaultLines.Add("本题没有标准答案，请自行解题，并把你算出的结果填进 model_solved_answer 与 correct_answer。");
+        defaultLines.Add(context.WorkMode == GradingWorkMode.AnswerCard
             ? "请结合原卷题目与标准答案，批改截图里学生在答题卡上的作答。"
             : "请批改截图里这道题的学生手写作答。");
-        return string.Join("\n", lines);
+        return string.Join("\n", defaultLines);
     }
 }

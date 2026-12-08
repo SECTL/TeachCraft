@@ -57,7 +57,7 @@ public sealed class GradingReferencePaperImportFlow
 
         var hintIds = editor.Questions.Select(q => q.Id).ToArray();
         var extraction = await GradingReferencePaperImporter
-            .ImportAsync(paths, hintIds, reader, token)
+            .ImportAsync(paths, hintIds, reader, token, editor.WorkMode, editor.DictationTopic)
             .ConfigureAwait(true);
 
         var displayName = paths.Count == 1

@@ -2554,6 +2554,106 @@ public partial class App : Application
             return;
         }
 
+        // 成卷 · PaperCraft 走查：载入示例试卷并渲染 B4 横版双栏密封线、教师答案卷及配套答题卡。
+        var papercraftShotIndex = Array.IndexOf(args, "--papercraft-shot");
+        if (papercraftShotIndex >= 0 && papercraftShotIndex + 1 < args.Length)
+        {
+            var pcPrefix = Path.GetFullPath(args[papercraftShotIndex + 1]);
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(pcPrefix)!);
+                    var pcVm = new PaperCraft.App.PaperCraftViewModel();
+                    var pcWindow = new PaperCraft.App.PaperCraftWindow(pcVm);
+                    pcWindow.Show();
+                    await Task.Delay(260);
+
+                    // 构建接近真题印刷效果的 8K 物理组卷演示（含 4 栏/2×2 选项对齐、居中题图及图注、实验表格穿插）
+                    byte[] MakeShotDiagram(string label)
+                    {
+                        using var bmp = new SkiaSharp.SKBitmap(640, 420);
+                        using var c = new SkiaSharp.SKCanvas(bmp);
+                        c.Clear(SkiaSharp.SKColors.White);
+                        using var p = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#1F1D1A"), StrokeWidth = 4, Style = SkiaSharp.SKPaintStyle.Stroke, IsAntialias = true };
+                        using var txt = new SkiaSharp.SKPaint { Color = SkiaSharp.SKColor.Parse("#1F1D1A"), IsAntialias = true };
+                        using var tf = SkiaSharp.SKTypeface.FromFamilyName("Microsoft YaHei") ?? SkiaSharp.SKTypeface.Default;
+                        using var font = new SkiaSharp.SKFont(tf, 36);
+                        c.DrawRect(90, 80, 460, 260, p);
+                        c.DrawCircle(320, 210, 68, p);
+                        c.DrawLine(20, 210, 90, 210, p);
+                        c.DrawLine(550, 210, 620, 210, p);
+                        c.DrawText(label, 320, 224, SkiaSharp.SKTextAlign.Center, font, txt);
+                        using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+                        return img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 90).ToArray();
+                    }
+
+                    var d1 = MakeShotDiagram("R1 / R2");
+                    var opts = new[] { "甲", "乙", "丙" }.Select(MakeShotDiagram).ToArray();
+                    var shotPaper = new PaperCraft.Core.ParsedExamPaper(
+                        null,
+                        "2026—2027 学年度第一学期物理阶段测试卷",
+                        "九年级第二次段考 · B4/8K 双栏标准排印",
+                        [
+                            new PaperCraft.Core.ParsedExamQuestion(
+                                "1", "一、单项选择题（本大题共 3 小题，每小题 3 分，共 9 分）在每小题列出的四个选项中，只有一个是正确的。",
+                                "以下描述中属于扩散现象的是（    ）",
+                                "A. 水鸟齐飞    B. 花香四溢    C. 落叶纷飞    D. 白雪飞舞",
+                                "B", "花香四溢属于分子热运动扩散现象。", 3d, PaperCraft.Core.ParsedQuestionKind.SingleChoice),
+                            new PaperCraft.Core.ParsedExamQuestion(
+                                "2", "一、单项选择题（本大题共 3 小题，每小题 3 分，共 9 分）在每小题列出的四个选项中，只有一个是正确的。",
+                                "如图所示电路，闭合开关 S，定值电阻 R1 与 R2 两端电压关系正确的是（    ）",
+                                "A. 电源总电压 6 V    B. 电压表测 R1 两端电压    C. 串联电流处处相等    D. 总电阻大于分电阻",
+                                "C", "串联电路中电流处处相等。", 3d, PaperCraft.Core.ParsedQuestionKind.SingleChoice,
+                                [d1], [new PaperCraft.Core.ParsedExamImage(d1, 200, 130)],
+                                [new PaperCraft.Core.ExamTextBlock("如图所示电路，闭合开关 S，定值电阻 R1 与 R2 两端电压关系正确的是（    ）"), new PaperCraft.Core.ExamImageBlock([new PaperCraft.Core.ParsedExamImage(d1, 200, 130)], "第 2 题图")]),
+                            new PaperCraft.Core.ParsedExamQuestion(
+                                "3", "一、单项选择题（本大题共 3 小题，每小题 3 分，共 9 分）在每小题列出的四个选项中，只有一个是正确的。",
+                                "比较甲、乙、丙三个探究电路实验装置，电流表均正常连接的是（    ）",
+                                "A. 甲、乙正确    B. 仅甲正确    C. 乙、丙正确    D. 仅丙正确",
+                                "A", "规范接法保证电流正入负出。", 3d, PaperCraft.Core.ParsedQuestionKind.SingleChoice,
+                                opts, opts.Select(b => new PaperCraft.Core.ParsedExamImage(b, 140, 92)).ToArray(),
+                                [new PaperCraft.Core.ExamTextBlock("比较甲、乙、丙三个探究电路实验装置，电流表均正常连接的是（    ）"), new PaperCraft.Core.ExamImageBlock(opts.Select(b => new PaperCraft.Core.ParsedExamImage(b, 140, 92)).ToArray(), "甲    乙    丙")]),
+                            new PaperCraft.Core.ParsedExamQuestion(
+                                "4", "二、实验探究题（共 12 分）",
+                                "(1) 测量定值电阻阻值时记录下表实验数据：\n(2) 由表可知定值电阻阻值为 ________ Ω。",
+                                null, "10.0", "根据欧姆定律 R=U/I 计算平均值。", 6d, PaperCraft.Core.ParsedQuestionKind.ShortAnswer,
+                                ContentBlocks: [
+                                    new PaperCraft.Core.ExamTextBlock("(1) 测量定值电阻阻值时记录下表实验数据："),
+                                    new PaperCraft.Core.ExamTableBlock([["实验序号", "1", "2", "3"], ["电压 U / V", "1.0", "2.0", "2.5"], ["电流 I / A", "0.10", "0.20", "0.25"]]),
+                                    new PaperCraft.Core.ExamTextBlock("(2) 由表可知该定值电阻阻值为 ________ Ω。"),
+                                ]),
+                            new PaperCraft.Core.ParsedExamQuestion(
+                                "5", "三、计算题（第 5 题 6 分）",
+                                "把质量为 5 kg、初温为 20 ℃ 的水加热到 70 ℃，消耗天然气 0.05 m³。求：(1) 水吸收的热量；(2) 燃气灶烧水的效率。",
+                                null, "1.05×10⁶ J；52.5%", "Q吸=cmΔt。", 6d, PaperCraft.Core.ParsedQuestionKind.ShortAnswer),
+                        ],
+                        []);
+                    pcVm.ApplyParsedPaper(shotPaper, "8K 精排物理演示卷");
+                    await Task.Delay(260);
+                    CaptureWindowTo(pcWindow, pcPrefix + ".student.png");
+
+                    pcVm.PreviewKind = PaperCraft.App.PaperPreviewKind.TeacherAnswers;
+                    await Task.Delay(220);
+                    CaptureWindowTo(pcWindow, pcPrefix + ".teacher.png");
+
+                    pcVm.PreviewKind = PaperCraft.App.PaperPreviewKind.AnswerCard;
+                    await Task.Delay(220);
+                    CaptureWindowTo(pcWindow, pcPrefix + ".answercard.png");
+
+                    pcWindow.Close();
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(pcPrefix + ".error.txt", ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
+
         // 布置作业窗口 UI 走查（含原卷作答 + 答题卡模式）：生成合成答题卡样页并截取两种形态，验证版面无裁切。
         var assignShotIndex = Array.IndexOf(args, "--homework-assignment-shot");
         if (assignShotIndex >= 0 && assignShotIndex + 1 < args.Length)
@@ -2615,11 +2715,13 @@ public partial class App : Application
                                 new Homework.Core.Recognition.NormalizedRect(0.07, 0.26, 0.86, 0.13), "C", 4d, "漏选不得分"),
                         ]);
                     var store = new CaptureGradingTemplateStore([tpl]);
-                    var sample = new Homework.App.Grading.GradingSamplePage(cardPath, 900, 1260, "第 1 页 · 答题卡样例");
+                    var sample = new Homework.App.Grading.GradingSamplePage(cardPath, 900, 1260, "第 1 页 · 作业样例");
                     var vm = new Homework.App.Grading.GradingTemplateViewModel(store, sample);
                     var editor = new Homework.App.Grading.GradingTemplateWindow(vm);
                     editor.Show();
-                    await Task.Delay(250);
+                    await Task.Delay(260);
+                    CaptureWindowTo(editor, assignPrefix + ".types.png");
+
                     vm.OpenTemplate(tpl.Id);
                     vm.SelectRegion(vm.Questions[0]);
                     await Task.Delay(200);
@@ -2638,11 +2740,30 @@ public partial class App : Application
                                     "C", 4d, "选C得4分"),
                                 new Homework.Core.Grading.ExtractedReferenceQuestion(
                                     "3", "化简并求值：2a(a+3)-a²，当 a=2 时求值。",
-                                    "6", 6d, "展开化简得a²+6a（得3分? 不，2a²+6a-a²=a²+6a；a=2时4+12=16，此处示例步骤给分）"),
+                                    "6", 6d, "展开化简得a²+6a"),
                             ]),
                         "八年级数学周测原卷.pdf");
-                    await Task.Delay(220);
+                    await Task.Delay(200);
                     CaptureWindowTo(editor, assignPrefix + ".answercard.png");
+
+                    vm.NewTemplate();
+                    vm.SelectWorkModeAndEnterSettings(Homework.Core.Grading.GradingWorkMode.Essay);
+                    vm.Name = "九年级语文期中作文《微光》";
+                    vm.EssayGenre = "记叙文";
+                    vm.EssayTotalScore = 50d;
+                    vm.EssayMinWordCount = 600;
+                    vm.EssayRequirements = "结合自身经历写出真情实感，叙事完整、细节生动，不少于 600 字。";
+                    await Task.Delay(200);
+                    CaptureWindowTo(editor, assignPrefix + ".essay.png");
+
+                    vm.NewTemplate();
+                    vm.SelectWorkModeAndEnterSettings(Homework.Core.Grading.GradingWorkMode.Dictation);
+                    vm.Name = "九上古诗文名句默写";
+                    vm.DictationTopic = "九年级上册第三单元古诗文默写";
+                    vm.DictationInputText = "床前明月光 -> 疑是地上霜\n长风破浪会有时 -> 直挂云帆济沧海\n沉舟侧畔千帆过 -> 病树前头万木春";
+                    vm.ParseDictationInputLines();
+                    await Task.Delay(200);
+                    CaptureWindowTo(editor, assignPrefix + ".dictation.png");
 
                     editor.Close();
                 }

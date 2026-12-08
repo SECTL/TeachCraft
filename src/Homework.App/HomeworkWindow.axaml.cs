@@ -1338,6 +1338,31 @@ public partial class HomeworkWindow : Window, IScanImportSink
             _gradingSettingsStore, _isWalkthrough, PickReferencePaperFilesAsync, _gradingEngine as IReferencePaperReader);
         editor.ImportReferencePaperAsync = () => refFlow.RunAsync(editor);
 
+        editor.GenerateDictationAsync = async () =>
+        {
+            var generator = HomeworkGradingWiring.CreateDictationGenerator(
+                _isWalkthrough, _gradingSettingsStore.Load());
+            if (generator is NoopGradingEngine)
+            {
+                editor.StatusText = "尚未在「批改设置」启用 AI 接口，暂不能自动生成默写清单；可点「解析写入」直接把文本按行填入。";
+                return;
+            }
+            var topic = string.IsNullOrWhiteSpace(editor.DictationInputText)
+                ? editor.DictationTopic
+                : editor.DictationInputText;
+            var items = await generator.GenerateAsync(topic, editor.DictationSubject, 10, CancellationToken.None);
+            if (items.Count == 0)
+            {
+                editor.StatusText = "AI 未返回可用条目；请补充更具体的课文题目或词汇范围，或按行手动录入。";
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(editor.DictationTopic))
+                editor.DictationTopic = topic.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? string.Empty;
+            editor.DictationCreationMethod = DictationCreationMethod.AiGenerated;
+            editor.ApplyDictationItems(items);
+            editor.StatusText = $"AI 已生成 {items.Count} 条标准默写 / 听写清单，右侧可直接增删或调整分值。";
+        };
+
         var window = new GradingTemplateWindow(editor);
         await window.ShowDialog<bool>(this);
         ReloadGradingOptions();

@@ -22,27 +22,27 @@
                 <StackPanel Spacing="3" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="布置作业" Classes="section-title" FontSize="18" VerticalAlignment="Center" />
-                        <Border Classes="seat-tag" Classes.assigned="{Binding IsAnswerCardMode}">
+                        <Border Classes="seat-tag" Classes.assigned="{Binding !IsTypeStage}">
                             <TextBlock Text="{Binding WorkModeBadgeText}" FontSize="11" FontWeight="SemiBold"
                                        Foreground="{StaticResource InkBrush}" />
                         </Border>
-                        <Border Classes="seat-tag">
+                        <Border Classes="seat-tag" IsVisible="{Binding IsConfigStage}">
                             <TextBlock Text="{Binding QuestionSummaryText}" FontSize="11"
                                        Foreground="{StaticResource MutedBrush}" />
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="设置本次作业的作答方式、题目区域、原卷题意与标准答案；信息仅保存在本机。"
+                    <TextBlock Text="先选作业类型，再完成专项配置、框选作答区与标准答案；信息仅保存在本机。"
                                Classes="helper" />
                 </StackPanel>
 
-                <!-- 紧凑横向步骤引导条（不占侧边栏宽度） -->
+                <!-- 紧凑横向步骤引导条：1 选择作业类型 -> 2 作业设置 -> 3 保存作业 -->
                 <Border Grid.Column="1" Classes="segmented" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="2">
                         <Button Classes="segment" Classes.active="{Binding IsStep1Active}"
-                                Content="1  框选作答区" Click="OnStep1"
+                                Content="1  选择作业类型" Click="OnStep1"
                                 AutomationProperties.Name="步骤一 框选题目" />
                         <Button Classes="segment" Classes.active="{Binding IsStep2Active}"
-                                Content="2  设置题意与答案" Click="OnStep2"
+                                Content="2  作业设置" Click="OnStep2"
                                 AutomationProperties.Name="步骤二 填写答案" />
                         <Button Classes="segment" Classes.active="{Binding IsStep3Active}"
                                 Content="3  保存作业" Click="OnStep3"
@@ -76,8 +76,115 @@
             </Grid>
         </Border>
 
-        <!-- 主区：左大画布 + 右清晰分块设置与题目清单 -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,500" ColumnSpacing="12" Margin="12,10">
+        <!-- 第一界面：作业类型总览（Paper / AnswerCard / Essay / Dictation） -->
+        <Grid Grid.Row="1" IsVisible="{Binding IsTypeStage}" Margin="28,22">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel MaxWidth="980" HorizontalAlignment="Center" Spacing="18">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="WORK TYPE" Classes="eyebrow" />
+                        <TextBlock Text="请选择本次作业类型" Classes="section-title" FontSize="22" />
+                        <TextBlock Text="选择后立即进入对应的作业设置页面；后续仍可随时返回更换类型。"
+                                   Classes="helper" />
+                    </StackPanel>
+
+                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="16" RowSpacing="16">
+                        <!-- 类型 1：原卷作答 -->
+                        <Button Grid.Row="0" Grid.Column="0" Classes="segment" Classes.active="{Binding IsPaperMode}"
+                                Padding="20,18" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch" Click="OnPickPaperType"
+                                AutomationProperties.Name="类型 原卷作答">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="PAPER · 同页作答" Classes="eyebrow" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Classes="seat-tag" Classes.assigned="{Binding IsPaperMode}">
+                                        <TextBlock Text="常规练习 / 试卷" FontSize="10.5" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="原卷作答（标准试卷 / 练习）" Classes="section-title" FontSize="17" />
+                                <TextBlock Text="题目与学生手写作答在同一张纸上；可在样例页框选各题并填写、导入答案卷或交由 AI 解题。"
+                                           Classes="helper" TextWrapping="Wrap" MinHeight="42" />
+                                <TextBlock Text="进入原卷作业设置 →" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- 类型 2：答题卡模式 -->
+                        <Button Grid.Row="0" Grid.Column="1" Classes="segment" Classes.active="{Binding IsAnswerCardMode}"
+                                Padding="20,18" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch" Click="OnPickAnswerCardType"
+                                AutomationProperties.Name="类型 答题卡模式">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="ANSWER CARD · 题卡分离" Classes="eyebrow" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Classes="seat-tag" Classes.assigned="{Binding IsAnswerCardMode}">
+                                        <TextBlock Text="支持识读原卷" FontSize="10.5" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="答题卡模式（按原卷判卡）" Classes="section-title" FontSize="17" />
+                                <TextBlock Text="学生只提交选择涂卡与答题框；支持导入原卷提取完整题面与标准答案，模型结合原卷题意判卡。"
+                                           Classes="helper" TextWrapping="Wrap" MinHeight="42" />
+                                <TextBlock Text="进入答题卡设置 →" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- 类型 3：作文批改 -->
+                        <Button Grid.Row="1" Grid.Column="0" Classes="segment" Classes.active="{Binding IsEssayMode}"
+                                Padding="20,18" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch" Click="OnPickEssayType"
+                                AutomationProperties.Name="类型 作文批改">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="ESSAY · 写作评阅" Classes="eyebrow" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Classes="seat-tag" Classes.assigned="{Binding IsEssayMode}">
+                                        <TextBlock Text="语文 / 英语作文" FontSize="10.5" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="作文批改（鼓励 / 严格模式）" Classes="section-title" FontSize="17" />
+                                <TextBlock Text="设置作文科目、体裁、总分与写作要求；支持宽松鼓励模式与严格考试模式，自动给出亮点评价与建议得分。"
+                                           Classes="helper" TextWrapping="Wrap" MinHeight="42" />
+                                <TextBlock Text="进入作文批改设置 →" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </StackPanel>
+                        </Button>
+
+                        <!-- 类型 4：默写 / 听写 -->
+                        <Button Grid.Row="1" Grid.Column="1" Classes="segment" Classes.active="{Binding IsDictationMode}"
+                                Padding="20,18" HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
+                                HorizontalContentAlignment="Stretch" Click="OnPickDictationType"
+                                AutomationProperties.Name="类型 默写听写">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="DICTATION · 逐条精批" Classes="eyebrow" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" Classes="seat-tag" Classes.assigned="{Binding IsDictationMode}">
+                                        <TextBlock Text="上传卷 / 文本 / AI 生成" FontSize="10.5" FontWeight="SemiBold" />
+                                    </Border>
+                                </Grid>
+                                <TextBlock Text="默写 / 听写（古诗文 · 字词 · 单词）" Classes="section-title" FontSize="17" />
+                                <TextBlock Text="可上传手写/印刷参考卷识读、直接粘贴词句或由 AI 生成默写单；批改时逐字比对错别字与漏字并逐条打勾。"
+                                           Classes="helper" TextWrapping="Wrap" MinHeight="42" />
+                                <TextBlock Text="进入默写 / 听写设置 →" FontSize="12" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </StackPanel>
+                        </Button>
+                    </Grid>
+
+                    <Border Classes="chart-card" Padding="14,10">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <TextBlock Text="若要修改本机已保存的作业，可在右上角下拉中选择并点「打开」直接进入其设置页。"
+                                       Classes="helper" VerticalAlignment="Center" TextWrapping="Wrap" />
+                            <Button Grid.Column="1" Classes="primary" Content="进入当前已选类型的设置 →"
+                                    Click="OnContinueToSettings"
+                                    AutomationProperties.Name="继续进入作业设置" />
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- 第二界面：左大画布 + 右按类型自适应的设置区 -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,520" ColumnSpacing="12" Margin="12,10"
+              IsVisible="{Binding IsConfigStage}">
             <!-- 左：样例画布与精简工具栏 -->
             <Border Grid.Column="0" Classes="panel" Padding="12">
                 <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
@@ -163,28 +270,19 @@
                     <!-- 卡 1：本次作业基本配置 -->
                     <Border Classes="panel" Padding="12,10">
                         <StackPanel Spacing="7">
-                            <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="本次作业信息" Classes="section-title" />
-                                <TextBlock Grid.Column="1" Text="ASSIGNMENT" Classes="eyebrow" />
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                <TextBlock Text="本次作业信息" Classes="section-title" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Classes="ghost" Padding="8,3" Content="← 更换作业类型"
+                                        Click="OnBackToTypeStage"
+                                        AutomationProperties.Name="更换作业类型" />
+                                <TextBlock Grid.Column="2" Text="ASSIGNMENT" Classes="eyebrow" VerticalAlignment="Center" />
                             </Grid>
-
-                            <Border Classes="segmented">
-                                <Grid ColumnDefinitions="*,*">
-                                    <Button Classes="segment" Classes.active="{Binding IsPaperMode}"
-                                            Content="原卷作答（同页）" Click="OnPaperMode"
-                                            AutomationProperties.Name="原卷作答" />
-                                    <Button Grid.Column="1" Classes="segment"
-                                            Classes.active="{Binding IsAnswerCardMode}"
-                                            Content="答题卡模式（按原卷判卡）" Click="OnAnswerCardMode"
-                                            AutomationProperties.Name="答题卡模式" />
-                                </Grid>
-                            </Border>
 
                             <Grid ColumnDefinitions="*,172" ColumnSpacing="8">
                                 <StackPanel Grid.Column="0" Spacing="3">
-                                    <TextBlock Text="作业名称" Classes="field-label" />
+                                    <TextBlock Text="作业名称 / 任务标题" Classes="field-label" />
                                     <TextBox Classes="field" Text="{Binding Name, Mode=TwoWay}"
-                                             PlaceholderText="例如：八年级数学周测一"
+                                             PlaceholderText="例如：八年级语文作文《微光》或第三单元古诗默写"
                                              AutomationProperties.Name="作业名称" />
                                 </StackPanel>
                                 <StackPanel Grid.Column="1" Spacing="3">
@@ -203,43 +301,272 @@
                                 </StackPanel>
                             </Grid>
 
-                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                            <!-- 原卷/答题卡专属：答案来源与导入 -->
+                            <StackPanel Spacing="6" IsVisible="{Binding IsPaperOrCardMode}">
+                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                    <StackPanel Grid.Column="0" Spacing="3">
+                                        <TextBlock Text="答案来源" Classes="field-label" />
+                                        <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                                  ItemsSource="{Binding AnswerSources}"
+                                                  SelectedItem="{Binding SelectedAnswerSourceOption, Mode=TwoWay}"
+                                                  AutomationProperties.Name="答案来源">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="grading:GradingAnswerSourceOption">
+                                                    <TextBlock Text="{Binding Label}" FontSize="11.5" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="3" IsVisible="{Binding ShowAnswerSheetForm}">
+                                        <TextBlock Text="答案卷形态" Classes="field-label" />
+                                        <Border Classes="segmented">
+                                            <Grid ColumnDefinitions="Auto,Auto">
+                                                <Button Classes="segment" Classes.active="{Binding IsSameLayoutForm}"
+                                                        Content="同版式" Click="OnSameLayoutForm"
+                                                        IsEnabled="{Binding CanEditAnswerSheetForm}"
+                                                        AutomationProperties.Name="同版式" />
+                                                <Button Grid.Column="1" Classes="segment"
+                                                        Classes.active="{Binding IsSeparateForm}"
+                                                        Content="独立文档" Click="OnSeparateForm"
+                                                        IsEnabled="{Binding CanEditAnswerSheetForm}"
+                                                        AutomationProperties.Name="独立文档" />
+                                            </Grid>
+                                        </Border>
+                                    </StackPanel>
+                                    <Button Grid.Column="2" Classes="accent-outline" Content="导入答案卷…"
+                                            VerticalAlignment="Bottom"
+                                            Click="OnImportAnswerSheet"
+                                            IsVisible="{Binding ShowImportAnswerSheet}"
+                                            AutomationProperties.Name="导入答案卷" />
+                                </Grid>
+                                <TextBlock Text="{Binding AnswerSourceHint}" Classes="helper" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 卡 2B：作文模式专属配置（参考作文布置表单） -->
+                    <Border Classes="panel" Padding="12,10" IsVisible="{Binding IsEssayMode}"
+                            BorderBrush="{StaticResource AccentBrush}">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="作文批改配置" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="ESSAY" Classes="eyebrow" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="150,*" ColumnSpacing="8">
                                 <StackPanel Grid.Column="0" Spacing="3">
-                                    <TextBlock Text="答案来源" Classes="field-label" />
-                                    <ComboBox Classes="field" HorizontalAlignment="Stretch"
-                                              ItemsSource="{Binding AnswerSources}"
-                                              SelectedItem="{Binding SelectedAnswerSourceOption, Mode=TwoWay}"
-                                              AutomationProperties.Name="答案来源">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="grading:GradingAnswerSourceOption">
-                                                <TextBlock Text="{Binding Label}" FontSize="11.5" />
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                </StackPanel>
-                                <StackPanel Grid.Column="1" Spacing="3" IsVisible="{Binding ShowAnswerSheetForm}">
-                                    <TextBlock Text="答案卷形态" Classes="field-label" />
+                                    <TextBlock Text="作文科目" Classes="field-label" />
                                     <Border Classes="segmented">
-                                        <Grid ColumnDefinitions="Auto,Auto">
-                                            <Button Classes="segment" Classes.active="{Binding IsSameLayoutForm}"
-                                                    Content="同版式" Click="OnSameLayoutForm"
-                                                    IsEnabled="{Binding CanEditAnswerSheetForm}"
-                                                    AutomationProperties.Name="同版式" />
+                                        <Grid ColumnDefinitions="*,*">
+                                            <Button Classes="segment" Classes.active="{Binding IsChineseEssay}"
+                                                    Content="语文" Click="OnChineseEssay"
+                                                    AutomationProperties.Name="语文作文" />
                                             <Button Grid.Column="1" Classes="segment"
-                                                    Classes.active="{Binding IsSeparateForm}"
-                                                    Content="独立文档" Click="OnSeparateForm"
-                                                    IsEnabled="{Binding CanEditAnswerSheetForm}"
-                                                    AutomationProperties.Name="独立文档" />
+                                                    Classes.active="{Binding IsEnglishEssay}"
+                                                    Content="英语" Click="OnEnglishEssay"
+                                                    AutomationProperties.Name="英语作文" />
                                         </Grid>
                                     </Border>
                                 </StackPanel>
-                                <Button Grid.Column="2" Classes="accent-outline" Content="导入答案卷…"
-                                        VerticalAlignment="Bottom"
-                                        Click="OnImportAnswerSheet"
-                                        IsVisible="{Binding ShowImportAnswerSheet}"
-                                        AutomationProperties.Name="导入答案卷" />
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Text="作文体裁" Classes="field-label" />
+                                    <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                              ItemsSource="{Binding EssayGenreOptions}"
+                                              SelectedItem="{Binding EssayGenre, Mode=TwoWay}"
+                                              AutomationProperties.Name="作文体裁" />
+                                </StackPanel>
                             </Grid>
-                            <TextBlock Text="{Binding AnswerSourceHint}" Classes="helper" TextWrapping="Wrap" />
+
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="评分标准" Classes="field-label" />
+                                <Border Classes="segmented">
+                                    <Grid ColumnDefinitions="*,*">
+                                        <Button Classes="segment" Classes.active="{Binding IsEssayLenient}"
+                                                Content="宽松（鼓励模式）" Click="OnEssayLenient"
+                                                AutomationProperties.Name="宽松鼓励模式" />
+                                        <Button Grid.Column="1" Classes="segment"
+                                                Classes.active="{Binding IsEssayStrict}"
+                                                Content="严格（考试模式）" Click="OnEssayStrict"
+                                                AutomationProperties.Name="严格考试模式" />
+                                    </Grid>
+                                </Border>
+                                <TextBlock Text="{Binding EssayStrictnessHint}" Classes="helper" TextWrapping="Wrap" />
+                            </StackPanel>
+
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="3">
+                                    <TextBlock Text="作文总分（分）" Classes="field-label" />
+                                    <NumericUpDown Classes="field" Minimum="1" Maximum="150" Increment="5"
+                                                   FormatString="0.##"
+                                                   Value="{Binding EssayTotalScore, Mode=TwoWay}"
+                                                   AutomationProperties.Name="作文总分" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Text="{Binding EssayWordCountUnit}" Classes="field-label" />
+                                    <NumericUpDown Classes="field" Minimum="0" Maximum="5000" Increment="50"
+                                                   FormatString="0"
+                                                   Value="{Binding EssayMinWordCount, Mode=TwoWay}"
+                                                   AutomationProperties.Name="最少字数" />
+                                </StackPanel>
+                            </Grid>
+
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="写作要求与评分要点" Classes="field-label" />
+                                <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
+                                         MinHeight="72" MaxHeight="130"
+                                         Text="{Binding EssayRequirements, Mode=TwoWay}"
+                                         PlaceholderText="请输入作文题目、写作要求、重点评分维度或扣分规定…"
+                                         AutomationProperties.Name="写作要求" />
+                            </StackPanel>
+
+                            <Border Classes="chart-card" Padding="9,7">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <TextBlock Text="未在左侧单独框选作文框时，保存后将按整页正文批改。"
+                                               Classes="helper" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                    <Button Grid.Column="1" Classes="ghost" Content="框选整页作文区"
+                                            Click="OnEnsureEssayRegion"
+                                            AutomationProperties.Name="框选整页作文区" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 卡 2C：默写 / 听写专属创建方式与条目（参考上传/AI双卡） -->
+                    <Border Classes="panel" Padding="12,10" IsVisible="{Binding IsDictationMode}"
+                            BorderBrush="{StaticResource AccentBrush}">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="默写 / 听写配置" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="DICTATION" Classes="eyebrow" />
+                            </Grid>
+
+                            <!-- 双创方式卡片：上传已有练习卷 vs 文本清单 / AI生成 -->
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <Border Grid.Column="0" Classes="chart-card" Padding="10,9"
+                                        BorderBrush="{StaticResource HighlightLineBrush}">
+                                    <StackPanel Spacing="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="上传已有练习卷" FontWeight="SemiBold" FontSize="12.5" />
+                                            <Border Classes="seat-tag assigned">
+                                                <TextBlock Text="识读卷面" FontSize="10" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBlock Text="上传手写答案卷或空白练习卷（图片/PDF），自动识别条目与标准答案。"
+                                                   Classes="helper" TextWrapping="Wrap" MinHeight="34" />
+                                        <Button Classes="accent-outline" Content="上传练习/答案卷…"
+                                                HorizontalAlignment="Stretch"
+                                                IsEnabled="{Binding !IsReferencePaperBusy}"
+                                                Click="OnImportReferencePaper"
+                                                AutomationProperties.Name="上传默写练习卷" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Grid.Column="1" Classes="chart-card" Padding="10,9">
+                                    <StackPanel Spacing="6">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="文本清单 / AI 生成" FontWeight="SemiBold" FontSize="12.5" />
+                                            <Border Classes="seat-tag">
+                                                <TextBlock Text="快捷出题" FontSize="10" />
+                                            </Border>
+                                        </StackPanel>
+                                        <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
+                                                 MinHeight="44" MaxHeight="68"
+                                                 Text="{Binding DictationInputText, Mode=TwoWay}"
+                                                 PlaceholderText="输课文标题点 AI 生成；或每行一条（如：床前明月光 -> 疑是地上霜）"
+                                                 AutomationProperties.Name="默写文本或AI主题" />
+                                        <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                            <Button Grid.Column="0" Classes="ghost" Content="解析写入"
+                                                    Click="OnParseDictationLines"
+                                                    AutomationProperties.Name="解析写入默写清单" />
+                                            <Button Grid.Column="1" Classes="primary" Content="AI 生成"
+                                                    IsEnabled="{Binding !IsDictationBusy}"
+                                                    Click="OnGenerateDictationList"
+                                                    AutomationProperties.Name="AI生成默写单" />
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="150,*" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="3">
+                                    <TextBlock Text="默写科目" Classes="field-label" />
+                                    <Border Classes="segmented">
+                                        <Grid ColumnDefinitions="*,*">
+                                            <Button Classes="segment" Classes.active="{Binding IsChineseDictation}"
+                                                    Content="语文" Click="OnChineseDictation"
+                                                    AutomationProperties.Name="语文默写" />
+                                            <Button Grid.Column="1" Classes="segment"
+                                                    Classes.active="{Binding IsEnglishDictation}"
+                                                    Content="英语" Click="OnEnglishDictation"
+                                                    AutomationProperties.Name="英语听写" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Text="纠错严格度" Classes="field-label" />
+                                    <Border Classes="segmented">
+                                        <Grid ColumnDefinitions="*,*">
+                                            <Button Classes="segment" Classes.active="{Binding IsDictationExact}"
+                                                    Content="严格核对错字/大小写" Click="OnDictationExact"
+                                                    AutomationProperties.Name="严格核对" />
+                                            <Button Grid.Column="1" Classes="segment"
+                                                    Classes.active="{Binding IsDictationRelaxed}"
+                                                    Content="宽容标点与首字母" Click="OnDictationRelaxed"
+                                                    AutomationProperties.Name="宽容标点与大小写" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="3">
+                                    <TextBlock Text="默写主题 / 范围" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding DictationTopic, Mode=TwoWay}"
+                                             PlaceholderText="如：九上古诗文默写 / Unit 3 重点单词"
+                                             AutomationProperties.Name="默写主题" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="3">
+                                    <TextBlock Text="补充批改说明（选填）" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding DictationGuidance, Mode=TwoWay}"
+                                             PlaceholderText="如：英美拼写均算对、通假字需写原字"
+                                             AutomationProperties.Name="默写补充说明" />
+                                </StackPanel>
+                            </Grid>
+
+                            <!-- 标准默写/听写条目清单 -->
+                            <StackPanel Spacing="5">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="标准词句清单（批改时逐条在手写处打勾/叉）" Classes="field-label" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Classes="ghost" Padding="8,3" Content="+ 添加一条"
+                                            Click="OnAddDictationItem"
+                                            AutomationProperties.Name="添加默写条目" />
+                                </Grid>
+                                <ListBox Classes="roster" ItemsSource="{Binding DictationItems}" MaxHeight="165"
+                                         AutomationProperties.Name="默写条目列表">
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate x:DataType="grading:DictationItemRow">
+                                            <Grid ColumnDefinitions="34,116,*,54,42" ColumnSpacing="5">
+                                                <TextBox Grid.Column="0" Classes="field" Text="{Binding Id, Mode=TwoWay}"
+                                                         AutomationProperties.Name="条目序号" />
+                                                <TextBox Grid.Column="1" Classes="field" Text="{Binding Prompt, Mode=TwoWay}"
+                                                         PlaceholderText="提示（选填）"
+                                                         AutomationProperties.Name="条目提示" />
+                                                <TextBox Grid.Column="2" Classes="field" Text="{Binding Answer, Mode=TwoWay}"
+                                                         PlaceholderText="标准答案词句"
+                                                         AutomationProperties.Name="条目标准答案" />
+                                                <NumericUpDown Grid.Column="3" Classes="field" Minimum="0" Maximum="50"
+                                                               Increment="0.5" FormatString="0.##"
+                                                               ShowButtonSpinner="False"
+                                                               Value="{Binding Score, Mode=TwoWay}"
+                                                               AutomationProperties.Name="条目分值" />
+                                                <Button Grid.Column="4" Classes="ghost" Content="删" Padding="6,4"
+                                                        Click="OnRemoveDictationItem" Tag="{Binding}"
+                                                        AutomationProperties.Name="删除默写条目" />
+                                            </Grid>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
@@ -296,7 +623,7 @@
                     </Border>
 
                     <!-- 卡 3：题目列表 + 内联批量设分 + 答案卷确认 -->
-                    <Border Classes="panel" Padding="12,10">
+                    <Border Classes="panel" Padding="12,10" IsVisible="{Binding ShowQuestionsCard}">
                         <StackPanel Spacing="6">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
