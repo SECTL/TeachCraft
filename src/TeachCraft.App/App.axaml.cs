@@ -2616,7 +2616,7 @@ public partial class App : Application
                                 opts, opts.Select(b => new PaperCraft.Core.ParsedExamImage(b, 140, 92)).ToArray(),
                                 [new PaperCraft.Core.ExamTextBlock("比较甲、乙、丙三个探究电路实验装置，电流表均正常连接的是（    ）"), new PaperCraft.Core.ExamImageBlock(opts.Select(b => new PaperCraft.Core.ParsedExamImage(b, 140, 92)).ToArray(), "甲    乙    丙")]),
                             new PaperCraft.Core.ParsedExamQuestion(
-                                "4", "二、实验探究题（共 12 分）",
+                                "4", "二、实验探究题（共 6 分）",
                                 "(1) 测量定值电阻阻值时记录下表实验数据：\n(2) 由表可知定值电阻阻值为 ________ Ω。",
                                 null, "10.0", "根据欧姆定律 R=U/I 计算平均值。", 6d, PaperCraft.Core.ParsedQuestionKind.ShortAnswer,
                                 ContentBlocks: [
@@ -2625,7 +2625,13 @@ public partial class App : Application
                                     new PaperCraft.Core.ExamTextBlock("(2) 由表可知该定值电阻阻值为 ________ Ω。"),
                                 ]),
                             new PaperCraft.Core.ParsedExamQuestion(
-                                "5", "三、计算题（第 5 题 6 分）",
+                                "5", "三、作图题（第 5 题 3 分）",
+                                "如图所示，请画出弹簧测力计挂钩对物块的拉力 F 的示意图。",
+                                null, "略", "沿绳方向向上作带箭头的线段。", 3d, PaperCraft.Core.ParsedQuestionKind.ShortAnswer,
+                                [d1], [new PaperCraft.Core.ParsedExamImage(d1, 200, 130)],
+                                [new PaperCraft.Core.ExamTextBlock("如图所示，请画出弹簧测力计挂钩对物块的拉力 F 的示意图。"), new PaperCraft.Core.ExamImageBlock([new PaperCraft.Core.ParsedExamImage(d1, 200, 130)], "第 5 题图")]),
+                            new PaperCraft.Core.ParsedExamQuestion(
+                                "6", "四、计算题（第 6 题 6 分）",
                                 "把质量为 5 kg、初温为 20 ℃ 的水加热到 70 ℃，消耗天然气 0.05 m³。求：(1) 水吸收的热量；(2) 燃气灶烧水的效率。",
                                 null, "1.05×10⁶ J；52.5%", "Q吸=cmΔt。", 6d, PaperCraft.Core.ParsedQuestionKind.ShortAnswer),
                         ],

@@ -34,6 +34,10 @@ internal static partial class ExamQuestionFormatHelper
         @"^\s*([A-F])\s*[.．、]\s*(.*)$",
         RegexOptions.Compiled | RegexOptions.Singleline);
 
+    private static readonly Regex DrawingTaskPattern = new(
+        @"作[图出]|画[图出线]|绘制|示意图|笔画线|连线|连接(?:[^\n，。]{0,12})?(?:电路|实物|完整)|虚线框|在图[^\n。]{0,15}(?:画|标|填|连)|[○〇][^\n。]{0,8}填|方框内[^\n。]{0,8}(?:画|填)|标[出明]|打[“""']?×[”""']?|重新画|光路|力臂",
+        RegexOptions.Compiled);
+
     public static string FormatQuestionHeadingPrefix(ParsedExamQuestion q)
     {
         var showInlineScore = q.Score > 0
@@ -142,4 +146,25 @@ internal static partial class ExamQuestionFormatHelper
     public static bool EndsWithProhibitedLineStart(char ch) =>
         ch is '，' or '。' or '；' or '：' or '、' or '？' or '！' or '）' or '》' or '”' or '’'
             or '%' or '℃' or 'Ω' or '·' or ',' or '.' or ';' or ':' or '!' or '?' or ')' or ']';
+
+    /// <summary>
+    /// 判断非选择题是否需要在配套答题卡的作答框内一并印出原题附图（如作图题、画线连接电路题）。
+    /// </summary>
+    public static bool ShouldRenderImagesOnAnswerCard(ParsedExamQuestion q)
+    {
+        if (q.Kind is ParsedQuestionKind.SingleChoice or ParsedQuestionKind.MultipleChoice)
+            return false;
+
+        if (q.EffectiveImages.Count == 0)
+            return false;
+
+        if (q.SectionTitle.Contains("作图", StringComparison.Ordinal) ||
+            q.SectionTitle.Contains("画图", StringComparison.Ordinal) ||
+            q.SectionTitle.Contains("绘图", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        return DrawingTaskPattern.IsMatch(q.Stem);
+    }
 }

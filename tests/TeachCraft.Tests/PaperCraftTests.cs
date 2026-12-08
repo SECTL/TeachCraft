@@ -578,6 +578,91 @@ public sealed class PaperCraftTests : IDisposable
         Assert.True(File.Exists(res.AnswerCardPdfPath));
     }
 
+    [Fact]
+    public void AnswerCard_DrawsDiagramsForDrawingAndWiringQuestions_AndSkipsPureCalculationDiagrams()
+    {
+        static int CountInteriorInkPixels(SKBitmap page, Homework.Core.Recognition.NormalizedRect normRect, float topSkipPx = 48f, float bottomSkipPx = 46f)
+        {
+            var left = (int)(normRect.X * page.Width) + 24;
+            var right = (int)((normRect.X + normRect.Width) * page.Width) - 24;
+            var top = (int)(normRect.Y * page.Height + topSkipPx);
+            var bottom = (int)((normRect.Y + normRect.Height) * page.Height - bottomSkipPx);
+            var count = 0;
+            for (var py = Math.Max(0, top); py < Math.Min(page.Height, bottom); py++)
+            {
+                for (var px = Math.Max(0, left); px < Math.Min(page.Width, right); px++)
+                {
+                    var c = page.GetPixel(px, py);
+                    if (c.Red < 80 && c.Green < 80 && c.Blue < 80)
+                        count++;
+                }
+            }
+            return count;
+        }
+
+        var d1 = CreatePng(240, 160, false);
+        var d2 = CreatePng(240, 160, false);
+        var d3 = CreatePng(260, 170, false);
+        var dCalc = CreatePng(240, 160, false);
+
+        var paper = new ParsedExamPaper(
+            null,
+            "物理画图与电路连接测试卷",
+            "",
+            [
+                new ParsedExamQuestion(
+                    "1", "一、作图题（共 4 分）",
+                    "如图，请分别画出物体所受重力和通电螺线管的 N 极。",
+                    null, "略", "重垂线方向竖直向下。", 4d, ParsedQuestionKind.ShortAnswer,
+                    [d1, d2],
+                    [new ParsedExamImage(d1, 140, 96), new ParsedExamImage(d2, 140, 96)]),
+                new ParsedExamQuestion(
+                    "2", "二、实验探究题（共 5 分）",
+                    "(1) 请用笔画线代替导线，将图甲中的实物电路连接完整。\n(2) 闭合开关前滑动变阻器滑片应移到 ____ 端。",
+                    null, "右", "保护电路。", 5d, ParsedQuestionKind.FillBlank,
+                    [d3],
+                    [new ParsedExamImage(d3, 160, 108)]),
+                new ParsedExamQuestion(
+                    "3", "三、计算题（共 6 分）",
+                    "如图所示，R1=10Ω，闭合开关后电流表示数为 0.3A，求电源电压。",
+                    null, "3V", "U=IR。", 6d, ParsedQuestionKind.ShortAnswer,
+                    [dCalc],
+                    [new ParsedExamImage(dCalc, 150, 100)]),
+            ],
+            []);
+
+        Assert.True(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(paper.Questions[0]));
+        Assert.True(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(paper.Questions[1]));
+        Assert.False(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(paper.Questions[2]));
+
+        var header = new ExamHeaderConfig { MainTitle = paper.MainTitle };
+        foreach (var style in new[] { ExamAnswerCardStyle.ByPaperOrder, ExamAnswerCardStyle.ByQuestionType })
+        {
+            var (pages, boxes) = ExamAnswerCardGenerator.RenderAnswerCard(paper, header, style);
+            try
+            {
+                Assert.Single(pages);
+                Assert.Equal(3, boxes.Count);
+                var boxMap = boxes.ToDictionary(b => b.Id);
+
+                // 作图题与画线实验题的作答框内均真实绘出了附图，而纯计算题框保持空白
+                Assert.True(CountInteriorInkPixels(pages[0], boxMap["1"].Rect) > 500);
+                Assert.True(CountInteriorInkPixels(pages[0], boxMap["2"].Rect) > 300);
+                Assert.Equal(0, CountInteriorInkPixels(pages[0], boxMap["3"].Rect));
+
+                Assert.All(boxes, b =>
+                {
+                    Assert.InRange(b.Rect.Y, 0d, 1d);
+                    Assert.InRange(b.Rect.Y + b.Rect.Height, 0d, 1d);
+                });
+            }
+            finally
+            {
+                foreach (var p in pages) p.Dispose();
+            }
+        }
+    }
+
     private static Paragraph MakeTextP(string text) => new(new Run(new Text(text)));
 
     private static OpenXmlElement OpenXmlElementFromXml(string xml) => new DocumentFormat.OpenXml.Math.OfficeMath(xml);

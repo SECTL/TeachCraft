@@ -167,17 +167,144 @@ public static partial class ExamAnswerCardGenerator
         void DrawSubjectiveQuestionBox(ParsedExamQuestion q)
         {
             var isFill = q.Kind == ParsedQuestionKind.FillBlank;
-            var blankHits = isFill ? Math.Max(1, BlankUnderscorePattern.Matches(q.Stem).Count) : 1;
+            var rawBlankHits = BlankUnderscorePattern.Matches(q.Stem).Count;
+            var blankHits = isFill ? Math.Max(1, rawBlankHits) : 0;
             var lineUnits = isFill ? Math.Clamp(blankHits, 1, 3) : 1;
-            var qBoxH = isFill
-                ? 44f + lineUnits * 34f
-                : (q.SectionTitle.Contains("计算", StringComparison.Ordinal) ? 235f : 195f);
+            var hasDrawingImages = ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(q);
+
+            const float cardScale = 2.0f;
+            List<(IReadOnlyList<ExamImageRow> Rows, string? Caption)>? preparedBlocks = null;
+            var rawDiagramsH = 0f;
+
+            if (hasDrawingImages)
+            {
+                var contentImgBlocks = q.ContentBlocks?
+                    .OfType<ExamImageBlock>()
+                    .Where(b => b.Images.Count > 0)
+                    .Select(b => ((IReadOnlyList<ParsedExamImage>)b.Images, b.Caption))
+                    .ToList();
+
+                var sourceBlocks = contentImgBlocks is { Count: > 0 }
+                    ? contentImgBlocks
+                    : [(q.EffectiveImages, (string?)null)];
+
+                var totalImgCount = sourceBlocks.Sum(b => b.Item1.Count);
+                var preset = totalImgCount == 1 ? ExamImageSizePreset.Large : ExamImageSizePreset.Balanced;
+                var availWidthPt = (contentW - 64f) / cardScale;
+
+                preparedBlocks = new List<(IReadOnlyList<ExamImageRow>, string?)>(sourceBlocks.Count);
+                foreach (var (imgs, caption) in sourceBlocks)
+                {
+                    var rows = ExamImageLayoutHelper.ArrangeIntoRows(imgs, availWidthPt, preset);
+                    if (rows.Count == 0)
+                        continue;
+
+                    preparedBlocks.Add((rows, caption));
+                    foreach (var row in rows)
+                        rawDiagramsH += (float)row.RowHeightPt * cardScale + 10f;
+                    if (!string.IsNullOrWhiteSpace(caption))
+                        rawDiagramsH += 22f;
+                }
+
+                if (preparedBlocks.Count == 0)
+                    hasDrawingImages = false;
+            }
+
+            float qBoxH;
+            var scaleAdjust = 1f;
+            const float headerH = 38f;
+            const float diagramPadTop = 10f;
+            var drawBlankLines = isFill ? Math.Clamp(rawBlankHits, 0, 3) : 0;
+            var fillFooterH = drawBlankLines > 0
+                ? (drawBlankLines == 1 ? 42f : 26f + drawBlankLines * 34f)
+                : 0f;
+            var diagramPadBottom = fillFooterH > 0f ? 12f : 28f;
+
+            if (hasDrawingImages && preparedBlocks is not null)
+            {
+                var maxBoxH = h - marginTop - marginBottom - 16f;
+                var overheadH = headerH + diagramPadTop + diagramPadBottom + fillFooterH;
+                var maxDiagramBudget = Math.Max(140f, maxBoxH - overheadH);
+                if (rawDiagramsH > maxDiagramBudget)
+                    scaleAdjust = maxDiagramBudget / rawDiagramsH;
+
+                var renderedDiagramsH = rawDiagramsH * scaleAdjust;
+                var baseMinH = isFill ? 44f + Math.Max(1, drawBlankLines) * 34f : 195f;
+                qBoxH = Math.Min(maxBoxH, Math.Max(baseMinH, overheadH + renderedDiagramsH));
+            }
+            else
+            {
+                qBoxH = isFill
+                    ? 44f + lineUnits * 34f
+                    : (q.SectionTitle.Contains("计算", StringComparison.Ordinal) ? 235f : 195f);
+            }
 
             if (cursorY + qBoxH > h - marginBottom)
                 NewPage();
 
             canvas!.DrawRect(marginX, cursorY, contentW, qBoxH, boxPaint);
-            if (isFill)
+            if (hasDrawingImages && preparedBlocks is not null)
+            {
+                var headerText = drawBlankLines > 0
+                    ? $"{q.Id}.  作图与填空作答（{q.Score:0.##}分）："
+                    : $"{q.Id}.  作图作答区（{q.Score:0.##}分）：";
+                canvas.DrawText(headerText, marginX + 16f, cursorY + 30f, SKTextAlign.Left, boxFont, inkPaint);
+
+                var itemPxScale = cardScale * scaleAdjust;
+                var imgCursorY = cursorY + headerH + diagramPadTop;
+
+                foreach (var (rows, caption) in preparedBlocks)
+                {
+                    foreach (var row in rows)
+                    {
+                        var rowW = row.Items.Sum(it => (float)it.WidthPt * itemPxScale)
+                            + Math.Max(0, row.Items.Count - 1) * ((float)row.GapPt * itemPxScale);
+                        var rowH = (float)row.RowHeightPt * itemPxScale;
+                        var drawX = marginX + Math.Max(20f, (contentW - rowW) / 2f);
+
+                        foreach (var item in row.Items)
+                        {
+                            var drawW = (float)item.WidthPt * itemPxScale;
+                            var drawH = (float)item.HeightPt * itemPxScale;
+                            var yOffset = (rowH - drawH) / 2f;
+                            using var imgBitmap = SKBitmap.Decode(item.Bytes);
+                            if (imgBitmap is not null)
+                            {
+                                var dest = SKRect.Create(drawX, imgCursorY + yOffset, drawW, drawH);
+                                canvas.DrawBitmap(imgBitmap, dest);
+                            }
+
+                            drawX += drawW + (float)row.GapPt * itemPxScale;
+                        }
+
+                        imgCursorY += rowH + 10f * scaleAdjust;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(caption))
+                    {
+                        canvas.DrawText(caption, marginX + contentW / 2f, imgCursorY + 8f,
+                            SKTextAlign.Center, smallFont, mutedPaint);
+                        imgCursorY += 22f * scaleAdjust;
+                    }
+                }
+
+                if (drawBlankLines == 1)
+                {
+                    var fy = cursorY + qBoxH - 18f;
+                    canvas.DrawText("填空：________________________________________________________",
+                        marginX + 24f, fy, SKTextAlign.Left, boxFont, inkPaint);
+                }
+                else if (drawBlankLines > 1)
+                {
+                    var fyStart = cursorY + qBoxH - 14f - (drawBlankLines - 1) * 34f;
+                    for (var li = 0; li < drawBlankLines; li++)
+                    {
+                        canvas.DrawText($"({li + 1}) __________________________________________________",
+                            marginX + 24f, fyStart + li * 34f, SKTextAlign.Left, boxFont, inkPaint);
+                    }
+                }
+            }
+            else if (isFill)
             {
                 if (lineUnits == 1)
                 {
