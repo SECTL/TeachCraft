@@ -41,7 +41,9 @@ $$\text{v}\{Major\}.\{Minor\}.\{Patch\}[-\text{preview}.\{RunNumber\}]$$
 
 ### 3. 晋级规则
 
-当前基线：`1.46.0`。本轮完成 SECTL 集控中心接入（`platform: "teachcraft"`、v4 协议、默认关闭、侧栏「集控」面板、双因子配对码与已登录 SECTL 账号双通道接入、班级树/占班/座签几何只读查询、8 条大屏展示与只读摘要指令），按新功能升 Minor；唯一版本源仍是 `Directory.Build.props`。契约与实现记录见 `.memory/16-SECTL集控接入.md`。
+当前基线：`1.48.0`（唯一版本源仍是 `Directory.Build.props`）。`1.47.0` 的 WorkBuddy MCP 与 `1.48.0` 的成卷 · PaperCraft / 辑册作文与答题卡见 `.memory/README.md` 与 `.memory/05`。本轮为 **1.48.0 性能加固**（Patch 级改动，发布时版本号按 Patch 升 `1.48.1`）：不新增功能、不改输出格式、不新增联网，排查清单与前后对比见 `.memory/17-性能优化.md`，基准工程为 `tests/TeachCraft.PerfBench`（32 项，基线 `baseline_results.{json,md}` 锁定在未改动代码上，不得改写）。
+
+上一版基线（`1.46.0`）：完成 SECTL 集控中心接入（`platform: "teachcraft"`、v4 协议、默认关闭、侧栏「集控」面板、双因子配对码与已登录 SECTL 账号双通道接入、班级树/占班/座签几何只读查询、8 条大屏展示与只读摘要指令），按新功能升 Minor。契约与实现记录见 `.memory/16-SECTL集控接入.md`。
 
 上一版基线（`1.45.0`）：新增 SECTL 账号与共享名单（可选 OAuth 登录、字段级同意、归位发布 / 拉取、辑册（原暂名「作业整理」）拉取），按新功能升 Minor。当时实测非单实例 2006 项全过（TeachCraft.Tests 1730 + GradeStrip.Tests 108 + GradeWeave.Tests 168），构建 0 错误，详见 `.memory/07`；契约与未确认项见 `.memory/15-SECTL账号与共享名单.md`。
 
@@ -234,7 +236,9 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 
 ## 九、验证要求
 
-1.46.0 加固基线为当前口径：全量 **2070 项**全部通过（`TeachCraft.Tests` **1785 项**含单实例信号 5 项全过 / 非单实例 **1780 项** + `GradeStrip.Tests` **110 项** + `GradeWeave.Tests` **175 项**），`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误。1.45.0（2006 / 2011 项）、1.44.0（1640 / 1645 项）、1.43.0（1615 项）、1.42.0（1557 项）与 1.41.0（1433 项）为历史基线。
+1.48.0 性能加固轮实测为当前口径：`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误；全量 **2799 项**（`TeachCraft.Tests` **2507 项**含单实例信号 5 项 + `GradeStrip.Tests` **110 项** + `GradeWeave.Tests` **182 项**）。本机常驻一个 `TeachCraft` 实例时按既有口径排除 `SingleInstanceSignalTests`，非单实例 **2794 项**全过（2502 + 110 + 182）。PerfBench 全量 32/32，墙钟 118.18 s → 66.12 s。详见 `.memory/17-性能优化.md`。
+
+1.46.0 加固基线为上一版口径：全量 **2070 项**全部通过（`TeachCraft.Tests` **1785 项**含单实例信号 5 项全过 / 非单实例 **1780 项** + `GradeStrip.Tests` **110 项** + `GradeWeave.Tests` **175 项**）。1.45.0（2006 / 2011 项）、1.44.0（1640 / 1645 项）、1.43.0（1615 项）、1.42.0（1557 项）与 1.41.0（1433 项）为历史基线。
 
 - 提交前必须通过：`dotnet build TeachCraft.slnx -c Release` 与全部 xUnit 测试（2026-11-26 `1.46.0` 加固后实测：GradeStrip.Tests 110 项 + TeachCraft.Tests 1785 项 + GradeWeave.Tests 175 项，合计 2070 项；若本机另有常驻 Debug 实例干扰单实例信号，非单实例 2065 项全过）。
 - 涉及图片 / PDF 引擎的改动，必须额外用真实文件跑一遍：格式转换、PDF 合并、Word→PDF、PDF 转图片。
@@ -324,3 +328,15 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 - **模块矩阵（文档与 UI 必须如实写明）**：归位可发布、拉取共享名单；辑册可拉取；分晓等其他应用后续接入。辑册无性别字段，只能拉取、不能发布；多班拉取时同名班级要提示而非静默覆盖。
 - **非目标**：本版本不实现集控（不建 `Control/`、不写 `device_secret`、不长连接）；不做心跳、定时刷新、重试循环；不做定时器驱动的自动同步（归位座位表的可选自动同步是事件触发、无定时器，且默认关闭）；不上传原始 Excel / CSV / PDF / 图片与文件路径；不提供用户可改的 base URL / client id 开关。四处联网都默认关闭、手动触发，关闭时不建立任何常驻连接。
 - **走查**：`--account-shot` / `--account-panel` / `--seatgrid-cloud-shot` / `--homework-roster-shot` 一律注入假 handler 与 Noop 凭据存储，不联网、不写真实账号状态；契约与未确认项见 `.memory/15-SECTL账号与共享名单.md`。
+
+---
+
+## 十四、性能基准与优化约定（1.48.0 加固轮）
+
+- **基准工程**：`tests/TeachCraft.PerfBench`（32 项，`dotnet run --project tests/TeachCraft.PerfBench/TeachCraft.PerfBench.csproj -c Release`）。覆盖织序排课 / 导入 / 冲突 / 导出、分晓导入 / 概览 / 导出、辑册 PDF 导入 / 缩略图解码 / 匹配刷新 / 两种导出 / 填涂识别、13 件小工具、时序 / 竞名 / 归位与主程序搜索。每项自带校验，只有校验通过才计 PASS。
+- **基线锁定**：`tests/TeachCraft.PerfBench/baseline_results.{json,md}` 是**未含性能改动**的代码跑出来的对照基线，不得改写、不得为了让对比好看而重跑覆盖。需要新基线时另存新文件并在 `.memory/17` 说明。
+- **复测口径**：整机负载会显著影响个别项目（同一份代码两次可差 2 倍）。汇报数字时优先用「全量同一轮」，对波动大的项目再做 HEAD 与当前代码**背靠背、同轮次**复测，并在文档里注明用的是哪一种。
+- **本轮结论**（详见 `.memory/17-性能优化.md`）：全量 118.18 s → 66.12 s（1.79×），32/32 通过。要点：织序排课改索引数组 + 增量代价（112×/310×）；辑册 PDF 导入一份文档只解析一次、缩略图压到 900 边（3.1×）；辑册导出加源文档单槽缓存（4.1×/7.2×）；分晓整块套网格样式（1.46×）；竞名按页并行 + 不透明画布（3.0×）；时序不透明画布（1.42×）；奖状 / 水印预览缓存预缩底图与字体（2.8×/5.7×）。
+- **不变量**：性能改动不得改变功能行为、界面流程、输出文件格式与联网边界；不得靠降低导出清晰度、改用矢量 PDF、去掉校验或减少校验项来换速度。分晓 / 辑册 / 织序 / 竞名 / 时序的既有导出守卫（覆盖来源、页数、工作表数、冲突数）必须保持。
+- **放弃的优化要写理由**：试卷排版不改更快的 PNG 级别（文件大 3 倍）、竞名不改矢量 PDF（违反既定决策）、ClassBlock 不降渲染倍率（掉打印清晰度）——这类「测过但不做」的结论同样记进 `.memory/17`，避免下一轮重复试错。
+- **验证**：性能轮提交前必须通过 `dotnet build TeachCraft.slnx -c Release --no-incremental`（0 警告 0 错误）、三个测试工程全量（本机常驻实例时按既有口径排除 `SingleInstanceSignalTests`）与 PerfBench 全量 32/32。
