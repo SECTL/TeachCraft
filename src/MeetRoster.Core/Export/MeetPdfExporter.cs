@@ -101,9 +101,28 @@ public static class MeetPdfExporter
         MeetProject project, IReadOnlyList<ClassExportSummary> summaries, MeetExportOptions options)
     {
         var pages = BuildPages(project, summaries, options);
-        return pages
-            .Select(page => RenderPage(page, project, summaries, options, pages.Count))
-            .ToList();
+        return RenderPagesParallel(pages, (page, _) =>
+            RenderPage(page, project, summaries, options, pages.Count));
+    }
+
+    /// <summary>
+    /// 逐页渲染互不共享画布（每页各自建 surface / 字体 / 画笔），按页并行即可。
+    /// 上限 8 路：1.8 倍画布单页约 18MB，再高只会把内存顶上去而收益递减。
+    /// </summary>
+    private static List<byte[]> RenderPagesParallel<T>(IReadOnlyList<T> pages, Func<T, int, byte[]> render)
+    {
+        var images = new byte[pages.Count][];
+        if (pages.Count == 0) return [];
+        if (pages.Count == 1)
+        {
+            images[0] = render(pages[0], 0);
+            return images.ToList();
+        }
+
+        Parallel.For(0, pages.Count,
+            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 8) },
+            index => images[index] = render(pages[index], index));
+        return images.ToList();
     }
 
     /// <summary>卡片版式的 A4 画布高：与表格版式同一常量，铺进 A4 的缩放比才一致。</summary>
@@ -129,15 +148,13 @@ public static class MeetPdfExporter
 
         var pages = BuildCardPageSections(project, summaries, options);
 
-        return pages
-            .Select((sections, index) => MeetCardRenderer.Render(
-                document,
-                sections,
-                includeHeader: index == 0,
-                footerLeft,
-                $"共 {pages.Count} 页 · 第 {index + 1} 页",
-                CardPageHeight))
-            .ToList();
+        return RenderPagesParallel(pages, (sections, index) => MeetCardRenderer.Render(
+            document,
+            sections,
+            includeHeader: index == 0,
+            footerLeft,
+            $"共 {pages.Count} 页 · 第 {index + 1} 页",
+            CardPageHeight));
     }
 
     /// <summary>
@@ -695,7 +712,7 @@ public static class MeetPdfExporter
         var pixelHeight = (int)Math.Ceiling(PageHeight * scale);
 
         using var surface = SKSurface.Create(
-            new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+            new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Opaque));
         if (surface is null)
             throw new InvalidOperationException("导出画布创建失败，请重试。");
 

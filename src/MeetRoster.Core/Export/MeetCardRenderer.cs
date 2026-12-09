@@ -156,7 +156,7 @@ public static class MeetCardRenderer
         var pixelHeight = (int)Math.Ceiling(pageHeight * scale);
 
         using var surface = SKSurface.Create(
-            new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+            new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Opaque));
         if (surface is null)
             throw new InvalidOperationException("导出画布创建失败，请重试。");
 

@@ -70,7 +70,7 @@ public static class TimetableRenderer
         }
 
         cancellationToken.ThrowIfCancellationRequested();
-        using var surface = SKSurface.Create(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Premul));
+        using var surface = SKSurface.Create(new SKImageInfo(pixelWidth, pixelHeight, SKColorType.Rgba8888, SKAlphaType.Opaque));
         if (surface is null)
             throw new ClassBlockException("导出画布创建失败，请重试。");
 
