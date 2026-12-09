@@ -25,14 +25,20 @@ public static class ExcelClassSplitter
 
     public static string Split(string input, string outputDirectory)
     {
-        var preview = Inspect(input);
-        return SplitSelected(input, outputDirectory, preview);
+        // 一次读完就够：早先先 Inspect 再 SplitSelected，同一份工作簿被完整读了两遍。
+        if (!File.Exists(input)) throw new ToolboxException("找不到 Excel 文件，请重新选择。");
+        var (table, preview) = PickBest(ReadTables(input));
+        return WriteClasses(table, outputDirectory, preview);
     }
 
     public static ExcelClassSplitPreview Inspect(string input)
     {
         if (!File.Exists(input)) throw new ToolboxException("找不到 Excel 文件，请重新选择。");
-        var tables = ReadTables(input);
+        return PickBest(ReadTables(input)).Preview;
+    }
+
+    private static (DataTable Table, ExcelClassSplitPreview Preview) PickBest(IReadOnlyList<DataTable> tables)
+    {
         var candidates = FindCandidates(tables);
         if (candidates.Count == 0)
             throw new ToolboxException("没有找到可用的班级列。请确认表头包含「班级」「班别」「行政班」或 Class。");
@@ -41,7 +47,8 @@ public static class ExcelClassSplitter
         if (best.Length != 1)
             throw new ToolboxException("检测到多个同样可信的班级列，请先整理工作簿后再拆分，避免分错班。");
 
-        return ToPreview(best[0].Table, best[0].HeaderRow, best[0].Column);
+        var candidate = best[0];
+        return (candidate.Table, ToPreview(candidate.Table, candidate.HeaderRow, candidate.Column));
     }
 
     public static IReadOnlyList<ExcelClassSplitPreview> InspectCandidates(string input)
@@ -61,12 +68,12 @@ public static class ExcelClassSplitter
             candidate.SheetName == preview.SheetName && candidate.HeaderRow == preview.HeaderRow
             && candidate.ClassColumn == preview.ClassColumn);
         if (selected is null) throw new ToolboxException("所选班级列已失效，请重新选择工作簿。");
-        return SplitSelected(input, outputDirectory, ToPreview(selected.Table, selected.HeaderRow, selected.ClassColumn));
+        return WriteClasses(selected.Table, outputDirectory,
+            ToPreview(selected.Table, selected.HeaderRow, selected.ClassColumn));
     }
 
-    private static string SplitSelected(string input, string outputDirectory, ExcelClassSplitPreview preview)
+    private static string WriteClasses(DataTable table, string outputDirectory, ExcelClassSplitPreview preview)
     {
-        var table = ReadTable(input, preview.SheetName);
         Directory.CreateDirectory(outputDirectory);
         var targets = preview.ClassNames
             .Select(className => Path.Combine(outputDirectory, SanitizeFileName(className) + ".xlsx"))
@@ -77,13 +84,19 @@ public static class ExcelClassSplitter
         if (existing is not null)
             throw new ToolboxException($"输出文件夹中已有「{Path.GetFileName(existing)}」，为避免覆盖请换一个文件夹。");
 
+        // 每行属于哪个班只算一次：按班级逐个重算意味着同一格的正则归一化要跑 N 遍
+        // （20 个班 × 3,000 行 = 60,000 次），拆分耗时与分配的大头都在这里。
+        var rowClasses = new string?[table.Rows.Count];
+        for (var row = 0; row < table.Rows.Count; row++)
+            rowClasses[row] = NormalizeClassName(Cell(table, row, preview.ClassColumn));
+
         var written = 0;
         for (var index = 0; index < preview.ClassNames.Count; index++)
         {
             var className = preview.ClassNames[index];
             using var classBook = new XLWorkbook();
             var sheet = classBook.AddWorksheet(preview.SheetName);
-            CopyRows(table, sheet, preview, className);
+            CopyRows(table, sheet, preview, className, rowClasses);
             var target = targets[index];
             var temp = Path.Combine(outputDirectory, $".{Guid.NewGuid():N}.tmp.xlsx");
             classBook.SaveAs(temp);
@@ -136,12 +149,14 @@ public static class ExcelClassSplitter
             preview.ClassColumnName, preview.ClassNames, values.Length, candidate.Score, candidate.Table);
     }
 
-    private static void CopyRows(DataTable table, IXLWorksheet target, ExcelClassSplitPreview preview, string? className)
+    private static void CopyRows(
+        DataTable table, IXLWorksheet target, ExcelClassSplitPreview preview,
+        string? className, string?[] rowClasses)
     {
         var outputRow = 1;
         for (var row = 0; row < table.Rows.Count; row++)
         {
-            var value = NormalizeClassName(Cell(table, row, preview.ClassColumn));
+            var value = rowClasses[row];
             if (row > preview.HeaderRow && className is not null && !string.Equals(value, className, StringComparison.Ordinal)) continue;
             for (var column = 0; column < table.Columns.Count; column++)
                 target.Cell(outputRow, column + 1).Value = Cell(table, row, column);
@@ -164,9 +179,6 @@ public static class ExcelClassSplitter
             throw new ToolboxException(ErrorText.Describe(ex, "读取这份 Excel"));
         }
     }
-
-    private static DataTable ReadTable(string path, string sheetName) =>
-        ReadTables(path).First(t => t.TableName == sheetName);
 
     private static IEnumerable<string> Values(DataTable table, int column, int start) =>
         Enumerable.Range(start, Math.Max(0, table.Rows.Count - start)).Select(row => Cell(table, row, column));

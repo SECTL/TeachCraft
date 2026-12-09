@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using SkiaSharp;
 using TeachCraft.Shared;
 
@@ -107,7 +108,7 @@ public static class ImageToolbox
             canvas.Clear(SKColors.Transparent);
             canvas.DrawBitmap(source, 0, 0);
 
-            using var typeface = ResolveCjkTypeface(SKFontStyle.Bold);
+            var typeface = ResolveCjkTypeface(SKFontStyle.Bold);
             var fontSize = Math.Max(13f, (float)(source.Width * 0.032 * Math.Clamp(scale, 0.4, 4.0)));
             using var font = new SKFont(typeface, fontSize);
             textWidth = font.MeasureText(text);
@@ -324,7 +325,17 @@ public static class ImageToolbox
         return count == 0 || total / count > 145;
     }
 
-    internal static SKTypeface ResolveCjkTypeface(SKFontStyle style)
+    // 字体解析要逐个试候选族名，Windows 上单次 1–5ms；预览每帧要两种字重，
+    // 不缓存的话奖状拖动与水印预览每帧都白付一次系统字体查找。
+    private static readonly ConcurrentDictionary<SKFontStyle, SKTypeface> CjkTypefaceCache = new();
+
+    /// <summary>
+    /// 返回共享的中文字体对象；调用方**不得** Dispose（缓存持有它到进程结束）。
+    /// </summary>
+    internal static SKTypeface ResolveCjkTypeface(SKFontStyle style) =>
+        CjkTypefaceCache.GetOrAdd(style, static s => ResolveCjkTypefaceCore(s));
+
+    private static SKTypeface ResolveCjkTypefaceCore(SKFontStyle style)
     {
         var candidates = OperatingSystem.IsWindows()
             ? new[] { "Microsoft YaHei", "DengXian", "SimHei", "SimSun" }
@@ -352,6 +363,59 @@ public static class ImageToolbox
     /// ③解码走 <see cref="Load"/> 的 EXIF 摆正路径（<see cref="ApplyOrientation"/>），
     ///   竖拍手机照片的预览不再横躺。
     /// </summary>
+    // 滑块拖动时预览按帧重画：原图解码 + 立方缩放 + 亮度采样每帧都要重做一遍。
+    // 按「路径 + 修改时间 + 长度 + 预览宽」缓存一份缩好的底图，帧内只剩贴图、写字与编码。
+    private sealed record WatermarkPreviewSource(SKBitmap Scaled, int OriginalWidth, bool IsLight);
+
+    private static readonly object WatermarkPreviewGate = new();
+    private static WatermarkPreviewSource? _watermarkPreviewSource;
+    private static string? _watermarkPreviewKey;
+
+    private static WatermarkPreviewSource? ResolveWatermarkPreviewSource(string path, int previewWidth)
+    {
+        string key;
+        try
+        {
+            var info = new FileInfo(path);
+            key = $"{info.FullName}|{info.LastWriteTimeUtc.Ticks}|{info.Length}|{previewWidth}";
+        }
+        catch (Exception)
+        {
+            key = $"{path}|{previewWidth}";
+        }
+
+        if (_watermarkPreviewSource is not null
+            && string.Equals(_watermarkPreviewKey, key, StringComparison.Ordinal))
+            return _watermarkPreviewSource;
+
+        SKBitmap source;
+        try
+        {
+            source = Load(path);
+        }
+        catch (ToolboxException)
+        {
+            return null;
+        }
+
+        using (source)
+        {
+            if (source.Width <= 0 || source.Height <= 0) return null;
+            var width = Math.Max(1, previewWidth);
+            var height = Math.Max(1, (int)Math.Round(source.Height * (width / (double)source.Width)));
+            var resized = source.Resize(
+                new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul),
+                new SKSamplingOptions(SKCubicResampler.Mitchell));
+            if (resized is null) return null;
+
+            var resolved = new WatermarkPreviewSource(resized, source.Width, IsLightImage(source));
+            _watermarkPreviewSource?.Scaled.Dispose();
+            _watermarkPreviewSource = resolved;
+            _watermarkPreviewKey = key;
+            return resolved;
+        }
+    }
+
     public static byte[]? RenderWatermarkPreview(
         string inputPath,
         string text,
@@ -362,29 +426,16 @@ public static class ImageToolbox
     {
         if (!File.Exists(inputPath)) return null;
 
-        SKBitmap source;
-        try
+        lock (WatermarkPreviewGate)
         {
-            source = Load(inputPath);
-        }
-        catch (ToolboxException)
-        {
+            var cached = ResolveWatermarkPreviewSource(inputPath, previewWidth);
             // 预览只是辅助：读不了的图保持「预览暂不可用」，不把异常抛给界面。
-            return null;
-        }
+            if (cached is null) return null;
 
-        using (source)
-        {
-            var width = Math.Max(1, previewWidth);
-            // 损坏或异常图片可能解出 0 宽：除零会抛 DivideByZeroException 而不是返回 null。
-            if (source.Width <= 0 || source.Height <= 0) return null;
-            var height = Math.Max(1, (int)Math.Round(source.Height * (width / (double)source.Width)));
-            var previewRatio = width / (double)source.Width;
-
-            using var resized = source.Resize(
-                new SKImageInfo(width, height, SKColorType.Bgra8888, SKAlphaType.Premul),
-                new SKSamplingOptions(SKCubicResampler.Mitchell));
-            if (resized is null) return null;
+            var resized = cached.Scaled;
+            var width = resized.Width;
+            var height = resized.Height;
+            var previewRatio = width / (double)cached.OriginalWidth;
 
             using var canvasBitmap = new SKBitmap(resized.Info);
             using (var canvas = new SKCanvas(canvasBitmap))
@@ -394,10 +445,10 @@ public static class ImageToolbox
 
                 if (!string.IsNullOrWhiteSpace(text))
                 {
-                    using var typeface = ResolveCjkTypeface(SKFontStyle.Bold);
+                    var typeface = ResolveCjkTypeface(SKFontStyle.Bold);
                     // 先按正式输出算字号（原图宽 × 3.2% × 缩放，13px 地板），再折算到预览宽；
                     // 小地板随预览宽等比（0.8%），只防极窄预览下字号小到画不出字形。
-                    var fullFontSize = Math.Max(13f, (float)(source.Width * 0.032 * Math.Clamp(scale, 0.4, 4.0)));
+                    var fullFontSize = Math.Max(13f, (float)(cached.OriginalWidth * 0.032 * Math.Clamp(scale, 0.4, 4.0)));
                     var fontSize = Math.Max(width * 0.008f, (float)(fullFontSize * previewRatio));
                     using var font = new SKFont(typeface, fontSize);
                     var metrics = font.Metrics;
@@ -413,7 +464,7 @@ public static class ImageToolbox
                     };
 
                     var alpha = (byte)Math.Clamp(opacity * 255, 8, 255);
-                    var lightImage = IsLightImage(source);
+                    var lightImage = cached.IsLight;
                     var textColor = lightImage ? new SKColor(20, 20, 19, alpha) : new SKColor(255, 255, 255, alpha);
                     var shadowColor = lightImage
                         ? new SKColor(255, 255, 255, (byte)(alpha * 0.55))
