@@ -182,8 +182,9 @@ private readonly List<ToolItemViewModel> _teachTools;
         if (shouldShow) Oobe.OpenAt(decision.StartAt);
 
         // 上次手动选过的更新源要恢复，否则每次重启都回到默认，用户的选择形同虚设。
-        _updateSource = _stateStore.Load().PreferredSource ?? UpdateSource.GitHub;
-        _updateChannel = _stateStore.Load().PreferredChannel
+        var savedState = _stateStore.Load();
+        _updateSource = savedState.PreferredSource ?? UpdateSource.GitHub;
+        _updateChannel = savedState.PreferredChannel
                          ?? UpdateChannelText.DefaultFor(_identity.Version);
 
         _appCards = CreateAppCards();
