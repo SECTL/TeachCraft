@@ -74,10 +74,13 @@ public static class HomeworkExporter
         {
             Directory.CreateDirectory(options.OutputDirectory);
 
+            // 同一份源 PDF 常被连续抽出多页：逐条重新打开会把整份文档解析上百次。
+            // 只缓存最近一份，导出是单线程顺序写，单槽就够，也不会长期占用文件句柄。
+            using var pdfSources = new PdfSourceCache();
             foreach (var entry in plan.Entries)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                WriteEntry(entry, batch, options, sources, created, writeOverride);
+                WriteEntry(entry, batch, options, sources, created, writeOverride, pdfSources);
                 written++;
                 completed++;
                 if (total > 0) progress?.Report(completed * 100 / total);
@@ -143,7 +146,8 @@ public static class HomeworkExporter
         HomeworkExportOptions options,
         IReadOnlyList<string> sources,
         List<string> created,
-        Action<HomeworkExportEntry, string>? writeOverride)
+        Action<HomeworkExportEntry, string>? writeOverride,
+        PdfSourceCache pdfSources)
     {
         var target = entry.TargetPath;
 
@@ -174,15 +178,15 @@ public static class HomeworkExporter
                     break;
 
                 case HomeworkExportEntryKind.PdfPageExtract:
-                    ExtractPdfPage(entry.SourcePath, entry.SourcePageNumber, temp);
+                    ExtractPdfPage(pdfSources, entry.SourcePath, entry.SourcePageNumber, temp);
                     break;
 
                 case HomeworkExportEntryKind.MergedPdf:
-                    WriteMergedPdf(entry, batch, temp);
+                    WriteMergedPdf(entry, batch, temp, pdfSources);
                     break;
 
                 case HomeworkExportEntryKind.GradedPage:
-                    WriteGradedPage(entry, batch, temp);
+                    WriteGradedPage(entry, batch, temp, pdfSources);
                     break;
 
                 case HomeworkExportEntryKind.MarksOverlay:
@@ -201,7 +205,8 @@ public static class HomeworkExporter
     /// 批改版导出：未批改的页与 RenameArchive 完全一致地原样输出（图片复制 / PDF 抽页），
     /// 已批改的页用与识别相同的解码上限取整页位图，再逐题画标记后编码为 PNG。
     /// </summary>
-    private static void WriteGradedPage(HomeworkExportEntry entry, HomeworkBatch batch, string target)
+    private static void WriteGradedPage(
+        HomeworkExportEntry entry, HomeworkBatch batch, string target, PdfSourceCache pdfSources)
     {
         var page = entry.PageId.HasValue
             ? batch.Pages.FirstOrDefault(p => p.Id == entry.PageId.Value)
@@ -213,7 +218,7 @@ public static class HomeworkExporter
         if (grading is null || grading.Count == 0)
         {
             if (page.Kind == HomeworkPageKind.PdfPage)
-                ExtractPdfPage(entry.SourcePath, entry.SourcePageNumber, target);
+                ExtractPdfPage(pdfSources, entry.SourcePath, entry.SourcePageNumber, target);
             else
                 File.Copy(entry.SourcePath, target, overwrite: true);
             return;
@@ -274,6 +279,36 @@ public static class HomeworkExporter
         }
     }
 
+    /// <summary>
+    /// 单槽 PDF 源文档缓存：同一份文件连续被抽页 / 合并时只解析一次。
+    /// 文档在导出结束或换源时释放，避免把源文件长期锁在打开状态。
+    /// </summary>
+    private sealed class PdfSourceCache : IDisposable
+    {
+        private string? _path;
+        private PdfDocument? _document;
+
+        public PdfDocument Open(string path)
+        {
+            if (_document is not null && string.Equals(_path, path, StringComparison.Ordinal))
+                return _document;
+
+            DisposeDocument();
+            _document = PdfReader.Open(path, PdfDocumentOpenMode.Import);
+            _path = path;
+            return _document;
+        }
+
+        public void Dispose() => DisposeDocument();
+
+        private void DisposeDocument()
+        {
+            _document?.Dispose();
+            _document = null;
+            _path = null;
+        }
+    }
+
     private static void WriteAtomically(string target, bool overwriteExisting, Action<string> writeTemp)
     {
         var dir = Path.GetDirectoryName(target);
@@ -300,9 +335,10 @@ public static class HomeworkExporter
         }
     }
 
-    private static void ExtractPdfPage(string source, int pageNumber, string target)
+    private static void ExtractPdfPage(
+        PdfSourceCache pdfSources, string source, int pageNumber, string target)
     {
-        using var src = PdfReader.Open(source, PdfDocumentOpenMode.Import);
+        var src = pdfSources.Open(source);
         if (pageNumber < 1 || pageNumber > src.PageCount)
             throw new HomeworkException(
                 $"PDF「{Path.GetFileName(source)}」没有第 {pageNumber} 页，无法提取。");
@@ -312,7 +348,8 @@ public static class HomeworkExporter
         doc.Save(target);
     }
 
-    private static void WriteMergedPdf(HomeworkExportEntry entry, HomeworkBatch batch, string target)
+    private static void WriteMergedPdf(
+        HomeworkExportEntry entry, HomeworkBatch batch, string target, PdfSourceCache pdfSources)
     {
         if (!entry.StudentId.HasValue)
             throw new HomeworkException("合并条目缺少学生信息，无法导出。");
@@ -349,7 +386,7 @@ public static class HomeworkExporter
                 }
                 else
                 {
-                    using var src = PdfReader.Open(page.SourcePath, PdfDocumentOpenMode.Import);
+                    var src = pdfSources.Open(page.SourcePath);
                     if (page.SourcePageNumber < 1 || page.SourcePageNumber > src.PageCount)
                         throw new HomeworkException(
                             $"PDF「{Path.GetFileName(page.SourcePath)}」没有第 {page.SourcePageNumber} 页，无法合并。");

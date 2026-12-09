@@ -275,4 +275,17 @@ public static class PageImageDecoder
         }
         throw new PlatformNotSupportedException("当前系统不支持 PDF 页面渲染。");
     }
+
+    /// <summary>
+    /// 整份文档逐页渲染（惰性产出，调用方逐页释放）。共用一次 PDFium 文档解析，
+    /// 避免 <see cref="RenderPdfPage"/> 在循环里为每一页重新打开文件。
+    /// </summary>
+    internal static IEnumerable<SKBitmap> RenderPdfPages(Stream stream, Range pages, PDFtoImage.RenderOptions options)
+    {
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+        {
+            return PDFtoImage.Conversion.ToImages(stream, pages, leaveOpen: true, password: null, options: options);
+        }
+        throw new PlatformNotSupportedException("当前系统不支持 PDF 页面渲染。");
+    }
 }

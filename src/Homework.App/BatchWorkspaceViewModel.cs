@@ -1908,9 +1908,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             .OrderBy(p => p.Index)
             .Select(p =>
             {
-                var thumb = FindThumbnail(_cache, p);
-                if (string.IsNullOrEmpty(thumb) && existingThumbs.TryGetValue(p.Id, out var preserved))
-                    thumb = preserved;
+                // 先用上一轮已知的路径，避免每次刷新都对每页做一次目录枚举；
+                // 文件可能已被回滚删除，所以仍要确认存在再复用。
+                var thumb = existingThumbs.TryGetValue(p.Id, out var preserved) && File.Exists(preserved)
+                    ? preserved
+                    : FindThumbnail(_cache, p);
                 return new PageItemViewModel(
                     p,
                     p.StudentId.HasValue && studentById.TryGetValue(p.StudentId.Value, out var s) ? s : null,

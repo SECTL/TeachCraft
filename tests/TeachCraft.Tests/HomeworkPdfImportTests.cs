@@ -82,6 +82,42 @@ public sealed class HomeworkPdfImportTests : IDisposable
     }
 
     [Fact]
+    public void ImportPdf_Thumbnails_AreCappedAtThumbnailEdgeAndMatchPageSize()
+    {
+        var pdf = MakePdf("thumb.pdf", 3);
+        var batch = HomeworkBatch.Create("作业");
+        using var cache = NewCache();
+
+        PageImporter.ImportPdf(batch, pdf, cache, 150, null, CancellationToken.None, out _);
+
+        var thumbs = Directory.GetFiles(cache.SessionDirectory, "*.png")
+            .OrderBy(p => p, StringComparer.Ordinal)
+            .ToArray();
+        Assert.Equal(3, thumbs.Length);
+        for (var i = 0; i < batch.Pages.Count; i++)
+        {
+            var page = batch.Pages[i];
+            var (width, height) = ReadPngSize(thumbs[i]);
+            Assert.Equal(page.PixelWidth, width);
+            Assert.Equal(page.PixelHeight, height);
+            Assert.True(Math.Max(width, height) <= 900,
+                $"缩略图长边应压到 900 以内，实际 {width}x{height}");
+        }
+    }
+
+    private static (int Width, int Height) ReadPngSize(string path)
+    {
+        using var stream = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[24];
+        Assert.Equal(24, stream.Read(header));
+        Assert.Equal(0x89, header[0]);
+        Assert.Equal((byte)'P', header[1]);
+        var width = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header.Slice(16, 4));
+        var height = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(header.Slice(20, 4));
+        return (width, height);
+    }
+
+    [Fact]
     public void ImportPdf_ExistingPages_ArePreserved()
     {
         var pdf = MakePdf("two.pdf", 2);

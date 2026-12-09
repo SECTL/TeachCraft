@@ -13,8 +13,12 @@ public static class PageImporter
 {
     /// <summary>图片预览解码的较长边上限。</summary>
     private const int ImagePreviewEdge = 1600;
-    /// <summary>PDF 预览渲染的较长边上限。</summary>
-    private const int PdfPreviewEdge = 1600;
+    /// <summary>
+    /// 导入时写入会话缓存的缩略图较长边。它只服务于胶片条与高清预览到位前的首屏，
+    /// 高清预览另走 <see cref="RenderPreview"/>（1600 起、按显示尺寸量化），
+    /// 所以不必按高清尺寸逐页编码——900 边把每页 PNG 编码从约 30ms 降到约 9ms。
+    /// </summary>
+    private const int PdfThumbnailEdge = 900;
     /// <summary>PDF 渲染 DPI 上限。</summary>
     private const int MaxPdfDpi = 150;
 
@@ -178,28 +182,33 @@ public static class PageImporter
                 throw new PlatformNotSupportedException("当前系统不支持 PDF 页面渲染。");
 
             using var stream = File.OpenRead(path);
-            for (var i = 0; i < pageCount; i++)
+            var renderDpi = ComputeThumbnailDpi(previewDpi, maxPoints);
+            var rendered = 0;
+
+            // 一份文档只解析一次：逐页调用 ToImage 会让 PDFium 每页重新打开整份文件，
+            // 100 页时仅重复解析就占掉约一半渲染时间。ToImages 逐页惰性产出，内存仍是一页的量。
+            foreach (var bitmap in PageImageDecoder.RenderPdfPages(
+                         stream, 0..pageCount,
+                         new PDFtoImage.RenderOptions { Dpi = renderDpi }))
             {
                 if (token.IsCancellationRequested)
                 {
+                    bitmap.Dispose();
                     Rollback();
                     warns.Add("已取消导入，这份 PDF 的页面已全部移除。");
                     return Array.Empty<string>();
                 }
 
-                var pageNumber = i + 1;
-                SKBitmap? bitmap = null;
+                var pageNumber = rendered + 1;
+                SKBitmap? capped = null;
                 try
                 {
-                    var dpi = ComputePreviewDpi(previewDpi, maxPoints[i]);
-                    bitmap = PageImageDecoder.RenderPdfPage(
-                        stream, i, new PDFtoImage.RenderOptions { Dpi = dpi });
-                    bitmap = CapLongEdge(bitmap, PdfPreviewEdge);
+                    capped = CapLongEdge(bitmap, PdfThumbnailEdge);
 
-                    var hash = PageImageDecoder.ComputeContentHash(bitmap);
+                    var hash = PageImageDecoder.ComputeContentHash(capped);
                     var ok = batch.TryAddPage(
                         path, HomeworkPageKind.PdfPage, pageNumber, hash,
-                        bitmap.Width, bitmap.Height, out var page, out var error);
+                        capped.Width, capped.Height, out var page, out var error);
                     if (!ok)
                     {
                         warns.Add($"第 {pageNumber} 页未加入：{error}");
@@ -207,15 +216,25 @@ public static class PageImporter
                     else
                     {
                         added.Add(page!.Id.ToString());
-                        savedThumbs.Add(cache.SaveThumbnail(path, pageNumber, bitmap));
+                        savedThumbs.Add(cache.SaveThumbnail(path, pageNumber, capped));
                     }
                 }
                 finally
                 {
-                    bitmap?.Dispose();
+                    // CapLongEdge 成功时会释放传入位图并返回新位图；失败时原样返回。
+                    (capped ?? bitmap).Dispose();
+                    if (capped is not null && !ReferenceEquals(capped, bitmap)) bitmap.Dispose();
                 }
 
-                progress?.Report((i + 1) * 100 / pageCount);
+                rendered++;
+                progress?.Report(rendered * 100 / pageCount);
+            }
+
+            if (rendered != pageCount)
+            {
+                Rollback();
+                warns.Add($"这份 PDF 只渲染出 {rendered}/{pageCount} 页，已全部移除。");
+                return Array.Empty<string>();
             }
 
             return added;
@@ -239,11 +258,17 @@ public static class PageImporter
         }
     }
 
-    /// <summary>按页面物理尺寸把 DPI 压到长边不超过上限，且不超过 150。</summary>
-    private static int ComputePreviewDpi(int requestedDpi, double maxPoint)
+    /// <summary>
+    /// 按最大页面尺寸把缩略图 DPI 压到长边不超过 <see cref="PdfThumbnailEdge"/>，且不超过 150。
+    /// 整份文档共用一个 DPI；比最大页更小的页面自然得到更小的位图，长边护栏仍逐页兜底。
+    /// </summary>
+    private static int ComputeThumbnailDpi(int requestedDpi, IReadOnlyList<double> maxPoints)
     {
         var baseDpi = Math.Clamp(requestedDpi, 24, MaxPdfDpi);
-        var byEdge = maxPoint > 0 ? PdfPreviewEdge * 72.0 / maxPoint : baseDpi;
+        var maxPoint = 0.0;
+        for (var i = 0; i < maxPoints.Count; i++)
+            maxPoint = Math.Max(maxPoint, maxPoints[i]);
+        var byEdge = maxPoint > 0 ? PdfThumbnailEdge * 72.0 / maxPoint : baseDpi;
         return (int)Math.Clamp(Math.Min(baseDpi, byEdge), 12, MaxPdfDpi);
     }
 
