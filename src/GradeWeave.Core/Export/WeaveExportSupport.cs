@@ -256,3 +256,389 @@ internal sealed class SheetNameAllocator
         return text;
     }
 }
+
+/// <summary>单次导出共享的工程索引，避免 ~88 张工作表重复线性扫描课程、分工与活动。</summary>
+internal sealed class WeaveExportIndex
+{
+    private readonly Dictionary<string, (string Bare, string WithSuffix)> _groupLayerTexts = new(StringComparer.Ordinal);
+
+    public WeaveProject Project { get; }
+    public Dictionary<string, SchoolClass> ClassesById { get; }
+    public Dictionary<string, Subject> SubjectsById { get; }
+    public Dictionary<string, Teacher> TeachersById { get; }
+    public Dictionary<string, Teacher> TeachersByNormalizedName { get; }
+    public Dictionary<string, LayeredClassGroup> LayeredGroupsById { get; }
+    public HashSet<string> HeadTeacherNames { get; }
+    public Dictionary<string, string> ShortClassNames { get; }
+    public Dictionary<(string ClassId, int Day, int Period), LessonPlacement> FirstClassLesson { get; }
+    public Dictionary<(string ClassId, int Day, int Period), List<LessonPlacement>> ClassSlotLessons { get; }
+    public Dictionary<(string TeacherId, int Day, int Period), List<LessonPlacement>> TeacherSlotLessons { get; }
+    public Dictionary<string, int> ClassPlacedCounts { get; }
+    public Dictionary<string, int> TeacherPlacedCounts { get; }
+    public Dictionary<string, int> ClassRequiredHours { get; }
+    public Dictionary<(string ClassId, string SubjectId), string> AssignmentCellTexts { get; }
+    public Dictionary<string, HashSet<string>> TeacherIdsBySubject { get; }
+    public Dictionary<string, int> TeacherRequiredHours { get; }
+    public Dictionary<string, List<string>> TeacherSubjectNames { get; }
+    public Dictionary<string, List<string>> TeacherClassIds { get; }
+    public HashSet<(string TeacherId, string SubjectId)> TeacherSubjectPairs { get; }
+    public Dictionary<string, string> TeacherFirstSubjectId { get; }
+    public Dictionary<(string ClassId, int Day, int Period), string> OverlayTextBySlot { get; }
+
+    public WeaveExportIndex(WeaveProject project)
+    {
+        Project = project;
+        ClassesById = new Dictionary<string, SchoolClass>(project.Classes.Count, StringComparer.Ordinal);
+        ShortClassNames = new Dictionary<string, string>(project.Classes.Count, StringComparer.Ordinal);
+        HeadTeacherNames = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < project.Classes.Count; i++)
+        {
+            var cls = project.Classes[i];
+            if (ClassesById.TryAdd(cls.Id, cls))
+                ShortClassNames[cls.Id] = WeaveExportSupport.ShortClassName(cls.Name);
+            if (!string.IsNullOrEmpty(cls.HeadTeacher))
+                HeadTeacherNames.Add(cls.HeadTeacher);
+        }
+
+        SubjectsById = new Dictionary<string, Subject>(project.Subjects.Count, StringComparer.Ordinal);
+        for (var i = 0; i < project.Subjects.Count; i++)
+        {
+            var subject = project.Subjects[i];
+            SubjectsById.TryAdd(subject.Id, subject);
+        }
+
+        TeachersById = new Dictionary<string, Teacher>(project.Teachers.Count, StringComparer.Ordinal);
+        TeachersByNormalizedName = new Dictionary<string, Teacher>(project.Teachers.Count, StringComparer.Ordinal);
+        for (var i = 0; i < project.Teachers.Count; i++)
+        {
+            var teacher = project.Teachers[i];
+            TeachersById.TryAdd(teacher.Id, teacher);
+            var normalized = WeaveDefaults.NormalizeTeacherName(teacher.Name);
+            TeachersByNormalizedName.TryAdd(normalized, teacher);
+        }
+
+        LayeredGroupsById = new Dictionary<string, LayeredClassGroup>(project.LayeredGroups.Count, StringComparer.Ordinal);
+        for (var i = 0; i < project.LayeredGroups.Count; i++)
+        {
+            var group = project.LayeredGroups[i];
+            LayeredGroupsById.TryAdd(group.Id, group);
+        }
+
+        FirstClassLesson = new Dictionary<(string ClassId, int Day, int Period), LessonPlacement>(project.Lessons.Count);
+        ClassSlotLessons = new Dictionary<(string ClassId, int Day, int Period), List<LessonPlacement>>(project.Lessons.Count);
+        TeacherSlotLessons = new Dictionary<(string TeacherId, int Day, int Period), List<LessonPlacement>>(project.Lessons.Count);
+        ClassPlacedCounts = new Dictionary<string, int>(project.Classes.Count, StringComparer.Ordinal);
+        TeacherPlacedCounts = new Dictionary<string, int>(project.Teachers.Count, StringComparer.Ordinal);
+        var seenTeacherSlots = new HashSet<(string TeacherId, bool IsGroup, string ScopeId, int Day, int Period, string LayerName)>();
+
+        for (var i = 0; i < project.Lessons.Count; i++)
+        {
+            var lesson = project.Lessons[i];
+            var classKey = (lesson.ClassId, lesson.DayIndex, lesson.Period);
+            FirstClassLesson.TryAdd(classKey, lesson);
+
+            if (!ClassSlotLessons.TryGetValue(classKey, out var classList))
+            {
+                classList = [];
+                ClassSlotLessons[classKey] = classList;
+            }
+            classList.Add(lesson);
+
+            if (lesson.TeacherId is not null)
+            {
+                var teacherKey = (lesson.TeacherId, lesson.DayIndex, lesson.Period);
+                if (!TeacherSlotLessons.TryGetValue(teacherKey, out var teacherList))
+                {
+                    teacherList = [];
+                    TeacherSlotLessons[teacherKey] = teacherList;
+                }
+                teacherList.Add(lesson);
+            }
+
+            if (!lesson.IsActivity)
+            {
+                ClassPlacedCounts[lesson.ClassId] = ClassPlacedCounts.GetValueOrDefault(lesson.ClassId) + 1;
+
+                if (lesson.TeacherId is not null)
+                {
+                    var dedupKey = lesson.IsLayered && !string.IsNullOrWhiteSpace(lesson.GroupId)
+                        ? (lesson.TeacherId, true, lesson.GroupId, lesson.DayIndex, lesson.Period, lesson.LayerName)
+                        : (lesson.TeacherId, false, lesson.ClassId, lesson.DayIndex, lesson.Period, string.Empty);
+
+                    if (seenTeacherSlots.Add(dedupKey))
+                        TeacherPlacedCounts[lesson.TeacherId] = TeacherPlacedCounts.GetValueOrDefault(lesson.TeacherId) + 1;
+                }
+            }
+        }
+
+        ClassRequiredHours = new Dictionary<string, int>(project.Classes.Count, StringComparer.Ordinal);
+        TeacherIdsBySubject = new Dictionary<string, HashSet<string>>(project.Subjects.Count, StringComparer.Ordinal);
+        TeacherRequiredHours = new Dictionary<string, int>(project.Teachers.Count, StringComparer.Ordinal);
+        TeacherSubjectNames = new Dictionary<string, List<string>>(project.Teachers.Count, StringComparer.Ordinal);
+        TeacherClassIds = new Dictionary<string, List<string>>(project.Teachers.Count, StringComparer.Ordinal);
+        TeacherSubjectPairs = new HashSet<(string TeacherId, string SubjectId)>();
+        TeacherFirstSubjectId = new Dictionary<string, string>(project.Teachers.Count, StringComparer.Ordinal);
+
+        var assignmentTeachers = new Dictionary<(string ClassId, string SubjectId), List<string>>();
+        for (var i = 0; i < project.Assignments.Count; i++)
+        {
+            var a = project.Assignments[i];
+            ClassRequiredHours[a.ClassId] = ClassRequiredHours.GetValueOrDefault(a.ClassId) + a.WeeklyHours;
+
+            if (!TeacherIdsBySubject.TryGetValue(a.SubjectId, out var subjectTeacherSet))
+            {
+                subjectTeacherSet = new HashSet<string>(StringComparer.Ordinal);
+                TeacherIdsBySubject[a.SubjectId] = subjectTeacherSet;
+            }
+            subjectTeacherSet.Add(a.TeacherId);
+
+            if (TeachersById.TryGetValue(a.TeacherId, out var teacher) && !string.IsNullOrWhiteSpace(teacher.Name))
+            {
+                var pair = (a.ClassId, a.SubjectId);
+                if (!assignmentTeachers.TryGetValue(pair, out var names))
+                {
+                    names = [];
+                    assignmentTeachers[pair] = names;
+                }
+                if (!names.Contains(teacher.Name))
+                    names.Add(teacher.Name);
+            }
+
+            if (a.TeacherId is not null)
+            {
+                TeacherRequiredHours[a.TeacherId] = TeacherRequiredHours.GetValueOrDefault(a.TeacherId) + a.WeeklyHours;
+                TeacherSubjectPairs.Add((a.TeacherId, a.SubjectId));
+                TeacherFirstSubjectId.TryAdd(a.TeacherId, a.SubjectId);
+
+                if (SubjectsById.TryGetValue(a.SubjectId, out var subj) && !string.IsNullOrWhiteSpace(subj.Name))
+                {
+                    if (!TeacherSubjectNames.TryGetValue(a.TeacherId, out var subNames))
+                    {
+                        subNames = [];
+                        TeacherSubjectNames[a.TeacherId] = subNames;
+                    }
+                    if (!subNames.Contains(subj.Name))
+                        subNames.Add(subj.Name);
+                }
+
+                if (ClassesById.ContainsKey(a.ClassId))
+                {
+                    if (!TeacherClassIds.TryGetValue(a.TeacherId, out var classList))
+                    {
+                        classList = [];
+                        TeacherClassIds[a.TeacherId] = classList;
+                    }
+                    if (!classList.Contains(a.ClassId))
+                        classList.Add(a.ClassId);
+                }
+            }
+        }
+
+        AssignmentCellTexts = new Dictionary<(string ClassId, string SubjectId), string>(assignmentTeachers.Count);
+        foreach (var (pair, names) in assignmentTeachers)
+            AssignmentCellTexts[pair] = string.Join("、", names);
+
+        OverlayTextBySlot = new Dictionary<(string ClassId, int Day, int Period), string>();
+        if (project.Activities.Count > 0)
+        {
+            var overlayLists = new Dictionary<(string ClassId, int Day, int Period), List<string>>();
+            for (var i = 0; i < project.Activities.Count; i++)
+            {
+                var activity = project.Activities[i];
+                if (activity.Mode != ActivityMode.Overlay) continue;
+
+                var itemText = $"{activity.Name} {ActivityResolver.TimeText(activity)}";
+                if (string.IsNullOrWhiteSpace(itemText)) continue;
+
+                var periods = ActivityResolver.ResolvePeriods(project, activity);
+                if (periods.Count == 0) continue;
+
+                if (activity.ClassIds.Count == 0)
+                {
+                    for (var c = 0; c < project.Classes.Count; c++)
+                    {
+                        var classId = project.Classes[c].Id;
+                        AddOverlayPeriods(overlayLists, classId, activity.DayIndex, periods, itemText);
+                    }
+                }
+                else
+                {
+                    var seenClasses = new HashSet<string>(StringComparer.Ordinal);
+                    for (var c = 0; c < activity.ClassIds.Count; c++)
+                    {
+                        var classId = activity.ClassIds[c];
+                        if (seenClasses.Add(classId))
+                            AddOverlayPeriods(overlayLists, classId, activity.DayIndex, periods, itemText);
+                    }
+                }
+            }
+
+            foreach (var (slotKey, items) in overlayLists)
+                OverlayTextBySlot[slotKey] = string.Join("\n", items);
+        }
+    }
+
+    private static void AddOverlayPeriods(
+        Dictionary<(string ClassId, int Day, int Period), List<string>> overlayLists,
+        string classId,
+        int dayIndex,
+        List<int> periods,
+        string itemText)
+    {
+        for (var p = 0; p < periods.Count; p++)
+        {
+            var slotKey = (classId, dayIndex, periods[p]);
+            if (!overlayLists.TryGetValue(slotKey, out var items))
+            {
+                items = [];
+                overlayLists[slotKey] = items;
+            }
+            if (!items.Contains(itemText))
+                items.Add(itemText);
+        }
+    }
+
+    public LessonPlacement? LessonAt(string classId, int dayIndex, int period) =>
+        FirstClassLesson.GetValueOrDefault((classId, dayIndex, period));
+
+    public string CellText(string classId, int dayIndex, int period, LessonPlacement? lesson)
+    {
+        var text = LessonCell(lesson);
+        if (OverlayTextBySlot.Count == 0) return text;
+        if (!OverlayTextBySlot.TryGetValue((classId, dayIndex, period), out var overlayText) ||
+            overlayText.Length == 0)
+            return text;
+
+        return text.Length == 0 ? overlayText : $"{text}\n{overlayText}";
+    }
+
+    public string LessonCell(LessonPlacement? lesson)
+    {
+        if (lesson is null) return string.Empty;
+
+        if (lesson.IsActivity)
+        {
+            var activityHead = string.IsNullOrWhiteSpace(lesson.ActivityName) ? "活动" : lesson.ActivityName;
+            var teacher = TeachersById.TryGetValue(lesson.TeacherId, out var actTeacher) ? actTeacher.Name : string.Empty;
+            var second = string.IsNullOrWhiteSpace(lesson.ActivityTime)
+                ? teacher
+                : teacher.Length == 0
+                    ? lesson.ActivityTime
+                    : $"{lesson.ActivityTime} · {teacher}";
+            return second.Length == 0 ? activityHead : $"{activityHead}\n{second}";
+        }
+
+        var subject = SubjectsById.TryGetValue(lesson.SubjectId, out var subj) ? subj.Name : string.Empty;
+        var layer = LayerText(lesson, withSuffix: false);
+        var teacherName = TeachersById.TryGetValue(lesson.TeacherId, out var t) ? t.Name : string.Empty;
+
+        var head = subject;
+        if (layer.Length > 0) head = head.Length > 0 ? $"{head} {layer}" : layer;
+        if (head.Length == 0) head = teacherName;
+
+        if (teacherName.Length == 0 || teacherName == head) return head;
+        return $"{head}\n{teacherName}";
+    }
+
+    public string LayerText(LessonPlacement lesson, bool withSuffix)
+    {
+        if (!WeaveExportSupport.IsLayered(lesson)) return string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(lesson.GroupId) &&
+            LayeredGroupsById.TryGetValue(lesson.GroupId, out var group))
+        {
+            if (!_groupLayerTexts.TryGetValue(lesson.GroupId, out var cached))
+            {
+                var names = new List<string>(group.Layers.Count);
+                for (var i = 0; i < group.Layers.Count; i++)
+                {
+                    var n = group.Layers[i].Name;
+                    if (!string.IsNullOrWhiteSpace(n)) names.Add(n);
+                }
+
+                if (names.Count == 0)
+                {
+                    cached = (string.Empty, string.Empty);
+                }
+                else
+                {
+                    var hasSuffix = false;
+                    for (var i = 0; i < names.Count; i++)
+                    {
+                        if (names[i].EndsWith("层", StringComparison.Ordinal))
+                        {
+                            hasSuffix = true;
+                            names[i] = names[i][..^1];
+                        }
+                    }
+                    var joined = string.Join("/", names);
+                    cached = (joined, hasSuffix ? joined + "层" : joined);
+                }
+                _groupLayerTexts[lesson.GroupId] = cached;
+            }
+
+            var fromGroup = withSuffix ? cached.WithSuffix : cached.Bare;
+            if (fromGroup.Length > 0) return fromGroup;
+        }
+
+        if (string.IsNullOrWhiteSpace(lesson.LayerName)) return string.Empty;
+        var bare = lesson.LayerName.EndsWith("层", StringComparison.Ordinal)
+            ? lesson.LayerName[..^1]
+            : lesson.LayerName;
+        return withSuffix && lesson.LayerName.EndsWith("层", StringComparison.Ordinal) ? bare + "层" : bare;
+    }
+
+    public string TeacherCell(LessonPlacement lesson)
+    {
+        if (lesson.IsActivity)
+            return string.IsNullOrWhiteSpace(lesson.ActivityName) ? "活动" : lesson.ActivityName;
+
+        var className = ClassesById.TryGetValue(lesson.ClassId, out var cls) ? cls.Name : "未知班级";
+        if (!WeaveExportSupport.IsLayered(lesson)) return className;
+
+        var layer = TeacherLayerName(lesson);
+        if (layer.Length == 0) layer = LayerText(lesson, withSuffix: true);
+        var shortName = ShortClassNames.GetValueOrDefault(lesson.ClassId) ?? WeaveExportSupport.ShortClassName(className);
+        return layer.Length > 0 ? $"{shortName} {layer}" : shortName;
+    }
+
+    public string TeacherLayerName(LessonPlacement lesson)
+    {
+        if (!WeaveExportSupport.IsLayered(lesson)) return string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(lesson.GroupId) &&
+            LayeredGroupsById.TryGetValue(lesson.GroupId, out var group))
+        {
+            for (var i = 0; i < group.Layers.Count; i++)
+            {
+                var layer = group.Layers[i];
+                if (layer.TeacherId == lesson.TeacherId)
+                {
+                    if (!string.IsNullOrWhiteSpace(layer.Name)) return layer.Name;
+                    break;
+                }
+            }
+        }
+
+        return string.IsNullOrWhiteSpace(lesson.LayerName) ? string.Empty : lesson.LayerName;
+    }
+
+    public (int Placed, int Required) TeacherLoad(Teacher teacher)
+    {
+        var placed = TeacherPlacedCounts.GetValueOrDefault(teacher.Id);
+        var required = TeacherRequiredHours.GetValueOrDefault(teacher.Id);
+        if (required <= 0) required = teacher.WeeklyHours;
+        return (placed, required);
+    }
+
+    public string SubjectText(Teacher teacher)
+    {
+        if (TeacherSubjectNames.TryGetValue(teacher.Id, out var names) && names.Count > 0)
+            return string.Join("、", names);
+
+        if (!string.IsNullOrWhiteSpace(teacher.Subject))
+            return teacher.Subject;
+
+        return "—";
+    }
+}

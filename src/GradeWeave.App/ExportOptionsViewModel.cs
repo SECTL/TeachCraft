@@ -218,22 +218,32 @@ public partial class ExportOptionsViewModel : ObservableObject
 
             IsPreviewBusy = true;
 
-            // 渲染在后台线程：SkiaSharp 画布 + PNG 编码是纯 CPU 工作，不该占 UI 线程。
+            // 渲染与 PNG 解码都在后台线程：SkiaSharp 画布、PNG 编码与 Bitmap 解码都是纯 CPU 工作，不该占 UI 线程。
             var style = SelectedStyle.Style;
             var isWorkbook = IsExcel;
             var target = ResolveTarget();
-            var preview = await Task.Run(
-                () => isWorkbook
-                    ? WeaveExportPreviewRenderer.Render(_project, style)
-                    : WeaveExportPreviewRenderer.RenderSingle(_project, target.ClassId, target.TeacherId),
+            var (preview, bitmap) = await Task.Run(
+                () =>
+                {
+                    var rendered = isWorkbook
+                        ? WeaveExportPreviewRenderer.Render(_project, style)
+                        : WeaveExportPreviewRenderer.RenderSingle(_project, target.ClassId, target.TeacherId);
+                    token.ThrowIfCancellationRequested();
+                    using var stream = new MemoryStream(rendered.Png);
+                    var decoded = new Avalonia.Media.Imaging.Bitmap(stream);
+                    return (rendered, decoded);
+                },
                 token)
                 .ConfigureAwait(true);
 
-            // 期间可能已经又改过设置：这份结果作废，别覆盖更新的那张。
-            if (token.IsCancellationRequested || _isClosed) return;
+            // 期间可能已经又改过设置或关窗：这份结果作废，立即释放位图，别覆盖更新的那张。
+            if (token.IsCancellationRequested || _isClosed)
+            {
+                bitmap.Dispose();
+                return;
+            }
 
-            using var stream = new MemoryStream(preview.Png);
-            PreviewImage = new Avalonia.Media.Imaging.Bitmap(stream);
+            PreviewImage = bitmap;
             PreviewCaption = preview.Caption;
             PreviewDetail = preview.Detail;
         }

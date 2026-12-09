@@ -42,31 +42,68 @@ public static class WeaveProjectExtensions
         var teacher = project.FindTeacher(teacherId);
         if (teacher is null) return "教师不存在";
 
-        var subjectIds = project.ResearchBlocks
-            .Where(b => b.DayIndex == dayIndex && period >= b.StartPeriod && period <= b.EndPeriod)
-            .SelectMany(b => b.SubjectIds)
-            .ToHashSet(StringComparer.Ordinal);
-
-        if (subjectIds.Count > 0)
+        var researchBlocks = project.ResearchBlocks;
+        for (var i = 0; i < researchBlocks.Count; i++)
         {
-            var subjects = project.Assignments
-                .Where(a => a.TeacherId == teacherId)
-                .Select(a => a.SubjectId)
-                .Concat(project.Subjects.Where(s => s.Name == teacher.Subject).Select(s => s.Id))
-                .ToHashSet(StringComparer.Ordinal);
-            if (subjects.Overlaps(subjectIds))
-                return "学科教研";
+            var block = researchBlocks[i];
+            if (block.DayIndex != dayIndex || period < block.StartPeriod || period > block.EndPeriod)
+                continue;
+
+            var blockSubjects = block.SubjectIds;
+            for (var j = 0; j < blockSubjects.Count; j++)
+            {
+                if (TeacherHasSubjectId(project, teacher, blockSubjects[j]))
+                    return "学科教研";
+            }
         }
 
-        foreach (var block in project.MeetingBlocks.Where(b =>
-                     b.DayIndex == dayIndex && period >= b.StartPeriod && period <= b.EndPeriod))
+        var meetingBlocks = project.MeetingBlocks;
+        for (var i = 0; i < meetingBlocks.Count; i++)
         {
+            var block = meetingBlocks[i];
+            if (block.DayIndex != dayIndex || period < block.StartPeriod || period > block.EndPeriod)
+                continue;
+
             if (block.AppliesToAllTeachers) return block.Name;
-            if (block.TeacherIds.Contains(teacherId, StringComparer.Ordinal)) return block.Name;
+            if (ContainsOrdinal(block.TeacherIds, teacherId)) return block.Name;
             if (TeacherRoleMatcher.Matches(teacher.Roles, block.Roles)) return block.Name;
         }
 
         return null;
+    }
+
+    private static bool TeacherHasSubjectId(WeaveProject project, Teacher teacher, string subjectId)
+    {
+        var assignments = project.Assignments;
+        for (var i = 0; i < assignments.Count; i++)
+        {
+            var assignment = assignments[i];
+            if (assignment.TeacherId == teacher.Id &&
+                string.Equals(assignment.SubjectId, subjectId, StringComparison.Ordinal))
+                return true;
+        }
+
+        var subjects = project.Subjects;
+        for (var i = 0; i < subjects.Count; i++)
+        {
+            var subject = subjects[i];
+            if (subject.Name == teacher.Subject &&
+                string.Equals(subject.Id, subjectId, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static bool ContainsOrdinal(List<string> items, string value)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i], value, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
     }
 
     public static IEnumerable<LessonPlacement> LessonsOfTeacher(this WeaveProject project, string teacherId) =>

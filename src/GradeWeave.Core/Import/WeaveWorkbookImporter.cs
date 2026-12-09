@@ -8,9 +8,27 @@ using NPOI.SS.UserModel;
 namespace GradeWeave.Core.Import;
 
 /// <summary>读取「分工表 + 确认表 + 课程表 + 会议活动备注」结构的年级课表工作簿。</summary>
-public sealed class WeaveWorkbookImporter
+public sealed partial class WeaveWorkbookImporter
 {
     private const int MaxHeaderScanRows = 30;
+
+    [GeneratedRegex(@"[/／、]+")]
+    private static partial Regex RoleSplitRegex();
+
+    [GeneratedRegex(@"([\u4e00-\u9fa5]{2,16}?(?:初级中学|实验学校|中学|小学|学校))")]
+    private static partial Regex SchoolNameRegex();
+
+    [GeneratedRegex(@"([七八九])年级")]
+    private static partial Regex JuniorGradeRegex();
+
+    [GeneratedRegex(@"([一二三四五六七八九]|\d{1,2})\s*年级")]
+    private static partial Regex GeneralGradeRegex();
+
+    [GeneratedRegex(@"(\d{4})\s*年\s*(春季|秋季)\s*学期")]
+    private static partial Regex TermRegex();
+
+    [GeneratedRegex(@"(\d{4})\s*[-—]\s*(\d{4})\s*学年")]
+    private static partial Regex SchoolYearRegex();
 
     public WeaveImportResult Import(string path)
     {
@@ -486,7 +504,7 @@ public sealed class WeaveWorkbookImporter
     {
         if (string.IsNullOrWhiteSpace(raw)) return [];
 
-        return Regex.Split(raw, @"[/／、]+")
+        return RoleSplitRegex().Split(raw)
             .Select(WeaveImportText.Compact)
             .Where(role => role.Length > 0)
             .Distinct(StringComparer.Ordinal)
@@ -644,18 +662,15 @@ public sealed class WeaveWorkbookImporter
             .ToList();
 
         var sheet = schedule.Sheet;
+        var periodColumns = BuildPeriodColumns(schedule, sheet);
 
         foreach (var classRow in schedule.ClassRows)
         {
             for (var dayPosition = 0; dayPosition < schedule.DayStarts.Count; dayPosition++)
             {
-                var (_, dayStart) = schedule.DayStarts[dayPosition];
-                var groupEnd = DayGroupEnd(schedule.DayStarts, dayPosition, schedule.LastColumn);
-
                 for (var period = 1; period <= 7; period++)
                 {
-                    var column = FindPeriodColumn(
-                        sheet, schedule.PeriodRow, dayStart, groupEnd, period);
+                    var column = periodColumns[dayPosition * 7 + (period - 1)];
                     if (column < 1) continue;
 
                     var compact = WeaveImportText.Compact(
@@ -678,6 +693,24 @@ public sealed class WeaveWorkbookImporter
                 }
             }
         }
+    }
+
+    private static int[] BuildPeriodColumns(ScheduleLayout schedule, IXLWorksheet sheet)
+    {
+        var dayCount = schedule.DayStarts.Count;
+        var periodColumns = new int[dayCount * 7];
+        for (var dayPosition = 0; dayPosition < dayCount; dayPosition++)
+        {
+            var (_, dayStart) = schedule.DayStarts[dayPosition];
+            var groupEnd = DayGroupEnd(schedule.DayStarts, dayPosition, schedule.LastColumn);
+            for (var period = 1; period <= 7; period++)
+            {
+                periodColumns[dayPosition * 7 + (period - 1)] = FindPeriodColumn(
+                    sheet, schedule.PeriodRow, dayStart, groupEnd, period);
+            }
+        }
+
+        return periodColumns;
     }
 
     private static void EnsureScheduleClasses(
@@ -711,6 +744,8 @@ public sealed class WeaveWorkbookImporter
     {
         var sheet = schedule.Sheet;
         var aliases = BuildSubjectAliases(project);
+        var periodColumns = BuildPeriodColumns(schedule, sheet);
+        var orderedTeachers = project.Teachers.OrderByDescending(t => t.Name.Length).ToList();
 
         foreach (var classRow in schedule.ClassRows)
         {
@@ -719,13 +754,11 @@ public sealed class WeaveWorkbookImporter
 
             for (var dayPosition = 0; dayPosition < schedule.DayStarts.Count; dayPosition++)
             {
-                var (dayIndex, dayStart) = schedule.DayStarts[dayPosition];
-                var groupEnd = DayGroupEnd(schedule.DayStarts, dayPosition, schedule.LastColumn);
+                var (dayIndex, _) = schedule.DayStarts[dayPosition];
 
                 for (var period = 1; period <= 7; period++)
                 {
-                    var column = FindPeriodColumn(
-                        sheet, schedule.PeriodRow, dayStart, groupEnd, period);
+                    var column = periodColumns[dayPosition * 7 + (period - 1)];
                     if (column < 1) continue;
 
                     var raw = WeaveImportText.GetMergedText(sheet, classRow.Row, column);
@@ -743,7 +776,7 @@ public sealed class WeaveWorkbookImporter
                     var subject = MatchSubject(compact, aliases, out var rest);
                     if (subject is null)
                     {
-                        var onlyTeacher = MatchTeacher(compact, project);
+                        var onlyTeacher = MatchTeacher(compact, orderedTeachers);
                         if (onlyTeacher is not null)
                         {
                             AddScheduleLesson(project, schoolClass.Id, dayIndex, period, null, onlyTeacher, raw);
@@ -754,7 +787,7 @@ public sealed class WeaveWorkbookImporter
                         continue;
                     }
 
-                    var teacher = MatchTeacher(rest, project);
+                    var teacher = MatchTeacher(rest, orderedTeachers);
                     if (teacher is null)
                         warn($"课程表「{location}」的「{subject.Name}」未匹配到任课教师（原文：{raw.Trim()}），教师留空。");
 
@@ -824,20 +857,20 @@ public sealed class WeaveWorkbookImporter
         return null;
     }
 
-    private static Teacher? MatchTeacher(string remaining, WeaveProject project)
+    private static Teacher? MatchTeacher(string remaining, List<Teacher> ordered)
     {
         var text = WeaveImportText.Compact(remaining);
         if (text.Length == 0) return null;
 
-        var ordered = project.Teachers.OrderByDescending(t => t.Name.Length).ToList();
-
-        foreach (var teacher in ordered)
+        for (var i = 0; i < ordered.Count; i++)
         {
+            var teacher = ordered[i];
             if (text.Contains(teacher.Name, StringComparison.Ordinal)) return teacher;
         }
 
-        foreach (var teacher in ordered)
+        for (var i = 0; i < ordered.Count; i++)
         {
+            var teacher = ordered[i];
             var shortName = teacher.Name.Length >= 2 ? teacher.Name[^2..] : teacher.Name;
             if (shortName.Length >= 2 && text.Contains(shortName, StringComparison.Ordinal))
                 return teacher;
@@ -918,23 +951,22 @@ public sealed class WeaveWorkbookImporter
     {
         if (string.IsNullOrWhiteSpace(title)) return;
 
-        var schoolMatch = Regex.Match(
-            title, @"([\u4e00-\u9fa5]{2,16}?(?:初级中学|实验学校|中学|小学|学校))");
+        var schoolMatch = SchoolNameRegex().Match(title);
         if (schoolMatch.Success) project.SchoolName = schoolMatch.Groups[1].Value;
 
-        var gradeMatch = Regex.Match(title, @"([七八九])年级");
+        var gradeMatch = JuniorGradeRegex().Match(title);
         if (!gradeMatch.Success)
-            gradeMatch = Regex.Match(title, @"([一二三四五六七八九]|\d{1,2})\s*年级");
+            gradeMatch = GeneralGradeRegex().Match(title);
         if (gradeMatch.Success) project.GradeName = gradeMatch.Groups[1].Value + "年级";
 
-        var termMatch = Regex.Match(title, @"(\d{4})\s*年\s*(春季|秋季)\s*学期");
+        var termMatch = TermRegex().Match(title);
         if (termMatch.Success)
         {
             project.TermName = $"{termMatch.Groups[1].Value}年{termMatch.Groups[2].Value}学期";
         }
         else
         {
-            var schoolYear = Regex.Match(title, @"(\d{4})\s*[-—]\s*(\d{4})\s*学年");
+            var schoolYear = SchoolYearRegex().Match(title);
             if (schoolYear.Success)
                 project.TermName = $"{schoolYear.Groups[1].Value}-{schoolYear.Groups[2].Value}学年";
         }

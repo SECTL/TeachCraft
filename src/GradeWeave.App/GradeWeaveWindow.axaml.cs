@@ -728,9 +728,9 @@ public partial class GradeWeaveWindow : Window
     {
         var project = ViewModel.Project;
         var index = new ScheduleIndex();
-        foreach (var item in project.Classes) index.Classes[item.Id] = item;
-        foreach (var item in project.Subjects) index.Subjects[item.Id] = item;
-        foreach (var item in project.Teachers) index.Teachers[item.Id] = item;
+        foreach (var item in project.Classes) index.Classes.TryAdd(item.Id, item);
+        foreach (var item in project.Subjects) index.Subjects.TryAdd(item.Id, item);
+        foreach (var item in project.Teachers) index.Teachers.TryAdd(item.Id, item);
 
         foreach (var lesson in project.Lessons)
         {
@@ -1094,9 +1094,9 @@ public partial class GradeWeaveWindow : Window
         };
 
         var subjectText = subjectName ?? string.Empty;
-        var teacherText = lesson is null
+        var teacherText = lesson is null || string.IsNullOrEmpty(lesson.TeacherId)
             ? string.Empty
-            : ViewModel.Project.FindTeacher(lesson.TeacherId)?.Name ?? string.Empty;
+            : index.Teachers.GetValueOrDefault(lesson.TeacherId)?.Name ?? string.Empty;
         var tip = string.IsNullOrWhiteSpace(subjectText)
             ? $"{WeaveDefaults.SlotText(day, period, period)} · 空"
             : $"{WeaveDefaults.SlotText(day, period, period)} · {subjectText} {teacherText}";
@@ -1108,7 +1108,13 @@ public partial class GradeWeaveWindow : Window
         if (layeredGroup is not null)
         {
             var layerTexts = layeredGroup.Layers
-                .Select(layer => $"{layer.Name}：{ViewModel.Project.FindTeacher(layer.TeacherId)?.Name ?? "未指定"}")
+                .Select(layer =>
+                {
+                    var name = string.IsNullOrEmpty(layer.TeacherId)
+                        ? null
+                        : index.Teachers.GetValueOrDefault(layer.TeacherId)?.Name;
+                    return $"{layer.Name}：{name ?? "未指定"}";
+                })
                 .ToList();
             tip += $" · 走班组「{layeredGroup.Name}」{layeredGroup.ClassIds.Count} 个班同节，参与班均上走班课";
             if (layerTexts.Count > 0) tip += " · " + string.Join(" / ", layerTexts);
@@ -1284,16 +1290,24 @@ public partial class GradeWeaveWindow : Window
         var conflict = HasConflict(index, schoolClass.Id, lesson?.TeacherId, day, period);
         var hasActivity = isActivity || overlays.Count > 0;
 
-        cell.Background = hasActivity ? AccentSoftFill : isLayered ? PinnedBrush : CardBrush;
-        cell.BorderBrush = conflict ? AccentBrush : null;
-        cell.BorderThickness = conflict ? new Thickness(1.5) : new Thickness(0);
-        text.Text = subjectName;
-        text.Foreground = hasActivity ? AccentDeepBrush
+        var background = hasActivity ? AccentSoftFill : isLayered ? PinnedBrush : CardBrush;
+        if (!ReferenceEquals(cell.Background, background)) cell.Background = background;
+
+        var borderBrush = conflict ? AccentBrush : null;
+        if (!ReferenceEquals(cell.BorderBrush, borderBrush)) cell.BorderBrush = borderBrush;
+
+        var borderThickness = conflict ? new Thickness(1.5) : new Thickness(0);
+        if (cell.BorderThickness != borderThickness) cell.BorderThickness = borderThickness;
+
+        if (!string.Equals(text.Text, subjectName, StringComparison.Ordinal)) text.Text = subjectName;
+
+        var foreground = hasActivity ? AccentDeepBrush
             : lesson is null && layeredGroup is null ? MutedBrush : InkSoftBrush;
+        if (!ReferenceEquals(text.Foreground, foreground)) text.Foreground = foreground;
 
         if (lesson is null && overlays.Count == 0 && layeredGroup is null)
         {
-            ToolTip.SetTip(cell, null);
+            if (ToolTip.GetTip(cell) is not null) ToolTip.SetTip(cell, null);
             return;
         }
 
@@ -1307,7 +1321,7 @@ public partial class GradeWeaveWindow : Window
             if (lesson is null) tip += " · 生成课表时自动填入";
         }
 
-        ToolTip.SetTip(cell, tip);
+        if (!Equals(ToolTip.GetTip(cell), tip)) ToolTip.SetTip(cell, tip);
     }
 
 

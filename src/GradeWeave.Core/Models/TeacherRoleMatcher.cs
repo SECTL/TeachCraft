@@ -8,6 +8,21 @@ public static class TeacherRoleMatcher
 {
     public static bool Matches(IEnumerable<string> teacherRoles, IEnumerable<string> meetingRoles)
     {
+        if (teacherRoles is IReadOnlyList<string> teacherList && meetingRoles is IReadOnlyList<string> meetingList)
+        {
+            for (var i = 0; i < teacherList.Count; i++)
+            {
+                var teacherRole = teacherList[i];
+                for (var j = 0; j < meetingList.Count; j++)
+                {
+                    if (Matches(teacherRole, meetingList[j]))
+                        return true;
+                }
+            }
+
+            return false;
+        }
+
         foreach (var teacherRole in teacherRoles)
         foreach (var meetingRole in meetingRoles)
             if (Matches(teacherRole, meetingRole))

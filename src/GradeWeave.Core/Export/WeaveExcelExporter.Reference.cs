@@ -14,11 +14,12 @@ public sealed partial class WeaveExcelExporter
 
     private static void AddReferenceMasterSheet(
         XLWorkbook workbook,
-        WeaveProject project,
+        WeaveExportIndex index,
         List<SchoolClass> classes,
         List<PeriodSlot> periods,
         SheetNameAllocator names)
     {
+        var project = index.Project;
         var ws = AddReferenceSheet(workbook, names.Allocate("2-课程表", "课程表"));
         var days = WeaveDefaults.Days.Length;
 
@@ -43,22 +44,11 @@ public sealed partial class WeaveExcelExporter
         var titleRange = ws.Range(1, 1, 1, columnCount);
         if (columnCount > 1) titleRange.Merge();
         titleRange.Cell(1, 1).Value = ReferenceHeading(project, "教师课程表", "表二");
-        titleRange.Style.Font.FontName = "楷体";
-        titleRange.Style.Font.FontSize = 20;
-        titleRange.Style.Font.FontColor = XLColor.Black;
-        titleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-        titleRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-        titleRange.Style.Alignment.WrapText = true;
         ws.Row(1).Height = 25.5;
 
         var corner = ws.Range(2, 1, 4, 1);
         corner.Merge();
         corner.Cell(1, 1).Value = "课  时\n\u3000 程 间\n班级";
-        corner.Style.Font.FontName = "宋体";
-        corner.Style.Font.FontSize = 10;
-        corner.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
-        corner.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-        corner.Style.Alignment.WrapText = true;
 
         ws.Row(2).Height = 19;
         ws.Row(3).Height = 19;
@@ -71,75 +61,61 @@ public sealed partial class WeaveExcelExporter
             var dayRange = ws.Range(2, start, 2, start + perDay - 1);
             dayRange.Merge();
             dayRange.Cell(1, 1).Value = WeaveDefaults.DayName(day);
-            dayRange.Style.Font.FontName = "楷体";
-            dayRange.Style.Font.FontSize = 11;
 
             var morningRange = ws.Range(3, start, 3, start + morning.Count - 1);
             if (morning.Count > 1) morningRange.Merge();
             morningRange.Cell(1, 1).Value = "上午";
-            morningRange.Style.Font.FontName = "楷体";
-            morningRange.Style.Font.FontSize = 11;
 
             var afternoonStart = start + morning.Count;
             var afternoonEnd = start + morning.Count + afternoon.Count + 1;
             var afternoonRange = ws.Range(3, afternoonStart, 3, afternoonEnd);
             if (afternoonEnd > afternoonStart) afternoonRange.Merge();
             afternoonRange.Cell(1, 1).Value = "下午";
-            afternoonRange.Style.Font.FontName = "楷体";
-            afternoonRange.Style.Font.FontSize = 11;
 
             var lateColumn = start + perDay - 1;
             var lateRange = ws.Range(3, lateColumn, 4, lateColumn);
             lateRange.Merge();
             lateRange.Cell(1, 1).Value = "晚修";
-            lateRange.Style.Font.FontName = "楷体";
-            lateRange.Style.Font.FontSize = 11;
 
-            for (var index = 0; index < teaching.Count; index++)
-            {
-                var cell = ws.Cell(4, start + index);
-                cell.Value = teaching[index].Index;
-                cell.Style.Font.FontName = "楷体";
-                cell.Style.Font.FontSize = 8;
-            }
+            for (var pIdx = 0; pIdx < teaching.Count; pIdx++)
+                ws.Cell(4, start + pIdx).Value = teaching[pIdx].Index;
 
             var serviceStart = start + morning.Count + afternoon.Count;
             var serviceRange = ws.Range(4, serviceStart, 4, serviceStart + 1);
             serviceRange.Merge();
             serviceRange.Cell(1, 1).Value = "课后服务";
-            serviceRange.Style.Font.FontName = "楷体";
-            serviceRange.Style.Font.FontSize = 8;
         }
 
         var row = 5;
         foreach (var cls in classes)
         {
             ws.Cell(row, 1).Value = cls.Name;
-            ws.Cell(row, 1).Style.Font.FontName = "宋体";
-            ws.Cell(row, 1).Style.Font.FontSize = 10;
 
             for (var day = 1; day <= days; day++)
             {
                 var start = 2 + (day - 1) * perDay;
 
-                for (var index = 0; index < teaching.Count; index++)
+                for (var pIdx = 0; pIdx < teaching.Count; pIdx++)
                 {
-                    var text = ReferenceLessonCellText(project, cls.Id, day, teaching[index].Index);
-                    if (text.Length > 0) ws.Cell(row, start + index).Value = text;
+                    var text = ReferenceLessonCellText(index, cls.Id, day, teaching[pIdx].Index);
+                    if (text.Length > 0) ws.Cell(row, start + pIdx).Value = text;
                 }
 
                 var serviceStart = start + morning.Count + afternoon.Count;
-                for (var index = 0; index < 2; index++)
+                for (var sIdx = 0; sIdx < 2; sIdx++)
                 {
-                    var slot = servicePeriods.Count > index ? servicePeriods[index] : null;
+                    var slot = servicePeriods.Count > sIdx ? servicePeriods[sIdx] : null;
                     if (slot is null) continue;
-                    var text = ReferenceLessonCellText(project, cls.Id, day, slot.Index);
-                    if (text.Length > 0) ws.Cell(row, serviceStart + index).Value = text;
+                    var text = ReferenceLessonCellText(index, cls.Id, day, slot.Index);
+                    if (text.Length > 0) ws.Cell(row, serviceStart + sIdx).Value = text;
                 }
 
-                var lateColumn = start + perDay - 1;
-                var lateText = ReferenceLateCellText(project, cls.Id, day, latePeriods);
-                if (lateText.Length > 0) ws.Cell(row, lateColumn).Value = lateText;
+                if (latePeriods.Count > 0)
+                {
+                    var lateColumn = start + perDay - 1;
+                    var lateText = ReferenceLateCellText(index, cls.Id, day, latePeriods);
+                    if (lateText.Length > 0) ws.Cell(row, lateColumn).Value = lateText;
+                }
             }
 
             ws.Row(row).Height = 43;
@@ -148,25 +124,24 @@ public sealed partial class WeaveExcelExporter
 
         var notesRange = ws.Range(row, 1, row, columnCount);
         notesRange.Merge();
-        notesRange.Cell(1, 1).Value = BuildMeetingNotes(project);
-        notesRange.Style.Font.FontName = "楷体";
-        notesRange.Style.Font.FontSize = 12;
-        notesRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
-        notesRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Top;
-        notesRange.Style.Alignment.WrapText = true;
+        notesRange.Cell(1, 1).Value = BuildMeetingNotes(index);
         ws.Row(row).Height = 72;
 
         ApplyReferenceGrid(ws, 1, row, columnCount);
-        ws.Range(1, 1, 1, columnCount).Style.Font.FontName = "楷体";
-        ws.Range(1, 1, 1, columnCount).Style.Font.FontSize = 20;
-        ws.Range(2, 2, 3, columnCount).Style.Font.FontName = "楷体";
-        ws.Range(2, 2, 3, columnCount).Style.Font.FontSize = 11;
-        ws.Range(4, 2, 4, columnCount).Style.Font.FontName = "楷体";
-        ws.Range(4, 2, 4, columnCount).Style.Font.FontSize = 8;
-        ws.Cell(row, 1).Style.Font.FontName = "楷体";
-        ws.Cell(row, 1).Style.Font.FontSize = 12;
-        ws.Cell(row, 1).Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
-        ws.Cell(row, 1).Style.Alignment.Vertical = XLAlignmentVerticalValues.Top;
+        var titleFont = ws.Range(1, 1, 1, columnCount).Style.Font;
+        titleFont.FontName = "楷体";
+        titleFont.FontSize = 20;
+        var dayHeaderFont = ws.Range(2, 2, 3, columnCount).Style.Font;
+        dayHeaderFont.FontName = "楷体";
+        dayHeaderFont.FontSize = 11;
+        var periodHeaderFont = ws.Range(4, 2, 4, columnCount).Style.Font;
+        periodHeaderFont.FontName = "楷体";
+        periodHeaderFont.FontSize = 8;
+        var noteCellStyle = ws.Cell(row, 1).Style;
+        noteCellStyle.Font.FontName = "楷体";
+        noteCellStyle.Font.FontSize = 12;
+        noteCellStyle.Alignment.Horizontal = XLAlignmentHorizontalValues.Left;
+        noteCellStyle.Alignment.Vertical = XLAlignmentVerticalValues.Top;
 
         ws.Column(1).Width = 9.2;
         for (var column = 2; column <= columnCount; column++) ws.Column(column).Width = 5.2;
@@ -184,10 +159,11 @@ public sealed partial class WeaveExcelExporter
 
     private static void AddReferenceAssignmentSheet(
         XLWorkbook workbook,
-        WeaveProject project,
+        WeaveExportIndex index,
         List<SchoolClass> classes,
         SheetNameAllocator names)
     {
+        var project = index.Project;
         var ws = AddReferenceSheet(workbook, names.Allocate("1-分工表", "分工表"));
         var subjects = project.Subjects;
         var columnCount = 2 + subjects.Count;
@@ -195,17 +171,12 @@ public sealed partial class WeaveExcelExporter
         var titleRange = ws.Range(1, 1, 1, columnCount);
         if (columnCount > 1) titleRange.Merge();
         titleRange.Cell(1, 1).Value = ReferenceHeading(project, "教师分工安排表", "表一");
-        titleRange.Style.Font.FontName = "宋体";
-        titleRange.Style.Font.FontSize = 14;
-        titleRange.Style.Font.Bold = true;
-        titleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-        titleRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         ws.Row(1).Height = 17;
 
         ws.Cell(2, 1).Value = "班级";
         ws.Cell(2, 2).Value = "班主任";
-        for (var index = 0; index < subjects.Count; index++)
-            ws.Cell(2, 3 + index).Value = subjects[index].Name;
+        for (var sIdx = 0; sIdx < subjects.Count; sIdx++)
+            ws.Cell(2, 3 + sIdx).Value = subjects[sIdx].Name;
         ws.Row(2).Height = 17;
 
         var row = 3;
@@ -214,29 +185,22 @@ public sealed partial class WeaveExcelExporter
             ws.Cell(row, 1).Value = cls.Name;
             ws.Cell(row, 2).Value = string.IsNullOrWhiteSpace(cls.HeadTeacher) ? "—" : cls.HeadTeacher;
 
-            for (var index = 0; index < subjects.Count; index++)
+            for (var sIdx = 0; sIdx < subjects.Count; sIdx++)
             {
-                var subject = subjects[index];
-                var teacherNames = project.Assignments
-                    .Where(a => a.ClassId == cls.Id && a.SubjectId == subject.Id)
-                    .Select(a => project.FindTeacher(a.TeacherId)?.Name)
-                    .Where(name => !string.IsNullOrWhiteSpace(name))
-                    .Distinct(StringComparer.Ordinal)
-                    .ToList();
-                ws.Cell(row, 3 + index).Value = teacherNames.Count > 0
-                    ? string.Join("、", teacherNames)
-                    : "—";
+                var subject = subjects[sIdx];
+                ws.Cell(row, 3 + sIdx).Value = index.AssignmentCellTexts.GetValueOrDefault((cls.Id, subject.Id)) ?? "—";
             }
 
             ws.Row(row).Height = 18;
             row++;
         }
 
-        row = AddReferenceAssignmentSummaries(ws, project, classes, subjects, row);
+        row = AddReferenceAssignmentSummaries(ws, index, classes, subjects, row);
 
         ApplyReferenceGrid(ws, 1, row - 1, columnCount, fontSize: 12);
-        ws.Range(1, 1, 1, columnCount).Style.Font.FontSize = 14;
-        ws.Range(1, 1, 1, columnCount).Style.Font.Bold = true;
+        var titleFont = ws.Range(1, 1, 1, columnCount).Style.Font;
+        titleFont.FontSize = 14;
+        titleFont.Bold = true;
         ws.Range(2, 1, 2, columnCount).Style.Font.FontSize = 14;
 
         ws.Column(1).Width = 17.8;
@@ -252,13 +216,14 @@ public sealed partial class WeaveExcelExporter
 
     private static int AddReferenceAssignmentSummaries(
         IXLWorksheet ws,
-        WeaveProject project,
+        WeaveExportIndex index,
         List<SchoolClass> classes,
         List<Subject> subjects,
         int row)
     {
-        var experimenters = TeachersWithRole(project, "实验员")
-            .Select(name => project.FindTeacherByName(name))
+        var project = index.Project;
+        var experimenters = TeachersWithRole(index, "实验员")
+            .Select(name => index.TeachersByNormalizedName.GetValueOrDefault(WeaveDefaults.NormalizeTeacherName(name)))
             .OfType<Teacher>()
             .ToList();
         if (experimenters.Count > 0)
@@ -266,36 +231,32 @@ public sealed partial class WeaveExcelExporter
             ws.Cell(row, 1).Value = "实验员";
             foreach (var teacher in experimenters)
             {
-                var index = SubjectIndexForTeacher(project, subjects, teacher);
-                if (index >= 0) ws.Cell(row, 3 + index).Value = teacher.Name;
+                var sIdx = SubjectIndexForTeacher(index, subjects, teacher);
+                if (sIdx >= 0) ws.Cell(row, 3 + sIdx).Value = teacher.Name;
             }
             row++;
         }
 
         var totalHours = subjects.Sum(subject => subject.WeeklyHours);
         ws.Cell(row, 1).Value = $"课时-{totalHours}节";
-        for (var index = 0; index < subjects.Count; index++)
-            ws.Cell(row, 3 + index).Value = subjects[index].WeeklyHours;
+        for (var sIdx = 0; sIdx < subjects.Count; sIdx++)
+            ws.Cell(row, 3 + sIdx).Value = subjects[sIdx].WeeklyHours;
         row++;
 
         ws.Cell(row, 1).Value = $"人数-{project.Teachers.Count}人";
         ws.Cell(row, 2).Value = classes.Count;
-        for (var index = 0; index < subjects.Count; index++)
+        for (var sIdx = 0; sIdx < subjects.Count; sIdx++)
         {
-            var subject = subjects[index];
-            ws.Cell(row, 3 + index).Value = project.Assignments
-                .Where(a => a.SubjectId == subject.Id)
-                .Select(a => a.TeacherId)
-                .Distinct(StringComparer.Ordinal)
-                .Count();
+            var subject = subjects[sIdx];
+            ws.Cell(row, 3 + sIdx).Value = index.TeacherIdsBySubject.TryGetValue(subject.Id, out var set) ? set.Count : 0;
         }
         row++;
 
         var hasLessonLeader = project.Teachers.Any(t => t.Roles.Contains("备课组长", StringComparer.Ordinal));
         var hasSubjectLeader = project.Teachers.Any(t => t.Roles.Contains("科组长", StringComparer.Ordinal));
-        var leaders = TeachersWithRole(project, "年级长");
-        var principal = TeachersWithRole(project, "校长")
-            .Concat(TeachersWithRole(project, "管级校长"))
+        var leaders = TeachersWithRole(index, "年级长");
+        var principal = TeachersWithRole(index, "校长")
+            .Concat(TeachersWithRole(index, "管级校长"))
             .Distinct(StringComparer.Ordinal)
             .ToList();
 
@@ -303,8 +264,8 @@ public sealed partial class WeaveExcelExporter
         {
             ws.Cell(row, 1).Value = "年级";
             ws.Cell(row, 2).Value = "备课组长";
-            for (var index = 0; index < subjects.Count; index++)
-                ws.Cell(row, 3 + index).Value = RoleNamesForSubject(project, "备课组长", subjects[index]);
+            for (var sIdx = 0; sIdx < subjects.Count; sIdx++)
+                ws.Cell(row, 3 + sIdx).Value = RoleNamesForSubject(index, "备课组长", subjects[sIdx]);
             row++;
         }
 
@@ -312,8 +273,8 @@ public sealed partial class WeaveExcelExporter
         {
             ws.Cell(row, 1).Value = "全校";
             ws.Cell(row, 2).Value = "科组长";
-            for (var index = 0; index < subjects.Count; index++)
-                ws.Cell(row, 3 + index).Value = RoleNamesForSubject(project, "科组长", subjects[index]);
+            for (var sIdx = 0; sIdx < subjects.Count; sIdx++)
+                ws.Cell(row, 3 + sIdx).Value = RoleNamesForSubject(index, "科组长", subjects[sIdx]);
             row++;
         }
 
@@ -342,23 +303,24 @@ public sealed partial class WeaveExcelExporter
 
     private static void AddTeacherPositionSheet(
         XLWorkbook workbook,
-        WeaveProject project,
+        WeaveExportIndex index,
         List<Teacher> teachers,
         SheetNameAllocator names,
         WeaveExportStyle style)
     {
         if (style == WeaveExportStyle.Reference)
-            AddReferenceTeacherPositionSheet(workbook, project, teachers, names);
+            AddReferenceTeacherPositionSheet(workbook, index, teachers, names);
         else
-            AddSoftwareTeacherPositionSheet(workbook, project, teachers, names);
+            AddSoftwareTeacherPositionSheet(workbook, index, teachers, names);
     }
 
     private static void AddSoftwareTeacherPositionSheet(
         XLWorkbook workbook,
-        WeaveProject project,
+        WeaveExportIndex index,
         List<Teacher> teachers,
         SheetNameAllocator names)
     {
+        var project = index.Project;
         var ws = AddSheet(workbook, names.Allocate("教师职位表", "教师职位表"));
         const int columnCount = 8;
 
@@ -366,8 +328,8 @@ public sealed partial class WeaveExcelExporter
             $"共 {teachers.Count} 位教师 · 兼职岗位 / 任教班级 / 学科周课时");
 
         var headers = new[] { "序号", "姓名", "学科", "兼职岗位", "任教班级", "学科周课时", "联系电话", "确认签名" };
-        for (var index = 0; index < headers.Length; index++)
-            ws.Cell(3, 1 + index).Value = headers[index];
+        for (var hIdx = 0; hIdx < headers.Length; hIdx++)
+            ws.Cell(3, 1 + hIdx).Value = headers[hIdx];
         StyleHeader(ws.Range(3, 1, 3, columnCount));
 
         var row = 4;
@@ -376,10 +338,10 @@ public sealed partial class WeaveExcelExporter
             ws.Cell(row, 1).Value = row - 3;
             ws.Cell(row, 2).Value = teacher.Name;
             ws.Cell(row, 2).Style.Font.Bold = true;
-            ws.Cell(row, 3).Value = PrimarySubjectText(project, teacher);
-            ws.Cell(row, 4).Value = RolesText(project, teacher);
-            ws.Cell(row, 5).Value = ClassListText(project, teacher);
-            ws.Cell(row, 6).Value = SubjectHoursOfTeacher(project, teacher);
+            ws.Cell(row, 3).Value = PrimarySubjectText(index, teacher);
+            ws.Cell(row, 4).Value = RolesText(index, teacher);
+            ws.Cell(row, 5).Value = ClassListText(index, teacher);
+            ws.Cell(row, 6).Value = SubjectHoursOfTeacher(index, teacher);
             ws.Cell(row, 8).Value = string.Empty;
             ws.Row(row).Height = 24;
             row++;
@@ -402,30 +364,22 @@ public sealed partial class WeaveExcelExporter
 
     private static void AddReferenceTeacherPositionSheet(
         XLWorkbook workbook,
-        WeaveProject project,
+        WeaveExportIndex index,
         List<Teacher> teachers,
         SheetNameAllocator names)
     {
+        var project = index.Project;
         var ws = AddReferenceSheet(workbook, names.Allocate("3-教师职位表", "教师职位表"));
         const int columnCount = 8;
 
         var titleRange = ws.Range(1, 1, 1, columnCount);
         titleRange.Merge();
         titleRange.Cell(1, 1).Value = ReferenceHeading(project, "教师职位安排表", "表三");
-        titleRange.Style.Font.FontName = "宋体";
-        titleRange.Style.Font.FontSize = 16;
-        titleRange.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-        titleRange.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
         ws.Row(1).Height = 32;
 
         var headers = new[] { "序号", "姓名", "学科", "兼职岗位", "任教班级", "学科周课时", "联系电话", "确认签名" };
-        for (var index = 0; index < headers.Length; index++)
-        {
-            var header = ws.Cell(2, 1 + index);
-            header.Value = headers[index];
-            header.Style.Font.FontName = "宋体";
-            header.Style.Font.FontSize = 12;
-        }
+        for (var hIdx = 0; hIdx < headers.Length; hIdx++)
+            ws.Cell(2, 1 + hIdx).Value = headers[hIdx];
         ws.Row(2).Height = 21;
 
         var row = 3;
@@ -433,10 +387,10 @@ public sealed partial class WeaveExcelExporter
         {
             ws.Cell(row, 1).Value = row - 2;
             ws.Cell(row, 2).Value = teacher.Name;
-            ws.Cell(row, 3).Value = PrimarySubjectText(project, teacher);
-            ws.Cell(row, 4).Value = RolesText(project, teacher);
-            ws.Cell(row, 5).Value = ClassListText(project, teacher);
-            ws.Cell(row, 6).Value = SubjectHoursOfTeacher(project, teacher);
+            ws.Cell(row, 3).Value = PrimarySubjectText(index, teacher);
+            ws.Cell(row, 4).Value = RolesText(index, teacher);
+            ws.Cell(row, 5).Value = ClassListText(index, teacher);
+            ws.Cell(row, 6).Value = SubjectHoursOfTeacher(index, teacher);
             ws.Cell(row, 7).Value = string.Empty;
             ws.Cell(row, 8).Value = string.Empty;
             ws.Row(row).Height = 21;
@@ -444,10 +398,12 @@ public sealed partial class WeaveExcelExporter
         }
 
         ApplyReferenceGrid(ws, 1, Math.Max(2, row - 1), columnCount, fontSize: 11);
-        ws.Range(1, 1, 1, columnCount).Style.Font.FontSize = 16;
-        ws.Range(1, 1, 1, columnCount).Style.Font.FontName = "宋体";
-        ws.Range(2, 1, 2, columnCount).Style.Font.FontSize = 12;
-        ws.Range(2, 1, 2, columnCount).Style.Font.FontName = "宋体";
+        var titleFont = ws.Range(1, 1, 1, columnCount).Style.Font;
+        titleFont.FontSize = 16;
+        titleFont.FontName = "宋体";
+        var headerFont = ws.Range(2, 1, 2, columnCount).Style.Font;
+        headerFont.FontSize = 12;
+        headerFont.FontName = "宋体";
 
         ws.Column(1).Width = 6;
         ws.Column(2).Width = 12;
@@ -479,16 +435,20 @@ public sealed partial class WeaveExcelExporter
         IXLWorksheet ws, int firstRow, int lastRow, int lastColumn, int fontSize = 10)
     {
         var range = ws.Range(firstRow, 1, lastRow, lastColumn);
-        range.Style.Font.FontName = "宋体";
-        range.Style.Font.FontSize = fontSize;
-        range.Style.Font.FontColor = XLColor.Black;
-        range.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
-        range.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
-        range.Style.Alignment.WrapText = true;
-        range.Style.Border.OutsideBorder = XLBorderStyleValues.Thin;
-        range.Style.Border.InsideBorder = XLBorderStyleValues.Thin;
-        range.Style.Border.OutsideBorderColor = XLColor.Black;
-        range.Style.Border.InsideBorderColor = XLColor.Black;
+        var s = range.Style;
+        var font = s.Font;
+        font.FontName = "宋体";
+        font.FontSize = fontSize;
+        font.FontColor = XLColor.Black;
+        var align = s.Alignment;
+        align.Horizontal = XLAlignmentHorizontalValues.Center;
+        align.Vertical = XLAlignmentVerticalValues.Center;
+        align.WrapText = true;
+        var border = s.Border;
+        border.OutsideBorder = XLBorderStyleValues.Thin;
+        border.InsideBorder = XLBorderStyleValues.Thin;
+        border.OutsideBorderColor = XLColor.Black;
+        border.InsideBorderColor = XLColor.Black;
     }
 
     private static string ReferenceHeading(WeaveProject project, string suffix, string prefix)
@@ -500,42 +460,55 @@ public sealed partial class WeaveExcelExporter
     }
 
     private static string ReferenceLessonCellText(
-        WeaveProject project, string classId, int day, int period)
+        WeaveExportIndex index, string classId, int day, int period)
     {
-        var lessons = project.Lessons
-            .Where(lesson => lesson.ClassId == classId &&
-                             lesson.DayIndex == day &&
-                             lesson.Period == period)
-            .ToList();
-        if (lessons.Count == 0) return string.Empty;
+        if (!index.ClassSlotLessons.TryGetValue((classId, day, period), out var lessons) ||
+            lessons.Count == 0)
+            return string.Empty;
 
-        var current = lessons.FirstOrDefault(lesson => !lesson.IsLayered) ?? lessons[0];
+        LessonPlacement? current = null;
+        var hasLayered = false;
+        for (var i = 0; i < lessons.Count; i++)
+        {
+            var lesson = lessons[i];
+            if (current is null && !lesson.IsLayered) current = lesson;
+            if (WeaveExportSupport.IsLayered(lesson)) hasLayered = true;
+        }
+        current ??= lessons[0];
+
         if (current.IsActivity)
             return string.IsNullOrWhiteSpace(current.ActivityName) ? "活动" : current.ActivityName;
 
-        var subject = project.FindSubject(current.SubjectId)?.Name ?? string.Empty;
-        var layered = lessons.Where(WeaveExportSupport.IsLayered).ToList();
-        if (layered.Count > 0)
+        var subject = index.SubjectsById.TryGetValue(current.SubjectId, out var subj) ? subj.Name : string.Empty;
+        if (hasLayered)
         {
-            var teachers = layered
-                .Select(lesson => ShortTeacherName(project.FindTeacher(lesson.TeacherId)?.Name))
-                .Where(name => name.Length > 0)
-                .Distinct(StringComparer.Ordinal)
-                .ToList();
+            var teachers = new List<string>(lessons.Count);
+            for (var i = 0; i < lessons.Count; i++)
+            {
+                var lesson = lessons[i];
+                if (!WeaveExportSupport.IsLayered(lesson)) continue;
+                var teacherName = index.TeachersById.TryGetValue(lesson.TeacherId, out var t) ? t.Name : null;
+                var shortName = ShortTeacherName(teacherName);
+                if (shortName.Length > 0 && !teachers.Contains(shortName))
+                    teachers.Add(shortName);
+            }
             return subject + string.Join("/", teachers);
         }
 
-        return subject + ShortTeacherName(project.FindTeacher(current.TeacherId)?.Name);
+        var singleTeacher = index.TeachersById.TryGetValue(current.TeacherId, out var st) ? st.Name : null;
+        return subject + ShortTeacherName(singleTeacher);
     }
 
     private static string ReferenceLateCellText(
-        WeaveProject project, string classId, int day, List<PeriodSlot> latePeriods)
+        WeaveExportIndex index, string classId, int day, List<PeriodSlot> latePeriods)
     {
-        var parts = latePeriods
-            .Select(slot => ReferenceLessonCellText(project, classId, day, slot.Index))
-            .Where(text => !string.IsNullOrWhiteSpace(text))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var parts = new List<string>(latePeriods.Count);
+        for (var i = 0; i < latePeriods.Count; i++)
+        {
+            var text = ReferenceLessonCellText(index, classId, day, latePeriods[i].Index);
+            if (!string.IsNullOrWhiteSpace(text) && !parts.Contains(text))
+                parts.Add(text);
+        }
         return parts.Count == 0 ? string.Empty : string.Join("/", parts);
     }
 
@@ -546,15 +519,16 @@ public sealed partial class WeaveExcelExporter
         return normalized.Length <= 2 ? normalized : normalized[^2..];
     }
 
-    private static string BuildMeetingNotes(WeaveProject project)
+    private static string BuildMeetingNotes(WeaveExportIndex index)
     {
+        var project = index.Project;
         var parts = new List<string>();
         foreach (var block in project.ResearchBlocks
                      .OrderBy(item => item.DayIndex)
                      .ThenBy(item => item.StartPeriod))
         {
             var subjects = block.SubjectIds
-                .Select(id => project.FindSubject(id)?.Name)
+                .Select(id => index.SubjectsById.TryGetValue(id, out var subj) ? subj.Name : null)
                 .Where(name => !string.IsNullOrWhiteSpace(name))
                 .Distinct(StringComparer.Ordinal)
                 .ToList();
@@ -580,46 +554,53 @@ public sealed partial class WeaveExcelExporter
             parts.Add(note.Trim());
 
         if (parts.Count == 0) return "会议活动备注：暂无";
-        var numbered = parts.Select((part, index) => $"{index + 1}、{part}");
+        var numbered = parts.Select((part, i) => $"{i + 1}、{part}");
         return "会议活动备注：" + string.Join("；", numbered);
     }
 
     private static List<Teacher> OrderedTeachers(WeaveProject project, List<Teacher> teachers)
     {
-        var order = project.Subjects
-            .Select((subject, index) => (subject.Name, Index: index))
-            .ToDictionary(item => item.Name, item => item.Index, StringComparer.Ordinal);
+        var order = new Dictionary<string, int>(project.Subjects.Count, StringComparer.Ordinal);
+        for (var i = 0; i < project.Subjects.Count; i++)
+            order.TryAdd(project.Subjects[i].Name, i);
+
         return teachers
             .OrderBy(teacher => order.GetValueOrDefault(teacher.Subject, int.MaxValue))
             .ThenBy(teacher => teacher.Name, StringComparer.Ordinal)
             .ToList();
     }
 
-    private static string PrimarySubjectText(WeaveProject project, Teacher teacher)
+    private static string PrimarySubjectText(WeaveExportIndex index, Teacher teacher)
     {
         if (!string.IsNullOrWhiteSpace(teacher.Subject)) return teacher.Subject;
-        var text = WeaveExportSupport.SubjectText(project, teacher);
+        var text = index.SubjectText(teacher);
         return text == "—" ? "—" : text;
     }
 
-    private static string RolesText(WeaveProject project, Teacher teacher)
+    private static string RolesText(WeaveExportIndex index, Teacher teacher)
     {
         var roles = teacher.Roles.ToList();
         if (!roles.Contains("班主任", StringComparer.Ordinal) &&
-            project.Classes.Any(cls => cls.HeadTeacher == teacher.Name))
+            index.HeadTeacherNames.Contains(teacher.Name))
             roles.Insert(0, "班主任");
         return roles.Count == 0 ? "—" : string.Join("/", roles);
     }
 
-    private static string ClassListText(WeaveProject project, Teacher teacher)
+    private static string ClassListText(WeaveExportIndex index, Teacher teacher)
     {
-        var classes = project.Assignments
-            .Where(assignment => assignment.TeacherId == teacher.Id)
-            .Select(assignment => project.FindClass(assignment.ClassId))
-            .Where(cls => cls is not null)
-            .Select(cls => ShortClassNumber(cls!.Name))
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        if (!index.TeacherClassIds.TryGetValue(teacher.Id, out var classIds) || classIds.Count == 0)
+            return "—";
+
+        var classes = new List<string>(classIds.Count);
+        for (var i = 0; i < classIds.Count; i++)
+        {
+            if (index.ClassesById.TryGetValue(classIds[i], out var cls))
+            {
+                var shortNum = ShortClassNumber(cls.Name);
+                if (!classes.Contains(shortNum))
+                    classes.Add(shortNum);
+            }
+        }
         return classes.Count == 0 ? "—" : string.Join("、", classes) + "班";
     }
 
@@ -629,47 +610,54 @@ public sealed partial class WeaveExcelExporter
         return digits.Length > 0 ? digits : name.Trim();
     }
 
-    private static int SubjectHoursOfTeacher(WeaveProject project, Teacher teacher)
+    private static int SubjectHoursOfTeacher(WeaveExportIndex index, Teacher teacher)
     {
-        var total = project.Assignments
-            .Where(assignment => assignment.TeacherId == teacher.Id)
-            .Sum(assignment => assignment.WeeklyHours);
+        var total = index.TeacherRequiredHours.GetValueOrDefault(teacher.Id);
         return total > 0 ? total : teacher.WeeklyHours;
     }
 
-    private static List<string> TeachersWithRole(WeaveProject project, string role)
+    private static List<string> TeachersWithRole(WeaveExportIndex index, string role)
     {
-        return project.Teachers
-            .Where(teacher =>
-                teacher.Roles.Contains(role, StringComparer.Ordinal) ||
-                (role == "班主任" && project.Classes.Any(cls => cls.HeadTeacher == teacher.Name)))
-            .Select(teacher => teacher.Name)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var project = index.Project;
+        var checkHead = role == "班主任";
+        var result = new List<string>();
+        for (var i = 0; i < project.Teachers.Count; i++)
+        {
+            var teacher = project.Teachers[i];
+            if (teacher.Roles.Contains(role, StringComparer.Ordinal) ||
+                (checkHead && index.HeadTeacherNames.Contains(teacher.Name)))
+            {
+                if (!result.Contains(teacher.Name))
+                    result.Add(teacher.Name);
+            }
+        }
+        return result;
     }
 
-    private static string RoleNamesForSubject(WeaveProject project, string role, Subject subject)
+    private static string RoleNamesForSubject(WeaveExportIndex index, string role, Subject subject)
     {
-        var names = project.Teachers
-            .Where(teacher =>
-                teacher.Roles.Contains(role, StringComparer.Ordinal) &&
-                (teacher.Subject == subject.Name ||
-                 project.Assignments.Any(assignment =>
-                     assignment.TeacherId == teacher.Id && assignment.SubjectId == subject.Id)))
-            .Select(teacher => teacher.Name)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
+        var project = index.Project;
+        var names = new List<string>();
+        for (var i = 0; i < project.Teachers.Count; i++)
+        {
+            var teacher = project.Teachers[i];
+            if (!teacher.Roles.Contains(role, StringComparer.Ordinal)) continue;
+            if (teacher.Subject == subject.Name || index.TeacherSubjectPairs.Contains((teacher.Id, subject.Id)))
+            {
+                if (!names.Contains(teacher.Name))
+                    names.Add(teacher.Name);
+            }
+        }
         return names.Count == 0 ? "—" : string.Join("、", names);
     }
 
     private static int SubjectIndexForTeacher(
-        WeaveProject project, List<Subject> subjects, Teacher teacher)
+        WeaveExportIndex index, List<Subject> subjects, Teacher teacher)
     {
         var byName = subjects.FindIndex(subject => subject.Name == teacher.Subject);
         if (byName >= 0) return byName;
 
-        var subjectId = project.Assignments
-            .FirstOrDefault(assignment => assignment.TeacherId == teacher.Id)?.SubjectId;
+        var subjectId = index.TeacherFirstSubjectId.GetValueOrDefault(teacher.Id);
         return string.IsNullOrWhiteSpace(subjectId) ? -1 : subjects.FindIndex(subject => subject.Id == subjectId);
     }
 }

@@ -10,115 +10,281 @@ public sealed class ConflictAnalyzer
         ArgumentNullException.ThrowIfNull(project);
 
         var conflicts = new List<WeaveConflict>();
-        var teachingPeriods = project.Periods
-            .Where(p => !p.IsExtension)
-            .Select(p => p.Index)
-            .ToHashSet();
+        var index = BuildIndex(project);
 
-        DetectTeacherClashes(project, conflicts);
-        DetectClassClashes(project, conflicts);
-        DetectTeacherUnavailable(project, conflicts);
-        DetectLayeredClashes(project, conflicts);
-        DetectMissingTeachers(project, conflicts);
-        DetectHourMismatch(project, teachingPeriods, conflicts);
-        DetectUnplaced(project, teachingPeriods, conflicts);
+        DetectTeacherClashes(index, conflicts);
+        DetectClassClashes(index, conflicts);
+        DetectTeacherUnavailable(index, conflicts);
+        DetectLayeredClashes(index, conflicts);
+        DetectMissingTeachers(project, index, conflicts);
+        DetectHourMismatch(index, conflicts);
+        DetectUnplaced(index, conflicts);
 
         conflicts.Sort(CompareConflicts);
         return conflicts;
     }
 
-    private static void DetectTeacherClashes(WeaveProject project, List<WeaveConflict> conflicts)
+    private static AnalyzeIndex BuildIndex(WeaveProject project)
     {
-        foreach (var group in project.Lessons
-                     .Where(l => !string.IsNullOrWhiteSpace(l.TeacherId))
-                     .GroupBy(l => (l.TeacherId, l.DayIndex, l.Period)))
+        var teachingPeriods = new HashSet<int>();
+        for (var i = 0; i < project.Periods.Count; i++)
         {
-            if (group.Count() < 2) continue;
+            var period = project.Periods[i];
+            if (!period.IsExtension)
+                teachingPeriods.Add(period.Index);
+        }
 
-            // 同一走班组、同一时段的 A/B 层记录只算一次占用。
-            var bookings = group.GroupBy(BookingKey).ToList();
-            if (bookings.Count <= 1) continue;
+        var classesById = new Dictionary<string, SchoolClass>(project.Classes.Count, StringComparer.Ordinal);
+        for (var i = 0; i < project.Classes.Count; i++)
+        {
+            var item = project.Classes[i];
+            classesById.TryAdd(item.Id, item);
+        }
 
-            var classes = group.Select(l => ClassName(project, l.ClassId)).Distinct().ToList();
-            var subjects = group.Select(l => LessonLabel(project, l)).Distinct().ToList();
+        var subjectsById = new Dictionary<string, Subject>(project.Subjects.Count, StringComparer.Ordinal);
+        var subjectsByName = new Dictionary<string, List<string>>(project.Subjects.Count, StringComparer.Ordinal);
+        for (var i = 0; i < project.Subjects.Count; i++)
+        {
+            var item = project.Subjects[i];
+            subjectsById.TryAdd(item.Id, item);
+            if (!subjectsByName.TryGetValue(item.Name, out var list))
+            {
+                list = [];
+                subjectsByName[item.Name] = list;
+            }
+            list.Add(item.Id);
+        }
+
+        var teachersById = new Dictionary<string, Teacher>(project.Teachers.Count, StringComparer.Ordinal);
+        for (var i = 0; i < project.Teachers.Count; i++)
+        {
+            var item = project.Teachers[i];
+            teachersById.TryAdd(item.Id, item);
+        }
+
+        var teacherSubjectIds = new Dictionary<string, HashSet<string>>(project.Teachers.Count, StringComparer.Ordinal);
+        var assignmentGroups = new List<AssignmentGroup>();
+        var assignmentGroupMap = new Dictionary<(string ClassId, string SubjectId), AssignmentGroup>();
+        for (var i = 0; i < project.Assignments.Count; i++)
+        {
+            var assignment = project.Assignments[i];
+            var key = (assignment.ClassId, assignment.SubjectId);
+            if (!assignmentGroupMap.TryGetValue(key, out var group))
+            {
+                group = new AssignmentGroup(assignment.ClassId, assignment.SubjectId, []);
+                assignmentGroupMap[key] = group;
+                assignmentGroups.Add(group);
+            }
+            group.Assignments.Add(assignment);
+
+            if (assignment.TeacherId is not null)
+            {
+                if (!teacherSubjectIds.TryGetValue(assignment.TeacherId, out var subjectSet))
+                {
+                    subjectSet = new HashSet<string>(StringComparer.Ordinal);
+                    teacherSubjectIds[assignment.TeacherId] = subjectSet;
+                }
+                subjectSet.Add(assignment.SubjectId);
+            }
+        }
+
+        if (project.ResearchBlocks.Count > 0)
+        {
+            for (var i = 0; i < project.Teachers.Count; i++)
+            {
+                var teacher = project.Teachers[i];
+                if (teacher.Subject is not null && subjectsByName.TryGetValue(teacher.Subject, out var byName))
+                {
+                    if (!teacherSubjectIds.TryGetValue(teacher.Id, out var subjectSet))
+                    {
+                        subjectSet = new HashSet<string>(StringComparer.Ordinal);
+                        teacherSubjectIds[teacher.Id] = subjectSet;
+                    }
+                    for (var j = 0; j < byName.Count; j++)
+                        subjectSet.Add(byName[j]);
+                }
+            }
+        }
+
+        var researchBlocksByDay = new Dictionary<int, List<ResearchBlock>>();
+        for (var i = 0; i < project.ResearchBlocks.Count; i++)
+        {
+            var block = project.ResearchBlocks[i];
+            if (!researchBlocksByDay.TryGetValue(block.DayIndex, out var list))
+            {
+                list = [];
+                researchBlocksByDay[block.DayIndex] = list;
+            }
+            list.Add(block);
+        }
+
+        var meetingBlocksByDay = new Dictionary<int, List<MeetingBlock>>();
+        for (var i = 0; i < project.MeetingBlocks.Count; i++)
+        {
+            var block = project.MeetingBlocks[i];
+            if (!meetingBlocksByDay.TryGetValue(block.DayIndex, out var list))
+            {
+                list = [];
+                meetingBlocksByDay[block.DayIndex] = list;
+            }
+            list.Add(block);
+        }
+
+        var lessonsByTeacherSlot = new Dictionary<(string TeacherId, int DayIndex, int Period), List<LessonPlacement>>(
+            project.Lessons.Count);
+        var lessonsByClassSlot = new Dictionary<(string ClassId, int DayIndex, int Period), List<LessonPlacement>>(
+            project.Lessons.Count);
+        var teachingSlotsByClassSubject = new Dictionary<(string ClassId, string SubjectId), HashSet<(int DayIndex, int Period)>>();
+
+        for (var i = 0; i < project.Lessons.Count; i++)
+        {
+            var lesson = project.Lessons[i];
+            if (!string.IsNullOrWhiteSpace(lesson.TeacherId))
+            {
+                var tKey = (lesson.TeacherId, lesson.DayIndex, lesson.Period);
+                if (!lessonsByTeacherSlot.TryGetValue(tKey, out var tList))
+                {
+                    tList = [];
+                    lessonsByTeacherSlot[tKey] = tList;
+                }
+                tList.Add(lesson);
+            }
+
+            var cKey = (lesson.ClassId, lesson.DayIndex, lesson.Period);
+            if (!lessonsByClassSlot.TryGetValue(cKey, out var cList))
+            {
+                cList = [];
+                lessonsByClassSlot[cKey] = cList;
+            }
+            cList.Add(lesson);
+
+            if (teachingPeriods.Contains(lesson.Period))
+            {
+                var csKey = (lesson.ClassId, lesson.SubjectId);
+                if (!teachingSlotsByClassSubject.TryGetValue(csKey, out var slotSet))
+                {
+                    slotSet = new HashSet<(int DayIndex, int Period)>();
+                    teachingSlotsByClassSubject[csKey] = slotSet;
+                }
+                slotSet.Add((lesson.DayIndex, lesson.Period));
+            }
+        }
+
+        return new AnalyzeIndex(
+            classesById,
+            subjectsById,
+            teachersById,
+            teacherSubjectIds,
+            researchBlocksByDay,
+            meetingBlocksByDay,
+            assignmentGroups,
+            lessonsByTeacherSlot,
+            lessonsByClassSlot,
+            teachingSlotsByClassSubject)
+        {
+            SourceProject = project,
+        };
+    }
+
+    private static void DetectTeacherClashes(AnalyzeIndex index, List<WeaveConflict> conflicts)
+    {
+        foreach (var (key, lessons) in index.LessonsByTeacherSlot)
+        {
+            if (!HasMultipleBookings(lessons)) continue;
+
+            var classes = new List<string>(lessons.Count);
+            var subjects = new List<string>(lessons.Count);
+            for (var i = 0; i < lessons.Count; i++)
+            {
+                var lesson = lessons[i];
+                var cName = ClassName(index, lesson.ClassId);
+                if (!classes.Contains(cName)) classes.Add(cName);
+                var sName = LessonLabel(index, lesson);
+                if (!subjects.Contains(sName)) subjects.Add(sName);
+            }
 
             conflicts.Add(new WeaveConflict
             {
                 Kind = ConflictKind.TeacherClash,
-                TeacherId = group.Key.TeacherId,
-                DayIndex = group.Key.DayIndex,
-                Period = group.Key.Period,
-                Message = $"教师冲突：{TeacherName(project, group.Key.TeacherId)} 在 {SlotText(group.Key.DayIndex, group.Key.Period)} " +
+                TeacherId = key.TeacherId,
+                DayIndex = key.DayIndex,
+                Period = key.Period,
+                Message = $"教师冲突：{TeacherName(index, key.TeacherId)} 在 {SlotText(key.DayIndex, key.Period)} " +
                           $"同时承担 {string.Join("、", classes)} 的 {string.Join("、", subjects)}。",
             });
         }
     }
 
-    private static void DetectClassClashes(WeaveProject project, List<WeaveConflict> conflicts)
+    private static void DetectClassClashes(AnalyzeIndex index, List<WeaveConflict> conflicts)
     {
-        foreach (var group in project.Lessons.GroupBy(l => (l.ClassId, l.DayIndex, l.Period)))
+        foreach (var (key, lessons) in index.LessonsByClassSlot)
         {
-            if (group.Count() < 2) continue;
+            if (!HasMultipleBookings(lessons)) continue;
 
-            var bookings = group.GroupBy(BookingKey).ToList();
-            if (bookings.Count <= 1) continue;
-
-            var subjects = group.Select(l => LessonLabel(project, l)).Distinct().ToList();
-            var teachers = group
-                .Where(l => !string.IsNullOrWhiteSpace(l.TeacherId))
-                .Select(l => TeacherName(project, l.TeacherId))
-                .Distinct()
-                .ToList();
+            var subjects = new List<string>(lessons.Count);
+            var teachers = new List<string>(lessons.Count);
+            for (var i = 0; i < lessons.Count; i++)
+            {
+                var lesson = lessons[i];
+                var sName = LessonLabel(index, lesson);
+                if (!subjects.Contains(sName)) subjects.Add(sName);
+                if (!string.IsNullOrWhiteSpace(lesson.TeacherId))
+                {
+                    var tName = TeacherName(index, lesson.TeacherId);
+                    if (!teachers.Contains(tName)) teachers.Add(tName);
+                }
+            }
 
             var teacherText = teachers.Count > 0 ? $"，任课教师 {string.Join("、", teachers)}" : string.Empty;
             conflicts.Add(new WeaveConflict
             {
                 Kind = ConflictKind.ClassClash,
-                ClassId = group.Key.ClassId,
-                DayIndex = group.Key.DayIndex,
-                Period = group.Key.Period,
-                Message = $"班级冲突：{ClassName(project, group.Key.ClassId)} 在 {SlotText(group.Key.DayIndex, group.Key.Period)} " +
+                ClassId = key.ClassId,
+                DayIndex = key.DayIndex,
+                Period = key.Period,
+                Message = $"班级冲突：{ClassName(index, key.ClassId)} 在 {SlotText(key.DayIndex, key.Period)} " +
                           $"同时排了 {string.Join("、", subjects)}{teacherText}。",
             });
         }
     }
 
-    private static void DetectTeacherUnavailable(WeaveProject project, List<WeaveConflict> conflicts)
+    private static void DetectTeacherUnavailable(AnalyzeIndex index, List<WeaveConflict> conflicts)
     {
-        foreach (var group in project.Lessons
-                     .Where(l => !string.IsNullOrWhiteSpace(l.TeacherId))
-                     .GroupBy(l => (l.TeacherId, l.DayIndex, l.Period)))
+        foreach (var (key, lessons) in index.LessonsByTeacherSlot)
         {
-            var reason = ConstraintRules.TeacherUnavailable(
-                project, group.Key.TeacherId, group.Key.DayIndex, group.Key.Period);
+            var reason = UnavailableReason(index, key.TeacherId, key.DayIndex, key.Period);
             if (reason is null) continue;
 
-            var details = group
-                .Select(l => $"{ClassName(project, l.ClassId)} {LessonLabel(project, l)}")
-                .Distinct()
-                .ToList();
+            var details = new List<string>(lessons.Count);
+            for (var i = 0; i < lessons.Count; i++)
+            {
+                var lesson = lessons[i];
+                var detail = $"{ClassName(index, lesson.ClassId)} {LessonLabel(index, lesson)}";
+                if (!details.Contains(detail)) details.Add(detail);
+            }
 
             conflicts.Add(new WeaveConflict
             {
                 Kind = ConflictKind.TeacherUnavailable,
-                TeacherId = group.Key.TeacherId,
-                DayIndex = group.Key.DayIndex,
-                Period = group.Key.Period,
-                Message = $"教研/会议占用：{TeacherName(project, group.Key.TeacherId)} 在 {SlotText(group.Key.DayIndex, group.Key.Period)} " +
+                TeacherId = key.TeacherId,
+                DayIndex = key.DayIndex,
+                Period = key.Period,
+                Message = $"教研/会议占用：{TeacherName(index, key.TeacherId)} 在 {SlotText(key.DayIndex, key.Period)} " +
                           $"应参加「{reason}」，却排了 {string.Join("、", details)}。",
             });
         }
     }
 
-    private static void DetectLayeredClashes(WeaveProject project, List<WeaveConflict> conflicts)
+    private static void DetectLayeredClashes(AnalyzeIndex index, List<WeaveConflict> conflicts)
     {
+        var project = index.SourceProject;
         foreach (var group in project.LayeredGroups)
         {
             var groupName = string.IsNullOrWhiteSpace(group.Name) ? group.Id : group.Name;
             var slots = GroupSlots(group);
             var (firstDay, firstPeriod) = slots.Count > 0 ? slots[0] : (0, 0);
 
-            if (project.FindSubject(group.SubjectId) is null)
+            if (!index.SubjectsById.ContainsKey(group.SubjectId))
             {
                 conflicts.Add(new WeaveConflict
                 {
@@ -143,7 +309,7 @@ public sealed class ConflictAnalyzer
 
             foreach (var classId in group.ClassIds.Distinct(StringComparer.Ordinal))
             {
-                if (project.FindClass(classId) is not null) continue;
+                if (index.ClassesById.ContainsKey(classId)) continue;
                 conflicts.Add(new WeaveConflict
                 {
                     Kind = ConflictKind.LayeredClash,
@@ -169,7 +335,7 @@ public sealed class ConflictAnalyzer
                     continue;
                 }
 
-                if (project.FindTeacher(layer.TeacherId) is null)
+                if (!index.TeachersById.ContainsKey(layer.TeacherId))
                 {
                     conflicts.Add(new WeaveConflict
                     {
@@ -193,11 +359,20 @@ public sealed class ConflictAnalyzer
             {
                 foreach (var (day, period) in slots)
                 {
-                    var other = project.Lessons.FirstOrDefault(l =>
-                        l.TeacherId == layer.TeacherId &&
-                        l.DayIndex == day &&
-                        l.Period == period &&
-                        !(l.IsLayered && l.GroupId == group.Id));
+                    if (!index.LessonsByTeacherSlot.TryGetValue((layer.TeacherId, day, period), out var tLessons))
+                        continue;
+
+                    LessonPlacement? other = null;
+                    for (var i = 0; i < tLessons.Count; i++)
+                    {
+                        var candidate = tLessons[i];
+                        if (!(candidate.IsLayered && candidate.GroupId == group.Id))
+                        {
+                            other = candidate;
+                            break;
+                        }
+                    }
+
                     if (other is null) continue;
 
                     conflicts.Add(new WeaveConflict
@@ -206,28 +381,34 @@ public sealed class ConflictAnalyzer
                         TeacherId = layer.TeacherId,
                         DayIndex = day,
                         Period = period,
-                        Message = $"层教师冲突：{layer.Name} 教师 {TeacherName(project, layer.TeacherId)} 在 " +
+                        Message = $"层教师冲突：{layer.Name} 教师 {TeacherName(index, layer.TeacherId)} 在 " +
                                   $"{SlotText(day, period)} 同时被排了 " +
-                                  $"{ClassName(project, other.ClassId)} {SubjectName(project, other.SubjectId)}。",
+                                  $"{ClassName(index, other.ClassId)} {SubjectName(index, other.SubjectId)}。",
                     });
                 }
             }
 
+            var groupSlotLessons = new List<LessonPlacement>();
             foreach (var classId in group.ClassIds.Distinct(StringComparer.Ordinal))
             {
-                if (project.FindClass(classId) is null) continue;
+                if (!index.ClassesById.ContainsKey(classId)) continue;
 
                 foreach (var (day, period) in slots)
                 {
-                    var lessons = project.Lessons
-                        .Where(l => l.ClassId == classId &&
-                                    l.DayIndex == day &&
-                                    l.Period == period &&
-                                    l.GroupId == group.Id)
-                        .ToList();
+                    groupSlotLessons.Clear();
+                    if (index.LessonsByClassSlot.TryGetValue((classId, day, period), out var cLessons))
+                    {
+                        for (var i = 0; i < cLessons.Count; i++)
+                        {
+                            var candidate = cLessons[i];
+                            if (candidate.GroupId == group.Id)
+                                groupSlotLessons.Add(candidate);
+                        }
+                    }
+
                     var slot = SlotText(day, period);
 
-                    if (lessons.Count == 0)
+                    if (groupSlotLessons.Count == 0)
                     {
                         conflicts.Add(new WeaveConflict
                         {
@@ -235,31 +416,44 @@ public sealed class ConflictAnalyzer
                             ClassId = classId,
                             DayIndex = day,
                             Period = period,
-                            Message = $"走班缺记录：{ClassName(project, classId)} {slot} 未生成 " +
-                                      $"{SubjectName(project, group.SubjectId)} 的分层授课记录。",
+                            Message = $"走班缺记录：{ClassName(index, classId)} {slot} 未生成 " +
+                                      $"{SubjectName(index, group.SubjectId)} 的分层授课记录。",
                         });
                         continue;
                     }
 
-                    foreach (var lesson in lessons.Where(l => l.SubjectId != group.SubjectId))
+                    for (var i = 0; i < groupSlotLessons.Count; i++)
                     {
-                        conflicts.Add(new WeaveConflict
+                        var lesson = groupSlotLessons[i];
+                        if (lesson.SubjectId != group.SubjectId)
                         {
-                            Kind = ConflictKind.LayeredClash,
-                            ClassId = classId,
-                            TeacherId = lesson.TeacherId,
-                            DayIndex = day,
-                            Period = period,
-                            Message = $"走班学科不符：{ClassName(project, classId)} {slot} 应上 " +
-                                      $"{SubjectName(project, group.SubjectId)}，实为 {SubjectName(project, lesson.SubjectId)}。",
-                        });
-                        break;
+                            conflicts.Add(new WeaveConflict
+                            {
+                                Kind = ConflictKind.LayeredClash,
+                                ClassId = classId,
+                                TeacherId = lesson.TeacherId,
+                                DayIndex = day,
+                                Period = period,
+                                Message = $"走班学科不符：{ClassName(index, classId)} {slot} 应上 " +
+                                          $"{SubjectName(index, group.SubjectId)}，实为 {SubjectName(index, lesson.SubjectId)}。",
+                            });
+                            break;
+                        }
                     }
 
                     foreach (var layer in group.Layers)
                     {
                         var layerName = string.IsNullOrWhiteSpace(layer.Name) ? "未命名层" : layer.Name;
-                        var named = lessons.FirstOrDefault(l => l.LayerName == layer.Name);
+                        LessonPlacement? named = null;
+                        for (var i = 0; i < groupSlotLessons.Count; i++)
+                        {
+                            if (groupSlotLessons[i].LayerName == layer.Name)
+                            {
+                                named = groupSlotLessons[i];
+                                break;
+                            }
+                        }
+
                         if (named is null)
                         {
                             conflicts.Add(new WeaveConflict
@@ -268,7 +462,7 @@ public sealed class ConflictAnalyzer
                                 ClassId = classId,
                                 DayIndex = day,
                                 Period = period,
-                                Message = $"走班缺记录：{ClassName(project, classId)} {slot} 缺少 {layerName} 记录。",
+                                Message = $"走班缺记录：{ClassName(index, classId)} {slot} 缺少 {layerName} 记录。",
                             });
                             continue;
                         }
@@ -282,8 +476,8 @@ public sealed class ConflictAnalyzer
                                 TeacherId = named.TeacherId,
                                 DayIndex = day,
                                 Period = period,
-                                Message = $"走班层教师不符：{ClassName(project, classId)} {slot} 的 {layerName} 应为 " +
-                                          $"{TeacherName(project, layer.TeacherId)}，实为 {TeacherName(project, named.TeacherId)}。",
+                                Message = $"走班层教师不符：{ClassName(index, classId)} {slot} 的 {layerName} 应为 " +
+                                          $"{TeacherName(index, layer.TeacherId)}，实为 {TeacherName(index, named.TeacherId)}。",
                             });
                         }
                     }
@@ -296,10 +490,12 @@ public sealed class ConflictAnalyzer
     private static List<(int Day, int Period)> GroupSlots(LayeredClassGroup group) =>
         group.Slots().ToList();
 
-    private static void DetectMissingTeachers(WeaveProject project, List<WeaveConflict> conflicts)
+    private static void DetectMissingTeachers(
+        WeaveProject project, AnalyzeIndex index, List<WeaveConflict> conflicts)
     {
-        foreach (var lesson in project.Lessons)
+        for (var i = 0; i < project.Lessons.Count; i++)
         {
+            var lesson = project.Lessons[i];
             // 活动可以没有任课教师（例如全年级广播的书法课），不按普通课要求教师。
             if (lesson.IsActivity) continue;
 
@@ -311,14 +507,14 @@ public sealed class ConflictAnalyzer
                     ClassId = lesson.ClassId,
                     DayIndex = lesson.DayIndex,
                     Period = lesson.Period,
-                    Message = $"缺少教师：{ClassName(project, lesson.ClassId)} " +
+                    Message = $"缺少教师：{ClassName(index, lesson.ClassId)} " +
                               $"{SlotText(lesson.DayIndex, lesson.Period)} 的 " +
-                              $"{SubjectName(project, lesson.SubjectId)} 未指定任课教师。",
+                              $"{SubjectName(index, lesson.SubjectId)} 未指定任课教师。",
                 });
                 continue;
             }
 
-            if (project.FindTeacher(lesson.TeacherId) is not null) continue;
+            if (index.TeachersById.ContainsKey(lesson.TeacherId)) continue;
 
             conflicts.Add(new WeaveConflict
             {
@@ -327,16 +523,17 @@ public sealed class ConflictAnalyzer
                 TeacherId = lesson.TeacherId,
                 DayIndex = lesson.DayIndex,
                 Period = lesson.Period,
-                Message = $"缺少教师：{ClassName(project, lesson.ClassId)} " +
+                Message = $"缺少教师：{ClassName(index, lesson.ClassId)} " +
                           $"{SlotText(lesson.DayIndex, lesson.Period)} 的 " +
-                          $"{SubjectName(project, lesson.SubjectId)} 任课教师编号 {lesson.TeacherId} 不存在。",
+                          $"{SubjectName(index, lesson.SubjectId)} 任课教师编号 {lesson.TeacherId} 不存在。",
             });
         }
 
-        foreach (var assignment in project.Assignments)
+        for (var i = 0; i < project.Assignments.Count; i++)
         {
+            var assignment = project.Assignments[i];
             if (!string.IsNullOrWhiteSpace(assignment.TeacherId) &&
-                project.FindTeacher(assignment.TeacherId) is not null)
+                index.TeachersById.ContainsKey(assignment.TeacherId))
                 continue;
 
             var teacherText = string.IsNullOrWhiteSpace(assignment.TeacherId)
@@ -347,19 +544,19 @@ public sealed class ConflictAnalyzer
                 Kind = ConflictKind.MissingTeacher,
                 ClassId = assignment.ClassId,
                 TeacherId = assignment.TeacherId,
-                Message = $"缺少教师：{ClassName(project, assignment.ClassId)} " +
-                          $"{SubjectName(project, assignment.SubjectId)} 的{teacherText}。",
+                Message = $"缺少教师：{ClassName(index, assignment.ClassId)} " +
+                          $"{SubjectName(index, assignment.SubjectId)} 的{teacherText}。",
             });
         }
     }
 
-    private static void DetectHourMismatch(
-        WeaveProject project, HashSet<int> teachingPeriods, List<WeaveConflict> conflicts)
+    private static void DetectHourMismatch(AnalyzeIndex index, List<WeaveConflict> conflicts)
     {
-        foreach (var assignment in GroupAssignments(project))
+        for (var i = 0; i < index.AssignmentGroups.Count; i++)
         {
-            var expected = assignment.Assignments.Sum(a => a.WeeklyHours);
-            var actual = ActualHours(project, assignment.ClassId, assignment.SubjectId, teachingPeriods);
+            var assignment = index.AssignmentGroups[i];
+            var expected = SumWeeklyHours(assignment.Assignments);
+            var actual = ActualHours(index, assignment.ClassId, assignment.SubjectId);
             if (expected == actual) continue;
 
             conflicts.Add(new WeaveConflict
@@ -367,74 +564,176 @@ public sealed class ConflictAnalyzer
                 Kind = ConflictKind.HourMismatch,
                 ClassId = assignment.ClassId,
                 TeacherId = assignment.Assignments[0].TeacherId,
-                Message = $"课时不符：{ClassName(project, assignment.ClassId)} " +
-                          $"{SubjectName(project, assignment.SubjectId)} 应有 {expected} 节，实有 {actual} 节。",
+                Message = $"课时不符：{ClassName(index, assignment.ClassId)} " +
+                          $"{SubjectName(index, assignment.SubjectId)} 应有 {expected} 节，实有 {actual} 节。",
             });
         }
     }
 
-    private static void DetectUnplaced(
-        WeaveProject project, HashSet<int> teachingPeriods, List<WeaveConflict> conflicts)
+    private static void DetectUnplaced(AnalyzeIndex index, List<WeaveConflict> conflicts)
     {
-        foreach (var assignment in GroupAssignments(project))
+        for (var i = 0; i < index.AssignmentGroups.Count; i++)
         {
-            var expected = assignment.Assignments.Sum(a => a.WeeklyHours);
-            var actual = ActualHours(project, assignment.ClassId, assignment.SubjectId, teachingPeriods);
+            var assignment = index.AssignmentGroups[i];
+            var expected = SumWeeklyHours(assignment.Assignments);
+            var actual = ActualHours(index, assignment.ClassId, assignment.SubjectId);
             var gap = expected - actual;
             if (gap <= 0) continue;
 
-            var teacherIds = assignment.Assignments
-                .Select(a => a.TeacherId)
-                .Where(id => !string.IsNullOrWhiteSpace(id))
-                .Distinct()
-                .ToList();
+            var teacherIds = new List<string>(assignment.Assignments.Count);
+            for (var j = 0; j < assignment.Assignments.Count; j++)
+            {
+                var tid = assignment.Assignments[j].TeacherId;
+                if (!string.IsNullOrWhiteSpace(tid) && !teacherIds.Contains(tid))
+                    teacherIds.Add(tid);
+            }
+
             var teacherText = teacherIds.Count == 0
                 ? "未指定任课教师"
-                : "任课教师 " + string.Join("、", teacherIds.Select(id => TeacherName(project, id)));
+                : "任课教师 " + string.Join("、", teacherIds.Select(id => TeacherName(index, id)));
 
             conflicts.Add(new WeaveConflict
             {
                 Kind = ConflictKind.Unplaced,
                 ClassId = assignment.ClassId,
-                TeacherId = teacherIds.FirstOrDefault(),
-                Message = $"未排课时：{ClassName(project, assignment.ClassId)} " +
-                          $"{SubjectName(project, assignment.SubjectId)} 还缺 {gap} 节（{teacherText}）。",
+                TeacherId = teacherIds.Count > 0 ? teacherIds[0] : null,
+                Message = $"未排课时：{ClassName(index, assignment.ClassId)} " +
+                          $"{SubjectName(index, assignment.SubjectId)} 还缺 {gap} 节（{teacherText}）。",
             });
         }
     }
 
-    private static int ActualHours(
-        WeaveProject project, string classId, string subjectId, HashSet<int> teachingPeriods) =>
-        project.Lessons
-            .Where(l => l.ClassId == classId && l.SubjectId == subjectId && teachingPeriods.Contains(l.Period))
-            .Select(l => (l.DayIndex, l.Period))
-            .Distinct()
-            .Count();
+    private static int SumWeeklyHours(List<TeachingAssignment> assignments)
+    {
+        var sum = 0;
+        for (var i = 0; i < assignments.Count; i++)
+            sum += assignments[i].WeeklyHours;
+        return sum;
+    }
 
-    private static List<AssignmentGroup> GroupAssignments(WeaveProject project) =>
-        project.Assignments
-            .GroupBy(a => (a.ClassId, a.SubjectId))
-            .Select(g => new AssignmentGroup(g.Key.ClassId, g.Key.SubjectId, g.ToList()))
-            .ToList();
+    private static int ActualHours(AnalyzeIndex index, string classId, string subjectId) =>
+        index.TeachingSlotsByClassSubject.TryGetValue((classId, subjectId), out var set) ? set.Count : 0;
+
+    private static bool HasMultipleBookings(List<LessonPlacement> list)
+    {
+        if (list.Count < 2) return false;
+
+        var first = list[0];
+        if (first.IsActivity && !string.IsNullOrWhiteSpace(first.ActivityId))
+        {
+            var id = first.ActivityId;
+            for (var i = 1; i < list.Count; i++)
+            {
+                var item = list[i];
+                if (!(item.IsActivity && string.Equals(item.ActivityId, id, StringComparison.Ordinal)))
+                    return true;
+            }
+            return false;
+        }
+
+        if (first.IsLayered && !string.IsNullOrWhiteSpace(first.GroupId))
+        {
+            var id = first.GroupId;
+            for (var i = 1; i < list.Count; i++)
+            {
+                var item = list[i];
+                if (item.IsActivity && !string.IsNullOrWhiteSpace(item.ActivityId))
+                    return true;
+                if (!(item.IsLayered && string.Equals(item.GroupId, id, StringComparison.Ordinal)))
+                    return true;
+            }
+            return false;
+        }
+
+        for (var i = 1; i < list.Count; i++)
+        {
+            if (!ReferenceEquals(list[i], first))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static string? UnavailableReason(AnalyzeIndex index, string teacherId, int dayIndex, int period)
+    {
+        if (!index.TeachersById.TryGetValue(teacherId, out var teacher))
+            return "教师不存在";
+
+        if (index.ResearchBlocksByDay.TryGetValue(dayIndex, out var researchBlocks) &&
+            index.TeacherSubjectIds.TryGetValue(teacher.Id, out var teacherSubjects) &&
+            teacherSubjects.Count > 0)
+        {
+            for (var i = 0; i < researchBlocks.Count; i++)
+            {
+                var block = researchBlocks[i];
+                if (period < block.StartPeriod || period > block.EndPeriod) continue;
+                var sids = block.SubjectIds;
+                for (var j = 0; j < sids.Count; j++)
+                {
+                    if (teacherSubjects.Contains(sids[j]))
+                        return "学科教研";
+                }
+            }
+        }
+
+        if (index.MeetingBlocksByDay.TryGetValue(dayIndex, out var meetingBlocks))
+        {
+            for (var i = 0; i < meetingBlocks.Count; i++)
+            {
+                var block = meetingBlocks[i];
+                if (period < block.StartPeriod || period > block.EndPeriod) continue;
+                if (block.AppliesToAllTeachers) return block.Name;
+                if (ContainsOrdinal(block.TeacherIds, teacherId)) return block.Name;
+                if (TeacherRoleMatcher.Matches(teacher.Roles, block.Roles)) return block.Name;
+            }
+        }
+
+        return null;
+    }
+
+    private static bool ContainsOrdinal(List<string> items, string value)
+    {
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (string.Equals(items[i], value, StringComparison.Ordinal))
+                return true;
+        }
+
+        return false;
+    }
 
     private sealed record AssignmentGroup(
         string ClassId, string SubjectId, List<TeachingAssignment> Assignments);
 
-    private static object BookingKey(LessonPlacement lesson)
+    private sealed class AnalyzeIndex(
+        Dictionary<string, SchoolClass> classesById,
+        Dictionary<string, Subject> subjectsById,
+        Dictionary<string, Teacher> teachersById,
+        Dictionary<string, HashSet<string>> teacherSubjectIds,
+        Dictionary<int, List<ResearchBlock>> researchBlocksByDay,
+        Dictionary<int, List<MeetingBlock>> meetingBlocksByDay,
+        List<AssignmentGroup> assignmentGroups,
+        Dictionary<(string TeacherId, int DayIndex, int Period), List<LessonPlacement>> lessonsByTeacherSlot,
+        Dictionary<(string ClassId, int DayIndex, int Period), List<LessonPlacement>> lessonsByClassSlot,
+        Dictionary<(string ClassId, string SubjectId), HashSet<(int DayIndex, int Period)>> teachingSlotsByClassSubject)
     {
-        // 同一个活动跨多个班同时进行（如全年级书法课）只算一次教师占用。
-        if (lesson.IsActivity && !string.IsNullOrWhiteSpace(lesson.ActivityId))
-            return "activity:" + lesson.ActivityId;
-
-        return lesson.IsLayered && !string.IsNullOrWhiteSpace(lesson.GroupId)
-            ? "layered:" + lesson.GroupId
-            : lesson;
+        public WeaveProject SourceProject { get; init; } = null!;
+        public Dictionary<string, SchoolClass> ClassesById { get; } = classesById;
+        public Dictionary<string, Subject> SubjectsById { get; } = subjectsById;
+        public Dictionary<string, Teacher> TeachersById { get; } = teachersById;
+        public Dictionary<string, HashSet<string>> TeacherSubjectIds { get; } = teacherSubjectIds;
+        public Dictionary<int, List<ResearchBlock>> ResearchBlocksByDay { get; } = researchBlocksByDay;
+        public Dictionary<int, List<MeetingBlock>> MeetingBlocksByDay { get; } = meetingBlocksByDay;
+        public List<AssignmentGroup> AssignmentGroups { get; } = assignmentGroups;
+        public Dictionary<(string TeacherId, int DayIndex, int Period), List<LessonPlacement>> LessonsByTeacherSlot { get; } = lessonsByTeacherSlot;
+        public Dictionary<(string ClassId, int DayIndex, int Period), List<LessonPlacement>> LessonsByClassSlot { get; } = lessonsByClassSlot;
+        public Dictionary<(string ClassId, string SubjectId), HashSet<(int DayIndex, int Period)>> TeachingSlotsByClassSubject { get; } = teachingSlotsByClassSubject;
     }
 
-    private static string LessonLabel(WeaveProject project, LessonPlacement lesson) =>
+    private static string LessonLabel(AnalyzeIndex index, LessonPlacement lesson) =>
         lesson.IsActivity
             ? (string.IsNullOrWhiteSpace(lesson.ActivityName) ? "活动" : lesson.ActivityName)
-            : SubjectName(project, lesson.SubjectId);
+            : SubjectName(index, lesson.SubjectId);
 
     private static int CompareConflicts(WeaveConflict a, WeaveConflict b)
     {
@@ -456,12 +755,12 @@ public sealed class ConflictAnalyzer
     private static string SlotText(int dayIndex, int period) =>
         dayIndex >= 1 ? WeaveDefaults.SlotText(dayIndex, period, period) : string.Empty;
 
-    private static string ClassName(WeaveProject project, string id) =>
-        project.FindClass(id)?.Name ?? id;
+    private static string ClassName(AnalyzeIndex index, string id) =>
+        index.ClassesById.TryGetValue(id, out var cls) ? cls.Name : id;
 
-    private static string SubjectName(WeaveProject project, string id) =>
-        project.FindSubject(id)?.Name ?? id;
+    private static string SubjectName(AnalyzeIndex index, string id) =>
+        index.SubjectsById.TryGetValue(id, out var subj) ? subj.Name : id;
 
-    private static string TeacherName(WeaveProject project, string id) =>
-        project.FindTeacher(id)?.Name ?? id;
+    private static string TeacherName(AnalyzeIndex index, string id) =>
+        index.TeachersById.TryGetValue(id, out var teacher) ? teacher.Name : id;
 }

@@ -5,8 +5,17 @@ using GradeWeave.Core.Models;
 namespace GradeWeave.Core.Import;
 
 /// <summary>导入阶段共用的小工具：合并单元格取值、星期与班级识别、学科列名归一。</summary>
-internal static class WeaveImportText
+internal static partial class WeaveImportText
 {
+    [GeneratedRegex(@"^[七八九一二三四五六]?\d{1,2}$")]
+    private static partial Regex ClassNumberRegex();
+
+    [GeneratedRegex("(?:星期|周)([一二三四五])")]
+    private static partial Regex DayIndexRegex();
+
+    [GeneratedRegex(@"[/／、，,；;]+")]
+    private static partial Regex TeacherSplitRegex();
+
     private static readonly char[] BracketChars = ['(', '（', '[', '【', '〔'];
 
     private static readonly string[] KnownSubjectAliases =
@@ -102,7 +111,7 @@ internal static class WeaveImportText
         if (ClassNoise.Any(n => text.Contains(n, StringComparison.Ordinal))) return false;
 
         if (text.Contains('班')) return true;
-        return Regex.IsMatch(text, @"^[七八九一二三四五六]?\d{1,2}$");
+        return ClassNumberRegex().IsMatch(text);
     }
 
     public static bool LooksLikeTeacherName(string? raw)
@@ -119,7 +128,7 @@ internal static class WeaveImportText
         var text = Compact(raw);
         if (text.Length == 0) return 0;
 
-        var match = Regex.Match(text, "(?:星期|周)([一二三四五])");
+        var match = DayIndexRegex().Match(text);
         if (!match.Success) return 0;
 
         return match.Groups[1].Value switch
@@ -137,9 +146,13 @@ internal static class WeaveImportText
     {
         if (string.IsNullOrWhiteSpace(raw)) return [];
 
-        return Regex.Split(raw, @"[/／、，,；;]+")
-            .Select(Compact)
-            .Where(t => t.Length > 0)
-            .ToList();
+        var parts = TeacherSplitRegex().Split(raw);
+        var result = new List<string>(parts.Length);
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var compact = Compact(parts[i]);
+            if (compact.Length > 0) result.Add(compact);
+        }
+        return result;
     }
 }
