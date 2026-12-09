@@ -101,4 +101,61 @@ public class ScoreStripExporterTests
             if (File.Exists(tempSchoolFile)) File.Delete(tempSchoolFile);
         }
     }
+
+    [Fact]
+    public void ScoreStripExporter_Export_AppliesStripGridStructureAndEdges()
+    {
+        var fixturePath = Path.Combine("..", "..", "..", "..", "fixtures", "智学网-九年级6班-第一次段考.xlsx");
+        if (!File.Exists(fixturePath))
+        {
+            fixturePath = Path.Combine("tests", "fixtures", "智学网-九年级6班-第一次段考.xlsx");
+        }
+        Assert.True(File.Exists(fixturePath), $"Fixture file not found: {fixturePath}");
+
+        var data = GradeSheetImporter.Load(fixturePath);
+        var tempFile = Path.Combine(Path.GetTempPath(), $"gradestrip_grid_{Path.GetRandomFileName()}.xlsx");
+        try
+        {
+            var result = ScoreStripExporter.Export(data, tempFile);
+            using var wb = new XLWorkbook(tempFile);
+            var ws = wb.Worksheet(result.Sheets[0].SheetName);
+            var lastCol = 4 + data.Subjects.Count;
+            const int firstStripRow = 5;
+
+            // 网格样式按整块套用后，逐格结果必须与旧实现一致：
+            // 三行 × 科目列全部居中、四边细线，首行上沿与末行下沿为中等线。
+            for (var r = firstStripRow; r <= firstStripRow + 2; r++)
+            {
+                for (var c = 2; c <= lastCol; c++)
+                {
+                    var cell = ws.Cell(r, c);
+                    Assert.Equal(XLAlignmentHorizontalValues.Center, cell.Style.Alignment.Horizontal);
+                    Assert.Equal(XLAlignmentVerticalValues.Center, cell.Style.Alignment.Vertical);
+
+                    var border = cell.Style.Border;
+                    Assert.Equal(XLBorderStyleValues.Thin, border.LeftBorder);
+                    Assert.Equal(XLBorderStyleValues.Thin, border.RightBorder);
+                    Assert.Equal(
+                        r == firstStripRow ? XLBorderStyleValues.Medium : XLBorderStyleValues.Thin,
+                        border.TopBorder);
+                    Assert.Equal(
+                        r == firstStripRow + 2 ? XLBorderStyleValues.Medium : XLBorderStyleValues.Thin,
+                        border.BottomBorder);
+                }
+            }
+
+            // 姓名列纵向合并，且保持加粗与底色
+            Assert.Contains(ws.MergedRanges, m =>
+                m.RangeAddress.FirstAddress.RowNumber == firstStripRow
+                && m.RangeAddress.FirstAddress.ColumnNumber == 1
+                && m.RangeAddress.LastAddress.RowNumber == firstStripRow + 2);
+            var nameCell = ws.Cell(firstStripRow, 1);
+            Assert.True(nameCell.Style.Font.Bold);
+            Assert.Equal(XLFillPatternValues.Solid, nameCell.Style.Fill.PatternType);
+        }
+        finally
+        {
+            if (File.Exists(tempFile)) File.Delete(tempFile);
+        }
+    }
 }

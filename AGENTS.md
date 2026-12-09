@@ -236,7 +236,7 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 
 ## 九、验证要求
 
-1.48.0 性能加固轮实测为当前口径：`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误；全量 **2799 项**（`TeachCraft.Tests` **2507 项**含单实例信号 5 项 + `GradeStrip.Tests` **110 项** + `GradeWeave.Tests` **182 项**）。本机常驻一个 `TeachCraft` 实例时按既有口径排除 `SingleInstanceSignalTests`，非单实例 **2794 项**全过（2502 + 110 + 182）。PerfBench 全量 32/32，墙钟 118.18 s → 66.12 s。详见 `.memory/17-性能优化.md`。
+1.48.0 性能加固轮实测为当前口径：`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误；全量 **2800 项**（`TeachCraft.Tests` **2507 项**含单实例信号 5 项 + `GradeStrip.Tests` **111 项** + `GradeWeave.Tests` **182 项**）。本机常驻一个 `TeachCraft` 实例时按既有口径排除 `SingleInstanceSignalTests`，非单实例 **2795 项**全过（2502 + 111 + 182）。PerfBench 全量 32/32，墙钟 118.18 s → 66.12 s。详见 `.memory/17-性能优化.md`。
 
 1.46.0 加固基线为上一版口径：全量 **2070 项**全部通过（`TeachCraft.Tests` **1785 项**含单实例信号 5 项全过 / 非单实例 **1780 项** + `GradeStrip.Tests` **110 项** + `GradeWeave.Tests` **175 项**）。1.45.0（2006 / 2011 项）、1.44.0（1640 / 1645 项）、1.43.0（1615 项）、1.42.0（1557 项）与 1.41.0（1433 项）为历史基线。
 
