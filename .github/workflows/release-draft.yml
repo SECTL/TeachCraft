@@ -210,6 +210,29 @@ jobs:
           Write-Host "已生成 $sumsFile（$($lines.Count) 个资产）"
           Get-Content $sumsFile
 
+      - name: Extract Latest Changelog Section
+        shell: pwsh
+        run: |
+          $lines = Get-Content -Path 'CHANGELOG.md' -Encoding utf8
+          $section = New-Object System.Collections.Generic.List[string]
+          $capturing = $false
+          foreach ($line in $lines) {
+            if ($line -match '^##\s+') {
+              if ($capturing) { break }
+              $capturing = $true
+              continue
+            }
+            if ($capturing) { $section.Add($line) }
+          }
+          $text = ($section -join "`n").Trim()
+          if ([string]::IsNullOrWhiteSpace($text)) {
+            $text = '详见仓库根目录 `CHANGELOG.md`。'
+          }
+          $delim = "CHANGELOG_EOF_$([guid]::NewGuid().ToString('N'))"
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value "RELEASE_CHANGELOG<<$delim"
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value $text
+          Add-Content -Path $env:GITHUB_ENV -Encoding utf8 -Value $delim
+
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -224,6 +247,11 @@ jobs:
             release-assets/*SHA256SUMS.txt
           body: |
             ## 知微 · TeachCraft 全矩阵跨平台构建（${{ env.VERSION_TAG }}）
+
+            ### 本次更新日志
+            ${{ env.RELEASE_CHANGELOG }}
+
+            ---
 
             以「分晓 · GradeStrip」的纸墨设计语言做出的教师工具箱：10 件图片 / PDF 小工具，加上分晓、归位、时序与织序四只常备应用，一个窗口里全部搞定。
 

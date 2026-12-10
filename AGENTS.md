@@ -41,7 +41,7 @@ $$\text{v}\{Major\}.\{Minor\}.\{Patch\}[-\text{preview}.\{RunNumber\}]$$
 
 ### 3. 晋级规则
 
-当前基线：`1.48.0`（唯一版本源仍是 `Directory.Build.props`）。`1.47.0` 的 WorkBuddy MCP 与 `1.48.0` 的成卷 · PaperCraft / 辑册作文与答题卡见 `.memory/README.md` 与 `.memory/05`。本轮为 **1.48.0 性能加固**（Patch 级改动，发布时版本号按 Patch 升 `1.48.1`）：不新增功能、不改输出格式、不新增联网，排查清单与前后对比见 `.memory/17-性能优化.md`，基准工程为 `tests/TeachCraft.PerfBench`（32 项，基线 `baseline_results.{json,md}` 锁定在未改动代码上，不得改写）。
+当前基线：`1.49.0`（唯一版本源仍是 `Directory.Build.props`）。本轮按新功能升 Minor：新增「安全设置与多窗口只读锁定」（侧栏「安全」面板、可配无操作时长、窗口内纸墨过渡动画、默认清晰只读 + 可选内容遮蔽、Windows Hello / PIN / Windows 登录本机验证解锁，不新增第五处联网），集成成卷 · PaperCraft「智学网 1:1 答题卡 / 对话式 AI 改卷助手 / WorkBuddy MCP 6 项协同工具」、辑册操作顺序守卫与完整撤销、试卷排版封面内侧留白，并汇总上一轮 `1.48.0` 性能加固成果（`tests/TeachCraft.PerfBench` 32 项、排查清单见 `.memory/17-性能优化.md`，`baseline_results.{json,md}` 仍锁定在未改动基线、不得改写）。`1.47.0` 的 WorkBuddy MCP 与 `1.48.0` 的成卷 · PaperCraft / 辑册作文与答题卡见 `.memory/README.md` 与 `.memory/05`。
 
 上一版基线（`1.46.0`）：完成 SECTL 集控中心接入（`platform: "teachcraft"`、v4 协议、默认关闭、侧栏「集控」面板、双因子配对码与已登录 SECTL 账号双通道接入、班级树/占班/座签几何只读查询、8 条大屏展示与只读摘要指令），按新功能升 Minor。契约与实现记录见 `.memory/16-SECTL集控接入.md`。
 
