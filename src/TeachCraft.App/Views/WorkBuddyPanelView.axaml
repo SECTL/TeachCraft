@@ -286,6 +286,8 @@
                            FontSize="10.5" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
                 <TextBlock Text="• 「生成一份 8 位学号空白答题卡 PDF，或者帮我归档导出批次」"
                            FontSize="10.5" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                <TextBlock Text="• 「在成卷里把答题卡改成智学网 10 位考号、把第 23-24 题归到实验题并预览检查」"
+                           FontSize="10.5" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
             </StackPanel>
         </Border>
 

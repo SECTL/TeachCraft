@@ -874,6 +874,7 @@ public sealed class MasterAgentToolExecutor
         Action<IReadOnlyList<ExternalSubagentWorker>>? onWorkers)
     {
         var settings = _settingsStore.Load().Normalized();
+        var overrideManual = GetBool(args, "overrideManual") ?? false;
         var preparation = await RunOnUiAsync(() =>
         {
             var batch = _workspace.Batch;
@@ -890,7 +891,6 @@ public sealed class MasterAgentToolExecutor
             var pageFilter = ParseGuidSet(args, "pageIds");
             var qFilter = GetStringArray(args, "questionIds").ToHashSet(StringComparer.Ordinal);
             var verdictFilter = (GetString(args, "verdictFilter") ?? "all").Trim().ToLowerInvariant();
-            var overrideManual = GetBool(args, "overrideManual") ?? false;
             var customGuidance = GetString(args, "customGuidance")?.Trim();
 
             var pages = batch.Pages
@@ -988,7 +988,7 @@ public sealed class MasterAgentToolExecutor
             var completed = 0;
             var workerStates = new List<ExternalSubagentWorker>();
             var newResults = new Dictionary<(Guid PageId, string QuestionId), GradingResult>();
-            var diffs = new List<object>();
+            var diffs = new List<((Guid PageId, string QuestionId) Key, object Entry)>();
 
             var runContext = new GradingRunContext(template.WorkMode, template.PaperContext, template.EssayConfig, template.DictationConfig);
             using var gate = new SemaphoreSlim(parallelism, parallelism);
@@ -1020,9 +1020,10 @@ public sealed class MasterAgentToolExecutor
 
                     lock (resultsLock)
                     {
-                        newResults[(slot.Page.Id, slot.Question.Id)] = first;
+                        var key = (slot.Page.Id, slot.Question.Id);
+                        newResults[key] = first;
                         completed++;
-                        diffs.Add(new
+                        diffs.Add((key, new
                         {
                             pageId = slot.Page.Id,
                             pageLabel = slot.Page.UnknownLabel,
@@ -1032,7 +1033,7 @@ public sealed class MasterAgentToolExecutor
                             newScore = first.Score,
                             studentAnswer = first.StudentAnswer,
                             reason = first.Reason,
-                        });
+                        }));
                         if (workerStates.Count < 8)
                         {
                             var wid = $"W{(idx % Math.Min(8, parallelism)) + 1}";
@@ -1062,46 +1063,77 @@ public sealed class MasterAgentToolExecutor
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
 
-            await RunOnUiAsync(() =>
+            var writtenKeys = new HashSet<(Guid PageId, string QuestionId)>();
+            var skippedManualInFlight = 0;
+            var writeOutcome = await RunOnUiAsync(() =>
             {
-                _workspace.ApplyExternalMutation("总控 Agent 重批", batch =>
+                var before = _workspace.Batch.Capture();
+                var applied = _workspace.ApplyExternalMutation("总控 Agent 重批", batch =>
                 {
                     foreach (var pageGroup in newResults.GroupBy(kv => kv.Key.PageId))
                     {
                         var page = batch.Pages.FirstOrDefault(p => p.Id == pageGroup.Key);
                         if (page is null) continue;
-                        var nextDict = page.Grading is null
+                        var existing = page.Grading;
+                        var nextDict = existing is null
                             ? new Dictionary<string, GradingResult>(StringComparer.Ordinal)
-                            : new Dictionary<string, GradingResult>(page.Grading, StringComparer.Ordinal);
+                            : new Dictionary<string, GradingResult>(existing, StringComparer.Ordinal);
+                        var pageModified = false;
                         foreach (var kv in pageGroup)
-                            nextDict[kv.Key.QuestionId] = kv.Value;
+                        {
+                            var qId = kv.Key.QuestionId;
+                            if (!overrideManual && existing is not null && existing.TryGetValue(qId, out var cur) && cur.IsManual)
+                            {
+                                skippedManualInFlight++;
+                                continue;
+                            }
+                            if (nextDict.TryGetValue(qId, out var prev) && GradingResultValuesEqual(prev, kv.Value))
+                                continue;
+                            nextDict[qId] = kv.Value;
+                            writtenKeys.Add(kv.Key);
+                            pageModified = true;
+                        }
+                        if (!pageModified || GradingsEqual(existing, nextDict)) continue;
                         batch.SetGrading(page.Id, nextDict);
                     }
                 });
-                var firstPage = newResults.Keys.FirstOrDefault().PageId;
-                if (firstPage != Guid.Empty)
-                    _workspace.FocusPageAndQuestion(firstPage, newResults.Keys.First().QuestionId);
-                return 0;
+
+                if (!applied)
+                    return (Applied: false, RecordedInUndo: false);
+
+                var recordedInUndo = !before.Equals(_workspace.Batch.Capture());
+                var firstWritten = writtenKeys.FirstOrDefault();
+                if (firstWritten.PageId != Guid.Empty)
+                    _workspace.FocusPageAndQuestion(firstWritten.PageId, firstWritten.QuestionId);
+                return (Applied: true, RecordedInUndo: recordedInUndo);
             }).ConfigureAwait(false);
 
-            var correctNow = newResults.Values.Count(r => r.Verdict == GradingVerdict.Correct);
-            var reviewNow = newResults.Values.Count(r => r.NeedsManualReview);
-            var focusId = newResults.Keys.FirstOrDefault().PageId;
+            if (!writeOutcome.Applied)
+                return Fail("regrade_targets", "当前批次已结束编辑", "批次已提交或放弃，无法写回重批结果。");
+
+            var writtenValues = newResults.Where(kv => writtenKeys.Contains(kv.Key)).Select(kv => kv.Value).ToList();
+            var correctNow = writtenValues.Count(r => r.Verdict == GradingVerdict.Correct);
+            var reviewNow = writtenValues.Count(r => r.NeedsManualReview);
+            var focusId = writtenKeys.FirstOrDefault().PageId;
+            var appliedDiffs = diffs.Where(d => writtenKeys.Contains(d.Key)).Select(d => d.Entry).Take(40).ToList();
+            var detail = $"全对 {correctNow} · 待审 {reviewNow}"
+                + (skippedManualInFlight > 0 ? $" · 保留人工改判 {skippedManualInFlight}" : "")
+                + (failedDecode > 0 ? $" · 原图跳过 {failedDecode}" : "");
             return Ok(
                 "regrade_targets",
-                $"并发重批完成（{newResults.Count} 题）",
-                $"全对 {correctNow} · 待审 {reviewNow}" + (failedDecode > 0 ? $" · 原图跳过 {failedDecode}" : ""),
+                $"并发重批完成（{writtenKeys.Count} 题）",
+                detail,
                 new
                 {
-                    regradedCount = newResults.Count,
+                    regradedCount = writtenKeys.Count,
                     skippedDecodeCount = failedDecode,
                     parallelismUsed = parallelism,
                     doublePassUsed = settings.DoublePass,
-                    diffs = diffs.Take(40),
+                    diffs = appliedDiffs,
                 },
-                reviewNow > 0 ? "warning" : "success",
+                reviewNow > 0 ? "warning" : (writeOutcome.RecordedInUndo ? "success" : "neutral"),
                 focusId != Guid.Empty ? focusId : null,
-                isUndoable: true);
+                isUndoable: writeOutcome.RecordedInUndo);
         }
         finally
         {
@@ -1142,15 +1174,18 @@ public sealed class MasterAgentToolExecutor
         Guid? firstPage = null;
         string? firstQ = null;
 
-        _workspace.ApplyExternalMutation("总控 Agent 改判", batch =>
+        var before = _workspace.Batch.Capture();
+        var mutated = _workspace.ApplyExternalMutation("总控 Agent 改判", batch =>
         {
             foreach (var grp in parsed.GroupBy(x => x.PageId))
             {
                 var page = batch.Pages.FirstOrDefault(p => p.Id == grp.Key);
                 if (page is null) continue;
-                var next = page.Grading is null
+                var orig = page.Grading;
+                var next = orig is null
                     ? new Dictionary<string, GradingResult>(StringComparer.Ordinal)
-                    : new Dictionary<string, GradingResult>(page.Grading, StringComparer.Ordinal);
+                    : new Dictionary<string, GradingResult>(orig, StringComparer.Ordinal);
+                var pageModified = false;
 
                 foreach (var item in grp)
                 {
@@ -1162,7 +1197,7 @@ public sealed class MasterAgentToolExecutor
                                        : item.Verdict is GradingVerdict.Incorrect or GradingVerdict.Blank
                                            ? 0
                                            : (existing?.Score ?? tq?.Score ?? 0));
-                    next[item.QuestionId] = new GradingResult(
+                    var candidate = new GradingResult(
                         Verdict: item.Verdict,
                         StudentAnswer: existing?.StudentAnswer,
                         CorrectAnswer: existing?.CorrectAnswer ?? tq?.Answer,
@@ -1185,14 +1220,34 @@ public sealed class MasterAgentToolExecutor
                         SubMarks: item.Verdict == GradingVerdict.Blank
                             ? null
                             : item.SubMarks ?? existing?.SubMarks);
-                    applied++;
-                    firstPage ??= page.Id;
-                    firstQ ??= item.QuestionId;
+
+                    if (existing is not null && GradingResultValuesEqual(existing, candidate))
+                        continue;
+
+                    next[item.QuestionId] = candidate;
+                    pageModified = true;
+                }
+
+                if (!pageModified || GradingsEqual(orig, next)) continue;
+
+                foreach (var qid in grp.Select(x => x.QuestionId).Distinct(StringComparer.Ordinal))
+                {
+                    if (orig is null || !orig.TryGetValue(qid, out var origVal) || !GradingResultValuesEqual(origVal, next[qid]))
+                    {
+                        applied++;
+                        firstPage ??= page.Id;
+                        firstQ ??= qid;
+                    }
                 }
 
                 batch.SetGrading(page.Id, next);
             }
         });
+
+        if (!mutated)
+            return Fail("override_grades", "禁止修改", "当前批次已结束编辑。");
+
+        var recordedInUndo = !before.Equals(_workspace.Batch.Capture());
 
         if (firstPage.HasValue)
             _workspace.FocusPageAndQuestion(firstPage.Value, firstQ);
@@ -1200,11 +1255,11 @@ public sealed class MasterAgentToolExecutor
         return Ok(
             "override_grades",
             $"直接改判 {applied} 题",
-            "已标记为人工/Agent 确认结论（支持撤销）",
+            recordedInUndo ? "已标记为人工/Agent 确认结论（支持撤销）" : "与当前批改结论一致，未产生实质变更",
             new { appliedCount = applied },
-            "success",
+            recordedInUndo ? "success" : "neutral",
             firstPage,
-            isUndoable: true);
+            isUndoable: recordedInUndo);
     }
 
     private static IReadOnlyList<GradingSubMark>? ParseOverrideSubMarks(JsonObject obj)
@@ -1326,32 +1381,35 @@ public sealed class MasterAgentToolExecutor
             int matchedCount = 0, suggestedCount = 0, unmatchedCount = 0;
             Guid? highlightPage = null;
 
-            await RunOnUiAsync(() =>
+            var writeOutcome = await RunOnUiAsync(() =>
             {
-                _workspace.ApplyExternalMutation("总控 Agent 重匹配", batch =>
+                var before = _workspace.Batch.Capture();
+                var applied = _workspace.ApplyExternalMutation("总控 Agent 重匹配", batch =>
                 {
                     var roster = batch.Students.ToList();
                     var expected = batch.ExpectedPagesPerStudent;
                     foreach (var (page, _) in crops)
                     {
                         if (!readings.TryGetValue(page.Id, out var reading)) continue;
-                        if (overwriteExisting && page.StudentId is not null)
-                            batch.Unmatch(page.Id);
+                        var currentPage = batch.Pages.FirstOrDefault(p => p.Id == page.Id);
+                        if (currentPage is null) continue;
+                        if (!overwriteExisting && currentPage.StudentId is not null && currentPage.MatchSuggestion is not { NeedsConfirmation: true })
+                            continue;
 
                         var decision = RosterMatchResolver.Resolve(
                             reading,
                             roster,
-                            sid => batch.PagesOf(sid).Count,
+                            sid => batch.PagesOf(sid).Count(p => p.Id != currentPage.Id),
                             expected);
 
                         if (decision.StudentId is { } sid)
                         {
-                            batch.Match(page.Id, sid);
+                            batch.Rematch(currentPage.Id, sid);
                             if (decision.Status == RosterMatchStatus.Suggested)
                             {
-                                batch.SetMatchSuggestion(page.Id, new PageMatchSuggestion(true, decision.Reason));
+                                batch.SetMatchSuggestion(currentPage.Id, new PageMatchSuggestion(true, decision.Reason));
                                 suggestedCount++;
-                                highlightPage ??= page.Id;
+                                highlightPage ??= currentPage.Id;
                             }
                             else
                             {
@@ -1360,9 +1418,15 @@ public sealed class MasterAgentToolExecutor
                         }
                         else
                         {
-                            batch.SetMatchSuggestion(page.Id, new PageMatchSuggestion(false, decision.Reason));
+                            if (overwriteExisting && currentPage.StudentId is not null)
+                            {
+                                batch.Unmatch(currentPage.Id);
+                                if (currentPage.Recognition is not null)
+                                    batch.SetRecognition(currentPage.Id, null);
+                            }
+                            batch.SetMatchSuggestion(currentPage.Id, new PageMatchSuggestion(false, decision.Reason));
                             unmatchedCount++;
-                            highlightPage ??= page.Id;
+                            highlightPage ??= currentPage.Id;
                         }
                     }
 
@@ -1370,23 +1434,30 @@ public sealed class MasterAgentToolExecutor
                     {
                         var plan = SequentialContinuationPlanner.Plan(batch, expected);
                         foreach (var item in plan.Assignments)
-                            batch.Match(item.PageId, item.StudentId);
+                            batch.Rematch(item.PageId, item.StudentId);
                     }
                 });
 
+                if (!applied)
+                    return (Applied: false, RecordedInUndo: false);
+
+                var recordedInUndo = !before.Equals(_workspace.Batch.Capture());
                 if (highlightPage.HasValue)
                     _workspace.FocusPageAndQuestion(highlightPage.Value);
-                return 0;
+                return (Applied: true, RecordedInUndo: recordedInUndo);
             }).ConfigureAwait(false);
+
+            if (!writeOutcome.Applied)
+                return Fail("rematch_pages", "当前批次已结束编辑", "批次已提交或放弃，无法写回重匹配结果。");
 
             return Ok(
                 "rematch_pages",
                 $"并发重匹配完成（{crops.Count} 页）",
                 $"直接匹配 {matchedCount} · 待确认 {suggestedCount} · 未匹配 {unmatchedCount}",
                 new { matchedCount, suggestedCount, unmatchedCount, processedPages = crops.Count },
-                suggestedCount > 0 ? "warning" : "success",
+                suggestedCount > 0 ? "warning" : (writeOutcome.RecordedInUndo ? "success" : "neutral"),
                 highlightPage,
-                isUndoable: true);
+                isUndoable: writeOutcome.RecordedInUndo);
         }
         finally
         {
@@ -1401,9 +1472,10 @@ public sealed class MasterAgentToolExecutor
         if (!args.TryGetPropertyValue("assignments", out var node) || node is not JsonArray arr || arr.Count == 0)
             return Fail("assign_page_student", "参数缺失", "请提供至少一项分配操作。");
 
-        var count = 0;
+        var changedCount = 0;
         Guid? firstPage = null;
-        _workspace.ApplyExternalMutation("总控 Agent 指派匹配", batch =>
+        var before = _workspace.Batch.Capture();
+        var mutated = _workspace.ApplyExternalMutation("总控 Agent 指派匹配", batch =>
         {
             foreach (var item in arr)
             {
@@ -1412,6 +1484,10 @@ public sealed class MasterAgentToolExecutor
                 var page = batch.Pages.FirstOrDefault(p => p.Id == pid);
                 if (page is null) continue;
 
+                var prevStudentId = page.StudentId;
+                var prevRecognition = page.Recognition;
+                var prevSuggestion = page.MatchSuggestion;
+
                 var unmatch = GetBool(obj, "unmatch") ?? false;
                 var reason = GetString(obj, "reason")?.Trim();
                 var needsConf = GetBool(obj, "needsConfirmation") ?? false;
@@ -1419,36 +1495,48 @@ public sealed class MasterAgentToolExecutor
                 if (unmatch)
                 {
                     if (page.StudentId is not null) batch.Unmatch(pid);
+                    if (page.Recognition is not null) batch.SetRecognition(pid, null);
                     batch.SetMatchSuggestion(pid, string.IsNullOrEmpty(reason) ? null : new PageMatchSuggestion(false, reason));
-                    count++;
-                    firstPage ??= pid;
-                    continue;
+                }
+                else
+                {
+                    if (!Guid.TryParse(GetString(obj, "studentId"), out var sid)) continue;
+                    if (batch.Students.All(s => s.Id != sid)) continue;
+
+                    batch.Rematch(pid, sid);
+                    var targetSuggestion = needsConf || !string.IsNullOrEmpty(reason)
+                        ? new PageMatchSuggestion(needsConf, reason)
+                        : null;
+                    if (targetSuggestion is not null)
+                        batch.SetMatchSuggestion(pid, targetSuggestion);
                 }
 
-                if (!Guid.TryParse(GetString(obj, "studentId"), out var sid)) continue;
-                if (batch.Students.All(s => s.Id != sid)) continue;
-
-                if (page.StudentId is not null) batch.Unmatch(pid);
-                batch.Match(pid, sid);
-                batch.SetMatchSuggestion(pid, needsConf || !string.IsNullOrEmpty(reason)
-                    ? new PageMatchSuggestion(needsConf, reason)
-                    : null);
-                count++;
-                firstPage ??= pid;
+                if (page.StudentId != prevStudentId
+                    || !Equals(page.Recognition, prevRecognition)
+                    || !Equals(page.MatchSuggestion, prevSuggestion))
+                {
+                    changedCount++;
+                    firstPage ??= pid;
+                }
             }
         });
+
+        if (!mutated)
+            return Fail("assign_page_student", "禁止修改", "当前批次已结束编辑。");
+
+        var recordedInUndo = !before.Equals(_workspace.Batch.Capture());
 
         if (firstPage.HasValue)
             _workspace.FocusPageAndQuestion(firstPage.Value);
 
         return Ok(
             "assign_page_student",
-            $"调整 {count} 页学生归属",
-            "已实时更新名单匹配（支持撤销）",
-            new { updatedCount = count },
-            "success",
+            $"调整 {changedCount} 页学生归属",
+            recordedInUndo ? "已实时更新名单匹配（支持撤销）" : "与当前匹配状态一致，未产生实质变更",
+            new { updatedCount = changedCount },
+            recordedInUndo ? "success" : "neutral",
             firstPage,
-            isUndoable: true);
+            isUndoable: recordedInUndo);
     }
 
     private MasterAgentToolOutcome ConfirmAiSuggestions(JsonObject args)
@@ -1460,7 +1548,8 @@ public sealed class MasterAgentToolExecutor
         var confirmed = 0;
         Guid? firstId = null;
 
-        _workspace.ApplyExternalMutation("确认 AI 匹配建议", batch =>
+        var before = _workspace.Batch.Capture();
+        var mutated = _workspace.ApplyExternalMutation("确认 AI 匹配建议", batch =>
         {
             foreach (var page in batch.Pages)
             {
@@ -1472,6 +1561,11 @@ public sealed class MasterAgentToolExecutor
             }
         });
 
+        if (!mutated)
+            return Fail("confirm_ai_suggestions", "禁止修改", "当前批次已结束编辑。");
+
+        var recordedInUndo = !before.Equals(_workspace.Batch.Capture());
+
         return Ok(
             "confirm_ai_suggestions",
             $"已确认 {confirmed} 条匹配建议",
@@ -1479,16 +1573,33 @@ public sealed class MasterAgentToolExecutor
             new { confirmedCount = confirmed },
             "success",
             firstId,
-            isUndoable: confirmed > 0);
+            isUndoable: recordedInUndo);
     }
 
     private MasterAgentToolOutcome SetExpectedPages(JsonObject args)
     {
+        if (_workspace.Batch.State != HomeworkBatchState.Editing)
+            return Fail("set_expected_pages", "当前批次已结束编辑", "批次已提交或放弃，不能修改应交页数。");
+
         var pages = GetInt(args, "expectedPages");
         if (pages is null or < 1 or > 99)
             return Fail("set_expected_pages", "参数无效", "expectedPages 必须在 1 到 99 之间。");
 
-        _workspace.ExpectedPagesPerStudent = pages.Value;
+        if (pages.Value == _workspace.ExpectedPagesPerStudent)
+        {
+            return Ok(
+                "set_expected_pages",
+                $"每人应交页数保持 {pages.Value}",
+                "与当前设置相同，未做修改",
+                new { expectedPages = _workspace.ExpectedPagesPerStudent },
+                "neutral",
+                isUndoable: false);
+        }
+
+        var applied = _workspace.ApplyExternalMutation("设置应交页数", batch => batch.SetExpectedPages(pages.Value));
+        if (!applied)
+            return Fail("set_expected_pages", "当前批次已结束编辑", "批次已提交或放弃，不能修改应交页数。");
+
         return Ok(
             "set_expected_pages",
             $"每人应交页数 → {pages.Value}",
@@ -1595,6 +1706,55 @@ public sealed class MasterAgentToolExecutor
         regionMargin = s.RegionMargin,
         maxEdge = s.MaxEdge,
     };
+
+    private static bool GradingsEqual(
+        IReadOnlyDictionary<string, GradingResult>? left,
+        IReadOnlyDictionary<string, GradingResult>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null || left.Count != right.Count) return false;
+        foreach (var (key, value) in left)
+        {
+            if (!right.TryGetValue(key, out var other) || !GradingResultValuesEqual(value, other))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool GradingResultValuesEqual(GradingResult left, GradingResult right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        return left.Verdict == right.Verdict
+            && string.Equals(left.StudentAnswer, right.StudentAnswer, StringComparison.Ordinal)
+            && string.Equals(left.CorrectAnswer, right.CorrectAnswer, StringComparison.Ordinal)
+            && string.Equals(left.ModelSolvedAnswer, right.ModelSolvedAnswer, StringComparison.Ordinal)
+            && Nullable.Equals(left.Confidence, right.Confidence)
+            && string.Equals(left.Reason, right.Reason, StringComparison.Ordinal)
+            && string.Equals(left.Model, right.Model, StringComparison.Ordinal)
+            && left.Rect == right.Rect
+            && left.Score.Equals(right.Score)
+            && left.Unstable == right.Unstable
+            && left.NeedsManualReview == right.NeedsManualReview
+            && string.Equals(left.ReviewReason, right.ReviewReason, StringComparison.Ordinal)
+            && string.Equals(left.TeacherNote, right.TeacherNote, StringComparison.Ordinal)
+            && left.ShowScore == right.ShowScore
+            && left.IsManual == right.IsManual
+            && left.AnswerRect == right.AnswerRect
+            && SubMarksEqual(left.SubMarks, right.SubMarks);
+    }
+
+    private static bool SubMarksEqual(
+        IReadOnlyList<GradingSubMark>? left,
+        IReadOnlyList<GradingSubMark>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null || left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (left[i] != right[i]) return false;
+        }
+        return true;
+    }
 
     private static MasterAgentToolOutcome Ok(
         string toolName,

@@ -6,9 +6,11 @@ using Avalonia.Media.Immutable;
 using CommunityToolkit.Mvvm.ComponentModel;
 using TeachCraft.App.Cloud;
 using TeachCraft.App.ControlCenter;
+using TeachCraft.App.Security;
 using TeachCraft.Core.Control;
 using TeachCraft.Core.Integrations;
 using TeachCraft.Core.Oobe;
+using TeachCraft.Core.Security;
 using TeachCraft.Core.Tools;
 using TeachCraft.Core.Updating;
 
@@ -131,7 +133,8 @@ private readonly List<ToolItemViewModel> _teachTools;
         CloudRuntime? cloudRuntime = null,
         IPendingChangelogStore? pendingChangelogStore = null,
         ControlRuntime? controlRuntime = null,
-        WorkBuddyIntegrator? workBuddyIntegrator = null)
+        WorkBuddyIntegrator? workBuddyIntegrator = null,
+        SecurityRuntime? securityRuntime = null)
     {
         _identity = identity ?? BuildIdentity.Current(typeof(MainViewModel));
         _checkService = checkService;
@@ -171,6 +174,9 @@ private readonly List<ToolItemViewModel> _teachTools;
             acct.StateChanged += (_, _) => ControlCenter.Refresh();
 
         WorkBuddy = new WorkBuddyViewModel(workBuddyIntegrator);
+
+        Security = securityRuntime ?? SecurityRuntime.Disabled;
+        SecurityPanel = new SecurityViewModel(Security);
 
         // showOobe：null = 按状态自行判断（默认）；true = 强制打开；false = 强制不打开。
         // 判定本身是只读的——不管打开与否都算一遍，这样 --oobe-metrics 能如实反映「该不该弹」。
@@ -264,6 +270,9 @@ private readonly List<ToolItemViewModel> _teachTools;
     /// <summary>WorkBuddy 一键接入面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
     [ObservableProperty] private bool _isWorkBuddyPanelOpen;
 
+    /// <summary>安全设置面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
+    [ObservableProperty] private bool _isSecurityPanelOpen;
+
     /// <summary>本进程唯一的云端装配结果。宿主窗口据此给各应用构造只读桥。</summary>
     public CloudRuntime Cloud { get; }
 
@@ -278,6 +287,12 @@ private readonly List<ToolItemViewModel> _teachTools;
 
     /// <summary>WorkBuddy 一键接入面板状态机。</summary>
     public WorkBuddyViewModel WorkBuddy { get; }
+
+    /// <summary>本进程唯一的安全锁定装配结果。</summary>
+    public SecurityRuntime Security { get; }
+
+    /// <summary>安全设置面板状态机。</summary>
+    public SecurityViewModel SecurityPanel { get; }
 
     /// <summary>更新面板里显示的当前构建身份（含预览序号与部署形态）。</summary>
     [ObservableProperty] private string _installDescription = "";
@@ -383,7 +398,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     [ObservableProperty] private bool _isTeachActive;
     [ObservableProperty] private bool _isProjectActive;
 
-    public bool IsPanelOpen => IsToolPanelOpen || IsProjectPanelOpen || IsUpdatePanelOpen || IsAccountPanelOpen || IsControlPanelOpen || IsWorkBuddyPanelOpen;
+    public bool IsPanelOpen => IsToolPanelOpen || IsProjectPanelOpen || IsUpdatePanelOpen || IsAccountPanelOpen || IsControlPanelOpen || IsWorkBuddyPanelOpen || IsSecurityPanelOpen;
     public double PanelWidth { get; private set; } = 452;
     private double _windowWidth = 1200;
     public bool IsExamPaperLayoutPanelOpen => IsToolPanelOpen && SelectedTool?.Kind == ToolKind.ExamPaperLayout;
@@ -424,6 +439,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
         IsWorkBuddyPanelOpen = false;
+        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         IsToolPanelOpen = true;
         OnPropertyChanged(nameof(IsExamPaperLayoutPanelOpen));
@@ -451,6 +467,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
         IsWorkBuddyPanelOpen = false;
+        IsSecurityPanelOpen = false;
         IsProjectPanelOpen = true;
         IsProjectActive = true;
         SetStatus("正在查看 分晓 · GradeStrip");
@@ -465,6 +482,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
         IsWorkBuddyPanelOpen = false;
+        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         SetStatus(DefaultStatusText);
         NotifyPanelChanged();
@@ -496,6 +514,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
         IsWorkBuddyPanelOpen = false;
+        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         IsUpdatePanelOpen = true;
 
@@ -523,6 +542,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsUpdatePanelOpen = false;
         IsControlPanelOpen = false;
         IsWorkBuddyPanelOpen = false;
+        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         IsAccountPanelOpen = true;
 
@@ -541,6 +561,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsUpdatePanelOpen = false;
         IsAccountPanelOpen = false;
         IsWorkBuddyPanelOpen = false;
+        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         IsControlPanelOpen = true;
 
@@ -559,10 +580,30 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsUpdatePanelOpen = false;
         IsAccountPanelOpen = false;
         IsControlPanelOpen = false;
+        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         IsWorkBuddyPanelOpen = true;
 
         SetStatus("正在查看 WorkBuddy 一键接入");
+        NotifyPanelChanged();
+    }
+
+    /// <summary>
+    /// 打开安全设置面板。只读展示当前策略与本机状态，不主动触发系统身份验证弹窗。
+    /// </summary>
+    public void OpenSecurityPanel()
+    {
+        SecurityPanel.Refresh();
+        IsToolPanelOpen = false;
+        IsProjectPanelOpen = false;
+        IsUpdatePanelOpen = false;
+        IsAccountPanelOpen = false;
+        IsControlPanelOpen = false;
+        IsWorkBuddyPanelOpen = false;
+        IsProjectActive = false;
+        IsSecurityPanelOpen = true;
+
+        SetStatus("正在查看 安全设置");
         NotifyPanelChanged();
     }
 
@@ -1058,6 +1099,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     partial void OnIsAccountPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
     partial void OnIsControlPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
     partial void OnIsWorkBuddyPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
+    partial void OnIsSecurityPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
 
     private void ApplyFilter()
     {

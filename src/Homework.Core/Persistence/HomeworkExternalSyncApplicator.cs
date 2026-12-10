@@ -120,8 +120,13 @@ public static class HomeworkExternalSyncApplicator
 
             if (string.Equals(statusRaw, "Unmatched", StringComparison.OrdinalIgnoreCase) || studentId is null)
             {
-                if (overwrite && page.StudentId is not null)
-                    batch.Unmatch(pageId);
+                if (overwrite)
+                {
+                    if (page.StudentId is not null)
+                        batch.Unmatch(pageId);
+                    if (page.Recognition is not null)
+                        batch.SetRecognition(pageId, null);
+                }
                 var unmatchedReason = string.IsNullOrWhiteSpace(reason) ? "WorkBuddy 未能识别出明确归属。" : reason;
                 batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(false, unmatchedReason));
                 unmatchedNoteCount++;
@@ -147,8 +152,7 @@ public static class HomeworkExternalSyncApplicator
                 continue;
             }
 
-            if (page.StudentId != sid)
-                batch.Match(pageId, sid);
+            batch.Rematch(pageId, sid);
 
             var isSuggested = string.Equals(statusRaw, "Suggested", StringComparison.OrdinalIgnoreCase)
                 || (ReadBool(entry, "needsConfirmation") ?? false);
@@ -179,7 +183,7 @@ public static class HomeworkExternalSyncApplicator
             var plan = SequentialContinuationPlanner.Plan(batch, batch.ExpectedPagesPerStudent);
             foreach (var item in plan.Assignments)
             {
-                batch.Match(item.PageId, item.StudentId);
+                batch.Rematch(item.PageId, item.StudentId);
                 autoPairedCount++;
             }
         }
@@ -236,12 +240,17 @@ public static class HomeworkExternalSyncApplicator
                 continue;
             }
 
+            var origGrading = page.Grading;
             var nextDict = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
-            if (page.Grading is not null)
+            if (origGrading is not null)
             {
-                foreach (var (existingKey, existingResult) in page.Grading)
+                foreach (var (existingKey, existingResult) in origGrading)
                     nextDict[existingKey] = existingResult;
             }
+
+            var pageChanged = false;
+            var pageAddedQuestions = 0;
+            var pageAddedReviewQuestions = 0;
 
             foreach (var rNode in resArr)
             {
@@ -300,15 +309,21 @@ public static class HomeworkExternalSyncApplicator
                     AnswerRect: answerRect,
                     SubMarks: subMarks);
 
+                if (nextDict.TryGetValue(qid, out var prevResult) && GradingResultValuesEqual(prevResult, result))
+                    continue;
+
                 nextDict[qid] = result;
-                gradedQuestionCount++;
-                if (needsManualReview) manualReviewQuestionsCount++;
+                pageChanged = true;
+                pageAddedQuestions++;
+                if (needsManualReview) pageAddedReviewQuestions++;
             }
 
-            if (nextDict.Count > 0)
+            if (pageChanged && nextDict.Count > 0 && !GradingsEqual(origGrading, nextDict))
             {
                 batch.SetGrading(pageId, nextDict);
                 gradedPagesCount++;
+                gradedQuestionCount += pageAddedQuestions;
+                manualReviewQuestionsCount += pageAddedReviewQuestions;
                 firstPageId ??= pageId;
                 if (logEntries.Count < 8)
                 {
@@ -385,6 +400,55 @@ public static class HomeworkExternalSyncApplicator
         }
 
         return list.Count > 0 ? list : null;
+    }
+
+    private static bool GradingsEqual(
+        IReadOnlyDictionary<string, GradingResult>? left,
+        IReadOnlyDictionary<string, GradingResult>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null || left.Count != right.Count) return false;
+        foreach (var (key, value) in left)
+        {
+            if (!right.TryGetValue(key, out var other) || !GradingResultValuesEqual(value, other))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool GradingResultValuesEqual(GradingResult left, GradingResult right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        return left.Verdict == right.Verdict
+            && string.Equals(left.StudentAnswer, right.StudentAnswer, StringComparison.Ordinal)
+            && string.Equals(left.CorrectAnswer, right.CorrectAnswer, StringComparison.Ordinal)
+            && string.Equals(left.ModelSolvedAnswer, right.ModelSolvedAnswer, StringComparison.Ordinal)
+            && Nullable.Equals(left.Confidence, right.Confidence)
+            && string.Equals(left.Reason, right.Reason, StringComparison.Ordinal)
+            && string.Equals(left.Model, right.Model, StringComparison.Ordinal)
+            && left.Rect == right.Rect
+            && left.Score.Equals(right.Score)
+            && left.Unstable == right.Unstable
+            && left.NeedsManualReview == right.NeedsManualReview
+            && string.Equals(left.ReviewReason, right.ReviewReason, StringComparison.Ordinal)
+            && string.Equals(left.TeacherNote, right.TeacherNote, StringComparison.Ordinal)
+            && left.ShowScore == right.ShowScore
+            && left.IsManual == right.IsManual
+            && left.AnswerRect == right.AnswerRect
+            && SubMarksEqual(left.SubMarks, right.SubMarks);
+    }
+
+    private static bool SubMarksEqual(
+        IReadOnlyList<GradingSubMark>? left,
+        IReadOnlyList<GradingSubMark>? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left is null || right is null || left.Count != right.Count) return false;
+        for (var i = 0; i < left.Count; i++)
+        {
+            if (left[i] != right[i]) return false;
+        }
+        return true;
     }
 
     private static string? ReadString(JsonObject obj, string key) =>

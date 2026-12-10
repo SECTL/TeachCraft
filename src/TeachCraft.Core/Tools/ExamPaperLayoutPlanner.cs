@@ -5,18 +5,40 @@ namespace TeachCraft.Core.Tools;
 
 public static class ExamPaperLayoutPlanner
 {
-    public static IReadOnlyList<int?> BuildSlots(int pageCount, ExamPaperLayoutMode mode)
+    public static IReadOnlyList<int?> BuildSlots(
+        int pageCount,
+        ExamPaperLayoutMode mode,
+        bool blankAtFrontInside = false)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pageCount);
 
         if (mode == ExamPaperLayoutMode.TwoUp)
         {
             var slots = Enumerable.Range(0, pageCount).Select(index => (int?)index).ToList();
-            if (slots.Count % 2 != 0) slots.Add(null);
+            if (slots.Count % 2 != 0)
+            {
+                if (blankAtFrontInside && slots.Count >= 1)
+                    slots.Insert(1, null);
+                else
+                    slots.Add(null);
+            }
             return slots;
         }
 
         var paddedCount = ((pageCount + 3) / 4) * 4;
+        var logicalPages = Enumerable.Range(0, pageCount).Select(index => (int?)index).ToList();
+        var padNeeded = paddedCount - pageCount;
+        if (blankAtFrontInside && padNeeded > 0 && logicalPages.Count >= 1)
+        {
+            for (var p = 0; p < padNeeded; p++)
+                logicalPages.Insert(1, null);
+        }
+        else
+        {
+            for (var p = 0; p < padNeeded; p++)
+                logicalPages.Add(null);
+        }
+
         var bookletSlots = new List<int?>(paddedCount);
         for (var sheet = 0; sheet < paddedCount / 4; sheet++)
         {
@@ -27,7 +49,7 @@ public static class ExamPaperLayoutPlanner
                 sheet * 2 + 1,
                 paddedCount - 2 - sheet * 2,
             };
-            foreach (var index in order) bookletSlots.Add(index < pageCount ? index : null);
+            foreach (var index in order) bookletSlots.Add(logicalPages[index]);
         }
         return bookletSlots;
     }

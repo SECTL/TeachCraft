@@ -260,9 +260,27 @@ public sealed class HomeworkScanTaskViewModelTests
 
     private sealed class FakeSink : IScanImportSink
     {
+        private static readonly Guid DefaultBatchId = Guid.Parse("11111111-1111-1111-1111-111111111111");
+        private Guid? _currentBatchId;
+        private bool _hasExplicitBatchId;
+
         public bool HasCurrentBatch { get; set; } = true;
 
+        public Guid? CurrentBatchId
+        {
+            get => _hasExplicitBatchId ? _currentBatchId : (HasCurrentBatch ? DefaultBatchId : null);
+            set
+            {
+                _currentBatchId = value;
+                _hasExplicitBatchId = true;
+            }
+        }
+
         public bool LastCreateNewBatch { get; private set; }
+
+        public Guid? LastExpectedBatchId { get; private set; }
+
+        public List<(IReadOnlyList<string> Paths, bool CreateNewBatch, Guid? ExpectedBatchId)> ReceivedCalls { get; } = [];
 
         public int Calls { get; private set; }
 
@@ -271,10 +289,13 @@ public sealed class HomeworkScanTaskViewModelTests
         public Task<ScanImportOutcome> ImportAsync(
             IReadOnlyList<string> paths,
             bool createNewBatch,
+            Guid? expectedBatchId,
             CancellationToken token)
         {
             Calls++;
             LastCreateNewBatch = createNewBatch;
+            LastExpectedBatchId = expectedBatchId;
+            ReceivedCalls.Add((paths, createNewBatch, expectedBatchId));
             return Task.FromResult(Result);
         }
     }

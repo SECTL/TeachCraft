@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace PaperCraft.Core;
 
-internal sealed record ParsedOptionItem(string Label, string Body)
+public sealed record ParsedOptionItem(string Label, string Body)
 {
     public string FullText => string.IsNullOrEmpty(Body) ? $"{Label}．" : $"{Label}．{Body}";
 }
@@ -16,7 +16,7 @@ internal sealed record ParsedOptionItem(string Label, string Body)
 /// 3) 题干与多小问之间穿插的插图、图注、数据表格严格保持原卷顺序；
 /// 4) 计算题留足作答空白，选择/填空/阅读综合题保持紧凑。
 /// </summary>
-internal static partial class ExamQuestionFormatHelper
+public static partial class ExamQuestionFormatHelper
 {
     private static readonly Regex UniformSectionScorePattern = new(
         @"每[小]?(?:题|空)\s*\d+(?:\.\d+)?\s*分",
@@ -35,8 +35,75 @@ internal static partial class ExamQuestionFormatHelper
         RegexOptions.Compiled | RegexOptions.Singleline);
 
     private static readonly Regex DrawingTaskPattern = new(
-        @"作[图出]|画[图出线]|绘制|示意图|笔画线|连线|连接(?:[^\n，。]{0,12})?(?:电路|实物|完整)|虚线框|在图[^\n。]{0,15}(?:画|标|填|连)|[○〇][^\n。]{0,8}填|方框内[^\n。]{0,8}(?:画|填)|标[出明]|打[“""']?×[”""']?|重新画|光路|力臂",
+        @"作[图出]|(?<!未)画(?:图|出|线)|(?<!已)绘制(?!的)|(?:请用|画出|作出)[^\n，。]{0,6}示意图|力的示意图[^\n，。]{0,12}表示|笔画线|连线|连接完整|连成完整|(?:请|将)[^\n，。]{0,14}(?:实物|电路)[^\n，。]{0,8}连(?:接|成)完整|请(?:用[^\n，。]{0,10})?连接[^\n，。]{0,10}(?:电路|实物)|虚线框[内中]?[^\n，。]{0,8}(?:画|填|补)|在图[^\n。]{0,15}(?:画|标|填|连)|[○〇][^\n。]{0,8}填|方框[内中]?[^\n。]{0,8}(?:画|填)|(?:请|并)标[出明]|标出[^\n，。]{0,12}(?:极|方向|力|正负|位置|点|名称|电流|磁场|N|S)|打[“""']?×[”""']?|重新画|(?:画出|作出|补全|完成)[^\n，。]{0,6}(?:光路|力臂)",
         RegexOptions.Compiled);
+
+    private static readonly Regex LeadingChineseSectionNumberPattern = new(
+        @"^\s*[一二三四五六七八九十百]+\s*[、.．]\s*",
+        RegexOptions.Compiled);
+
+    private static readonly Regex TrailingSectionNotePattern = new(
+        @"\s*[（(][^（）()]*[）)]\s*$",
+        RegexOptions.Compiled);
+
+    private static readonly Regex EmptyChoiceParenPattern = new(
+        @"[（(][\s\u00A0\u3000]*[）)]",
+        RegexOptions.Compiled);
+
+    private static readonly Regex JudgmentCuePattern = new(
+        @"判断(?:下列|正误|对错)|正确(?:的)?(?:画|打)[“""']?[√✓]|错误(?:的)?(?:画|打)[“""']?[×✗]",
+        RegexOptions.Compiled);
+
+    private static readonly Regex EssayCuePattern = new(
+        @"作文|写作|半命题|材料作文|写一篇|不少于\s*\d{3,4}\s*字",
+        RegexOptions.Compiled);
+
+    private static readonly Regex EnglishEssayCuePattern = new(
+        @"英语作文|书面表达|英文写作|writing|write\s+(?:a|an)\s+|about\s+\d{2,3}\s+words|\d{2,3}\s*词左右|Dear\s+",
+        RegexOptions.Compiled | RegexOptions.IgnoreCase);
+
+    private static readonly Regex EssayWordCountPattern = new(
+        @"(?:不少于|至少|约|在)\s*(\d{3,4})\s*字|(\d{3,4})\s*字(?:左右|以上|以内)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex BlankSlotPattern = new(
+        @"_{2,}|（\s{2,}）|\(\s{2,}\)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex TrailingUnitPattern = new(
+        @"^\s*(cm|mm|m³|m²|m/s|km/h|kg|℃|°C|Ω|kΩ|mV|mA|kW|kJ|Pa|Hz|min|%|°|[gVmAWJNs](?![A-Za-z])|元|人|个|次|本|条|只|辆|米|厘米|千米|克|千克|秒|分|小时|度)",
+        RegexOptions.Compiled);
+
+    private static readonly Regex MultiSpaceSplitPattern = new(
+        @"\s{2,}|\t+",
+        RegexOptions.Compiled);
+
+    private static readonly Regex FigureLabelBoundaryPattern = new(
+        @"(?=(?:第\s*\d+\s*题)?图\s*[甲乙丙丁\dA-Za-z])",
+        RegexOptions.Compiled);
+
+    private static readonly Regex AtomicWrapTokenPattern = new(
+        @"[（(]\s*\d+(?:\.\d+)?\s*分\s*[）)]|[（(][\s\u00A0\u3000]*[）)]|\d+(?:\.\d+)?(?:\s*(?:cm|mm|m³|m²|m/s|km/h|kg|℃|°C|Ω|kΩ|mV|mA|kW|kJ|Pa|Hz|min|%|°|[gVmAWJNs](?![A-Za-z])))|[A-Za-z0-9∥⊥△∠°±×÷=<>≤≥_+-]{2,}|.",
+        RegexOptions.Compiled);
+
+    public static string NormalizeChoiceParentheses(string text, ChoiceParenthesisStyle style)
+    {
+        if (string.IsNullOrEmpty(text) || style == ChoiceParenthesisStyle.Original)
+            return text;
+
+        var replacement = style switch
+        {
+            ChoiceParenthesisStyle.CompactFullwidth => "（\u3000）",
+            ChoiceParenthesisStyle.WideFullwidth => "（\u3000\u3000\u3000）",
+            _ => "（\u3000\u3000）",
+        };
+        return EmptyChoiceParenPattern.Replace(text, replacement);
+    }
+
+    public static string FormatStudentBlockText(ParsedExamQuestion q, string text, ChoiceParenthesisStyle parenStyle) =>
+        q.Kind is ParsedQuestionKind.SingleChoice or ParsedQuestionKind.MultipleChoice
+            ? NormalizeChoiceParentheses(text, parenStyle)
+            : text;
 
     public static string FormatQuestionHeadingPrefix(ParsedExamQuestion q)
     {
@@ -122,8 +189,18 @@ internal static partial class ExamQuestionFormatHelper
         return total;
     }
 
-    public static double EstimatePostQuestionGapPt(ParsedExamQuestion q, double lineHeightPt)
+    public static double EstimatePostQuestionGapPt(
+        ParsedExamQuestion q,
+        double lineHeightPt,
+        bool compactForAnswerCard = false)
     {
+        if (compactForAnswerCard)
+        {
+            return q.Kind == ParsedQuestionKind.ShortAnswer
+                ? lineHeightPt * 0.65d
+                : lineHeightPt * 0.40d;
+        }
+
         if (q.Kind != ParsedQuestionKind.ShortAnswer)
             return lineHeightPt * 0.45d;
 
@@ -143,9 +220,148 @@ internal static partial class ExamQuestionFormatHelper
         return lineHeightPt * 2.6d;
     }
 
+    public static bool IsJudgmentQuestion(ParsedExamQuestion q)
+    {
+        if (q.Kind is ParsedQuestionKind.SingleChoice or ParsedQuestionKind.MultipleChoice)
+            return false;
+        if (q.SectionTitle.Contains("判断", StringComparison.Ordinal) ||
+            q.SectionTitle.Contains("正误", StringComparison.Ordinal) ||
+            q.SectionTitle.Contains("对错", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return JudgmentCuePattern.IsMatch(q.Stem);
+    }
+
+    public static bool IsEnglishEssayQuestion(ParsedExamQuestion q)
+    {
+        if (q.Kind is ParsedQuestionKind.SingleChoice or ParsedQuestionKind.MultipleChoice or ParsedQuestionKind.FillBlank)
+            return false;
+        if (IsJudgmentQuestion(q))
+            return false;
+        if (q.SectionTitle.Contains("英语作文", StringComparison.Ordinal) ||
+            q.SectionTitle.Contains("书面表达", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return EnglishEssayCuePattern.IsMatch(q.Stem);
+    }
+
+    public static bool IsEssayQuestion(ParsedExamQuestion q)
+    {
+        if (q.Kind is ParsedQuestionKind.SingleChoice or ParsedQuestionKind.MultipleChoice or ParsedQuestionKind.FillBlank)
+            return false;
+        if (IsJudgmentQuestion(q))
+            return false;
+        if (IsEnglishEssayQuestion(q))
+            return true;
+        if (q.Score >= 25d)
+            return true;
+        if (q.SectionTitle.Contains("作文", StringComparison.Ordinal) ||
+            q.SectionTitle.Contains("写作", StringComparison.Ordinal))
+        {
+            return true;
+        }
+        return EssayCuePattern.IsMatch(q.Stem);
+    }
+
+    public static int ExtractEssayTargetChars(ParsedExamQuestion q)
+    {
+        var m = EssayWordCountPattern.Match(q.Stem);
+        if (!m.Success)
+            m = EssayWordCountPattern.Match(q.SectionTitle);
+        if (m.Success)
+        {
+            var raw = m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value;
+            if (int.TryParse(raw, CultureInfo.InvariantCulture, out var parsed) && parsed is >= 200 and <= 2000)
+                return parsed;
+        }
+
+        return q.Score switch
+        {
+            >= 50d => 800,
+            >= 30d => 600,
+            _ => 400,
+        };
+    }
+
+    public static IReadOnlyList<(string Prefix, string Unit)> ExtractBlankPrompts(ParsedExamQuestion q, int maxBlanks)
+    {
+        var matches = BlankSlotPattern.Matches(q.Stem);
+        if (matches.Count == 0)
+            return [];
+
+        var take = Math.Min(matches.Count, Math.Max(1, maxBlanks));
+        var list = new List<(string Prefix, string Unit)>(take);
+        for (var i = 0; i < take; i++)
+        {
+            var m = matches[i];
+            var start = Math.Max(0, m.Index - 16);
+            var prev = q.Stem[start..m.Index];
+            var stopIdx = prev.LastIndexOfAny(['\n', '。', '；', '，', '：', '？', '?', '、', ';', ',']);
+            if (stopIdx >= 0)
+                prev = prev[(stopIdx + 1)..];
+            prev = prev.Trim();
+            if (prev.Length > 8)
+                prev = prev[^8..];
+
+            var afterStart = m.Index + m.Length;
+            var after = afterStart < q.Stem.Length
+                ? q.Stem[afterStart..Math.Min(q.Stem.Length, afterStart + 8)]
+                : string.Empty;
+            var unitMatch = TrailingUnitPattern.Match(after);
+            var unit = unitMatch.Success ? unitMatch.Groups[1].Value : string.Empty;
+
+            list.Add((prev, unit));
+        }
+        return list;
+    }
+
+    public static IReadOnlyList<string>? SplitFigureCaptions(string? caption, int imageCount)
+    {
+        if (string.IsNullOrWhiteSpace(caption) || imageCount <= 1)
+            return null;
+
+        var trimmed = caption.Trim();
+        var byMultiSpace = MultiSpaceSplitPattern.Split(trimmed)
+            .Select(s => s.Trim())
+            .Where(s => s.Length > 0)
+            .ToArray();
+        if (byMultiSpace.Length == imageCount)
+            return byMultiSpace;
+
+        var byFigureLabel = FigureLabelBoundaryPattern.Split(trimmed)
+            .Select(s => s.Trim())
+            .Where(s => s.Length > 0)
+            .ToArray();
+        if (byFigureLabel.Length == imageCount)
+            return byFigureLabel;
+
+        var bySingleSpace = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (bySingleSpace.Length == imageCount && bySingleSpace.All(s => s.Length <= 6))
+            return bySingleSpace;
+
+        return null;
+    }
+
+    public static IReadOnlyList<string> TokenizeForWrap(string paragraph)
+    {
+        if (string.IsNullOrEmpty(paragraph))
+            return [];
+
+        var matches = AtomicWrapTokenPattern.Matches(paragraph);
+        var tokens = new List<string>(matches.Count);
+        foreach (Match m in matches)
+            tokens.Add(m.Value);
+        return tokens;
+    }
+
     public static bool EndsWithProhibitedLineStart(char ch) =>
         ch is '，' or '。' or '；' or '：' or '、' or '？' or '！' or '）' or '》' or '”' or '’'
             or '%' or '℃' or 'Ω' or '·' or ',' or '.' or ';' or ':' or '!' or '?' or ')' or ']';
+
+    public static bool EndsWithProhibitedLineEnd(char ch) =>
+        ch is '（' or '(' or '【' or '《' or '“' or '‘';
 
     /// <summary>
     /// 判断非选择题是否需要在配套答题卡的作答框内一并印出原题附图（如作图题、画线连接电路题）。
@@ -166,5 +382,69 @@ internal static partial class ExamQuestionFormatHelper
         }
 
         return DrawingTaskPattern.IsMatch(q.Stem);
+    }
+
+    public static bool IsDrawingSection(string? sectionTitle) =>
+        !string.IsNullOrWhiteSpace(sectionTitle) &&
+        (sectionTitle.Contains("作图", StringComparison.Ordinal) ||
+         sectionTitle.Contains("画图", StringComparison.Ordinal) ||
+         sectionTitle.Contains("绘图", StringComparison.Ordinal));
+
+    public static bool IsExplicitNonFillSubjectiveSection(string? sectionTitle) =>
+        !string.IsNullOrWhiteSpace(sectionTitle) &&
+        (sectionTitle.Contains("作图", StringComparison.Ordinal) ||
+         sectionTitle.Contains("画图", StringComparison.Ordinal) ||
+         sectionTitle.Contains("绘图", StringComparison.Ordinal) ||
+         sectionTitle.Contains("实验", StringComparison.Ordinal) ||
+         sectionTitle.Contains("探究", StringComparison.Ordinal) ||
+         sectionTitle.Contains("计算", StringComparison.Ordinal) ||
+         sectionTitle.Contains("解答", StringComparison.Ordinal) ||
+         sectionTitle.Contains("简答", StringComparison.Ordinal) ||
+         sectionTitle.Contains("综合", StringComparison.Ordinal) ||
+         sectionTitle.Contains("应用", StringComparison.Ordinal) ||
+         sectionTitle.Contains("论述", StringComparison.Ordinal) ||
+         sectionTitle.Contains("证明", StringComparison.Ordinal) ||
+         sectionTitle.Contains("分析", StringComparison.Ordinal) ||
+         sectionTitle.Contains("阅读", StringComparison.Ordinal) ||
+         sectionTitle.Contains("作文", StringComparison.Ordinal) ||
+         sectionTitle.Contains("写作", StringComparison.Ordinal) ||
+         sectionTitle.Contains("书面表达", StringComparison.Ordinal) ||
+         sectionTitle.Contains("问答", StringComparison.Ordinal) ||
+         sectionTitle.Contains("材料", StringComparison.Ordinal));
+
+    public static bool IsTrueFillBlankQuestion(ParsedExamQuestion q) =>
+        q.Kind == ParsedQuestionKind.FillBlank &&
+        !IsJudgmentQuestion(q) &&
+        (q.SectionTitle.Contains("填空", StringComparison.Ordinal) ||
+         !IsExplicitNonFillSubjectiveSection(q.SectionTitle));
+
+    public static int CountBlankSlots(ParsedExamQuestion q) =>
+        BlankSlotPattern.Matches(q.Stem).Count;
+
+    /// <summary>
+    /// 提取用于答题卡大题栏的简洁题型名称（剥离“四、”序号与末尾分值/要求括号）。
+    /// 例如“四、作图题（共 8 分）”→“作图题”；通用占位标题“一、试题”/“一、试卷正文”回退到 <paramref name="fallback"/>。
+    /// </summary>
+    public static string NormalizeCardSectionHeading(string? sectionTitle, string fallback)
+    {
+        if (string.IsNullOrWhiteSpace(sectionTitle))
+            return fallback;
+
+        var s = LeadingChineseSectionNumberPattern.Replace(sectionTitle.Trim(), string.Empty);
+        while (true)
+        {
+            var next = TrailingSectionNotePattern.Replace(s, string.Empty).Trim();
+            if (next.Length == s.Length) break;
+            s = next;
+        }
+
+        if (string.IsNullOrWhiteSpace(s) ||
+            string.Equals(s, "试题", StringComparison.Ordinal) ||
+            string.Equals(s, "试卷正文", StringComparison.Ordinal))
+        {
+            return fallback;
+        }
+
+        return s.Length > 18 ? s[..18].TrimEnd() : s;
     }
 }

@@ -23,6 +23,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/ConfirmDialog.cs" Link="Shared/ConfirmDialog.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/DragPhysics.cs" Link="Shared/DragPhysics.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/MotionPreference.cs" Link="Shared/MotionPreference.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)src/Shared/PreviewZoomMath.cs" Link="Shared/PreviewZoomMath.cs" />
   </ItemGroup>
 
   <!-- Core 内嵌一份 ErrorText：TeachCraft.Core 供 CloudErrorText.DescribeForUi 单测入口调用；

@@ -385,8 +385,8 @@
                         </Button>
                     </StackPanel>
 
-                    <StackPanel Spacing="7" Margin="6,18,6,8">
-                        <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,0,0,4" />
+                    <StackPanel Spacing="5" Margin="6,10,6,4">
+                        <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,0,0,2" />
                         <StackPanel Orientation="Horizontal" Spacing="6">
                             <Ellipse Width="5" Height="5" Fill="{StaticResource MossBrush}"
                                      VerticalAlignment="Center" />
@@ -394,15 +394,15 @@
                                        LetterSpacing="1.6" Foreground="{StaticResource MossBrush}" />
                         </StackPanel>
                         <TextBlock Text="文件都在本机处理。联网只有四处，且都由你明确开启：点「检查更新」读取版本号；在「账号与云同步」里主动登录 SECTL 后，由你选择字段并手动上传或拉取共享名单与座位表（云存档也在这一处：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，导出过程不经过网络）；主动开启「启用 SECTL 集控」后保持一条长连接接收大屏指令；使用 AI 批改时，模型只收裁剪后的题目区域；使用 AI 匹配时，只发送老师框选的姓名/学号区域。整页都不会被上传，也不新增第五处联网。四处都默认关闭，关闭时不发送任何信息。" FontSize="10.5"
-                                   LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                                   LineHeight="16" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
                     </StackPanel>
                 </StackPanel>
                 </ScrollViewer>
 
-                <StackPanel Grid.Row="2" Spacing="2" Margin="6,8,6,0">
-                    <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,0,0,6" />
+                <StackPanel Grid.Row="2" Spacing="1" Margin="6,4,6,0">
+                    <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,0,0,4" />
                     <!-- WorkBuddy 一键接入：纯本机配置与跳转，优先露出便于新手教师查找，并实时映射 Agent 活动态 -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,3.5" HorizontalAlignment="Stretch"
                             Click="OnWorkBuddyClick" AutomationProperties.Name="WorkBuddy 一键接入">
                         <Grid ColumnDefinitions="Auto,*,Auto">
                             <Path Grid.Column="0" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"
@@ -422,7 +422,7 @@
                         </Grid>
                     </Button>
                     <!-- 检查更新：放在联网说明与版本号之间（原在状态栏右侧） -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,3.5" HorizontalAlignment="Stretch"
                             Click="OnCheckUpdateClick" AutomationProperties.Name="检查更新">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -433,7 +433,7 @@
                         </StackPanel>
                     </Button>
                     <!-- 账号：与「检查更新」并列的另一条可选通道，点开只摆本机状态 -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,3.5" HorizontalAlignment="Stretch"
                             Click="OnAccountClick" AutomationProperties.Name="账号与共享名单">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -444,7 +444,7 @@
                         </StackPanel>
                     </Button>
                     <!-- 集控中心：可选第三通道，默认关闭 -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,3.5" HorizontalAlignment="Stretch"
                             Click="OnControlClick" AutomationProperties.Name="SECTL 集控中心">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -454,8 +454,26 @@
                             <TextBlock Text="集控" VerticalAlignment="Center" />
                         </StackPanel>
                     </Button>
+                    <!-- 安全设置：本机无操作只读锁定与 Windows 验证 -->
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,3.5" HorizontalAlignment="Stretch"
+                            Click="OnSecurityClick" AutomationProperties.Name="安全设置">
+                        <Grid ColumnDefinitions="Auto,*,Auto">
+                            <Path Grid.Column="0" Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center" Margin="0,0,8,0"
+                                  Data="M 4.5,7 V 4.8 A 3.5,3.5 0 0 1 11.5,4.8 V 7 M 3.2,7 H 12.8 A 1.2,1.2 0 0 1 14,8.2 V 13.8 A 1.2,1.2 0 0 1 12.8,15 H 3.2 A 1.2,1.2 0 0 1 2,13.8 V 8.2 A 1.2,1.2 0 0 1 3.2,7 Z"
+                                  Stroke="{StaticResource InkSoftBrush}" StrokeThickness="1.3"
+                                  StrokeLineCap="Round" StrokeJoin="Round" />
+                            <TextBlock Grid.Column="1" Text="安全" VerticalAlignment="Center" />
+                            <Border Grid.Column="2" IsVisible="{Binding SecurityPanel.HasSidebarBadge}"
+                                    BorderBrush="#46C6613F" BorderThickness="1"
+                                    CornerRadius="3" Background="#0DD97757" Padding="5,1" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding SecurityPanel.SidebarBadgeText}"
+                                           FontFamily="{StaticResource MonoFont}" FontSize="8.5"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </Border>
+                        </Grid>
+                    </Button>
                     <!-- 首次引导：与「检查更新」同属「关于这只盒子」的操作，不占主区版面 -->
-                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,5" HorizontalAlignment="Stretch"
+                    <Button Classes="nav nav-action" Margin="-6,0,-6,0" Padding="6,3.5" HorizontalAlignment="Stretch"
                             Click="OnOpenOobeClick" AutomationProperties.Name="首次引导">
                         <StackPanel Orientation="Horizontal" Spacing="8">
                             <Path Width="13" Height="13" Stretch="Uniform" VerticalAlignment="Center"
@@ -1483,6 +1501,9 @@
                             <views:WorkBuddyPanelView x:Name="WorkBuddyPanel" DataContext="{Binding WorkBuddy}"
                                                       IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsWorkBuddyPanelOpen}"
                                                       CloseRequested="OnClosePanel" />
+                            <views:SecurityPanelView x:Name="SecurityPanel" DataContext="{Binding SecurityPanel}"
+                                                     IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).IsSecurityPanelOpen}"
+                                                     CloseRequested="OnClosePanel" />
                         </StackPanel>
                     </ScrollViewer>
                     <views:ExamPaperLayoutPanelView x:Name="ExamLayoutPanel" DataContext="{Binding SelectedTool}"

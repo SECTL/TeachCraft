@@ -64,7 +64,9 @@ public static class PaperCraftExportService
         if (settings.GenerateAnswerCard)
         {
             answerCardPdf = GuardNotSource(Path.Combine(outDir, $"{safeBase}-答题卡.pdf"), paper.SourcePath);
-            answerCardBoxes = ExamAnswerCardGenerator.SaveAnswerCardPdf(answerCardPdf, paper, settings.EffectiveHeader, settings.AnswerCardStyle);
+            answerCardBoxes = ExamAnswerCardGenerator.SaveAnswerCardPdf(
+                answerCardPdf, paper, settings.EffectiveHeader, settings.AnswerCardStyle,
+                settings.PdfDpi, settings.PreventOrphanLastPage, settings.EffectiveZhixueCard);
         }
 
         if (settings.PostLayout != PrintPostLayout.None && studentPdf is not null)
@@ -74,7 +76,9 @@ public static class PaperCraftExportService
             var mode = settings.PostLayout == PrintPostLayout.Booklet
                 ? ExamPaperLayoutMode.Booklet
                 : ExamPaperLayoutMode.TwoUp;
-            ExamPaperLayoutToolbox.Layout(studentPdf, postLayoutPdf, mode, settings.PostLayoutDpi);
+            ExamPaperLayoutToolbox.Layout(
+                studentPdf, postLayoutPdf, mode, settings.PostLayoutDpi,
+                blankAtFrontInside: settings.BlankPlacement == PostLayoutBlankPlacement.FrontInside);
         }
 
         return new PaperCraftExportResult(
@@ -100,11 +104,31 @@ public static class PaperCraftExportService
 
         IReadOnlyList<GradingQuestion> boxes;
         GradingWorkMode workMode;
+        var cardPageW = ExamAnswerCardGenerator.CardPixelWidth;
+        var cardPageH = ExamAnswerCardGenerator.CardPixelHeight;
+        var omrNote = string.Empty;
         if (useAnswerCardMode)
         {
-            var (cardPages, cardBoxes) = ExamAnswerCardGenerator.RenderAnswerCard(paper, settings.EffectiveHeader, settings.AnswerCardStyle);
-            foreach (var p in cardPages) p.Dispose();
-            boxes = cardBoxes;
+            if (settings.AnswerCardStyle == ExamAnswerCardStyle.Zhixuewang)
+            {
+                var zx = ZhixueAnswerCardRenderer.RenderWithMetadata(paper, settings.EffectiveHeader, settings.EffectiveZhixueCard);
+                foreach (var p in zx.Pages) p.Dispose();
+                boxes = zx.QuestionBoxes;
+                cardPageW = zx.LogicalWidth;
+                cardPageH = zx.LogicalHeight;
+                if (settings.EffectiveZhixueCard.SyncExamIdGridToHomework && zx.ExamIdFillInRect is { } rect)
+                {
+                    omrNote = $" 准考证号填涂区({settings.EffectiveZhixueCard.ExamIdDigits}位):[{rect.X:F4},{rect.Y:F4},{rect.Width:F4},{rect.Height:F4}]";
+                }
+            }
+            else
+            {
+                var (cardPages, cardBoxes) = ExamAnswerCardGenerator.RenderAnswerCard(
+                    paper, settings.EffectiveHeader, settings.AnswerCardStyle,
+                    preventOrphanLastPage: settings.PreventOrphanLastPage);
+                foreach (var p in cardPages) p.Dispose();
+                boxes = cardBoxes;
+            }
             workMode = GradingWorkMode.AnswerCard;
         }
         else
@@ -121,13 +145,13 @@ public static class PaperCraftExportService
         var title = string.IsNullOrWhiteSpace(settings.EffectiveHeader.MainTitle)
             ? paper.MainTitle
             : settings.EffectiveHeader.MainTitle;
-        var summary = $"来自成卷组排《{title}》，共 {boxes.Count} 题，满分 {boxes.Sum(b => b.Score):0.##} 分。{settings.EffectiveHeader.Subtitle}";
+        var summary = $"来自成卷组排《{title}》，共 {boxes.Count} 题，满分 {boxes.Sum(b => b.Score):0.##} 分。{settings.EffectiveHeader.Subtitle}{omrNote}";
 
         var template = new GradingTemplate(
             Guid.NewGuid(),
             title.Trim(),
-            ExamAnswerCardGenerator.CardPixelWidth,
-            ExamAnswerCardGenerator.CardPixelHeight,
+            cardPageW,
+            cardPageH,
             source,
             GradingAnswerSheetForm.SeparateDocument,
             GradingScoreMode.Points,

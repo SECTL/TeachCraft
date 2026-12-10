@@ -496,18 +496,26 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             var pages = (int)decimal.Round(value);
             if (pages == Batch.ExpectedPagesPerStudent) return;
-            try
+            if (Batch.State != HomeworkBatchState.Editing)
             {
-                Batch.SetExpectedPages(pages);
-            }
-            catch (HomeworkException ex)
-            {
-                SetStatus(ErrorText.Describe(ex, "设置应交页数"));
+                SetStatus("当前批次已结束编辑，不能修改。");
                 OnPropertyChanged();
                 return;
             }
-            OnPropertyChanged();
-            Refresh();
+            if (pages is < 1 or > 99)
+            {
+                SetStatus("每人应交页数必须在 1 到 99 之间。");
+                OnPropertyChanged();
+                return;
+            }
+
+            var before = Batch.ExpectedPagesPerStudent;
+            RecordChange("设置应交页数", () => Batch.SetExpectedPages(pages));
+            if (Batch.ExpectedPagesPerStudent == before)
+            {
+                OnPropertyChanged();
+                return;
+            }
             SetStatus($"每人应交页数已设为 {Batch.ExpectedPagesPerStudent} 页。");
         }
     }
@@ -666,6 +674,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         get => Batch.FillInRegion;
         set
         {
+            var previous = Batch.FillInRegion;
             try
             {
                 Batch.SetFillInRegion(value);
@@ -674,8 +683,15 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             {
                 SetStatus(ErrorText.Describe(ex, "设置填涂区"));
             }
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(FillInRegionSummary));
+            if (Batch.FillInRegion != previous)
+            {
+                Refresh();
+            }
+            else
+            {
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(FillInRegionSummary));
+            }
         }
     }
 
@@ -685,6 +701,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         get => Batch.FillInColumns ?? Batch.AutoColumns();
         set
         {
+            var previous = Batch.FillInColumns;
             try
             {
                 Batch.SetFillInColumns(value);
@@ -693,8 +710,15 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             {
                 SetStatus(ErrorText.Describe(ex, "设置填涂列数"));
             }
-            OnPropertyChanged();
-            OnPropertyChanged(nameof(FillInRegionSummary));
+            if (Batch.FillInColumns != previous)
+            {
+                Refresh();
+            }
+            else
+            {
+                OnPropertyChanged();
+                OnPropertyChanged(nameof(FillInRegionSummary));
+            }
         }
     }
 
@@ -1302,6 +1326,19 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(PendingManualQuestionHint));
     }
 
+    /// <summary>
+    /// 判断点击目标学生是否会改变一页已有批改结果的归属：
+    /// 仅在编辑态、目标学生未交齐、有选中页、选中页当前不属于该学生且存在有效批改结果时返回 true
+    /// （同时覆盖直接跨学生改匹配与先撤回再匹配已有批改页）。
+    /// </summary>
+    public bool ShouldConfirmRematch(StudentRowViewModel? student)
+    {
+        if (student is null || Batch.State != HomeworkBatchState.Editing || student.IsComplete) return false;
+        if (SelectedPage is null) return false;
+        if (SelectedPage.Page.StudentId == student.Id) return false;
+        return SelectedPage.Page.Grading is { Count: > 0 };
+    }
+
     public void MatchStudent(StudentRowViewModel student)
     {
         if (student.IsComplete)
@@ -1319,12 +1356,15 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        if (SelectedPage.Page.StudentId == student.Id && SelectedPage.Page.MatchSuggestion is null)
+            return;
+
         var pageId = SelectedPage.Id;
         var currentIndex = SelectedPage.Page.Index;
         var studentId = student.Id;
         var studentName = student.Name;
 
-        RecordChange($"匹配 {studentName}", () => Batch.Match(pageId, studentId));
+        RecordChange($"匹配 {studentName}", () => Batch.Rematch(pageId, studentId));
         if (Batch.State != HomeworkBatchState.Editing) return;
 
         // 自动前进到下一张未匹配的页：先找 Index 更大的，没有就回到开头。
@@ -1439,6 +1479,17 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     // ----------------------------- 名单 -----------------------------
 
+    /// <summary>统计重导名单前会被清空的已匹配页数、有效批改页数（忽略空字典）与老师人工改判处数。</summary>
+    public (int MatchedPages, int GradedPages, int ManualOverrides) InspectRosterReplaceImpact()
+    {
+        var matchedPages = Batch.Pages.Count(p => p.StudentId is not null);
+        var gradedPages = Batch.Pages.Count(p => p.Grading is { Count: > 0 });
+        var manualOverrides = Batch.Pages
+            .Where(p => p.Grading is { Count: > 0 })
+            .Sum(p => p.Grading!.Values.Count(g => g.IsManual));
+        return (matchedPages, gradedPages, manualOverrides);
+    }
+
     public void ApplyRoster(RosterImportResult result)
     {
         if (Batch.State != HomeworkBatchState.Editing)
@@ -1446,6 +1497,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             SetStatus("当前批次已结束编辑，不能修改。");
             return;
         }
+        var gradedPages = Batch.Pages.Count(p => p.Grading is { Count: > 0 });
         try
         {
             Batch.LoadRoster(result.Classes, result.Students);
@@ -1459,10 +1511,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         // 学生 Id 全部换新，旧快照无法 Restore——清空撤销栈，不记假撤销。
         _undo.Clear();
         _manualCoalescePageId = null;
+        LastGradingSummary = null;
         Refresh();
         RaiseUndoRedo();
         SetStatus(RosterSummary(result.Students.Count, result.Classes.Count, result.Warnings, result.SkippedRows)
-                  + " " + RosterReloadNotice());
+                  + " " + RosterReloadNotice(gradedPages));
     }
 
     public void ApplyPaste(RosterPasteResult result)
@@ -1472,6 +1525,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             SetStatus("当前批次已结束编辑，不能修改。");
             return;
         }
+        var gradedPages = Batch.Pages.Count(p => p.Grading is { Count: > 0 });
         try
         {
             Batch.LoadRoster(result.Classes, result.Students);
@@ -1484,10 +1538,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
         _undo.Clear();
         _manualCoalescePageId = null;
+        LastGradingSummary = null;
         Refresh();
         RaiseUndoRedo();
         SetStatus(PasteSummary(result.Students.Count, result.Classes.Count, result.Errors)
-                  + " " + RosterReloadNotice());
+                  + " " + RosterReloadNotice(gradedPages));
     }
 
     // ----------------------------- 导入页 -----------------------------
@@ -1572,7 +1627,15 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var region = DraftFillInRegion.Clamp();
         if (perPage && SelectedPage is not null)
         {
-            SelectedPage.Page.FillInRegionOverride = region;
+            try
+            {
+                Batch.SetPageFillInRegionOverride(SelectedPage.Id, region);
+            }
+            catch (HomeworkException ex)
+            {
+                SetStatus(ErrorText.Describe(ex, "应用填涂区"));
+                return;
+            }
             SetStatus("填涂区已应用到本页。");
         }
         else
@@ -1607,14 +1670,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     {
         try
         {
-            Batch.SetFillInRegion(null);
+            Batch.ClearAllFillInRegions();
         }
         catch (HomeworkException ex)
         {
             SetStatus(ErrorText.Describe(ex, "清除填涂区"));
             return;
         }
-        foreach (var page in Batch.Pages) page.FillInRegionOverride = null;
         DraftFillInRegion = null;
         IsSelectingFillInRegion = false;
         OnPropertyChanged(nameof(FillInRegion));
@@ -2125,8 +2187,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         return errors.Count == 0 ? text : text + " " + string.Join(" ", errors);
     }
 
-    /// <summary>名单重导后的提示：旧识别结果失效需重新识别；显式列数与新名单不符时追加确认提示。</summary>
-    private string RosterReloadNotice()
+    /// <summary>名单重导后的提示：旧识别与批改结果失效需重新处理；显式列数与新名单不符时追加确认提示。</summary>
+    private string RosterReloadNotice(int gradedPages)
     {
         var text = "名单已更换，请重新识别。";
         if (Batch.FillInColumns is int columns)
@@ -2135,6 +2197,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             if (columns != auto)
                 text += $" 当前列数 {columns} 与名单最长学号 {auto} 位不同，请确认模板列数。";
         }
+        if (gradedPages > 0)
+            text += $" 已一并清空 {gradedPages} 页批改结果，请重新批改。";
         return text;
     }
 
@@ -2520,13 +2584,18 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
     }
 
-    private void BeginLiveGrading(IReadOnlyList<HomeworkPage> targets, int questionCount)
+    private void BeginLiveGrading(
+        IReadOnlyList<HomeworkPage> targets,
+        int questionCount,
+        GradingTemplate template,
+        IReadOnlySet<Guid> activePageIds,
+        int preSkippedCount)
     {
         RunOnUi(() =>
         {
             LastGradingSummary = null;
             IsGradingLive = true;
-            _livePageIds = targets.Select(p => p.Id).ToHashSet();
+            _livePageIds = activePageIds.ToHashSet();
             _livePageLabels = targets.ToDictionary(
                 p => p.Id,
                 p => _allPages.FirstOrDefault(item => item.Id == p.Id)?.StatusText ?? p.UnknownLabel);
@@ -2534,7 +2603,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             _liveQuestionCount = questionCount;
             _livePageIndex = 0;
             _liveQuestionOrdinal = 0;
-            _liveCompleted = 0;
+            _liveCompleted = preSkippedCount;
             _liveActivePageId = null;
             _liveActiveQuestionId = null;
             _liveActiveQuestionLabel = string.Empty;
@@ -2544,6 +2613,22 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             _liveVerdictBreakdown = GradingVerdictBreakdown.Empty;
             foreach (var p in _allPages) p.IsLiveGradingTarget = false;
             _livePreviewMarks.Clear();
+            var questionLabels = template.Questions.ToDictionary(q => q.Id, q => q.Label, StringComparer.Ordinal);
+            foreach (var page in targets)
+            {
+                if (!activePageIds.Contains(page.Id)) continue;
+                if (page.Grading is not { Count: > 0 } grading) continue;
+                var manualItems = grading
+                    .Where(kv => kv.Value.IsManual)
+                    .OrderBy(kv => kv.Key, QuestionIdOrder)
+                    .Select(kv => new GradingCanvasItem(
+                        kv.Key,
+                        questionLabels.TryGetValue(kv.Key, out var label) ? label : $"第 {kv.Key} 题",
+                        kv.Value))
+                    .ToList();
+                if (manualItems.Count > 0)
+                    _livePreviewMarks[page.Id] = manualItems;
+            }
             LiveGradingEntries.Clear();
             OnPropertyChanged(nameof(LivePageCount));
             OnPropertyChanged(nameof(LiveQuestionCount));
@@ -2614,6 +2699,28 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(HasPreviewGradingMarks));
         OnPropertyChanged(nameof(CanvasGradingItems));
         OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+    }
+
+    /// <summary>
+    /// 仅当该页仍存在且该题未被老师在飞行中人工改判时，才把本次结果写入实时日志与画布；
+    /// 已被人工改判时只推进完成计数，避免用即将被丢弃的模型结果覆画老师改判。
+    /// </summary>
+    private void AppendLiveEntryIfNotManual(
+        Guid pageId, int pageOrdinal, int questionOrdinal, GradingQuestion question, GradingResult result)
+    {
+        if (!_isGradingLive) return;
+        var currentPage = Batch.Pages.FirstOrDefault(p => p.Id == pageId);
+        if (currentPage is null) return;
+        if (currentPage.Grading is { } currentGrading &&
+            currentGrading.TryGetValue(question.Id, out var currentResult) &&
+            currentResult.IsManual)
+        {
+            _liveCompleted++;
+            if (_liveStopwatch is not null) _liveElapsedText = FormatElapsed(_liveStopwatch.Elapsed);
+            NotifyLiveProgress();
+            return;
+        }
+        AppendLiveEntry(pageId, pageOrdinal, questionOrdinal, question, result);
     }
 
     private void EndLiveGrading()
@@ -2710,11 +2817,44 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             HomeworkGradingSettings.MaxParallelismMin,
             HomeworkGradingSettings.MaxParallelismMax);
 
+        // 前置跳过已由老师人工确认（IsManual）的题：不裁图、不送模型；全批均已确认直接提示返回。
+        var targetStudentIds = targets.ToDictionary(p => p.Id, p => p.StudentId!.Value);
+        var pendingByPage = new Dictionary<Guid, List<(int Ordinal, GradingQuestion Question)>>(targets.Count);
+        var skippedManualCount = 0;
+        var totalPendingQuestions = 0;
+        foreach (var target in targets)
+        {
+            var existing = Batch.Pages.FirstOrDefault(p => p.Id == target.Id)?.Grading;
+            var pending = new List<(int Ordinal, GradingQuestion Question)>(questionCount);
+            for (var qi = 0; qi < questionCount; qi++)
+            {
+                var question = template.Questions[qi];
+                if (existing is not null && existing.TryGetValue(question.Id, out var prev) && prev.IsManual)
+                {
+                    skippedManualCount++;
+                    continue;
+                }
+                pending.Add((qi + 1, question));
+            }
+            pendingByPage[target.Id] = pending;
+            totalPendingQuestions += pending.Count;
+        }
+
+        if (questionCount > 0 && totalPendingQuestions == 0 && skippedManualCount > 0)
+        {
+            SetStatus("本批目标题目均已由老师人工确认，本次未重复调用 AI（如需重批请先清除对应页批改）。");
+            return;
+        }
+
+        var activeLivePageIds = questionCount == 0
+            ? targets.Select(p => p.Id).ToHashSet()
+            : targets.Where(p => pendingByPage[p.Id].Count > 0).Select(p => p.Id).ToHashSet();
+
         var results = targets.ToDictionary(
             p => p.Id, _ => new Dictionary<string, GradingResult>(StringComparer.Ordinal));
         var runState = new GradingRunState();
         var stateLock = new object();
-        var remainingPerPage = targets.ToDictionary(p => p.Id, _ => questionCount);
+        var remainingPerPage = targets.ToDictionary(p => p.Id, p => pendingByPage[p.Id].Count);
         var completedPages = new HashSet<Guid>();
         var pagesDone = 0;
         var runClock = Stopwatch.StartNew();
@@ -2751,12 +2891,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var allCrops = new List<SKBitmap>();
         try
         {
-            BeginLiveGrading(targets, questionCount);
+            BeginLiveGrading(targets, questionCount, template, activeLivePageIds, skippedManualCount);
 
             await Task.Run(async () =>
             {
-                // ---- 阶段一：解码 + 裁片。每页只解码一次；解码失败的页整页逐题记
-                // Unreadable，裁切失败的题单独记，都不进批、不影响其余题目。
+                // ---- 阶段一：解码 + 裁片。每页只解码一次；全部题目均已人工确认的页直接跳过，
+                // 解码失败的页仅对待批题逐题记 Unreadable，裁切失败的题单独记，都不进批、不影响其余题目。
                 var pageSlots = new List<(HomeworkPage Page, int PageOrdinal, List<GradingSlot> Slots)>();
                 for (var i = 0; i < targets.Count; i++)
                 {
@@ -2764,6 +2904,14 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
                     var page = targets[i];
                     var pageOrdinal = i + 1;
+                    var pendingQuestions = pendingByPage[page.Id];
+                    if (questionCount > 0 && pendingQuestions.Count == 0)
+                    {
+                        MarkPageCompleted(page.Id);
+                        pageSlots.Add((page, pageOrdinal, []));
+                        continue;
+                    }
+
                     await RunOnUiSerialAsync(() => UpdateLivePage(page.Id, pageOrdinal)).ConfigureAwait(false);
 
                     var slots = new List<GradingSlot>();
@@ -2771,17 +2919,16 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                     {
                         using var decoded = PageImageDecoder.DecodePage(
                             page, settings.MaxEdge, GradingOptions.PdfDpi);
-                        for (var qi = 0; qi < questionCount; qi++)
+                        foreach (var (ordinal, question) in pendingQuestions)
                         {
                             if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
 
-                            var question = template.Questions[qi];
                             try
                             {
                                 var crop = GradingRegionCropper.Crop(
                                     decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
                                 allCrops.Add(crop);
-                                slots.Add(new GradingSlot(page.Id, pageOrdinal, question, qi + 1, crop));
+                                slots.Add(new GradingSlot(page.Id, pageOrdinal, question, ordinal, crop));
                             }
                             catch (Exception ex)
                             {
@@ -2789,11 +2936,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                                     with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
                                 lock (stateLock) results[page.Id][question.Id] = unreadable;
                                 var captured = unreadable;
-                                var ordinal = qi + 1;
                                 await RunOnUiSerialAsync(() =>
                                 {
                                     UpdateLiveQuestion(ordinal, question);
-                                    AppendLiveEntry(page.Id, pageOrdinal, ordinal, question, captured);
+                                    AppendLiveEntryIfNotManual(page.Id, pageOrdinal, ordinal, question, captured);
                                 }).ConfigureAwait(false);
                                 MarkItemDone(page.Id);
                             }
@@ -2806,20 +2952,18 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                     }
                     catch (Exception ex)
                     {
-                        // 整页解码失败：逐题记 Unreadable，不中断整批。
+                        // 整页解码失败：仅对待批题逐题记 Unreadable，已人工确认的题不被覆写，不中断整批。
                         var reason = ErrorText.Describe(ex, "批改");
-                        for (var qi = 0; qi < questionCount; qi++)
+                        foreach (var (ordinal, question) in pendingQuestions)
                         {
-                            var question = template.Questions[qi];
                             var unreadable = GradingResult.Unreadable(reason)
                                 with { Rect = question.Rect, Score = question.Score, ShowScore = showScore };
                             lock (stateLock) results[page.Id][question.Id] = unreadable;
                             var captured = unreadable;
-                            var ordinal = qi + 1;
                             await RunOnUiSerialAsync(() =>
                             {
                                 UpdateLiveQuestion(ordinal, question);
-                                AppendLiveEntry(page.Id, pageOrdinal, ordinal, question, captured);
+                                AppendLiveEntryIfNotManual(page.Id, pageOrdinal, ordinal, question, captured);
                             }).ConfigureAwait(false);
                         }
                         MarkPageCompleted(page.Id);
@@ -2843,14 +2987,18 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 List<List<GradingSlot>> unitSlots;
                 if (settings.BatchUnit == GradingBatchUnit.Page)
                 {
-                    unitSlots = pageSlots.Select(entry => entry.Slots).ToList();
+                    unitSlots = pageSlots
+                        .Where(entry => entry.Slots.Count > 0)
+                        .Select(entry => entry.Slots)
+                        .ToList();
                 }
                 else if (settings.BatchUnit == GradingBatchUnit.Paper)
                 {
                     var slotsByPageId = pageSlots.ToDictionary(e => e.Page.Id, e => e.Slots);
                     unitSlots = targets
-                        .GroupBy(p => p.StudentId!.Value)
+                        .GroupBy(p => targetStudentIds[p.Id])
                         .Select(group => group.SelectMany(p => slotsByPageId[p.Id]).ToList())
+                        .Where(groupSlots => groupSlots.Count > 0)
                         .ToList();
                 }
                 else
@@ -3005,7 +3153,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
                             lock (stateLock) results[slot.PageId][slot.Question.Id] = result;
                             var captured = result;
-                            await RunOnUiSerialAsync(() => AppendLiveEntry(
+                            await RunOnUiSerialAsync(() => AppendLiveEntryIfNotManual(
                                 slot.PageId, slot.PageOrdinal, slot.QuestionOrdinal, slot.Question, captured))
                                 .ConfigureAwait(false);
                             MarkItemDone(slot.PageId);
@@ -3054,19 +3202,77 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 return;
             }
 
-            runClock.Stop();
-            var pageResults = targets.Select(t => (t.Id, results[t.Id])).ToList();
-            var questionTotal = pageResults.Sum(r => r.Item2.Count);
-            var summaryBreakdown = GradingVerdictBreakdown.FromResults(pageResults.SelectMany(r => r.Item2.Values));
-            RecordChange("AI 批改", () =>
+            if (Batch.State != HomeworkBatchState.Editing)
             {
-                foreach (var (pageId, gradings) in pageResults)
-                    Batch.SetGrading(pageId, gradings);
-            });
+                SetStatus("当前批次已结束编辑，不能修改。");
+                return;
+            }
+
+            runClock.Stop();
+            var preservedManualCount = 0;
+            var summaryPages = new List<IReadOnlyDictionary<string, GradingResult>>();
+            var pagesToWrite = new List<(Guid PageId, IReadOnlyDictionary<string, GradingResult> Merged)>();
+
+            foreach (var target in targets)
+            {
+                var page = Batch.Pages.FirstOrDefault(p => p.Id == target.Id);
+                if (page is null) continue; // 批改中途被删的页安全跳过，避免抛未捕获异常。
+
+                var existing = page.Grading;
+                var wasFullySkippedUpfront = questionCount > 0 && pendingByPage[target.Id].Count == 0;
+                if (wasFullySkippedUpfront)
+                {
+                    // 整页模板题均在前置阶段因 IsManual 跳过：保持原样不写回，仅计入完成摘要与保留数。
+                    if (existing is { Count: > 0 })
+                    {
+                        summaryPages.Add(existing);
+                        preservedManualCount += existing.Values.Count(r => r.IsManual);
+                    }
+                    continue;
+                }
+
+                var merged = new Dictionary<string, GradingResult>(StringComparer.Ordinal);
+                foreach (var (questionId, graded) in results[target.Id])
+                    merged[questionId] = graded;
+
+                if (existing is not null)
+                {
+                    foreach (var (questionId, prev) in existing)
+                    {
+                        if (!prev.IsManual) continue;
+                        merged[questionId] = prev;
+                        preservedManualCount++;
+                    }
+                }
+
+                summaryPages.Add(merged);
+                if (existing is null || !GradingsEqual(existing, merged))
+                    pagesToWrite.Add((target.Id, merged));
+            }
+
+            var pageCount = summaryPages.Count;
+            var questionTotal = summaryPages.Sum(r => r.Count);
+            var summaryBreakdown = GradingVerdictBreakdown.FromResults(summaryPages.SelectMany(r => r.Values));
+
+            if (pagesToWrite.Count > 0)
+            {
+                RecordChange("AI 批改", () =>
+                {
+                    foreach (var (pageId, merged) in pagesToWrite)
+                    {
+                        var page = Batch.Pages.FirstOrDefault(p => p.Id == pageId);
+                        if (page is null) continue;
+                        if (page.Grading is not null && GradingsEqual(page.Grading, merged)) continue;
+                        Batch.SetGrading(pageId, merged);
+                    }
+                });
+            }
 
             LastGradingSummary = new GradingCompletionSummary(
-                targets.Count, questionTotal, runClock.Elapsed, summaryBreakdown);
-            SetStatus($"批改完成：{targets.Count} 页、{questionTotal} 题。");
+                pageCount, questionTotal, runClock.Elapsed, summaryBreakdown);
+            SetStatus(preservedManualCount > 0
+                ? $"批改完成：{pageCount} 页、{questionTotal} 题（保留老师改判 {preservedManualCount} 处）。"
+                : $"批改完成：{pageCount} 页、{questionTotal} 题。");
         }
         finally
         {
@@ -4099,14 +4305,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return 0;
         }
 
-        if (targetExpected != Batch.ExpectedPagesPerStudent)
-        {
-            Batch.SetExpectedPages(targetExpected);
-            OnPropertyChanged(nameof(ExpectedPagesPerStudent));
-        }
-
         RecordChange("顺延匹配", () =>
         {
+            if (targetExpected != Batch.ExpectedPagesPerStudent)
+                Batch.SetExpectedPages(targetExpected);
             foreach (var item in plan.Assignments)
                 Batch.Match(item.PageId, item.StudentId);
         });

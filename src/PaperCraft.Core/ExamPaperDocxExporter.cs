@@ -27,11 +27,14 @@ public static class ExamPaperDocxExporter
 
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
 
-        var (widthPt, heightPt, columnCount, _) = ExamTypesetSettings.DescribePage(settings.PaperSize);
+        var effectiveSize = ExamPaperPdfRenderer.ResolveEffectivePaperSize(settings, teacherAnswerEdition);
+        var (widthPt, heightPt, columnCount, _) = ExamTypesetSettings.DescribePage(effectiveSize);
         var widthTwips = (UInt32Value)(uint)Math.Round(widthPt * 20d);
         var heightTwips = (UInt32Value)(uint)Math.Round(heightPt * 20d);
         var isLandscape = widthPt > heightPt;
         var header = settings.EffectiveHeader;
+        var effectiveShowBinding = !teacherAnswerEdition && header.ShowBindingLine;
+        var effectiveShowCandidate = !teacherAnswerEdition && header.ShowCandidateFields && !string.IsNullOrWhiteSpace(header.BindingFieldsText);
 
         using var doc = WordprocessingDocument.Create(outputPath, WordprocessingDocumentType.Document);
         var main = doc.AddMainDocumentPart();
@@ -42,18 +45,18 @@ public static class ExamPaperDocxExporter
             ? JustificationValues.Left
             : JustificationValues.Center;
 
-        // 预先准备全卷每页共用的页脚与装订密封线页眉（同时挂载至第 1 节与第 2 节，保证每张纸均有）
+        // 预先准备全卷每页共用的页脚；仅学生卷挂载装订密封线/考生信息页眉，教师卷不印学生栏
         var footerPart = main.AddNewPart<FooterPart>();
         footerPart.Footer = new Footer(CreatePageNumberFooterParagraph());
         var ftrRelId = main.GetIdOfPart(footerPart);
 
         string? hdrRelId = null;
-        if (header.ShowBindingLine || (header.ShowCandidateFields && !string.IsNullOrWhiteSpace(header.BindingFieldsText)))
+        if (effectiveShowBinding || effectiveShowCandidate)
         {
             var headerPart = main.AddNewPart<HeaderPart>();
             var hdrText = BuildPerPageHeaderText(header);
             headerPart.Header = new Header(
-                CreateSealingHeaderParagraph(hdrText, header.ShowBindingLine, headerAlign));
+                CreateSealingHeaderParagraph(hdrText, effectiveShowBinding, headerAlign));
             hdrRelId = main.GetIdOfPart(headerPart);
         }
 
@@ -91,7 +94,7 @@ public static class ExamPaperDocxExporter
                 Height = heightTwips,
                 Orient = isLandscape ? PageOrientationValues.Landscape : PageOrientationValues.Portrait,
             },
-            CreatePageMargins(header.ShowBindingLine),
+            CreatePageMargins(effectiveShowBinding),
             new Columns { ColumnCount = 1 });
         if (hdrRelId is not null)
             headerSecProps.PrependChild(new HeaderReference { Type = HeaderFooterValues.Default, Id = hdrRelId });
@@ -99,9 +102,9 @@ public static class ExamPaperDocxExporter
         body.Append(new Paragraph(new ParagraphProperties(headerSecProps)));
 
         var fontHalfPt = (int)Math.Round(settings.BodyFontSizePt * 2);
-        var leftPt = (header.ShowBindingLine ? 1080d : 960d) / 20d;
-        var rightPt = 960d / 20d;
-        var gapPt = columnCount > 1 ? 380d / 20d : 0d;
+        var leftPt = ExamPageMargins.LeftPt(effectiveShowBinding);
+        var rightPt = ExamPageMargins.RightPt;
+        var gapPt = columnCount > 1 ? ExamPageMargins.ColumnGapPt : 0d;
         var colWidthPt = (widthPt - leftPt - rightPt - gapPt * (columnCount - 1)) / columnCount;
         string? lastSection = null;
         var imageCounter = 1u;
@@ -111,7 +114,8 @@ public static class ExamPaperDocxExporter
             if (!string.Equals(q.SectionTitle, lastSection, StringComparison.Ordinal))
             {
                 body.Append(CreateParagraph(q.SectionTitle, (int)Math.Round(fontHalfPt * 1.08), bold: true,
-                    beforeTwips: 90, afterTwips: 60, settings.LineSpacing, JustificationValues.Left));
+                    beforeTwips: 90, afterTwips: 60, settings.LineSpacing, JustificationValues.Left,
+                    keepNext: true, keepLines: true));
                 lastSection = q.SectionTitle;
             }
 
@@ -133,6 +137,7 @@ public static class ExamPaperDocxExporter
                 AppendAnswerParagraphs(body, q, fontHalfPt, settings.LineSpacing);
         }
 
+        var colSpaceTwips = ((int)Math.Round(ExamPageMargins.ColumnGapPt * 20d)).ToString(CultureInfo.InvariantCulture);
         var bodySec = new SectionProperties(
             new FooterReference { Type = HeaderFooterValues.Default, Id = ftrRelId },
             new PageSize
@@ -141,8 +146,8 @@ public static class ExamPaperDocxExporter
                 Height = heightTwips,
                 Orient = isLandscape ? PageOrientationValues.Landscape : PageOrientationValues.Portrait,
             },
-            CreatePageMargins(header.ShowBindingLine),
-            new Columns { ColumnCount = (Int16Value)(short)columnCount, Space = "380", Separator = columnCount > 1 });
+            CreatePageMargins(effectiveShowBinding),
+            new Columns { ColumnCount = (Int16Value)(short)columnCount, Space = colSpaceTwips, Separator = columnCount > 1 });
         if (hdrRelId is not null)
             bodySec.PrependChild(new HeaderReference { Type = HeaderFooterValues.Default, Id = hdrRelId });
         body.Append(bodySec);
@@ -152,10 +157,10 @@ public static class ExamPaperDocxExporter
 
     private static PageMargin CreatePageMargins(bool showBindingLine) => new()
     {
-        Top = 800,
-        Bottom = 800,
-        Left = (UInt32Value)(showBindingLine ? 1080u : 960u),
-        Right = 960,
+        Top = (int)Math.Round(ExamPageMargins.TopPt * 20d),
+        Bottom = (int)Math.Round(ExamPageMargins.BottomPt * 20d),
+        Left = (UInt32Value)(uint)Math.Round(ExamPageMargins.LeftPt(showBindingLine) * 20d),
+        Right = (UInt32Value)(uint)Math.Round(ExamPageMargins.RightPt * 20d),
         Header = 420,
         Footer = 420,
     };
@@ -171,10 +176,15 @@ public static class ExamPaperDocxExporter
     {
         var prefix = ExamQuestionFormatHelper.FormatQuestionHeadingPrefix(q);
         var blocks = ExamQuestionFormatHelper.GetOrderedContentBlocks(q);
+        var optItems = ExamQuestionFormatHelper.ParseOptions(q.OptionsText);
         var prefixConsumed = false;
 
-        foreach (var block in blocks)
+        for (var bi = 0; bi < blocks.Count; bi++)
         {
+            var block = blocks[bi];
+            var nextIsVisual = (bi + 1 < blocks.Count && blocks[bi + 1] is ExamImageBlock or ExamTableBlock)
+                || (bi == blocks.Count - 1 && optItems.Count > 0);
+
             switch (block)
             {
                 case ExamTextBlock tb:
@@ -182,20 +192,38 @@ public static class ExamPaperDocxExporter
                     var lines = tb.Text.Split('\n');
                     for (var i = 0; i < lines.Length; i++)
                     {
-                        var lineText = lines[i].TrimEnd();
+                        var rawLineText = lines[i].TrimEnd();
+                        var lineText = ExamQuestionFormatHelper.FormatStudentBlockText(
+                            q, rawLineText, settings.ChoiceParenthesisStyle);
                         if (string.IsNullOrEmpty(lineText) && prefixConsumed) continue;
                         var combined = !prefixConsumed ? $"{prefix}{lineText}" : lineText;
                         prefixConsumed = true;
-                        body.Append(CreateBodyParagraph(combined, fontHalfPt, bold: false, afterTwips: 45, settings.LineSpacing));
+                        var isLastLine = i == lines.Length - 1;
+                        body.Append(CreateBodyParagraph(combined, fontHalfPt, bold: false, afterTwips: 45, settings.LineSpacing,
+                            keepNext: isLastLine && nextIsVisual, keepLines: true));
                     }
                     break;
                 }
                 case ExamImageBlock ib:
                 {
                     var imageRows = ExamImageLayoutHelper.ArrangeIntoRows(ib.Images, colWidthPt - 6d, settings.ImageSizePreset);
+                    var perItemCaptions = imageRows.Count == 1
+                        ? ExamQuestionFormatHelper.SplitFigureCaptions(ib.Caption, imageRows[0].Items.Count)
+                        : null;
+                    if (perItemCaptions is not null && imageRows.Count == 1)
+                    {
+                        var captionedTable = TryCreateCaptionedImageRowTable(
+                            main, imageRows[0], perItemCaptions, (int)Math.Round(fontHalfPt * 0.88), colWidthPt, ref imageCounter);
+                        if (captionedTable is not null)
+                        {
+                            body.Append(captionedTable);
+                            break;
+                        }
+                    }
+
                     foreach (var row in imageRows)
                     {
-                        var p = TryCreateImageRowParagraph(main, row, ref imageCounter);
+                        var p = TryCreateImageRowParagraph(main, row, ref imageCounter, keepNext: !string.IsNullOrWhiteSpace(ib.Caption));
                         if (p is not null) body.Append(p);
                     }
                     if (!string.IsNullOrWhiteSpace(ib.Caption))
@@ -211,13 +239,13 @@ public static class ExamPaperDocxExporter
         }
 
         if (!prefixConsumed)
-            body.Append(CreateBodyParagraph(prefix, fontHalfPt, bold: false, afterTwips: 45, settings.LineSpacing));
+            body.Append(CreateBodyParagraph(prefix, fontHalfPt, bold: false, afterTwips: 45, settings.LineSpacing, keepNext: optItems.Count > 0, keepLines: true));
 
-        var optItems = ExamQuestionFormatHelper.ParseOptions(q.OptionsText);
         if (optItems.Count > 0)
             AppendAlignedOptionParagraphs(body, optItems, fontHalfPt, settings, colWidthPt);
 
-        var postGapPt = ExamQuestionFormatHelper.EstimatePostQuestionGapPt(q, settings.BodyFontSizePt * settings.LineSpacing);
+        var postGapPt = ExamQuestionFormatHelper.EstimatePostQuestionGapPt(
+            q, settings.BodyFontSizePt * settings.LineSpacing, compactForAnswerCard: settings.CompactStudentGaps);
         var postTwips = (int)Math.Clamp(Math.Round(postGapPt * 20d), 60d, 1500d);
         if (postTwips >= 300)
             body.Append(CreateBodyParagraph(string.Empty, fontHalfPt, bold: false, afterTwips: postTwips, settings.LineSpacing));
@@ -285,11 +313,14 @@ public static class ExamPaperDocxExporter
     private static Paragraph CreateCenteredParagraph(string text, int fontSizeHalfPt, bool bold, int afterTwips) =>
         CreateParagraph(text, fontSizeHalfPt, bold, 0, afterTwips, 1.25d, JustificationValues.Center);
 
-    private static Paragraph CreateBodyParagraph(string text, int fontSizeHalfPt, bool bold, int afterTwips, double lineSpacing) =>
-        CreateParagraph(text, fontSizeHalfPt, bold, 0, afterTwips, lineSpacing, JustificationValues.Left);
+    private static Paragraph CreateBodyParagraph(
+        string text, int fontSizeHalfPt, bool bold, int afterTwips, double lineSpacing,
+        bool keepNext = false, bool keepLines = false) =>
+        CreateParagraph(text, fontSizeHalfPt, bold, 0, afterTwips, lineSpacing, JustificationValues.Left, keepNext, keepLines);
 
     private static Paragraph CreateParagraph(
-        string text, int fontSizeHalfPt, bool bold, int beforeTwips, int afterTwips, double lineSpacing, JustificationValues align)
+        string text, int fontSizeHalfPt, bool bold, int beforeTwips, int afterTwips, double lineSpacing, JustificationValues align,
+        bool keepNext = false, bool keepLines = false)
     {
         var lineTwips = ((int)Math.Round(lineSpacing * 240d)).ToString(CultureInfo.InvariantCulture);
         var pPr = new ParagraphProperties(
@@ -301,6 +332,8 @@ public static class ExamPaperDocxExporter
                 Line = lineTwips,
                 LineRule = LineSpacingRuleValues.Auto,
             });
+        if (keepNext) pPr.Append(new KeepNext());
+        if (keepLines) pPr.Append(new KeepLines());
 
         return new Paragraph(pPr, CreateStyledRun(text, fontSizeHalfPt, bold));
     }
@@ -443,14 +476,63 @@ public static class ExamPaperDocxExporter
                 CreateCenteredParagraph(text, 18, bold, afterTwips: 16));
     }
 
-    private static Paragraph? TryCreateImageRowParagraph(MainDocumentPart main, ExamImageRow row, ref uint imageCounter)
+    private static Table? TryCreateCaptionedImageRowTable(
+        MainDocumentPart main,
+        ExamImageRow row,
+        IReadOnlyList<string> captions,
+        int captionFontHalfPt,
+        double colWidthPt,
+        ref uint imageCounter)
+    {
+        if (row.Items.Count == 0 || row.Items.Count != captions.Count) return null;
+
+        var cellTwips = Math.Max(600, (int)Math.Round((colWidthPt - 8d) * 20d / row.Items.Count))
+            .ToString(CultureInfo.InvariantCulture);
+
+        var table = new Table(
+            new TableProperties(
+                new TableJustification { Val = TableRowAlignmentValues.Center },
+                new TableBorders(
+                    new TopBorder { Val = BorderValues.None },
+                    new BottomBorder { Val = BorderValues.None },
+                    new LeftBorder { Val = BorderValues.None },
+                    new RightBorder { Val = BorderValues.None },
+                    new InsideHorizontalBorder { Val = BorderValues.None },
+                    new InsideVerticalBorder { Val = BorderValues.None })));
+
+        var tr = new TableRow();
+        var addedAny = false;
+        for (var i = 0; i < row.Items.Count; i++)
+        {
+            var singleRow = new ExamImageRow([row.Items[i]], 0d, row.Items[i].HeightPt);
+            var imgPara = TryCreateImageRowParagraph(main, singleRow, ref imageCounter, keepNext: true);
+            if (imgPara is null) continue;
+            addedAny = true;
+
+            var capPara = CreateCenteredParagraph(captions[i], captionFontHalfPt, bold: false, afterTwips: 35);
+            tr.Append(new TableCell(
+                new TableCellProperties(
+                    new TableCellWidth { Type = TableWidthUnitValues.Dxa, Width = cellTwips },
+                    new TableCellVerticalAlignment { Val = TableVerticalAlignmentValues.Bottom }),
+                imgPara,
+                capPara));
+        }
+
+        if (!addedAny) return null;
+        table.Append(tr);
+        return table;
+    }
+
+    private static Paragraph? TryCreateImageRowParagraph(
+        MainDocumentPart main, ExamImageRow row, ref uint imageCounter, bool keepNext = false)
     {
         if (row.Items.Count == 0) return null;
 
-        var paragraph = new Paragraph(
-            new ParagraphProperties(
-                new Justification { Val = JustificationValues.Center },
-                new SpacingBetweenLines { Before = "25", After = "45", Line = "240", LineRule = LineSpacingRuleValues.Auto }));
+        var pPr = new ParagraphProperties(
+            new Justification { Val = JustificationValues.Center },
+            new SpacingBetweenLines { Before = "25", After = "45", Line = "240", LineRule = LineSpacingRuleValues.Auto });
+        if (keepNext) pPr.Append(new KeepNext());
+        var paragraph = new Paragraph(pPr);
 
         var addedAny = false;
         foreach (var item in row.Items)

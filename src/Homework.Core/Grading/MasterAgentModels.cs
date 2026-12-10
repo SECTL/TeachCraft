@@ -29,6 +29,11 @@ public sealed record MasterAgentModelTurn(
     IReadOnlyList<MasterAgentToolCall> ToolCalls,
     string? Reasoning = null);
 
+/// <summary>总控模型流式响应的增量片段（推理思考增量 / 正文增量）。</summary>
+public sealed record MasterAgentStreamDelta(
+    string? ReasoningDelta = null,
+    string? TextDelta = null);
+
 /// <summary>总控 Agent 对话引擎接口；走查与未启用 AI 时使用 <see cref="NoopMasterAgentLlmClient"/>。</summary>
 public interface IMasterAgentLlmClient
 {
@@ -36,6 +41,27 @@ public interface IMasterAgentLlmClient
         IReadOnlyList<MasterAgentChatMessage> messages,
         IReadOnlyList<MasterAgentToolSpec> tools,
         CancellationToken token);
+
+    /// <summary>
+    /// 流式对话接口：支持 SSE 的模型会实时回调 <paramref name="onDelta"/>；
+    /// 默认回退至 <see cref="CompleteAsync"/> 并一次性回吐结果，保持已有实现完全兼容。
+    /// </summary>
+    async Task<MasterAgentModelTurn> StreamCompleteAsync(
+        IReadOnlyList<MasterAgentChatMessage> messages,
+        IReadOnlyList<MasterAgentToolSpec> tools,
+        Action<MasterAgentStreamDelta>? onDelta,
+        CancellationToken token)
+    {
+        var turn = await CompleteAsync(messages, tools, token).ConfigureAwait(false);
+        if (onDelta is not null)
+        {
+            if (!string.IsNullOrEmpty(turn.Reasoning))
+                onDelta(new MasterAgentStreamDelta(ReasoningDelta: turn.Reasoning));
+            if (!string.IsNullOrEmpty(turn.Text))
+                onDelta(new MasterAgentStreamDelta(TextDelta: turn.Text));
+        }
+        return turn;
+    }
 }
 
 /// <summary>未启用 AI 或走查模式下使用的空总控引擎，保证零网络请求。</summary>

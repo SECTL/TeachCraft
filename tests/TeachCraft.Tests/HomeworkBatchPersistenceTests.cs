@@ -62,6 +62,10 @@ public sealed class HomeworkBatchPersistenceTests : IDisposable
                 out var secondPage, out var secondError),
             secondError);
 
+        batch.SetFillInRegion(FillInRect);
+        batch.SetMatchRegion(MatchRect);
+        batch.SetFillInColumns(4);
+        batch.SetExpectedPages(2);
         batch.Match(firstPage!.Id, firstStudentId);
         batch.Match(secondPage!.Id, secondStudentId);
         batch.MovePage(secondPage.Id, -1);
@@ -82,10 +86,6 @@ public sealed class HomeworkBatchPersistenceTests : IDisposable
                     NeedsManualReview: true, ReviewReason: "步骤不完整"),
             });
         batch.SetMatchSuggestion(firstPage.Id, new PageMatchSuggestion(true, "字迹不清晰，但姓名对得上"));
-        batch.SetFillInRegion(FillInRect);
-        batch.SetMatchRegion(MatchRect);
-        batch.SetFillInColumns(4);
-        batch.SetExpectedPages(2);
 
         var updatedAt = DateTimeOffset.Parse("2026-12-04T10:00:00+08:00");
         var snapshot = batch.Snapshot(updatedAt);

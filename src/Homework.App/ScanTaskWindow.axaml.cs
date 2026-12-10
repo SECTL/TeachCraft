@@ -32,6 +32,7 @@ public partial class ScanTaskWindow : Window
         _viewModel = viewModel;
         _preferencesStore = preferencesStore ?? new ScanTaskPreferencesStore();
         DataContext = viewModel;
+        _viewModel.InboxBatchMismatchRejected += OnInboxBatchMismatchRejected;
         Opened += OnOpened;
         Activated += OnActivated;
         Closing += OnClosing;
@@ -65,6 +66,7 @@ public partial class ScanTaskWindow : Window
     {
         if (_closing) return;
         _closing = true;
+        _viewModel.InboxBatchMismatchRejected -= OnInboxBatchMismatchRejected;
         StopWatcher();
         _preferencesStore.TrySave(_viewModel.ToPreferences());
         _viewModel.Dispose();
@@ -72,6 +74,7 @@ public partial class ScanTaskWindow : Window
 
     private void OnClosed(object? sender, EventArgs e)
     {
+        _viewModel.InboxBatchMismatchRejected -= OnInboxBatchMismatchRejected;
         StopWatcher();
         _viewModel.Dispose();
     }
@@ -169,16 +172,31 @@ public partial class ScanTaskWindow : Window
             watcher = new ScanInboxWatcher(folder);
             watcher.FileReady += OnFileReady;
             watcher.FileFailed += OnFileFailed;
-            watcher.Start();
             _watcher = watcher;
             _viewModel.SetWatching(true);
+            watcher.Start();
             _preferencesStore.TrySave(_viewModel.ToPreferences());
         }
         catch (Exception ex)
         {
-            watcher?.Dispose();
+            if (ReferenceEquals(_watcher, watcher))
+                _watcher = null;
+            if (watcher is not null)
+            {
+                watcher.FileReady -= OnFileReady;
+                watcher.FileFailed -= OnFileFailed;
+                watcher.Dispose();
+            }
+            if (_viewModel.IsWatching)
+                _viewModel.SetWatching(false);
             _viewModel.AddIncomingFailure(folder, ErrorText.Describe(ex, "开始接收"));
         }
+    }
+
+    private void OnInboxBatchMismatchRejected(string path)
+    {
+        _watcher?.Forget(path);
+        StopWatcher();
     }
 
     private void StopWatcher()
@@ -198,8 +216,11 @@ public partial class ScanTaskWindow : Window
 
     private void OnFileReady(string path)
     {
+        var activeWatcher = _watcher;
         Dispatcher.UIThread.Post(async () =>
         {
+            if (_closing || activeWatcher is null || !ReferenceEquals(_watcher, activeWatcher) || !_viewModel.IsWatching)
+                return;
             try
             {
                 await _viewModel.ImportIncomingAsync(path);
@@ -223,9 +244,12 @@ public partial class ScanTaskWindow : Window
     {
         public bool HasCurrentBatch => false;
 
+        public Guid? CurrentBatchId => null;
+
         public Task<ScanImportOutcome> ImportAsync(
             IReadOnlyList<string> paths,
             bool createNewBatch,
+            Guid? expectedBatchId,
             CancellationToken token) =>
             Task.FromResult(ScanImportOutcome.Failed("扫描窗口没有连接到辑册。"));
     }

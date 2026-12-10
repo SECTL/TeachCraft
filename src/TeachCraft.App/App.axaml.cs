@@ -6,6 +6,7 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
+using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
 using Avalonia.Markup.Xaml;
 using Avalonia.Media.Imaging;
@@ -13,11 +14,14 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TeachCraft.App.Cloud;
 using TeachCraft.App.ControlCenter;
+using TeachCraft.App.Controls;
+using TeachCraft.App.Security;
 using TeachCraft.App.ViewModels;
 using TeachCraft.App.Views;
 using TeachCraft.Core.Cloud;
 using TeachCraft.Core.Control;
 using TeachCraft.Core.Oobe;
+using TeachCraft.Core.Security;
 using TeachCraft.Core.Updating;
 using Homework.App.Cloud;
 using Homework.Core.Roster;
@@ -128,6 +132,7 @@ public partial class App : Application
                 isWalkthrough, SectlPlatformDefaults.ClientId, SectlPlatformDefaults.RedirectUri, handler: null);
             var controlRuntime = ControlWiring.Create(
                 isWalkthrough, BuildIdentity.Current(typeof(MainViewModel)).Describe());
+            var securityRuntime = SecurityWiring.Create(isWalkthrough);
             IPendingChangelogStore pendingChangelogStore = isWalkthrough
                 ? new NoopPendingChangelogStore()
                 : new PendingChangelogStore();
@@ -137,9 +142,16 @@ public partial class App : Application
                 workBuddyIntegrator: isWalkthrough
                     ? new TeachCraft.Core.Integrations.WorkBuddyIntegrator(
                         launcher: new TeachCraft.Core.Integrations.NoopWorkBuddyLauncher())
-                    : null);
+                    : null,
+                securityRuntime: securityRuntime);
             var window = new MainWindow { DataContext = viewModel };
             desktop.MainWindow = window;
+
+            if (!isWalkthrough && securityRuntime.Service is { } lockService)
+            {
+                var lockCoordinator = new WorkspaceLockCoordinator(desktop, lockService);
+                desktop.ShutdownRequested += (_, _) => lockCoordinator.Dispose();
+            }
 
             if (!isWalkthrough)
             {
@@ -1942,6 +1954,107 @@ public partial class App : Application
     {
         var args = desktop.Args ?? Array.Empty<string>();
 
+        // 安全设置抽屉走查：只用内存配置，不碰真实 %LOCALAPPDATA% 也不弹窗。
+        var securityShotIndex = Array.IndexOf(args, "--security-shot");
+        if (securityShotIndex >= 0 && securityShotIndex + 1 < args.Length)
+        {
+            var securityTarget = Path.GetFullPath(args[securityShotIndex + 1]);
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(securityTarget)!);
+                    await Task.Delay(900);
+                    await window.ShowForShotAsync("security");
+                    var demoAuth = new CaptureSecurityAuthenticator();
+                    var demoSettings = new NoopSecuritySettingsStore();
+                    var demoRuntime = new SecurityRuntime(
+                        true,
+                        new WorkspaceLockService(demoSettings, demoAuth),
+                        demoSettings,
+                        demoAuth,
+                        new SecuritySettings(AutoLockEnabled: true, IdleTimeoutMinutes: 10, ObscureContentWhenLocked: false));
+                    var demoVm = new SecurityViewModel(demoRuntime);
+                    demoVm.ApplyCaptureState(
+                        autoLockEnabled: true,
+                        minutes: 10,
+                        obscureContent: false,
+                        availability: SystemAuthAvailability.WindowsHelloReady,
+                        feedback: "Windows Hello 验证已就绪（演示状态）。");
+                    if (window.FindControl<SecurityPanelView>("SecurityPanel") is { } panel)
+                        panel.DataContext = demoVm;
+                    await Task.Delay(600);
+                    window.UpdateLayout();
+                    CaptureWindowTo(window, securityTarget);
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(securityTarget + ".error.txt", ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
+
+        // 只读锁定界面走查：clear / obscure / transition / multi（带归位窗口演示）。
+        var securityLockShotIndex = Array.IndexOf(args, "--security-lock-shot");
+        if (securityLockShotIndex >= 0 && securityLockShotIndex + 1 < args.Length)
+        {
+            var lockTarget = Path.GetFullPath(args[securityLockShotIndex + 1]);
+            var lockMode = securityLockShotIndex + 2 < args.Length
+                ? args[securityLockShotIndex + 2]
+                : "clear";
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                SeatGrid.App.SeatGridWindow? seatWindow = null;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(lockTarget)!);
+                    await Task.Delay(900);
+                    if (string.Equals(lockMode, "multi", StringComparison.OrdinalIgnoreCase))
+                    {
+                        seatWindow = new SeatGrid.App.SeatGridWindow();
+                        seatWindow.LoadDemoData();
+                        seatWindow.Show();
+                        await Task.Delay(650);
+                        seatWindow.UpdateLayout();
+                        MountCaptureLockOverlay(seatWindow, "clear");
+                        await Task.Delay(250);
+                        seatWindow.UpdateLayout();
+                        CaptureWindowTo(seatWindow, lockTarget);
+
+                        window.UpdateLayout();
+                        MountCaptureLockOverlay(window, "clear");
+                        await Task.Delay(150);
+                        window.UpdateLayout();
+                        CaptureWindowTo(window, lockTarget + ".main.png");
+                    }
+                    else
+                    {
+                        window.UpdateLayout();
+                        MountCaptureLockOverlay(window, lockMode);
+                        await Task.Delay(250);
+                        window.UpdateLayout();
+                        CaptureWindowTo(window, lockTarget);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(lockTarget + ".error.txt", ex.ToString());
+                }
+                finally
+                {
+                    seatWindow?.Close();
+                    desktop.Shutdown(exitCode);
+                }
+            });
+            return;
+        }
+
         // 账号页走查：只用假账号与内存偏好，绝不装配真实服务、绝不发请求。
         var accountShotIndex = Array.IndexOf(args, "--account-shot");
         if (accountShotIndex >= 0 && accountShotIndex + 1 < args.Length)
@@ -2566,7 +2679,11 @@ public partial class App : Application
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(pcPrefix)!);
                     var pcVm = new PaperCraft.App.PaperCraftViewModel();
-                    var pcWindow = new PaperCraft.App.PaperCraftWindow(pcVm);
+                    var pcWindow = new PaperCraft.App.PaperCraftWindow(
+                        pcVm,
+                        openWorkBuddyRequested: () => { },
+                        gradingSettingsStore: new Homework.Core.Grading.NoopHomeworkGradingSettingsStore(),
+                        isWalkthrough: true);
                     pcWindow.Show();
                     await Task.Delay(260);
 
@@ -2647,6 +2764,89 @@ public partial class App : Application
                     pcVm.PreviewKind = PaperCraft.App.PaperPreviewKind.AnswerCard;
                     await Task.Delay(220);
                     CaptureWindowTo(pcWindow, pcPrefix + ".answercard.png");
+
+                    pcVm.AnswerCardStyle = PaperCraft.Core.ExamAnswerCardStyle.Zhixuewang;
+                    await Task.Delay(240);
+                    CaptureWindowTo(pcWindow, pcPrefix + ".zhixue.png");
+
+                    var agentWin = pcWindow.OpenAgentWindow();
+                    await Task.Delay(260);
+                    CaptureWindowTo(agentWin, pcPrefix + ".agent.png");
+
+                    // 合成离线走查态（零联网）：验证「上一步工具已自动收起 + 当前思考展开渐变流式输出」与「整轮完成自动收起」
+                    var agentVm = agentWin.ViewModel;
+                    agentVm.Messages.Add(new PaperCraft.App.Agent.PaperCraftTurnViewModel(
+                        isUser: true,
+                        text: "把配套答题卡切到智学网 1:1 样式（10 位考号），并检查一下分值合计。"));
+                    var liveTurn = new PaperCraft.App.Agent.PaperCraftTurnViewModel(
+                        isUser: false,
+                        text: string.Empty,
+                        isRunning: true,
+                        modelName: "cn:hy4flash-free");
+                    liveTurn.ActivePhaseText = "第 2 轮 · 正在深度思考并汇总修改结果…";
+                    liveTurn.LiveElapsedText = "1.4s";
+                    liveTurn.UpsertStep(new PaperCraft.App.Agent.PaperCraftAgentStep(
+                        Round: 1, Kind: "tool", Title: "调整版面与答题卡设置",
+                        Content: "答题卡样式=Zhixuewang、考号位数=10",
+                        TimeLabel: "15:58:02", StepId: "walk-tool-1", Status: "done", DurationMs: 42,
+                        ToolName: "update_settings",
+                        ToolArgumentsJson: "{\n  \"answerCardStyle\": \"Zhixuewang\",\n  \"zhixueExamIdDigits\": 10\n}",
+                        ToolResultJson: "{\n  \"ok\": true,\n  \"changedCount\": 2\n}",
+                        Success: true, Tone: "success"));
+                    liveTurn.UpsertStep(new PaperCraft.App.Agent.PaperCraftAgentStep(
+                        Round: 2, Kind: "reasoning", Title: "第 2 轮深度思考",
+                        Content: "已成功将答题卡切换为 1:1 智学网两栏 B4 版面并将准考证号调整为 10 位填涂格。接下来核对整卷 6 道题的分值合计：单选 3 题共 9 分，实验探究 6 分，作图 3 分，计算 6 分，总计 24 分，所有题号顺序完整无遗漏，可以整理简洁的修改清单回复老师。",
+                        TimeLabel: "15:58:03", StepId: "walk-think-2", Status: "running", DurationMs: 820));
+                    agentVm.Messages.Add(liveTurn);
+                    await Task.Delay(380);
+                    CaptureWindowTo(agentWin, pcPrefix + ".agent-live.png");
+
+                    liveTurn.UpsertStep(new PaperCraft.App.Agent.PaperCraftAgentStep(
+                        Round: 2, Kind: "reasoning", Title: "第 2 轮深度思考",
+                        Content: "已核对整卷 6 题共 24 分，智学网 10 位考号设置完成。",
+                        TimeLabel: "15:58:04", StepId: "walk-think-2", Status: "done", DurationMs: 910));
+                    liveTurn.Complete(new PaperCraft.App.Agent.PaperCraftAgentRunResult(
+                        AssistantText: "已为你完成以下修改并自动进入撤销栈：\n\n- **答题卡样式**：已切换为 **智学网 1:1 样式**，准考证号改为 **10 位**。\n- **分值体检**：整卷共 **6 题 · 24 分**（单选 9 分、实验探究 6 分、作图 3 分、计算 6 分），无漏答与重复题号。\n\n如需恢复原样式，可随时点击顶栏 **「撤销」**。",
+                        Actions:
+                        [
+                            new PaperCraft.App.Agent.PaperCraftAgentActionBadge("update_settings", "已调设置", "答题卡样式=Zhixuewang、考号位数=10", "success", true, null, PaperCraft.App.PaperPreviewKind.AnswerCard, 1),
+                        ],
+                        TotalDurationMs: 1840,
+                        TotalRounds: 2,
+                        ModelName: "cn:hy4flash-free"));
+                    await Task.Delay(340);
+                    CaptureWindowTo(agentWin, pcPrefix + ".agent-done.png");
+                    agentWin.Close();
+
+                    var zxPdf = pcPrefix + ".zhixue.pdf";
+                    PaperCraft.Core.ExamAnswerCardGenerator.SaveAnswerCardPdf(
+                        zxPdf, shotPaper, pcVm.BuildSettings().EffectiveHeader,
+                        PaperCraft.Core.ExamAnswerCardStyle.Zhixuewang,
+                        pdfDpi: 600,
+                        zhixueConfig: pcVm.BuildSettings().EffectiveZhixueCard);
+                    if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+                    {
+                        using var zxFs = File.OpenRead(zxPdf);
+                        using var zxBmp = PDFtoImage.Conversion.ToImage(
+                            zxFs, 0, leaveOpen: true, password: null,
+                            options: new PDFtoImage.RenderOptions { Width = 2200, WithAspectRatio = true });
+                        using var zxImg = SkiaSharp.SKImage.FromBitmap(zxBmp);
+                        using var zxData = zxImg.Encode(SkiaSharp.SKEncodedImageFormat.Png, 95);
+                        File.WriteAllBytes(pcPrefix + ".zhixue-card.png", zxData.ToArray());
+                    }
+
+                    var pdfOut = pcPrefix + ".student.pdf";
+                    PaperCraft.Core.ExamPaperPdfRenderer.SavePdf(pdfOut, shotPaper, pcVm.BuildSettings(), teacherAnswerEdition: false);
+                    if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+                    {
+                        using var pdfFs = File.OpenRead(pdfOut);
+                        using var pdfPageBmp = PDFtoImage.Conversion.ToImage(
+                            pdfFs, 0, leaveOpen: true, password: null,
+                            options: new PDFtoImage.RenderOptions { Width = 2400, WithAspectRatio = true });
+                        using var pdfImg = SkiaSharp.SKImage.FromBitmap(pdfPageBmp);
+                        using var pdfData = pdfImg.Encode(SkiaSharp.SKEncodedImageFormat.Png, 95);
+                        File.WriteAllBytes(pcPrefix + ".pdf600.png", pdfData.ToArray());
+                    }
 
                     pcWindow.Close();
                 }
@@ -3533,6 +3733,51 @@ public partial class App : Application
         public void OpenAccountSettings(Window owner) { }
     }
 
+    private static void MountCaptureLockOverlay(Window target, string mode)
+    {
+        var layer = OverlayLayer.GetOverlayLayer(target)
+                    ?? throw new InvalidOperationException("走查窗口缺少 OverlayLayer。");
+        var overlay = new WindowLockOverlay();
+        Canvas.SetLeft(overlay, 0);
+        Canvas.SetTop(overlay, 0);
+        overlay.ZIndex = 10000;
+        var w = layer.Bounds.Width > 1 ? layer.Bounds.Width : target.ClientSize.Width;
+        var h = layer.Bounds.Height > 1 ? layer.Bounds.Height : target.ClientSize.Height;
+        overlay.Width = Math.Max(1, w);
+        overlay.Height = Math.Max(1, h);
+        layer.Children.Add(overlay);
+
+        var lockedAt = DateTimeOffset.Now;
+        var title = target.Title ?? "知微 · TeachCraft";
+        if (string.Equals(mode, "transition", StringComparison.OrdinalIgnoreCase))
+        {
+            overlay.ShowTransitionMidFrameForDiagnostics(false, lockedAt, title,
+                "已超过 10 分钟无操作，已自动进入只读保护模式");
+        }
+        else if (string.Equals(mode, "obscure", StringComparison.OrdinalIgnoreCase))
+        {
+            overlay.ShowLockedImmediate(true, lockedAt, title);
+        }
+        else
+        {
+            overlay.ShowLockedImmediate(false, lockedAt, title);
+        }
+
+        target.UpdateLayout();
+    }
+
+    private sealed class CaptureSecurityAuthenticator : ISystemUserAuthenticator
+    {
+        public Task<SystemAuthAvailability> CheckAvailabilityAsync(CancellationToken cancellationToken = default) =>
+            Task.FromResult(SystemAuthAvailability.WindowsHelloReady);
+
+        public Task<SystemAuthResult> VerifyCurrentUserAsync(
+            nint ownerWindowHandle,
+            string promptMessage,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(SystemAuthResult.Verified("Windows Hello 验证已通过（演示）。", "Windows Hello"));
+    }
+
     private static void CaptureWindowTo(Window target, string path)
     {
         var size = new PixelSize((int)target.Bounds.Width, (int)target.Bounds.Height);
@@ -4072,9 +4317,12 @@ public partial class App : Application
     {
         public bool HasCurrentBatch => true;
 
+        public Guid? CurrentBatchId => null;
+
         public Task<Homework.App.Scanning.ScanImportOutcome> ImportAsync(
             IReadOnlyList<string> paths,
             bool createNewBatch,
+            Guid? expectedBatchId,
             CancellationToken token) =>
             Task.FromResult(Homework.App.Scanning.ScanImportOutcome.Ok(3, "批次1"));
     }

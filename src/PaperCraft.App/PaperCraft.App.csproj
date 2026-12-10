@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\PaperCraft.Core\PaperCraft.Core.csproj" />
+    <ProjectReference Include="..\Homework.App\Homework.App.csproj" />
   </ItemGroup>
 
   <ItemGroup>

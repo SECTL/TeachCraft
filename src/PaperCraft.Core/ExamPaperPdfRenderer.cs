@@ -1,28 +1,86 @@
 using System.Globalization;
-using PdfSharp;
-using PdfSharp.Drawing;
-using PdfSharp.Pdf;
+using System.Text;
 using SkiaSharp;
 
 namespace PaperCraft.Core;
 
 /// <summary>
 /// 专业试卷 PDF 与实时预览排版渲染器：
-/// - 真实支持 A4 单/双栏、B4/8K 横版双栏、A3 横版三栏、16K 单栏；
-/// - 绘制左侧装订密封线（学校/班级/姓名/考号填写条 + 「装订线内不要答题」）；
-/// - 绘制卷头主副标题、考生注意事项与题号总分评分栏；
-/// - 支持学生考卷、独立教师参考答案解析卷，以及正反分页页脚。
+/// - 真实支持 A4 单/双栏、B4/8K 横版双栏、A3 横版三栏、16K 单栏，并与 Word 共用 <see cref="ExamPageMargins"/>；
+/// - 学生卷支持每页左侧装订密封线与卷头对齐控制；教师答案解析卷自动隐藏学生密封线并默认采用 A4 紧凑版式；
+/// - 块级 Keep-With-Next（整题/大题标题/图文表防拆）与超长题跨栏/跨页自动标注「第 X 题（续）」；
+/// - 原子词防断行（分值括号、物理单位、空括号不跨行拆断）、多图逐图独立居中图注、答题卡紧凑留白与末页孤行智能收拢。
 /// </summary>
 public static class ExamPaperPdfRenderer
 {
-    private const float RenderScale = 2.0f; // 144 DPI 清晰字形 + 合理 PDF 体积
+    public const float DefaultBitmapDpi = 144f;
+    public const float PreviewBitmapDpi = 288f;
+
     private static readonly SKColor InkBlack = SKColor.Parse("#141413");
     private static readonly SKColor InkMuted = SKColor.Parse("#5E5A50");
     private static readonly SKColor RuleGray = SKColor.Parse("#9A9488");
     private static readonly SKColor TableTint = SKColor.Parse("#F5F3EE");
     private static readonly SKColor AnswerAccent = SKColor.Parse("#A34A36");
 
+    private sealed record LayoutMetrics(int TotalPages, float LastPageFillRatio);
+    private sealed record LayoutAdjust(float GapScale, float LineSpacingDelta, bool BalanceSinglePageTeacherColumns);
+
+    public static ExamPaperSize ResolveEffectivePaperSize(ExamTypesetSettings settings, bool teacherAnswerEdition) =>
+        teacherAnswerEdition && settings.TeacherPaperMode == TeacherEditionPaperMode.CompactA4Single
+            ? ExamPaperSize.A4Single
+            : settings.PaperSize;
+
     public static IReadOnlyList<SKBitmap> RenderPages(
+        ParsedExamPaper paper,
+        ExamTypesetSettings settings,
+        bool teacherAnswerEdition = false,
+        float dpi = DefaultBitmapDpi)
+    {
+        ArgumentNullException.ThrowIfNull(paper);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        var clampedDpi = Math.Clamp(dpi, 72f, 600f);
+        var scale = clampedDpi / 72f;
+        var effectiveSize = ResolveEffectivePaperSize(settings, teacherAnswerEdition);
+        var (widthPt, heightPt, _, _) = ExamTypesetSettings.DescribePage(effectiveSize);
+        var pageW = (int)Math.Round(widthPt * scale);
+        var pageH = (int)Math.Round(heightPt * scale);
+
+        var (adjust, totalPages) = ResolveBestLayout(paper, settings, teacherAnswerEdition, scale);
+
+        var pages = new List<SKBitmap>();
+        SKBitmap? activeBmp = null;
+        SKCanvas? activeCanvas = null;
+
+        RenderCore(
+            paper,
+            settings,
+            teacherAnswerEdition,
+            scale,
+            adjust,
+            countOnly: false,
+            knownTotalPages: totalPages,
+            beginPage: () =>
+            {
+                activeBmp = new SKBitmap(pageW, pageH);
+                activeCanvas = new SKCanvas(activeBmp);
+                activeCanvas.Clear(SKColors.White);
+                return activeCanvas;
+            },
+            endPage: () =>
+            {
+                if (activeBmp is not null)
+                    pages.Add(activeBmp);
+                activeCanvas?.Dispose();
+                activeCanvas = null;
+                activeBmp = null;
+            });
+
+        return pages;
+    }
+
+    public static void SavePdf(
+        string outputPath,
         ParsedExamPaper paper,
         ExamTypesetSettings settings,
         bool teacherAnswerEdition = false)
@@ -30,24 +88,123 @@ public static class ExamPaperPdfRenderer
         ArgumentNullException.ThrowIfNull(paper);
         ArgumentNullException.ThrowIfNull(settings);
 
-        var (widthPt, heightPt, columnCount, _) = ExamTypesetSettings.DescribePage(settings.PaperSize);
-        var pageW = (int)Math.Round(widthPt * RenderScale);
-        var pageH = (int)Math.Round(heightPt * RenderScale);
-        var s = RenderScale;
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
+        var effectiveSize = ResolveEffectivePaperSize(settings, teacherAnswerEdition);
+        var (widthPt, heightPt, _, _) = ExamTypesetSettings.DescribePage(effectiveSize);
+        var pdfDpi = Math.Clamp(settings.PdfDpi, 150, 1200);
+
+        var (adjust, totalPages) = ResolveBestLayout(paper, settings, teacherAnswerEdition, scale: 1.0f);
+
+        var meta = new SKDocumentPdfMetadata
+        {
+            Title = teacherAnswerEdition ? $"{paper.MainTitle} · 参考答案" : paper.MainTitle,
+            Creator = "知微 · 成卷 PaperCraft",
+            RasterDpi = pdfDpi,
+        };
+        using var stream = File.Create(outputPath);
+        using var pdfDoc = SKDocument.CreatePdf(stream, meta);
+        RenderCore(
+            paper,
+            settings,
+            teacherAnswerEdition,
+            s: 1.0f,
+            adjust,
+            countOnly: false,
+            knownTotalPages: totalPages,
+            beginPage: () => pdfDoc.BeginPage((float)widthPt, (float)heightPt),
+            endPage: () => pdfDoc.EndPage());
+        pdfDoc.Close();
+    }
+
+    private static (LayoutAdjust Adjust, int TotalPages) ResolveBestLayout(
+        ParsedExamPaper paper,
+        ExamTypesetSettings settings,
+        bool teacherAnswerEdition,
+        float scale)
+    {
+        var baseAdjust = new LayoutAdjust(1.0f, 0f, BalanceSinglePageTeacherColumns: false);
+        using var dryBmp = new SKBitmap(1, 1);
+        using var dryCanvas = new SKCanvas(dryBmp);
+
+        var baseMetrics = RenderCore(
+            paper,
+            settings,
+            teacherAnswerEdition,
+            scale,
+            baseAdjust,
+            countOnly: true,
+            knownTotalPages: null,
+            beginPage: () => dryCanvas,
+            endPage: () => { });
+
+        // 教师卷多栏且单页只占左栏时，开启自动分栏均衡，避免右栏全空
+        var effectiveSize = ResolveEffectivePaperSize(settings, teacherAnswerEdition);
+        var (_, _, cols, _) = ExamTypesetSettings.DescribePage(effectiveSize);
+        if (teacherAnswerEdition && cols > 1 && baseMetrics.TotalPages == 1 && baseMetrics.LastPageFillRatio < 0.48f)
+        {
+            return (new LayoutAdjust(1.0f, 0f, BalanceSinglePageTeacherColumns: true), baseMetrics.TotalPages);
+        }
+
+        // 学生卷末页孤行自动收拢：仅当末页有效填充率 < 18% 时轻度收紧间距与行距（绝不缩小字号）
+        if (!teacherAnswerEdition &&
+            settings.PreventOrphanLastPage &&
+            baseMetrics.TotalPages >= 2 &&
+            baseMetrics.LastPageFillRatio < 0.18f)
+        {
+            var compactAdjust = new LayoutAdjust(0.72f, -0.08f, BalanceSinglePageTeacherColumns: false);
+            var compactMetrics = RenderCore(
+                paper,
+                settings,
+                teacherAnswerEdition,
+                scale,
+                compactAdjust,
+                countOnly: true,
+                knownTotalPages: null,
+                beginPage: () => dryCanvas,
+                endPage: () => { });
+
+            if (compactMetrics.TotalPages < baseMetrics.TotalPages)
+                return (compactAdjust, compactMetrics.TotalPages);
+        }
+
+        return (baseAdjust, baseMetrics.TotalPages);
+    }
+
+    private static LayoutMetrics RenderCore(
+        ParsedExamPaper paper,
+        ExamTypesetSettings settings,
+        bool teacherAnswerEdition,
+        float s,
+        LayoutAdjust adjust,
+        bool countOnly,
+        int? knownTotalPages,
+        Func<SKCanvas> beginPage,
+        Action endPage)
+    {
+        var effectiveSize = ResolveEffectivePaperSize(settings, teacherAnswerEdition);
+        var (widthPt, heightPt, columnCount, _) = ExamTypesetSettings.DescribePage(effectiveSize);
+        var pageW = (float)(widthPt * s);
+        var pageH = (float)(heightPt * s);
 
         var header = settings.EffectiveHeader;
-        var bindingStripW = header.ShowBindingLine ? 52f * s : 0f;
-        var marginTop = 34f * s;
-        var marginBottom = 38f * s;
-        var marginLeft = (header.ShowBindingLine ? 12f : 38f) * s + bindingStripW;
-        var marginRight = 34f * s;
-        var colGap = columnCount > 1 ? 22f * s : 0f;
+        var effectiveShowBinding = !teacherAnswerEdition && header.ShowBindingLine;
+        var bindingStripW = effectiveShowBinding ? (float)ExamPageMargins.BindingStripPt * s : 0f;
+        var marginTop = (float)ExamPageMargins.TopPt * s;
+        var marginBottom = (float)ExamPageMargins.BottomPt * s;
+        var marginLeft = (float)ExamPageMargins.LeftPt(effectiveShowBinding) * s;
+        var marginRight = (float)ExamPageMargins.RightPt * s;
+        var colGap = columnCount > 1 ? (float)ExamPageMargins.ColumnGapPt * s : 0f;
         var contentW = pageW - marginLeft - marginRight;
         var colW = (contentW - colGap * (columnCount - 1)) / columnCount;
+        var fullColUsableH = pageH - marginTop - marginBottom;
 
         var bodyFontSize = (float)Math.Clamp(settings.BodyFontSizePt, 8.5d, 15d) * s;
         var titleFontSize = (float)Math.Clamp(settings.TitleFontSizePt, 13d, 24d) * s;
-        var lineSpacing = (float)Math.Clamp(settings.LineSpacing, 1.15d, 2.0d);
+        var rawLineSpacing = (float)Math.Clamp(settings.LineSpacing, 1.15d, 2.0d);
+        var lineSpacing = adjust.LineSpacingDelta < 0f
+            ? Math.Max(1.25f, rawLineSpacing + adjust.LineSpacingDelta)
+            : rawLineSpacing;
+        var lineH = bodyFontSize * lineSpacing;
 
         using var bodyFace = ResolveBodyTypeface();
         using var boldFace = ResolveBoldTypeface(bodyFace);
@@ -73,41 +230,51 @@ public static class ExamPaperPdfRenderer
         };
         using var fillTint = new SKPaint { Color = TableTint, Style = SKPaintStyle.Fill, IsAntialias = true };
 
-        var pages = new List<SKBitmap>();
-        SKBitmap? currentPage = null;
         SKCanvas? canvas = null;
         var pageIndex = 0;
         var colIndex = 0;
         var cursorY = marginTop;
         var firstPageBodyTopY = marginTop;
+        string? activeContinuationQuestionId = null;
+
+        float CurrentColumnTopY() => pageIndex == 1 ? firstPageBodyTopY : marginTop;
 
         void FinishPage()
         {
-            if (currentPage is null || canvas is null) return;
-            if (header.ShowBindingLine)
+            if (canvas is null) return;
+            if (!countOnly)
             {
-                DrawBindingStrip(
-                    canvas,
-                    pageH,
-                    bindingStripW,
-                    header.ShowCandidateFields ? header.BindingFieldsText : null,
-                    bindingFont,
-                    inkPaint,
-                    mutedPaint,
-                    dashPaint,
-                    s);
+                if (effectiveShowBinding)
+                {
+                    DrawBindingStrip(
+                        canvas,
+                        pageH,
+                        bindingStripW,
+                        header.ShowCandidateFields ? header.BindingFieldsText : null,
+                        bindingFont,
+                        inkPaint,
+                        mutedPaint,
+                        dashPaint,
+                        s);
+                }
+                else if (header.ShowCandidateFields && !teacherAnswerEdition && !string.IsNullOrWhiteSpace(header.BindingFieldsText))
+                {
+                    var topAlign = header.HeaderAlignment == ExamHeaderAlignment.Left ? SKTextAlign.Left : SKTextAlign.Center;
+                    var topX = header.HeaderAlignment == ExamHeaderAlignment.Left ? marginLeft : marginLeft + contentW / 2f;
+                    canvas.DrawText(header.BindingFieldsText, topX, 20f * s, topAlign, smallFont, inkPaint);
+                }
+
+                if (knownTotalPages is int total)
+                {
+                    var label = teacherAnswerEdition
+                        ? $"教师参考答案 · 第 {pageIndex} 页  共 {total} 页"
+                        : $"第 {pageIndex} 页  共 {total} 页";
+                    canvas.DrawText(label, (marginLeft + pageW - marginRight) / 2f, pageH - 15f * s,
+                        SKTextAlign.Center, smallFont, mutedPaint);
+                }
             }
-            else if (header.ShowCandidateFields && !teacherAnswerEdition && !string.IsNullOrWhiteSpace(header.BindingFieldsText))
-            {
-                // 未开启左侧装订密封线时，仍可在每张纸页眉顶部预留考生信息填写栏
-                var topAlign = header.HeaderAlignment == ExamHeaderAlignment.Left ? SKTextAlign.Left : SKTextAlign.Center;
-                var topX = header.HeaderAlignment == ExamHeaderAlignment.Left ? marginLeft : marginLeft + contentW / 2f;
-                canvas.DrawText(header.BindingFieldsText, topX, 20f * s, topAlign, smallFont, inkPaint);
-            }
-            pages.Add(currentPage);
-            canvas.Dispose();
+            endPage();
             canvas = null;
-            currentPage = null;
         }
 
         void StartNewPage()
@@ -115,9 +282,7 @@ public static class ExamPaperPdfRenderer
             FinishPage();
             pageIndex++;
             colIndex = 0;
-            currentPage = new SKBitmap(pageW, pageH);
-            canvas = new SKCanvas(currentPage);
-            canvas.Clear(SKColors.White);
+            canvas = beginPage();
 
             cursorY = marginTop;
             if (pageIndex == 1)
@@ -129,7 +294,7 @@ public static class ExamPaperPdfRenderer
                 firstPageBodyTopY = cursorY;
             }
 
-            if (columnCount > 1)
+            if (columnCount > 1 && !countOnly)
             {
                 var divTop = pageIndex == 1 ? Math.Max(marginTop, firstPageBodyTopY - 2f * s) : marginTop;
                 if (divTop < pageH - marginBottom)
@@ -145,38 +310,194 @@ public static class ExamPaperPdfRenderer
 
         float ColumnLeft(int c) => marginLeft + c * (colW + colGap);
 
-        void EnsureSpace(float neededH)
+        void DrawContinuationMarkerIfNeeded()
         {
-            if (currentPage is null) StartNewPage();
-            if (cursorY + neededH <= pageH - marginBottom) return;
+            if (string.IsNullOrWhiteSpace(activeContinuationQuestionId)) return;
+            var markerH = smallFont.Size * 1.45f;
+            if (!countOnly)
+            {
+                var x = ColumnLeft(colIndex);
+                canvas!.DrawText($"第 {activeContinuationQuestionId} 题（续）", x, cursorY + smallFont.Size,
+                    SKTextAlign.Left, smallFont, mutedPaint);
+            }
+            cursorY += markerH;
+        }
 
+        void AdvanceColumnOrPage()
+        {
             if (colIndex + 1 < columnCount)
             {
                 colIndex++;
-                cursorY = pageIndex == 1 ? firstPageBodyTopY : marginTop;
-                if (cursorY + neededH <= pageH - marginBottom) return;
+                cursorY = CurrentColumnTopY();
             }
-            StartNewPage();
+            else
+            {
+                StartNewPage();
+            }
+            DrawContinuationMarkerIfNeeded();
+        }
+
+        void EnsureSpace(float neededH)
+        {
+            if (canvas is null) StartNewPage();
+            if (cursorY + neededH <= pageH - marginBottom) return;
+
+            var colTop = CurrentColumnTopY();
+            // 已位于新栏顶部且所需高度大于整栏时不再死循环换栏
+            if (cursorY <= colTop + 2f * s)
+                return;
+
+            AdvanceColumnOrPage();
+            if (cursorY + neededH > pageH - marginBottom && cursorY > CurrentColumnTopY() + 2f * s)
+                AdvanceColumnOrPage();
+        }
+
+        float MeasureImageBlockHeight(ExamImageBlock ib)
+        {
+            if (ib.Images.Count == 0) return 0f;
+            var imageRows = ExamImageLayoutHelper.ArrangeIntoRows(
+                ib.Images,
+                (colW - 12f * s) / s,
+                settings.ImageSizePreset);
+            var total = 0f;
+            foreach (var row in imageRows)
+                total += (float)row.RowHeightPt * s + 4f * s;
+            if (!string.IsNullOrWhiteSpace(ib.Caption))
+                total += smallFont.Size * 1.45f;
+            return total + 2f * s;
+        }
+
+        float MeasureTableBlockHeight(ExamTableBlock tbl)
+        {
+            if (tbl.Rows.Count == 0) return 0f;
+            var colCount = tbl.Rows.Max(r => r.Count);
+            if (colCount <= 0) return 0f;
+
+            var tableW = Math.Min(colW - 10f * s, Math.Max(colW * 0.72f, colCount * 46f * s));
+            var cellW = tableW / colCount;
+            var smallLineH = smallFont.Size * 1.32f;
+            var total = 8f * s;
+            foreach (var row in tbl.Rows)
+            {
+                var maxLines = 1;
+                for (var c = 0; c < colCount; c++)
+                {
+                    var text = c < row.Count ? row[c] : string.Empty;
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        var lines = WrapText(text, smallFont, cellW - 8f * s);
+                        if (lines.Count > maxLines) maxLines = lines.Count;
+                    }
+                }
+                total += maxLines * smallLineH + 7f * s;
+            }
+            return total;
+        }
+
+        float MeasureOptionsHeight(IReadOnlyList<ParsedOptionItem> options)
+        {
+            if (options.Count == 0) return 0f;
+            var indent = 12f * s;
+            var availPt = (colW - indent - 2f * s) / s;
+            var cols = ExamQuestionFormatHelper.ChooseOptionColumns(options, availPt, t => bodyFont.MeasureText(t) / s);
+            if (cols >= 2)
+                return (float)Math.Ceiling(options.Count / (double)cols) * lineH;
+
+            var labelPrefixW = bodyFont.MeasureText("A．");
+            var totalLines = 0;
+            foreach (var opt in options)
+            {
+                var bodyLines = WrapText(opt.Body, bodyFont, colW - indent - labelPrefixW - 2f * s);
+                totalLines += Math.Max(1, bodyLines.Count);
+            }
+            return totalLines * lineH;
+        }
+
+        float MeasureStudentQuestionHeight(ParsedExamQuestion q)
+        {
+            var prefix = ExamQuestionFormatHelper.FormatQuestionHeadingPrefix(q);
+            var blocks = ExamQuestionFormatHelper.GetOrderedContentBlocks(q);
+            var total = 0f;
+            var prefixConsumed = false;
+
+            foreach (var block in blocks)
+            {
+                switch (block)
+                {
+                    case ExamTextBlock tb:
+                    {
+                        var formatted = ExamQuestionFormatHelper.FormatStudentBlockText(q, tb.Text, settings.ChoiceParenthesisStyle);
+                        var textToWrap = prefixConsumed ? formatted : $"{prefix}{formatted}";
+                        prefixConsumed = true;
+                        total += WrapText(textToWrap, bodyFont, colW - 4f * s).Count * lineH;
+                        break;
+                    }
+                    case ExamImageBlock ib:
+                        total += MeasureImageBlockHeight(ib);
+                        break;
+                    case ExamTableBlock tbl:
+                        total += MeasureTableBlockHeight(tbl);
+                        break;
+                }
+            }
+
+            if (!prefixConsumed)
+                total += lineH;
+
+            total += MeasureOptionsHeight(ExamQuestionFormatHelper.ParseOptions(q.OptionsText));
+            return total;
+        }
+
+        float MeasureTeacherQuestionHeight(ParsedExamQuestion q)
+        {
+            var ansText = $"【答案】{(string.IsNullOrWhiteSpace(q.Answer) ? "（暂无）" : q.Answer)}";
+            var ansLines = WrapText($"{q.Id}．{ansText}", bodyFont, colW - 4f * s);
+            var expLines = string.IsNullOrWhiteSpace(q.Explanation)
+                ? new List<string>()
+                : WrapText($"【解析】{q.Explanation}", smallFont, colW - 14f * s);
+            return ansLines.Count * lineH + expLines.Count * lineH * 0.92f + lineH * 0.35f;
         }
 
         StartNewPage();
 
-        string? lastSection = null;
-        var lineH = bodyFontSize * lineSpacing;
-
-        foreach (var q in paper.Questions)
+        // 多栏教师卷单页均衡阈值
+        var teacherBalancedSplitAt = -1;
+        if (teacherAnswerEdition && adjust.BalanceSinglePageTeacherColumns && columnCount > 1 && paper.Questions.Count >= 2)
         {
+            teacherBalancedSplitAt = (int)Math.Ceiling(paper.Questions.Count / (double)columnCount);
+        }
+
+        string? lastSection = null;
+        for (var qIdx = 0; qIdx < paper.Questions.Count; qIdx++)
+        {
+            var q = paper.Questions[qIdx];
+
+            if (teacherBalancedSplitAt > 0 && qIdx > 0 && qIdx % teacherBalancedSplitAt == 0 && colIndex + 1 < columnCount)
+            {
+                colIndex++;
+                cursorY = CurrentColumnTopY();
+            }
+
             if (!string.Equals(q.SectionTitle, lastSection, StringComparison.Ordinal))
             {
                 var secLines = WrapText(q.SectionTitle, sectionFont, colW - 4f * s);
-                var secBlockH = secLines.Count * lineH * 1.15f;
-                EnsureSpace(secBlockH + lineH * 2.4f);
+                var secBlockH = secLines.Count * lineH * 1.15f + 6f * s;
+                var firstQuestionH = teacherAnswerEdition
+                    ? MeasureTeacherQuestionHeight(q)
+                    : MeasureStudentQuestionHeight(q);
+                var firstBindingH = Math.Min(firstQuestionH, fullColUsableH * 0.50f);
+
+                // 大题标题必须与紧随其后的首题前部同栏同页，绝不孤立留在栏底
+                EnsureSpace(secBlockH + firstBindingH);
                 cursorY += 4f * s;
                 foreach (var sl in secLines)
                 {
                     EnsureSpace(lineH * 1.15f);
-                    var sx = ColumnLeft(colIndex);
-                    canvas!.DrawText(sl, sx, cursorY + sectionFont.Size, SKTextAlign.Left, sectionFont, inkPaint);
+                    if (!countOnly)
+                    {
+                        var sx = ColumnLeft(colIndex);
+                        canvas!.DrawText(sl, sx, cursorY + sectionFont.Size, SKTextAlign.Left, sectionFont, inkPaint);
+                    }
                     cursorY += lineH * 1.15f;
                 }
                 cursorY += 2f * s;
@@ -184,97 +505,140 @@ public static class ExamPaperPdfRenderer
             }
 
             if (teacherAnswerEdition)
-            {
                 DrawTeacherQuestionBlock(q);
-            }
             else
-            {
                 DrawStudentQuestionBlock(q);
-            }
         }
 
         if (!teacherAnswerEdition && settings.AnswerMode == AnswerOutputMode.CombinedWithAnswersAtEnd && paper.Questions.Any(q => q.Answer is not null))
         {
             StartNewPage();
-            canvas!.DrawText("参考答案与解析", marginLeft, cursorY + sectionFont.Size, SKTextAlign.Left, sectionFont, answerPaint);
+            if (!countOnly)
+                canvas!.DrawText("参考答案与解析", marginLeft, cursorY + sectionFont.Size, SKTextAlign.Left, sectionFont, answerPaint);
             cursorY += lineH * 1.5f;
             foreach (var q in paper.Questions)
                 DrawTeacherQuestionBlock(q);
         }
 
+        // 计算末页内容占比（供孤行防溢出判定）
+        var lastPageColTop = CurrentColumnTopY();
+        var lastPageColUsable = Math.Max(1f, pageH - marginBottom - lastPageColTop);
+        var usedCols = colIndex + Math.Clamp((cursorY - lastPageColTop) / lastPageColUsable, 0f, 1f);
+        var lastPageFillRatio = Math.Clamp(usedCols / columnCount, 0f, 1f);
+
         FinishPage();
-
-        // 回写清晰简洁页脚：「第 X 页  共 Y 页」
-        var totalPages = pages.Count;
-        for (var i = 0; i < totalPages; i++)
-        {
-            using var footerCanvas = new SKCanvas(pages[i]);
-            var label = teacherAnswerEdition
-                ? $"教师参考答案 · 第 {i + 1} 页  共 {totalPages} 页"
-                : $"第 {i + 1} 页  共 {totalPages} 页";
-            footerCanvas.DrawText(label, (marginLeft + pageW - marginRight) / 2f, pageH - 15f * s,
-                SKTextAlign.Center, smallFont, mutedPaint);
-        }
-
-        return pages;
+        return new LayoutMetrics(pageIndex, lastPageFillRatio);
 
         void DrawStudentQuestionBlock(ParsedExamQuestion q)
         {
-            var x = ColumnLeft(colIndex);
             var prefix = ExamQuestionFormatHelper.FormatQuestionHeadingPrefix(q);
             var blocks = ExamQuestionFormatHelper.GetOrderedContentBlocks(q);
-
-            // 预判首块换行行数，避免题号单独孤立留在栏尾
-            var firstText = blocks.OfType<ExamTextBlock>().FirstOrDefault()?.Text ?? q.Stem;
-            var firstLines = WrapText($"{prefix}{firstText}", bodyFont, colW - 4f * s);
             var optItems = ExamQuestionFormatHelper.ParseOptions(q.OptionsText);
-            var estLines = Math.Min(firstLines.Count, 3) + (optItems.Count > 0 ? 1 : 0);
-            EnsureSpace(Math.Min(estLines * lineH + 4f * s, (pageH - marginTop - marginBottom) * 0.45f));
 
-            var prefixConsumed = false;
-            foreach (var block in blocks)
+            // 整题原子防拆：凡总高 <= 72% 单栏高度的题（含题图/表格/选项），整题一同换栏/换页
+            var wholeH = MeasureStudentQuestionHeight(q);
+            if (wholeH <= fullColUsableH * 0.72f)
             {
-                switch (block)
+                EnsureSpace(wholeH);
+            }
+            else
+            {
+                // 超长综合题：至少保证首块前 3 行完整起始
+                var rawFirstText = blocks.OfType<ExamTextBlock>().FirstOrDefault()?.Text ?? q.Stem;
+                var firstText = ExamQuestionFormatHelper.FormatStudentBlockText(q, rawFirstText, settings.ChoiceParenthesisStyle);
+                var firstLines = WrapText($"{prefix}{firstText}", bodyFont, colW - 4f * s);
+                EnsureSpace(Math.Min(Math.Min(firstLines.Count, 3) * lineH + 4f * s, fullColUsableH * 0.40f));
+            }
+
+            // 进入本题后开启续题标识：若长题跨栏/跨页，新栏顶部自动印「第 X 题（续）」
+            activeContinuationQuestionId = q.Id;
+            try
+            {
+                var prefixConsumed = false;
+                for (var bi = 0; bi < blocks.Count; bi++)
                 {
-                    case ExamTextBlock tb:
+                    var block = blocks[bi];
+                    var nextVisualH = 0f;
+                    if (bi + 1 < blocks.Count)
                     {
-                        var textToWrap = prefixConsumed ? tb.Text : $"{prefix}{tb.Text}";
-                        prefixConsumed = true;
-                        var lines = WrapText(textToWrap, bodyFont, colW - 4f * s);
-                        foreach (var line in lines)
+                        nextVisualH = blocks[bi + 1] switch
                         {
-                            EnsureSpace(lineH);
-                            x = ColumnLeft(colIndex);
-                            canvas!.DrawText(line, x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
-                            cursorY += lineH;
+                            ExamImageBlock nextImg => MeasureImageBlockHeight(nextImg),
+                            ExamTableBlock nextTbl => MeasureTableBlockHeight(nextTbl),
+                            _ => 0f,
+                        };
+                    }
+
+                    switch (block)
+                    {
+                        case ExamTextBlock tb:
+                        {
+                            var formatted = ExamQuestionFormatHelper.FormatStudentBlockText(q, tb.Text, settings.ChoiceParenthesisStyle);
+                            var textToWrap = prefixConsumed ? formatted : $"{prefix}{formatted}";
+                            prefixConsumed = true;
+                            var lines = WrapText(textToWrap, bodyFont, colW - 4f * s);
+
+                            // 若后面紧跟单图或单表，将本段末 2 行与紧随图/表绑定同栏
+                            var bindTailStart = (nextVisualH > 0f && nextVisualH <= fullColUsableH * 0.55f)
+                                ? Math.Max(0, lines.Count - 2)
+                                : lines.Count;
+
+                            for (var li = 0; li < lines.Count; li++)
+                            {
+                                if (li == bindTailStart)
+                                {
+                                    var tailLines = lines.Count - li;
+                                    EnsureSpace(tailLines * lineH + nextVisualH);
+                                }
+                                else
+                                {
+                                    EnsureSpace(lineH);
+                                }
+
+                                if (!countOnly)
+                                {
+                                    var x = ColumnLeft(colIndex);
+                                    canvas!.DrawText(lines[li], x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
+                                }
+                                cursorY += lineH;
+                            }
+                            break;
                         }
-                        break;
-                    }
-                    case ExamImageBlock ib:
-                    {
-                        DrawCenteredImageBlock(ib);
-                        break;
-                    }
-                    case ExamTableBlock tbl:
-                    {
-                        DrawCenteredTableBlock(tbl);
-                        break;
+                        case ExamImageBlock ib:
+                        {
+                            DrawCenteredImageBlock(ib);
+                            break;
+                        }
+                        case ExamTableBlock tbl:
+                        {
+                            DrawCenteredTableBlock(tbl);
+                            break;
+                        }
                     }
                 }
-            }
 
-            if (!prefixConsumed)
+                if (!prefixConsumed)
+                {
+                    EnsureSpace(lineH);
+                    if (!countOnly)
+                    {
+                        var x = ColumnLeft(colIndex);
+                        canvas!.DrawText(prefix, x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
+                    }
+                    cursorY += lineH;
+                }
+
+                if (optItems.Count > 0)
+                    DrawAlignedOptions(optItems);
+            }
+            finally
             {
-                EnsureSpace(lineH);
-                x = ColumnLeft(colIndex);
-                canvas!.DrawText(prefix, x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
-                cursorY += lineH;
+                activeContinuationQuestionId = null;
             }
 
-            if (optItems.Count > 0)
-                DrawAlignedOptions(optItems);
-
-            cursorY += (float)ExamQuestionFormatHelper.EstimatePostQuestionGapPt(q, lineH / s) * s;
+            var postGapPt = ExamQuestionFormatHelper.EstimatePostQuestionGapPt(
+                q, lineH / s, compactForAnswerCard: settings.CompactStudentGaps);
+            cursorY += (float)postGapPt * s * adjust.GapScale;
         }
 
         void DrawCenteredImageBlock(ExamImageBlock ib)
@@ -298,23 +662,51 @@ public static class ExamPaperPdfRenderer
                 var gapPx = (float)row.GapPt * s;
                 var totalRowW = row.Items.Sum(it => (float)it.WidthPt * s) + Math.Max(0, row.Items.Count - 1) * gapPx;
                 var drawX = x + Math.Max(0f, (colW - totalRowW) / 2f);
+                var itemCenters = new List<float>(row.Items.Count);
 
                 foreach (var item in row.Items)
                 {
-                    using var bmp = SKBitmap.Decode(item.Bytes);
-                    if (bmp is null || bmp.Width <= 0 || bmp.Height <= 0) continue;
                     var drawW = (float)item.WidthPt * s;
                     var drawH = (float)item.HeightPt * s;
-                    var yOffset = (rowH - drawH) / 2f;
-                    var dest = new SKRect(drawX, cursorY + 2f * s + yOffset, drawX + drawW, cursorY + 2f * s + yOffset + drawH);
-                    canvas!.DrawBitmap(bmp, dest);
+                    itemCenters.Add(drawX + drawW / 2f);
+
+                    if (!countOnly)
+                    {
+                        using var bmp = SKBitmap.Decode(item.Bytes);
+                        if (bmp is not null && bmp.Width > 0 && bmp.Height > 0)
+                        {
+                            var yOffset = (rowH - drawH) / 2f;
+                            var dest = new SKRect(drawX, cursorY + 2f * s + yOffset, drawX + drawW, cursorY + 2f * s + yOffset + drawH);
+                            using var skImg = SKImage.FromBitmap(bmp);
+                            canvas!.DrawImage(skImg, dest, new SKSamplingOptions(SKCubicResampler.Mitchell));
+                        }
+                    }
+
                     drawX += drawW + gapPx;
                 }
                 cursorY += rowH + 4f * s;
 
                 if (isLastRow && hasCaption)
                 {
-                    canvas!.DrawText(ib.Caption!.Trim(), x + colW / 2f, cursorY + smallFont.Size, SKTextAlign.Center, smallFont, inkPaint);
+                    if (!countOnly)
+                    {
+                        var perItemCaptions = imageRows.Count == 1
+                            ? ExamQuestionFormatHelper.SplitFigureCaptions(ib.Caption, row.Items.Count)
+                            : null;
+                        if (perItemCaptions is not null && perItemCaptions.Count == itemCenters.Count)
+                        {
+                            for (var ci = 0; ci < perItemCaptions.Count; ci++)
+                            {
+                                canvas!.DrawText(perItemCaptions[ci], itemCenters[ci], cursorY + smallFont.Size,
+                                    SKTextAlign.Center, smallFont, inkPaint);
+                            }
+                        }
+                        else
+                        {
+                            canvas!.DrawText(ib.Caption!.Trim(), x + colW / 2f, cursorY + smallFont.Size,
+                                SKTextAlign.Center, smallFont, inkPaint);
+                        }
+                    }
                     cursorY += smallFont.Size * 1.45f;
                 }
             }
@@ -331,7 +723,6 @@ public static class ExamPaperPdfRenderer
             var cellW = tableW / colCount;
             var smallLineH = smallFont.Size * 1.32f;
 
-            // 先计算各行行高
             var wrappedRows = new List<List<List<string>>>(tbl.Rows.Count);
             var rowHeights = new List<float>(tbl.Rows.Count);
             foreach (var row in tbl.Rows)
@@ -350,34 +741,36 @@ public static class ExamPaperPdfRenderer
             }
 
             var totalH = rowHeights.Sum() + 8f * s;
-            if (totalH <= pageH - marginTop - marginBottom)
+            if (totalH <= fullColUsableH)
                 EnsureSpace(totalH);
 
-            var xLeft = ColumnLeft(colIndex) + (colW - tableW) / 2f;
             cursorY += 3f * s;
             for (var r = 0; r < wrappedRows.Count; r++)
             {
                 var rh = rowHeights[r];
                 EnsureSpace(rh + 2f * s);
-                xLeft = ColumnLeft(colIndex) + (colW - tableW) / 2f;
+                var xLeft = ColumnLeft(colIndex) + (colW - tableW) / 2f;
 
-                if (r == 0)
-                    canvas!.DrawRect(xLeft, cursorY, tableW, rh, fillTint);
-                canvas!.DrawRect(xLeft, cursorY, tableW, rh, rulePaint);
-
-                for (var c = 0; c < colCount; c++)
+                if (!countOnly)
                 {
-                    var cx = xLeft + c * cellW;
-                    if (c > 0)
-                        canvas.DrawLine(cx, cursorY, cx, cursorY + rh, rulePaint);
+                    if (r == 0)
+                        canvas!.DrawRect(xLeft, cursorY, tableW, rh, fillTint);
+                    canvas!.DrawRect(xLeft, cursorY, tableW, rh, rulePaint);
 
-                    var lines = wrappedRows[r][c];
-                    var blockTextH = lines.Count * smallLineH;
-                    var textTop = cursorY + (rh - blockTextH) / 2f;
-                    foreach (var ln in lines)
+                    for (var c = 0; c < colCount; c++)
                     {
-                        canvas.DrawText(ln, cx + cellW / 2f, textTop + smallFont.Size * 0.9f, SKTextAlign.Center, smallFont, inkPaint);
-                        textTop += smallLineH;
+                        var cx = xLeft + c * cellW;
+                        if (c > 0)
+                            canvas.DrawLine(cx, cursorY, cx, cursorY + rh, rulePaint);
+
+                        var lines = wrappedRows[r][c];
+                        var blockTextH = lines.Count * smallLineH;
+                        var textTop = cursorY + (rh - blockTextH) / 2f;
+                        foreach (var ln in lines)
+                        {
+                            canvas.DrawText(ln, cx + cellW / 2f, textTop + smallFont.Size * 0.9f, SKTextAlign.Center, smallFont, inkPaint);
+                            textTop += smallLineH;
+                        }
                     }
                 }
                 cursorY += rh;
@@ -397,16 +790,18 @@ public static class ExamPaperPdfRenderer
                 for (var i = 0; i < options.Count; i += cols)
                 {
                     EnsureSpace(lineH);
-                    var x = ColumnLeft(colIndex) + indent;
-                    var slice = Math.Min(cols, options.Count - i);
-                    for (var c = 0; c < slice; c++)
-                        canvas!.DrawText(options[i + c].FullText, x + c * cellW, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
+                    if (!countOnly)
+                    {
+                        var x = ColumnLeft(colIndex) + indent;
+                        var slice = Math.Min(cols, options.Count - i);
+                        for (var c = 0; c < slice; c++)
+                            canvas!.DrawText(options[i + c].FullText, x + c * cellW, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
+                    }
                     cursorY += lineH;
                 }
                 return;
             }
 
-            // 单栏换行悬挂缩进
             var labelPrefixW = bodyFont.MeasureText("A．");
             foreach (var opt in options)
             {
@@ -417,10 +812,13 @@ public static class ExamPaperPdfRenderer
                 for (var li = 0; li < bodyLines.Count; li++)
                 {
                     EnsureSpace(lineH);
-                    var x = ColumnLeft(colIndex) + indent;
-                    if (li == 0)
-                        canvas!.DrawText(labelPart, x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
-                    canvas!.DrawText(bodyLines[li], x + labelPrefixW, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
+                    if (!countOnly)
+                    {
+                        var x = ColumnLeft(colIndex) + indent;
+                        if (li == 0)
+                            canvas!.DrawText(labelPart, x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
+                        canvas!.DrawText(bodyLines[li], x + labelPrefixW, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, inkPaint);
+                    }
                     cursorY += lineH;
                 }
             }
@@ -438,47 +836,24 @@ public static class ExamPaperPdfRenderer
             foreach (var al in ansLines)
             {
                 EnsureSpace(lineH);
-                var x = ColumnLeft(colIndex);
-                canvas!.DrawText(al, x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, answerPaint);
+                if (!countOnly)
+                {
+                    var x = ColumnLeft(colIndex);
+                    canvas!.DrawText(al, x, cursorY + bodyFontSize, SKTextAlign.Left, bodyFont, answerPaint);
+                }
                 cursorY += lineH;
             }
             foreach (var el in expLines)
             {
                 EnsureSpace(lineH * 0.92f);
-                var x = ColumnLeft(colIndex);
-                canvas!.DrawText(el, x + 10f * s, cursorY + bodyFontSize * 0.85f, SKTextAlign.Left, smallFont, mutedPaint);
+                if (!countOnly)
+                {
+                    var x = ColumnLeft(colIndex);
+                    canvas!.DrawText(el, x + 10f * s, cursorY + bodyFontSize * 0.85f, SKTextAlign.Left, smallFont, mutedPaint);
+                }
                 cursorY += lineH * 0.92f;
             }
             cursorY += lineH * 0.35f;
-        }
-    }
-
-    public static void SavePdf(string outputPath, ParsedExamPaper paper, ExamTypesetSettings settings, bool teacherAnswerEdition = false)
-    {
-        var pages = RenderPages(paper, settings, teacherAnswerEdition);
-        var (widthPt, heightPt, _, _) = ExamTypesetSettings.DescribePage(settings.PaperSize);
-        try
-        {
-            using var doc = new PdfDocument();
-            doc.Info.Title = teacherAnswerEdition ? $"{paper.MainTitle} · 参考答案" : paper.MainTitle;
-            foreach (var bmp in pages)
-            {
-                var pdfPage = doc.AddPage();
-                pdfPage.Width = XUnit.FromPoint(widthPt);
-                pdfPage.Height = XUnit.FromPoint(heightPt);
-                using var img = SKImage.FromBitmap(bmp);
-                using var data = img.Encode(SKEncodedImageFormat.Png, 95);
-                using var ms = new MemoryStream(data.ToArray());
-                using var xImg = XImage.FromStream(ms);
-                using var gfx = XGraphics.FromPdfPage(pdfPage);
-                gfx.DrawImage(xImg, 0, 0, widthPt, heightPt);
-            }
-            Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
-            doc.Save(outputPath);
-        }
-        finally
-        {
-            foreach (var p in pages) p.Dispose();
         }
     }
 
@@ -609,7 +984,7 @@ public static class ExamPaperPdfRenderer
 
     private static void DrawBindingStrip(
         SKCanvas canvas,
-        int pageH,
+        float pageH,
         float stripW,
         string? bindingFields,
         SKFont bindingFont,
@@ -651,37 +1026,71 @@ public static class ExamPaperPdfRenderer
                 continue;
             }
 
-            var line = new System.Text.StringBuilder();
-            for (var i = 0; i < paragraph.Length; i++)
+            var tokens = ExamQuestionFormatHelper.TokenizeForWrap(paragraph);
+            var line = new StringBuilder();
+            foreach (var token in tokens)
             {
-                var ch = paragraph[i];
-                var candidate = line.ToString() + ch;
+                var candidate = line.ToString() + token;
                 if (line.Length > 0 && font.MeasureText(candidate) > maxWidth)
                 {
-                    // 避头尾规则：行首不允许出现逗号、句号、反括号、单位百分号等标点
-                    if (ExamQuestionFormatHelper.EndsWithProhibitedLineStart(ch) && line.Length > 1)
+                    if (token.Length == 1 && ExamQuestionFormatHelper.EndsWithProhibitedLineStart(token[0]) && line.Length > 1)
                     {
                         var lastChar = line[^1];
                         line.Length -= 1;
                         result.Add(line.ToString());
                         line.Clear();
-                        line.Append(lastChar).Append(ch);
+                        line.Append(lastChar).Append(token);
+                    }
+                    else if (line.Length > 1 && ExamQuestionFormatHelper.EndsWithProhibitedLineEnd(line[^1]))
+                    {
+                        var openChar = line[^1];
+                        line.Length -= 1;
+                        result.Add(line.ToString());
+                        line.Clear();
+                        line.Append(openChar);
+                        if (token != " ") line.Append(token);
                     }
                     else
                     {
                         result.Add(line.ToString());
                         line.Clear();
-                        if (ch != ' ') line.Append(ch);
+                        if (token != " ")
+                            AppendPossiblyOversizedToken(token, font, maxWidth, line, result);
                     }
+                }
+                else if (line.Length == 0 && font.MeasureText(token) > maxWidth)
+                {
+                    AppendPossiblyOversizedToken(token, font, maxWidth, line, result);
                 }
                 else
                 {
-                    line.Append(ch);
+                    line.Append(token);
                 }
             }
             if (line.Length > 0) result.Add(line.ToString());
         }
         return result;
+    }
+
+    private static void AppendPossiblyOversizedToken(
+        string token, SKFont font, float maxWidth, StringBuilder line, List<string> result)
+    {
+        if (token.Length <= 1 || font.MeasureText(token) <= maxWidth)
+        {
+            line.Append(token);
+            return;
+        }
+
+        foreach (var ch in token)
+        {
+            var candidate = line.ToString() + ch;
+            if (line.Length > 0 && font.MeasureText(candidate) > maxWidth)
+            {
+                result.Add(line.ToString());
+                line.Clear();
+            }
+            line.Append(ch);
+        }
     }
 
     internal static SKTypeface ResolveBodyTypeface()

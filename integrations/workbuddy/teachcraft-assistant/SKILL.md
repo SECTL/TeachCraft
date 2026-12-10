@@ -90,3 +90,23 @@ description: 操作本机「知微 · TeachCraft」教师工具箱与「辑册 �
   - `ExamPaperLayout`：`layoutMode: "two-up"` 或 `"booklet"` 输出高分拼版试卷 PDF
   - `CertificateBatch`：`inputs: [奖状底图.png, 获奖名单.xlsx]` 批量生成奖状
   - `PdfMerge` / `PdfSplit` / `ImagesToPdf` / `PdfToImages` / `ImageCompress`
+
+### 7. 软件内可视化协同「成卷 · PaperCraft」（对话改卷、调智学网答题卡与内存看图核验）
+
+当老师要求导入、修改、体检、排版试卷或调整配套答题卡（含 1:1 智学网网阅卡）时，**直接通过 `papercraft_*` MCP 工具操控运行中的成卷窗口**（所有修改自动进入成卷撤销栈 `Ctrl+Z`，且可纯内存看图核验，零临时文件落盘）：
+
+1. **查看现状 / 导入试卷**：
+   - `papercraft_get_paper`：读取当前成卷窗口的标题、大题统计、全部版面与智学网 8 项参数、体检诊断（缺答案题号、答题卡附图题号、重复题号）与试题清单；传 `filePath` 可只读离线解析 `.docx` / `.pdf`。
+   - `papercraft_import_paper`：拉起成卷窗口并把本机 `.docx` / `.pdf` 试卷（或 `loadDemo: true` 演示卷）载入画布。
+2. **改题目 / 改大题 / 调序顺排**（`papercraft_edit_questions`）：
+   - `operation: "update"` + `updates: [...]`：单步批量改题号、大题名、题干、选项、答案、解析、分值或题型；**仅改分值/答案/大题名时不要传 `stem`**，可完整保留原图文混排块与插图。
+   - `operation: "rename_section"`：批量重命名或归并大题（如把第 23、24 题归入 `五、实验探究题`）。
+   - `operation: "add"` / `"remove"` / `"reorder"`：增删试题、移动题序或 `renumberFrom: 1` 从 1 起顺排题号。
+3. **调整排版与智学网答题卡**（`papercraft_update_settings`）：
+   - 支持纸张分栏（`B4TwoColumn`/`A4Single`/`A4TwoColumn`/`A3ThreeColumn`/`SixteenKSingle`）、字号行距、600 DPI、选择题括号大小统一（`CompactFullwidth`/`StandardFullwidth`/`WideFullwidth`）、卷头/密封线/评分栏开关、答题卡样式（`ByPaperOrder`/`ByQuestionType`/`Zhixuewang`）及全部 8 项智学网参数（`zhixueLayout`、`zhixueExamIdMode`、`zhixueExamIdDigits`、`zhixueEnableForbiddenZone`、`zhixueShowTopReportBannerAndQr`、`zhixueShowPageFooter`、`zhixueSplitSingleAndMultipleChoice`、`zhixueSyncExamIdGridToHomework`）。
+4. **纯内存视觉检查**（`papercraft_inspect_preview`）：
+   - 切换成卷窗口至 `StudentPaper` / `TeacherAnswers` / `AnswerCard` 与目标 `pageNumber`，直接返回内存 PNG 图像块供核验版面与答题卡细节（禁止把预览图复制到临时目录）。
+5. **导出成品 / 同步到辑册 / 撤销**（`papercraft_export_or_sync`）：
+   - `action: "export"` + `outputDirectory`：一键导出 600 DPI 矢量 PDF、Word、教师答案卷、配套答题卡与拼版 PDF（传 `filePath` 时支持无窗口离线导出）。
+   - `action: "sync_homework"`：同步到「辑册 · 布置作业」（答题卡模式自动预填题框与准考证号填涂区）。
+   - `action: "undo"`：撤销最近一步 Live 修改。

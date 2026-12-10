@@ -91,7 +91,12 @@ public sealed class ScanTaskViewModel : ObservableObject
     private readonly SemaphoreSlim _importGate = new(1, 1);
 
     private CancellationTokenSource? _scanCts;
+    private ScanImportTarget? _watchTarget;
+    private int _importingDepth;
     private bool _disposed;
+
+    /// <summary>收件夹监听导入因目标批次已切换被拒收时触发，参数为被拒收的文件完整路径。</summary>
+    public event Action<string>? InboxBatchMismatchRejected;
 
     private bool _isDirectMode = true;
     private bool _isScanning;
@@ -426,7 +431,13 @@ public sealed class ScanTaskViewModel : ObservableObject
     public void RefreshCurrentBatch()
     {
         HasCurrentBatch = _sink.HasCurrentBatch;
-        if (HasCurrentBatch && !ImportToCurrent)
+        if (!HasCurrentBatch)
+        {
+            ImportToCurrent = false;
+            return;
+        }
+
+        if (!IsScanning && !IsDriverUiScanning && !IsWatching && !IsImporting && !ImportToCurrent)
             ImportToCurrent = true;
     }
 
@@ -482,6 +493,7 @@ public sealed class ScanTaskViewModel : ObservableObject
             return;
         }
 
+        var target = CaptureTarget();
         IsScanning = true;
         ScanStatus = "正在扫描…";
         var cts = new CancellationTokenSource();
@@ -498,7 +510,12 @@ public sealed class ScanTaskViewModel : ObservableObject
                 return;
             }
 
-            var outcome = await ImportPathsAsync(output.PagePaths, "扫描件", cts.Token);
+            var (outcome, _) = await ImportPathsAsync(
+                output.PagePaths,
+                "扫描件",
+                () => target,
+                next => target = next,
+                cts.Token);
             if (outcome is null)
             {
                 ScanStatus = $"扫描完成，共 {output.PagePaths.Count} 页；导入已取消。";
@@ -535,6 +552,7 @@ public sealed class ScanTaskViewModel : ObservableObject
 
         if (IsDriverUiScanning || IsScanning || IsLoadingCapabilities) return;
 
+        var target = CaptureTarget();
         IsDriverUiScanning = true;
         ScanStatus = "正在打开驱动扫描界面…";
         try
@@ -546,7 +564,12 @@ public sealed class ScanTaskViewModel : ObservableObject
                 return;
             }
 
-            var outcome = await ImportPathsAsync(output.PagePaths, "驱动界面扫描件", CancellationToken.None);
+            var (outcome, _) = await ImportPathsAsync(
+                output.PagePaths,
+                "驱动界面扫描件",
+                () => target,
+                next => target = next,
+                CancellationToken.None);
             ScanStatus = outcome is null
                 ? $"驱动界面扫描完成，共 {output.PagePaths.Count} 页；导入已取消。"
                 : outcome.Success
@@ -577,9 +600,16 @@ public sealed class ScanTaskViewModel : ObservableObject
     public void SetWatching(bool watching)
     {
         IsWatching = watching;
-        InboxStatus = watching
-            ? "正在接收扫描件…"
-            : "已停止接收。";
+        if (watching)
+        {
+            _watchTarget = CaptureTarget();
+            InboxStatus = "正在接收扫描件…";
+        }
+        else
+        {
+            _watchTarget = null;
+            InboxStatus = "已停止接收。";
+        }
     }
 
     public void SetInboxFolder(string folder)
@@ -592,7 +622,33 @@ public sealed class ScanTaskViewModel : ObservableObject
     {
         if (_disposed || !ScanFileClassifier.IsImportable(path)) return;
         var fileName = Path.GetFileName(path);
-        await ImportPathsAsync([path], fileName, CancellationToken.None);
+        var fromWatch = IsWatching;
+        var fallbackTarget = fromWatch ? default : CaptureTarget();
+        var (outcome, usedTarget) = await ImportPathsAsync(
+            [path],
+            fileName,
+            resolveTarget: () => fromWatch ? (_watchTarget ?? fallbackTarget) : fallbackTarget,
+            onTargetUpgraded: next =>
+            {
+                if (fromWatch && IsWatching)
+                    _watchTarget = next;
+            },
+            CancellationToken.None,
+            shouldAbort: fromWatch ? () => !IsWatching : null);
+
+        if (outcome is not null && !outcome.Success && IsBatchMismatchRejection(usedTarget, outcome))
+        {
+            const string rejectedStatus =
+                "目标批次已切换，已自动停止接收。请切回原批次后点「导入现有文件」补导未入批文件，再点「开始接收」继续。";
+            if (IsWatching)
+            {
+                IsWatching = false;
+                _watchTarget = null;
+            }
+            InboxStatus = rejectedStatus;
+            InboxBatchMismatchRejected?.Invoke(path);
+            InboxStatus = rejectedStatus;
+        }
     }
 
     public async Task ImportExistingAsync()
@@ -624,11 +680,39 @@ public sealed class ScanTaskViewModel : ObservableObject
             return;
         }
 
+        var target = CaptureTarget();
         InboxStatus = $"正在导入 {files.Count} 个已有文件…";
-        foreach (var file in files)
-            await ImportIncomingAsync(file);
+        BeginImporting();
+        try
+        {
+            var processed = 0;
+            foreach (var file in files)
+            {
+                if (_disposed) return;
+                var fileName = Path.GetFileName(file);
+                var (outcome, usedTarget) = await ImportPathsAsync(
+                    [file],
+                    fileName,
+                    resolveTarget: () => target,
+                    onTargetUpgraded: next => target = next,
+                    CancellationToken.None);
 
-        InboxStatus = $"已处理 {files.Count} 个文件。";
+                if (outcome is null) continue;
+                if (!outcome.Success && IsBatchMismatchRejection(usedTarget, outcome))
+                {
+                    InboxStatus = "目标批次已经切换，已停止继续导入。请切回原批次后再点「导入现有文件」补导其余文件。";
+                    return;
+                }
+
+                processed++;
+            }
+
+            InboxStatus = $"已处理 {processed} 个文件。";
+        }
+        finally
+        {
+            EndImporting();
+        }
     }
 
     public void AddIncomingFailure(string path, string reason)
@@ -662,6 +746,7 @@ public sealed class ScanTaskViewModel : ObservableObject
     {
         if (_disposed) return;
         _disposed = true;
+        _watchTarget = null;
         _scanCts?.Cancel();
         _scanCts?.Dispose();
         _scanCts = null;
@@ -769,19 +854,56 @@ public sealed class ScanTaskViewModel : ObservableObject
         PageLimit = SelectedPageLimit?.Value ?? ScanPageLimit.All,
     };
 
-    private async Task<ScanImportOutcome?> ImportPathsAsync(
+    private ScanImportTarget CaptureTarget() =>
+        ImportToCurrent && _sink.CurrentBatchId is Guid id
+            ? new ScanImportTarget(false, id)
+            : new ScanImportTarget(true, null);
+
+    private void BeginImporting()
+    {
+        _importingDepth++;
+        IsImporting = true;
+    }
+
+    private void EndImporting()
+    {
+        if (_importingDepth > 0) _importingDepth--;
+        IsImporting = _importingDepth > 0;
+    }
+
+    private bool IsBatchMismatchRejection(ScanImportTarget target, ScanImportOutcome outcome)
+    {
+        if (outcome.Success) return false;
+        if (target.ExpectedBatchId is Guid expected && _sink.CurrentBatchId != expected)
+            return true;
+        return outcome.Message.Contains("批次已经切换", StringComparison.Ordinal);
+    }
+
+    private async Task<(ScanImportOutcome? Outcome, ScanImportTarget UsedTarget)> ImportPathsAsync(
         IReadOnlyList<string> paths,
         string label,
-        CancellationToken token)
+        Func<ScanImportTarget> resolveTarget,
+        Action<ScanImportTarget>? onTargetUpgraded,
+        CancellationToken token,
+        Func<bool>? shouldAbort = null)
     {
-        if (paths.Count == 0) return null;
+        if (paths.Count == 0) return (null, default);
 
         await _importGate.WaitAsync(token);
+        var target = default(ScanImportTarget);
+        var beganImporting = false;
         try
         {
-            IsImporting = true;
-            var createNewBatch = !ImportToCurrent || !_sink.HasCurrentBatch;
-            var outcome = await _sink.ImportAsync(paths, createNewBatch, token);
+            if (_disposed || shouldAbort?.Invoke() == true)
+                return (null, default);
+
+            BeginImporting();
+            beganImporting = true;
+            target = resolveTarget();
+            var outcome = await _sink.ImportAsync(paths, target.CreateNewBatch, target.ExpectedBatchId, token);
+
+            if (target.CreateNewBatch && outcome.Success && _sink.CurrentBatchId is Guid createdId)
+                onTargetUpgraded?.Invoke(new ScanImportTarget(false, createdId));
 
             var size = SumSize(paths);
             if (outcome.Success)
@@ -809,11 +931,11 @@ public sealed class ScanTaskViewModel : ObservableObject
                 StatusText = outcome.Message;
             }
 
-            return outcome;
+            return (outcome, target);
         }
         catch (OperationCanceledException)
         {
-            return null;
+            return (null, target);
         }
         catch (Exception ex)
         {
@@ -827,11 +949,11 @@ public sealed class ScanTaskViewModel : ObservableObject
                 message,
                 isError: true));
             StatusText = message;
-            return ScanImportOutcome.Failed(message);
+            return (ScanImportOutcome.Failed(message), target);
         }
         finally
         {
-            IsImporting = false;
+            if (beganImporting) EndImporting();
             _importGate.Release();
         }
     }

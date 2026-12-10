@@ -13,7 +13,12 @@ public enum ExamPaperLayoutMode
 
 public static class ExamPaperLayoutToolbox
 {
-    public static string Layout(string input, string output, ExamPaperLayoutMode mode, int dpi = 600)
+    public static string Layout(
+        string input,
+        string output,
+        ExamPaperLayoutMode mode,
+        int dpi = 600,
+        bool blankAtFrontInside = false)
     {
         if (string.Equals(Path.GetFullPath(input), Path.GetFullPath(output), StringComparison.OrdinalIgnoreCase))
             throw new ToolboxException("输出文件不能覆盖原始 PDF，请换一个文件名。");
@@ -24,7 +29,7 @@ public static class ExamPaperLayoutToolbox
         {
             using var source = PdfReader.Open(input, PdfDocumentOpenMode.Import);
             if (source.PageCount == 0) throw new ToolboxException("这份 PDF 没有页面，无法排版。");
-            var slots = ExamPaperLayoutPlanner.BuildSlots(source.PageCount, mode);
+            var slots = ExamPaperLayoutPlanner.BuildSlots(source.PageCount, mode, blankAtFrontInside);
             var outputDirectory = Path.GetDirectoryName(Path.GetFullPath(output))!;
             var temporaryFiles = new List<string>();
             try

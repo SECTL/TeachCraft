@@ -69,6 +69,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private static readonly Cursor ArrowCursor = new(StandardCursorType.Arrow);
 
     private readonly FileProbe _probe = new();
+    private readonly HomeworkViewModel _viewModel;
     private readonly IHomeworkRosterBridge _rosterBridge;
     private readonly bool _isWalkthrough;
     private readonly IHomeworkGradingSettingsStore _gradingSettingsStore;
@@ -80,6 +81,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private ScanTaskWindow? _scanWindow;
     private CancellationTokenSource? _importCts;
     private bool _gradingGateOpen;
+    private bool _rematchConfirmOpen;
     private string _busyBaseText = string.Empty;
     private string? _lastOutputDirectory;
     private bool _closeConfirmed;
@@ -122,6 +124,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         WorkBuddyIntegrator? workBuddyIntegrator = null)
     {
         InitializeComponent();
+        _viewModel = viewModel;
         DataContext = viewModel;
         // 走查注入 Noop，绝不读也不写真实归档；正常启动读写本机 batches 目录。
         _batchStore = batchStore ?? (isWalkthrough ? new NoopHomeworkBatchStore() : new FileHomeworkBatchStore());
@@ -567,10 +570,80 @@ public partial class HomeworkWindow : Window, IScanImportSink
             Workspace?.SelectPage(page);
     }
 
-    private void OnMatchStudent(object? sender, RoutedEventArgs e)
+    internal static async Task<bool> TryMatchStudentWithConfirmAsync(
+        BatchWorkspaceViewModel ws,
+        StudentRowViewModel student,
+        Func<int, string, Task<bool>> confirmAsync,
+        Func<bool>? isStillValid = null)
     {
-        if (sender is Control { DataContext: StudentRowViewModel student })
-            Workspace?.MatchStudent(student);
+        if (!ws.ShouldConfirmRematch(student))
+        {
+            ws.MatchStudent(student);
+            return true;
+        }
+
+        var targetPage = ws.SelectedPage;
+        if (targetPage is null) return false;
+        var pageId = targetPage.Id;
+        var gradedCount = targetPage.Page.Grading?.Count ?? 0;
+
+        var confirmed = await confirmAsync(gradedCount, student.Name);
+        if (!confirmed) return false;
+
+        if (isStillValid is not null && !isStillValid()) return false;
+        if (ws.SelectedPage?.Id != pageId) return false;
+
+        var batchStudent = ws.Batch.Students.FirstOrDefault(s => s.Id == student.Id);
+        if (batchStudent is null) return false;
+
+        var currentCount = ws.Batch.PagesOf(student.Id).Count;
+        var expected = ws.Batch.ExpectedPagesPerStudent;
+        var latestStudent = ws.Students.FirstOrDefault(s => s.Id == student.Id);
+        if (latestStudent is null || latestStudent.PageCount != currentCount || latestStudent.ExpectedPages != expected)
+        {
+            latestStudent = new StudentRowViewModel(
+                batchStudent,
+                latestStudent?.ClassName ?? student.ClassName,
+                currentCount,
+                expected,
+                latestStudent?.IsDuplicateName ?? student.IsDuplicateName);
+        }
+
+        if (!ws.ShouldConfirmRematch(latestStudent)) return false;
+
+        ws.MatchStudent(latestStudent);
+        return true;
+    }
+
+    private async void OnMatchStudent(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: StudentRowViewModel student }) return;
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy || _rematchConfirmOpen) return;
+
+        _rematchConfirmOpen = true;
+        try
+        {
+            await TryMatchStudentWithConfirmAsync(
+                ws,
+                student,
+                (gradedCount, name) => ConfirmDialog.ShowAsync(
+                    this,
+                    "该页已有批改结果",
+                    $"当前页已有 {gradedCount} 题批改结果。这些批改会算作『{name}』的成绩，导出也会写进该生的文件。仍要改匹配吗？",
+                    "仍要改匹配",
+                    "返回",
+                    danger: false),
+                isStillValid: () => ReferenceEquals(Workspace, ws) && !ViewModel.IsBusy);
+        }
+        catch (Exception ex)
+        {
+            Workspace?.SetStatus(ErrorText.Describe(ex, "改匹配"));
+        }
+        finally
+        {
+            _rematchConfirmOpen = false;
+        }
     }
 
     private void OnDeletePage(object? sender, RoutedEventArgs e) => Workspace?.DeleteSelectedPage();
@@ -1695,13 +1768,30 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     // ----------------------------- 扫描任务导入 -----------------------------
 
-    public bool HasCurrentBatch => Workspace is not null;
+    public bool HasCurrentBatch => _viewModel.Workspace is not null;
+
+    public Guid? CurrentBatchId => _viewModel.Workspace?.Batch.Id;
+
+    internal static ScanImportOutcome? GuardExpectedBatch(Guid? expectedBatchId, Guid? currentBatchId)
+    {
+        if (expectedBatchId is Guid expected && currentBatchId != expected)
+        {
+            return ScanImportOutcome.Failed(
+                "扫描开始时打开的批次已经切换，为避免把作业混进别的班，本次导入已取消。请回到目标批次后再补导或继续。");
+        }
+
+        return null;
+    }
 
     public async Task<ScanImportOutcome> ImportAsync(
         IReadOnlyList<string> paths,
         bool createNewBatch,
+        Guid? expectedBatchId,
         CancellationToken token)
     {
+        if (GuardExpectedBatch(expectedBatchId, CurrentBatchId) is { } blocked)
+            return blocked;
+
         if (paths.Count == 0)
             return ScanImportOutcome.Failed("没有可导入的扫描件。");
 
@@ -1752,6 +1842,39 @@ public partial class HomeworkWindow : Window, IScanImportSink
         return ScanImportOutcome.Ok(added, workspace.Batch.Name);
     }
 
+    internal static string? BuildRosterReplaceConfirmMessage(
+        int studentCount, int matchedPages, int gradedPages, int manualOverrides)
+    {
+        if (studentCount <= 0 && matchedPages <= 0 && gradedPages <= 0)
+            return null;
+
+        var details = new List<string>(3);
+        if (studentCount > 0)
+            details.Add($"当前名单 {studentCount} 名学生");
+        if (matchedPages > 0)
+            details.Add($"已匹配 {matchedPages} 页");
+        if (gradedPages > 0)
+        {
+            var manualPart = manualOverrides > 0 ? $"（含老师人工改判 {manualOverrides} 处）" : string.Empty;
+            details.Add($"已有批改结果 {gradedPages} 页{manualPart}");
+        }
+
+        var impactText = string.Join("、", details);
+        return $"本批次目前包含：{impactText}。\n\n重导名单会清空全部学生匹配、填涂识别与批改结果，且会清空撤销历史，此操作不可撤销。仍要替换当前名单吗？";
+    }
+
+    private async Task<bool> ConfirmRosterReplaceAsync(BatchWorkspaceViewModel ws, string actionTitle)
+    {
+        var (matchedPages, gradedPages, manualOverrides) = ws.InspectRosterReplaceImpact();
+        var message = BuildRosterReplaceConfirmMessage(
+            ws.Batch.Students.Count, matchedPages, gradedPages, manualOverrides);
+        if (message is null) return true;
+
+        return await ConfirmDialog.ShowAsync(
+            this, actionTitle, message,
+            "仍要替换", "取消", danger: true);
+    }
+
     private async void OnImportRoster(object? sender, RoutedEventArgs e) => await ImportRosterAsync();
 
     private async Task ImportRosterAsync()
@@ -1761,6 +1884,12 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         var dialog = new RosterImportWindow();
         if (!await dialog.ShowDialog<bool>(this)) return;
+
+        if (dialog.ImportedResult is null && dialog.PasteResult is null) return;
+        if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
+
+        if (!await ConfirmRosterReplaceAsync(ws, "替换当前名单？")) return;
+        if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
 
         if (dialog.ImportedResult is { } imported)
             ws.ApplyRoster(imported);
@@ -1790,14 +1919,10 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var result = picker.PulledResult;
         if (result is null) return;
 
-        if (ws.Batch.Students.Count > 0)
-        {
-            var replace = await ConfirmDialog.ShowAsync(
-                this, "替换当前名单？",
-                "当前名单与已做的匹配会被替换，未导出的改动将丢失。仍要导入吗？",
-                "替换", "取消", danger: true);
-            if (!replace) return;
-        }
+        if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
+
+        if (!await ConfirmRosterReplaceAsync(ws, "替换当前名单？")) return;
+        if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
 
         ws.ApplyRoster(result);
     }
@@ -2123,6 +2248,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
                     return new HomeworkLiveResponse(false, "batch_read_only", "当前批次已结束编辑，不能写入匹配结果。");
 
                 var payload = request.Payload ?? new JsonObject();
+                var before = ws.Batch.Capture();
                 HomeworkExternalMatchApplyResult? applyResult = null;
                 var mutated = ws.ApplyExternalMutation("WorkBuddy AI 匹配", batch =>
                 {
@@ -2131,6 +2257,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 });
                 if (!mutated || applyResult is null)
                     return new HomeworkLiveResponse(false, "apply_failed", "未能写入当前批次回放队列。");
+
+                var recordedInUndo = (applyResult.AppliedCount > 0 || applyResult.AutoPairedCount > 0)
+                    && !before.Equals(ws.Batch.Capture());
 
                 if (applyResult.HighlightPageId is { } focusId)
                     ws.FocusPageAndQuestion(focusId);
@@ -2172,7 +2301,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 {
                     ["saved"] = true,
                     ["appliedInLiveWindow"] = true,
-                    ["recordedInUndoStack"] = true,
+                    ["recordedInUndoStack"] = recordedInUndo,
                     ["batchId"] = ws.Batch.Id.ToString(),
                     ["batchName"] = ws.Batch.Name,
                     ["appliedCount"] = applyResult.AppliedCount,
@@ -2199,6 +2328,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
                     ?? ws.SelectedGradingTemplate
                     ?? _gradingTemplateStore.List().FirstOrDefault();
 
+                var before = ws.Batch.Capture();
                 HomeworkExternalGradingApplyResult? applyResult = null;
                 var mutated = ws.ApplyExternalMutation("WorkBuddy AI 批改", batch =>
                 {
@@ -2206,6 +2336,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 });
                 if (!mutated || applyResult is null)
                     return new HomeworkLiveResponse(false, "apply_failed", "未能写入批改结果。");
+
+                var recordedInUndo = applyResult.GradedPagesCount > 0
+                    && !before.Equals(ws.Batch.Capture());
 
                 if (applyResult.FirstPageId is { } focusId)
                     ws.FocusPageAndQuestion(focusId);
@@ -2244,7 +2377,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 {
                     ["saved"] = true,
                     ["appliedInLiveWindow"] = true,
-                    ["recordedInUndoStack"] = true,
+                    ["recordedInUndoStack"] = recordedInUndo,
                     ["batchId"] = ws.Batch.Id.ToString(),
                     ["batchName"] = ws.Batch.Name,
                     ["gradedPagesCount"] = applyResult.GradedPagesCount,

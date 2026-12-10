@@ -85,6 +85,27 @@ public partial class MainWindow : Window
         WorkBuddyPanel.OpenHomeworkRequested += (_, _) => OnLaunchHomework(this, new RoutedEventArgs());
         WorkBuddyPanel.DismissLiveActivityRequested += (_, _) => ViewModel.WorkBuddy.DismissLiveActivity();
 
+        SecurityPanel.ToggleAutoLockRequested += async (_, desired) =>
+        {
+            var hwnd = TryGetPlatformHandle()?.Handle ?? 0;
+            await ViewModel.SecurityPanel.SetAutoLockEnabledAsync(desired, hwnd);
+        };
+        SecurityPanel.TestAuthRequested += async (_, _) =>
+        {
+            var hwnd = TryGetPlatformHandle()?.Handle ?? 0;
+            await ViewModel.SecurityPanel.TestAuthenticationAsync(hwnd);
+        };
+        SecurityPanel.LockNowRequested += (_, _) =>
+        {
+            if (ViewModel.SecurityPanel.LockNow() && ViewModel.IsSecurityPanelOpen)
+            {
+                StopPanelAnimation();
+                ViewModel.ClosePanels();
+                PanelHost.IsVisible = false;
+                Backdrop.IsVisible = false;
+            }
+        };
+
         // 仓库里其余 16 个窗口都在 Opened 时把自己钳进工作区，唯独主窗口一直没做：
         // 1366×768 @125% 下工作区只有约 590 DIP 高，而窗口固定 840，底栏会落在屏幕外。
         Opened += (_, _) =>
@@ -321,6 +342,15 @@ public partial class MainWindow : Window
         await ShowPanelAsync(wasOpen);
     }
 
+    /// <summary>侧栏底部「安全」：打开安全设置页，不触发认证弹窗。</summary>
+    private async void OnSecurityClick(object? sender, RoutedEventArgs e)
+    {
+        var wasOpen = ViewModel.IsPanelOpen;
+        ViewModel.OpenSecurityPanel();
+        await ShowPanelAsync(wasOpen);
+        _ = ViewModel.SecurityPanel.RefreshAvailabilityAsync();
+    }
+
     private void OnWorkBuddyInstallAndLaunch(object? sender, EventArgs e)
     {
         var outcome = ViewModel.WorkBuddy.InstallAndLaunch();
@@ -430,6 +460,10 @@ public partial class MainWindow : Window
         else if (target == "workbuddy")
         {
             ViewModel.OpenWorkBuddyPanel();
+        }
+        else if (target == "security")
+        {
+            ViewModel.OpenSecurityPanel();
         }
         else
         {
@@ -1509,7 +1543,11 @@ public partial class MainWindow : Window
                 if (string.Equals(request.Action, HomeworkLiveActions.Ping, StringComparison.Ordinal))
                 {
                     if (_homeworkWindow is { IsVisible: true } hw)
-                        return hw.DescribeLiveState();
+                    {
+                        var st = hw.DescribeLiveState();
+                        st.Data?["isPaperCraftOpen"] = _paperCraftWindow is { IsVisible: true };
+                        return st;
+                    }
 
                     return new HomeworkLiveResponse(
                         true,
@@ -1519,7 +1557,16 @@ public partial class MainWindow : Window
                         {
                             ["isHomeworkOpen"] = false,
                             ["isWorkspaceOpen"] = false,
+                            ["isPaperCraftOpen"] = _paperCraftWindow is { IsVisible: true },
                         });
+                }
+
+                if (request.Action.StartsWith("papercraft_", StringComparison.Ordinal))
+                {
+                    var paperCraft = EnsurePaperCraftWindowOpen(request.BringToFront);
+                    var pcResponse = await paperCraft.HandleLiveCommandAsync(request).ConfigureAwait(true);
+                    ViewModel.WorkBuddy.TryRefreshLiveActivity();
+                    return pcResponse;
                 }
 
                 var homework = EnsureHomeworkWindowOpen(request.BringToFront);
@@ -1546,23 +1593,42 @@ public partial class MainWindow : Window
         }
     }
 
+    private PaperCraft.App.PaperCraftWindow EnsurePaperCraftWindowOpen(bool bringToFront)
+    {
+        if (_paperCraftWindow is { IsVisible: true })
+        {
+            if (bringToFront)
+                _paperCraftWindow.Activate();
+            return _paperCraftWindow;
+        }
+
+        var vm = new PaperCraft.App.PaperCraftViewModel();
+        _paperCraftWindow = new PaperCraft.App.PaperCraftWindow(
+            vm,
+            openHomeworkRequested: _ => EnsureHomeworkWindowOpen(bringToFront: true),
+            openWorkBuddyRequested: () =>
+            {
+                if (!IsVisible) Show();
+                if (WindowState == WindowState.Minimized)
+                    WindowState = WindowState.Normal;
+                var wasOpen = ViewModel.IsPanelOpen;
+                ViewModel.OpenWorkBuddyPanel();
+                _ = ShowPanelAsync(wasOpen);
+                Activate();
+            });
+        _paperCraftWindow.Closed += (_, _) => _paperCraftWindow = null;
+        _paperCraftWindow.Show();
+        if (bringToFront)
+            _paperCraftWindow.Activate();
+        ViewModel.SetStatus("已打开 成卷 · PaperCraft");
+        return _paperCraftWindow;
+    }
+
     private void OnLaunchPaperCraft(object? sender, RoutedEventArgs e)
     {
         try
         {
-            if (_paperCraftWindow is { IsVisible: true })
-            {
-                _paperCraftWindow.Activate();
-                return;
-            }
-
-            var vm = new PaperCraft.App.PaperCraftViewModel();
-            _paperCraftWindow = new PaperCraft.App.PaperCraftWindow(
-                vm,
-                openHomeworkRequested: _ => EnsureHomeworkWindowOpen(bringToFront: true));
-            _paperCraftWindow.Closed += (_, _) => _paperCraftWindow = null;
-            _paperCraftWindow.Show();
-            ViewModel.SetStatus("已打开 成卷 · PaperCraft");
+            EnsurePaperCraftWindowOpen(bringToFront: true);
         }
         catch (Exception ex)
         {

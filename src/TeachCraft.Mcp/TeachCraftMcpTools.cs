@@ -7,6 +7,7 @@ using Homework.Core.Models;
 using Homework.Core.Persistence;
 using Homework.Core.Recognition;
 using Homework.Core.Scanning;
+using PaperCraft.Core;
 using TeachCraft.Core.Tools;
 using TeachCraft.Shared;
 
@@ -330,6 +331,159 @@ public static class TeachCraftMcpTools
                         required: ["pageId", "results"]),
                 }, required: ["gradings"]),
                 (args, token) => TeachCraftMcpHomeworkSync.RunApplyAiGradingsAsync(env, args, token, tracker)),
+
+            new(
+                "papercraft_get_paper",
+                "读取知微「成卷 · PaperCraft」当前打开试卷的概况、全部排版/卷头/智学网答题卡参数、大题统计、体检诊断（缺答案/答题卡附图/重复题号）与试题清单；也可传 filePath 只读解析本机 .docx/.pdf 试卷。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["filePath"] = StringProp("可选，本机 .docx/.pdf 文件路径（不传则读取正在运行的成卷窗口实时内容）"),
+                    ["includeQuestions"] = BoolProp("是否返回试题列表（默认 true）"),
+                    ["includeFullStem"] = BoolProp("是否返回完整题干/选项/解析（默认 false 返回摘要）"),
+                    ["sectionFilter"] = StringProp("可选，按大题名包含筛选"),
+                    ["kindFilter"] = StringEnumProp("可选，按题型筛选", Enum.GetNames<ParsedQuestionKind>()),
+                    ["missingAnswerOnly"] = BoolProp("仅返回缺少标准答案的题目（默认 false）"),
+                    ["questionIds"] = StringArrayProp("可选，仅返回指定题号"),
+                    ["bringToFront"] = BoolProp("是否置前成卷窗口（默认 false）"),
+                }, required: []),
+                (args, token) => TeachCraftMcpPaperCraftSync.RunGetPaperAsync(env, args, token)),
+
+            new(
+                "papercraft_import_paper",
+                "拉起知微「成卷 · PaperCraft」窗口并实时导入本机 Word (.docx) / PDF 试卷或载入内置演示卷（自动进入成卷撤销栈）。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["filePath"] = StringProp("本机 .docx 或 .pdf 文件完整路径"),
+                    ["loadDemo"] = BoolProp("是否载入内置示例演示卷（默认 false）"),
+                    ["bringToFront"] = BoolProp("是否置前成卷窗口（默认 true）"),
+                }, required: []),
+                (args, token) => TeachCraftMcpPaperCraftSync.RunImportPaperAsync(env, args, token)),
+
+            new(
+                "papercraft_edit_questions",
+                "实时修改运行中「成卷 · PaperCraft」窗口里的试题（批量改题干/选项/答案/解析/分值/题型、重命名或归并大题、增删题、移动与顺排题号）；每次调用合并为 1 步可撤销操作并立即刷新预览。改分值/答案/大题名时不要传 stem 可完整保留图文混排块。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["operation"] = StringEnumProp("操作类型", ["update", "rename_section", "add", "remove", "reorder"]),
+                    ["updates"] = ObjectArrayProp(
+                        "operation=update 时的批量修改条目数组",
+                        new Dictionary<string, JsonObject>
+                        {
+                            ["questionId"] = StringProp("原题号（必填）"),
+                            ["newId"] = StringProp("新题号"),
+                            ["sectionTitle"] = StringProp("新大题名（如 四、作图题、五、实验探究题）"),
+                            ["stem"] = StringProp("新题干正文（保留原插图）"),
+                            ["optionsText"] = StringProp("新选项文本"),
+                            ["answer"] = StringProp("新标准答案"),
+                            ["explanation"] = StringProp("新解析"),
+                            ["score"] = NumberProp("新分值（>=0）"),
+                            ["kind"] = StringEnumProp("新题型", Enum.GetNames<ParsedQuestionKind>()),
+                        },
+                        required: ["questionId"]),
+                    ["reason"] = StringProp("修改原因说明（写入撤销栈）"),
+                    ["fromSection"] = StringProp("operation=rename_section 时的原大题包含匹配"),
+                    ["toSection"] = StringProp("operation=rename_section 时的目标大题名"),
+                    ["setKind"] = StringEnumProp("operation=rename_section 时可选同步统一题型", Enum.GetNames<ParsedQuestionKind>()),
+                    ["id"] = StringProp("operation=add 时的新题号"),
+                    ["sectionTitle"] = StringProp("operation=add 时的大题名"),
+                    ["kind"] = StringEnumProp("operation=add 时的题型", Enum.GetNames<ParsedQuestionKind>()),
+                    ["score"] = NumberProp("operation=add 时的分值"),
+                    ["stem"] = StringProp("operation=add 时的题干"),
+                    ["optionsText"] = StringProp("operation=add 时的选项"),
+                    ["answer"] = StringProp("operation=add 时的答案"),
+                    ["explanation"] = StringProp("operation=add 时的解析"),
+                    ["afterQuestionId"] = StringProp("operation=add/reorder 时的锚点题号"),
+                    ["insertIndex"] = IntProp("operation=add 时的 0 基位置", 0, 500),
+                    ["questionIds"] = StringArrayProp("operation=remove/rename_section 时的题号列表"),
+                    ["renumber"] = BoolProp("operation=remove 后是否顺排剩余题号"),
+                    ["moveQuestionId"] = StringProp("operation=reorder 时要移动的题号"),
+                    ["targetIndex"] = IntProp("operation=reorder 时的目标 0 基下标", 0, 500),
+                    ["orderedIds"] = StringArrayProp("operation=reorder 时的完整/前置新顺序"),
+                    ["renumberFrom"] = IntProp("operation=reorder 时从该数字起重新顺排全部题号（如 1）", 1, 999),
+                    ["bringToFront"] = BoolProp("是否置前成卷窗口（默认 true）"),
+                }, required: ["operation"]),
+                (args, token) => TeachCraftMcpPaperCraftSync.RunEditQuestionsAsync(env, args, token)),
+
+            new(
+                "papercraft_update_settings",
+                "实时调整「成卷 · PaperCraft」纸张分栏、字号行距、600 DPI、选择题括号大小、卷头/密封线/评分栏、印前拼版、答题卡样式（ByPaperOrder / ByQuestionType / Zhixuewang）及智学网全部 8 项参数（单步可撤销并刷新预览）。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["mainTitle"] = StringProp("主标题"),
+                    ["subtitle"] = StringProp("副标题"),
+                    ["metaLine"] = StringProp("时长与满分说明"),
+                    ["noticeLine"] = StringProp("注意事项"),
+                    ["bindingFieldsText"] = StringProp("密封线考生栏文字"),
+                    ["headerAlignment"] = StringEnumProp("卷头对齐", Enum.GetNames<ExamHeaderAlignment>()),
+                    ["showMainTitle"] = BoolProp("显示主标题"),
+                    ["showSubtitle"] = BoolProp("显示副标题"),
+                    ["showMetaLine"] = BoolProp("显示时长满分"),
+                    ["showNoticeLine"] = BoolProp("显示注意事项"),
+                    ["showCandidateFields"] = BoolProp("显示密封线考生填写栏"),
+                    ["showBindingLine"] = BoolProp("每张纸均印密封线"),
+                    ["showScoreTable"] = BoolProp("显示卷首评分栏"),
+                    ["paperSize"] = StringEnumProp("纸张与分栏", Enum.GetNames<ExamPaperSize>()),
+                    ["answerMode"] = StringEnumProp("答案分离模式", Enum.GetNames<AnswerOutputMode>()),
+                    ["postLayout"] = StringEnumProp("印前拼版", Enum.GetNames<PrintPostLayout>()),
+                    ["blankPlacement"] = StringEnumProp("补白位置", Enum.GetNames<PostLayoutBlankPlacement>()),
+                    ["imageSizePreset"] = StringEnumProp("插图密度", Enum.GetNames<ExamImageSizePreset>()),
+                    ["choiceParenthesisStyle"] = StringEnumProp("选择题括号统一", Enum.GetNames<ChoiceParenthesisStyle>()),
+                    ["keepAnswerSpaceOnStudentPaper"] = BoolProp("启用答题卡时保留学生卷留白"),
+                    ["preventOrphanLastPage"] = BoolProp("自动收拢末页孤行/孤框"),
+                    ["teacherPaperMode"] = StringEnumProp("教师卷纸张模式", Enum.GetNames<TeacherEditionPaperMode>()),
+                    ["titleFontSizePt"] = NumberProp("标题字号 pt（12–28）"),
+                    ["bodyFontSizePt"] = NumberProp("正文字号 pt（8–16）"),
+                    ["lineSpacing"] = NumberProp("行距倍率（1.1–2.2）"),
+                    ["pdfDpi"] = IntProp("PDF DPI（150–1200，推荐 600）", 150, 1200),
+                    ["answerCardStyle"] = StringEnumProp("答题卡样式", Enum.GetNames<ExamAnswerCardStyle>()),
+                    ["generateAnswerCard"] = BoolProp("生成配套答题卡"),
+                    ["exportDocx"] = BoolProp("导出 Word"),
+                    ["exportPdf"] = BoolProp("导出 PDF"),
+                    ["syncAsAnswerCardMode"] = BoolProp("同步到辑册采用答题卡模式"),
+                    ["zhixueLayout"] = StringEnumProp("智学网栏数", Enum.GetNames<ZhixueCardLayout>()),
+                    ["zhixueExamIdMode"] = StringEnumProp("智学网考号版式", Enum.GetNames<ZhixueExamIdMode>()),
+                    ["zhixueExamIdDigits"] = IntProp("智学网考号位数（4–12）", 4, 12),
+                    ["zhixueEnableForbiddenZone"] = BoolProp("智学网启用禁止作答区"),
+                    ["zhixueShowTopReportBannerAndQr"] = BoolProp("智学网显示顶部报告查询栏与二维码"),
+                    ["zhixueShowPageFooter"] = BoolProp("智学网显示底部页码与识别方块"),
+                    ["zhixueSplitSingleAndMultipleChoice"] = BoolProp("智学网拆分单多选"),
+                    ["zhixueSyncExamIdGridToHomework"] = BoolProp("同步到辑册时记录准考证号填涂区"),
+                    ["bringToFront"] = BoolProp("是否置前成卷窗口（默认 true）"),
+                }, required: []),
+                (args, token) => TeachCraftMcpPaperCraftSync.RunUpdateSettingsAsync(env, args, token)),
+
+            new(
+                "papercraft_inspect_preview",
+                "切换「成卷 · PaperCraft」预览视图（StudentPaper / TeacherAnswers / AnswerCard）与页码，并在内存中直接返回 PNG 图像块供视觉检查（零临时文件落盘）；也可传 filePath 离线渲染预览。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["filePath"] = StringProp("可选，离线预览本机 .docx/.pdf 路径（省略时查看运行中的成卷窗口）"),
+                    ["previewKind"] = StringEnumProp("预览视图", ["StudentPaper", "TeacherAnswers", "AnswerCard"]),
+                    ["answerCardStyle"] = StringEnumProp("可选，同时切换答题卡样式", Enum.GetNames<ExamAnswerCardStyle>()),
+                    ["pageNumber"] = IntProp("1 基页码（默认当前页或第 1 页）", 1, 200),
+                    ["maxEdge"] = IntProp("返回 PNG 长边像素上限（300–2800，默认 1600）", 300, 2800),
+                    ["bringToFront"] = BoolProp("是否置前成卷窗口（默认 false）"),
+                }, required: []),
+                (args, token) => TeachCraftMcpPaperCraftSync.RunInspectPreviewAsync(env, args, token)),
+
+            new(
+                "papercraft_export_or_sync",
+                "一键导出「成卷 · PaperCraft」排版成品（PDF/Word/教师答案卷/配套答题卡/拼版）到 outputDirectory、同步到「辑册 · 布置作业」（sync_homework），或撤销最近一步修改（undo）。传 filePath 可在无窗口时离线导出或同步。",
+                Schema(new Dictionary<string, JsonObject>
+                {
+                    ["action"] = StringEnumProp("执行动作", ["export", "sync_homework", "undo"]),
+                    ["outputDirectory"] = StringProp("action=export 时的输出文件夹完整路径"),
+                    ["asAnswerCardMode"] = BoolProp("action=sync_homework 时是否采用答题卡判卡模式"),
+                    ["filePath"] = StringProp("可选，离线处理本机 .docx/.pdf 路径"),
+                    ["paperSize"] = StringEnumProp("离线模式可选纸张规格", Enum.GetNames<ExamPaperSize>()),
+                    ["answerCardStyle"] = StringEnumProp("离线模式可选答题卡样式（默认 Zhixuewang）", Enum.GetNames<ExamAnswerCardStyle>()),
+                    ["pdfDpi"] = IntProp("离线模式可选 PDF DPI（默认 600）", 150, 1200),
+                    ["zhixueLayout"] = StringEnumProp("离线模式可选智学网栏数", Enum.GetNames<ZhixueCardLayout>()),
+                    ["zhixueExamIdDigits"] = IntProp("离线模式可选考号位数（4–12）", 4, 12),
+                    ["mainTitle"] = StringProp("离线模式可选覆盖主标题"),
+                    ["bringToFront"] = BoolProp("是否置前成卷窗口（默认 true）"),
+                }, required: ["action"]),
+                (args, token) => TeachCraftMcpPaperCraftSync.RunExportOrSyncAsync(env, args, token)),
         ];
 
         return definitions.Select(tracker.WrapTool).ToArray();

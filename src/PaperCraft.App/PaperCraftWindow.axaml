@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:PaperCraft.App"
         xmlns:core="using:PaperCraft.Core"
+        xmlns:hwc="using:Homework.App.Controls"
         x:Class="PaperCraft.App.PaperCraftWindow"
         x:DataType="app:PaperCraftViewModel"
         Title="成卷 · PaperCraft（组卷衔接与专业排版）"
@@ -27,6 +28,17 @@
                         <Border Classes="seat-tag">
                             <TextBlock Text="{Binding SummaryBadgeText}" FontSize="11"
                                        Foreground="{StaticResource MutedBrush}" />
+                        </Border>
+                        <Border IsVisible="{Binding IsAgentActive}"
+                                Background="#FBF0EA" BorderBrush="#E5AF97" BorderThickness="1"
+                                CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                <hwc:LivePulseDot IsActive="{Binding IsAgentActive}" Width="10" Height="10"
+                                                  VerticalAlignment="Center" />
+                                <TextBlock Text="{Binding AgentStatusText}" FontSize="10" FontWeight="SemiBold"
+                                           Foreground="#8F3F2E" MaxWidth="180" TextTrimming="CharacterEllipsis"
+                                           VerticalAlignment="Center" />
+                            </StackPanel>
                         </Border>
                     </StackPanel>
                     <TextBlock Text="浏览器登录学科网组卷下载后自动/手动导入，统一完成双栏密封线排版、答题卡生成与辑册批改同步。"
@@ -141,11 +153,11 @@
                         <Border Classes="segmented" HorizontalAlignment="Left">
                             <StackPanel Orientation="Horizontal" Spacing="2">
                                 <Button Classes="segment" Classes.active="{Binding IsStudentPreview}"
-                                        Content="学生考卷预览" Click="OnPreviewStudent" />
+                                        Content="学生考卷" Click="OnPreviewStudent" />
                                 <Button Classes="segment" Classes.active="{Binding IsTeacherPreview}"
-                                        Content="教师答案解析卷" Click="OnPreviewTeacher" />
+                                        Content="教师答案" Click="OnPreviewTeacher" />
                                 <Button Classes="segment" Classes.active="{Binding IsAnswerCardPreview}"
-                                        Content="配套答题卡预览" Click="OnPreviewAnswerCard" />
+                                        Content="答题卡" Click="OnPreviewAnswerCard" />
                             </StackPanel>
                         </Border>
 
@@ -155,6 +167,8 @@
                                         Content="按题序" Click="OnAnswerCardByOrder" />
                                 <Button Classes="segment" Classes.active="{Binding IsAnswerCardTypeStyle}"
                                         Content="按题型" Click="OnAnswerCardByType" />
+                                <Button Classes="segment" Classes.active="{Binding IsAnswerCardZhixueStyle}"
+                                        Content="智学网" Click="OnAnswerCardZhixue" />
                             </StackPanel>
                         </Border>
 
@@ -165,18 +179,64 @@
                         </StackPanel>
                     </Grid>
 
-                    <Border Grid.Row="1" Classes="chart-card" ClipToBounds="True" Padding="8">
-                        <Panel>
-                            <Viewbox Stretch="Uniform" IsVisible="{Binding HasPreview}">
-                                <Image Source="{Binding CurrentPreviewPng, Converter={StaticResource PngBytesToBitmap}}" />
-                            </Viewbox>
+                    <Border Grid.Row="1" Classes="chart-card" ClipToBounds="True" Padding="0">
+                        <Grid x:Name="PreviewViewportHost" SizeChanged="OnPreviewSizeChanged">
+                            <ScrollViewer x:Name="PreviewScroll"
+                                          IsVisible="{Binding HasPreview}"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Auto"
+                                          Background="{StaticResource PaperBrush}">
+                                <Panel Width="{Binding PreviewDisplayWidth}"
+                                       Height="{Binding PreviewDisplayHeight}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Margin="14"
+                                       x:Name="PreviewSurface">
+                                    <Border Background="White"
+                                            BorderBrush="{StaticResource LineBrush}"
+                                            BorderThickness="1">
+                                        <Image x:Name="PreviewImage"
+                                               Source="{Binding CurrentPreviewPng, Converter={StaticResource PngBytesToBitmap}}"
+                                               RenderOptions.BitmapInterpolationMode="HighQuality"
+                                               Stretch="Fill" />
+                                    </Border>
+                                </Panel>
+                            </ScrollViewer>
+
+                            <!-- 缩放条（与「辑册」同款右下角悬浮胶囊） -->
+                            <Border ZIndex="11" HorizontalAlignment="Right"
+                                    VerticalAlignment="Bottom" Margin="0,0,12,12"
+                                    IsVisible="{Binding HasPreview}"
+                                    Background="{StaticResource CardBrush}"
+                                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                    CornerRadius="7" Padding="4,3">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Button Classes="ghost" Content="−" Width="28" FontSize="14"
+                                            Click="OnZoomOut" Padding="0"
+                                            HorizontalContentAlignment="Center"
+                                            AutomationProperties.Name="缩小" />
+                                    <TextBlock Text="{Binding ZoomText}" FontFamily="{StaticResource MonoFont}"
+                                               FontSize="10.5" Foreground="{StaticResource InkSoftBrush}"
+                                               VerticalAlignment="Center" MinWidth="38"
+                                               TextAlignment="Center" />
+                                    <Button Classes="ghost" Content="+" Width="28" FontSize="14"
+                                            Click="OnZoomIn" Padding="0"
+                                            HorizontalContentAlignment="Center"
+                                            AutomationProperties.Name="放大" />
+                                    <Button Classes="ghost" Content="适应" Click="OnZoomFit"
+                                            Padding="8,4" FontSize="11"
+                                            AutomationProperties.Name="适应窗口" />
+                                </StackPanel>
+                            </Border>
+
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
+                                        Margin="16"
                                         IsVisible="{Binding !HasPreview}">
                                 <TextBlock Text="尚未导入试卷" Classes="section-title" FontSize="17" TextAlignment="Center" />
                                 <TextBlock Text="可点右上角「打开学科网组卷系统」在浏览器中登录选题下载，再直接导入（或开启自动监听下载目录）。也可点「载入演示卷」立即体验 B4 双栏密封线排版。"
                                            Classes="helper" TextWrapping="Wrap" MaxWidth="360" TextAlignment="Center" />
                             </StackPanel>
-                        </Panel>
+                        </Grid>
                     </Border>
 
                     <Border Grid.Row="2" Classes="chart-card" Padding="10,6">
@@ -235,6 +295,20 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
+                                <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                          IsVisible="{Binding IsPostLayoutActive}"
+                                          ItemsSource="{Binding BlankPlacementOptions}"
+                                          SelectedItem="{Binding SelectedBlankPlacementOption, Mode=TwoWay}"
+                                          AutomationProperties.Name="拼版补白位置">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="app:BlankPlacementOption">
+                                            <TextBlock Text="{Binding Label}" FontSize="11.5" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                                <TextBlock Text="{Binding PostLayoutBlankHintText}"
+                                           IsVisible="{Binding HasPostLayoutBlankHint}"
+                                           Classes="helper" TextWrapping="Wrap" FontSize="10.5" />
                             </StackPanel>
 
                             <StackPanel Spacing="3">
@@ -245,6 +319,20 @@
                                           AutomationProperties.Name="题目插图尺寸与并排密度">
                                     <ComboBox.ItemTemplate>
                                         <DataTemplate x:DataType="app:ImageSizeOption">
+                                            <TextBlock Text="{Binding Label}" FontSize="11.5" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
+
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="选择题括号大小统一" Classes="field-label" />
+                                <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                          ItemsSource="{Binding ChoiceParenthesisStyleOptions}"
+                                          SelectedItem="{Binding SelectedChoiceParenthesisStyleOption, Mode=TwoWay}"
+                                          AutomationProperties.Name="选择题括号大小统一">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="app:ChoiceParenthesisStyleOption">
                                             <TextBlock Text="{Binding Label}" FontSize="11.5" />
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
@@ -267,6 +355,11 @@
 
                             <CheckBox IsChecked="{Binding ShowScoreTable, Mode=TwoWay}"
                                       Content="显示卷首评分栏（题号 / 得分格，可选）" />
+                            <CheckBox IsChecked="{Binding PreventOrphanLastPage, Mode=TwoWay}"
+                                      Content="自动收拢末页孤行 / 孤框（智能省纸）" />
+                            <CheckBox IsChecked="{Binding KeepAnswerSpaceOnStudentPaper, Mode=TwoWay}"
+                                      IsEnabled="{Binding GenerateAnswerCard}"
+                                      Content="启用答题卡时仍在学生卷保留大段作答空白" />
                         </StackPanel>
                     </Border>
 
@@ -367,7 +460,33 @@
                             </Grid>
 
                             <CheckBox IsChecked="{Binding ExportPdf, Mode=TwoWay}" Content="导出印刷级 PDF" />
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="PDF 导出清晰度" Classes="field-label" />
+                                <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                          ItemsSource="{Binding PdfDpiOptions}"
+                                          SelectedItem="{Binding SelectedPdfDpiOption, Mode=TwoWay}"
+                                          AutomationProperties.Name="PDF 导出清晰度">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="app:PdfDpiOption">
+                                            <TextBlock Text="{Binding Label}" FontSize="11.5" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
                             <CheckBox IsChecked="{Binding ExportDocx, Mode=TwoWay}" Content="导出可编辑精排 Word (.docx)" />
+                            <StackPanel Spacing="3">
+                                <TextBlock Text="教师答案解析卷规格" Classes="field-label" />
+                                <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                          ItemsSource="{Binding TeacherPaperModeOptions}"
+                                          SelectedItem="{Binding SelectedTeacherPaperModeOption, Mode=TwoWay}"
+                                          AutomationProperties.Name="教师答案解析卷规格">
+                                    <ComboBox.ItemTemplate>
+                                        <DataTemplate x:DataType="app:TeacherPaperModeOption">
+                                            <TextBlock Text="{Binding Label}" FontSize="11.5" />
+                                        </DataTemplate>
+                                    </ComboBox.ItemTemplate>
+                                </ComboBox>
+                            </StackPanel>
                             <CheckBox IsChecked="{Binding GenerateAnswerCard, Mode=TwoWay}" Content="同时生成配套 A4 答题卡（含精确坐标）" />
                             <StackPanel Spacing="3" IsEnabled="{Binding GenerateAnswerCard}">
                                 <TextBlock Text="答题卡题目排布样式" Classes="field-label" />
@@ -381,6 +500,59 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
+
+                                <!-- 智学网样式专属选项 -->
+                                <Border Classes="chart-card" Padding="8,7" Margin="0,4,0,0"
+                                        IsVisible="{Binding IsAnswerCardZhixueStyle}">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="智学网答题卡选项" Classes="field-label" FontWeight="SemiBold" />
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="答题卡布局" Classes="field-label" />
+                                            <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                                      ItemsSource="{Binding ZhixueLayoutOptions}"
+                                                      SelectedItem="{Binding SelectedZhixueLayoutOption, Mode=TwoWay}"
+                                                      AutomationProperties.Name="智学网答题卡布局">
+                                                <ComboBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="app:ZhixueLayoutOption">
+                                                        <TextBlock Text="{Binding Label}" FontSize="11" />
+                                                    </DataTemplate>
+                                                </ComboBox.ItemTemplate>
+                                            </ComboBox>
+                                        </StackPanel>
+                                        <Grid ColumnDefinitions="*,84" ColumnSpacing="6">
+                                            <StackPanel Grid.Column="0" Spacing="2">
+                                                <TextBlock Text="考号版式" Classes="field-label" />
+                                                <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                                          ItemsSource="{Binding ZhixueExamIdModeOptions}"
+                                                          SelectedItem="{Binding SelectedZhixueExamIdModeOption, Mode=TwoWay}"
+                                                          AutomationProperties.Name="智学网考号版式">
+                                                    <ComboBox.ItemTemplate>
+                                                        <DataTemplate x:DataType="app:ZhixueExamIdModeOption">
+                                                            <TextBlock Text="{Binding Label}" FontSize="11" />
+                                                        </DataTemplate>
+                                                    </ComboBox.ItemTemplate>
+                                                </ComboBox>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Spacing="2" IsEnabled="{Binding IsZhixueFillInIdMode}">
+                                                <TextBlock Text="考号位数" Classes="field-label" />
+                                                <NumericUpDown Classes="field" Minimum="4" Maximum="12" Increment="1"
+                                                               ShowButtonSpinner="False" FormatString="0"
+                                                               Value="{Binding ZhixueExamIdDigits, Mode=TwoWay}" />
+                                            </StackPanel>
+                                        </Grid>
+                                        <CheckBox IsChecked="{Binding ZhixueEnableForbiddenZone, Mode=TwoWay}"
+                                                  Content="启用禁止作答区（请勿在此区域作答）" FontSize="11.5" />
+                                        <CheckBox IsChecked="{Binding ZhixueShowTopReportBannerAndQr, Mode=TwoWay}"
+                                                  Content="显示顶部报告查询栏与二维码" FontSize="11.5" />
+                                        <CheckBox IsChecked="{Binding ZhixueShowPageFooter, Mode=TwoWay}"
+                                                  Content="显示底部页码与识别方块" FontSize="11.5" />
+                                        <CheckBox IsChecked="{Binding ZhixueSplitSingleAndMultipleChoice, Mode=TwoWay}"
+                                                  Content="拆分单选题与多选题区块" FontSize="11.5" />
+                                        <CheckBox IsChecked="{Binding ZhixueSyncExamIdGridToHomework, Mode=TwoWay}"
+                                                  IsEnabled="{Binding IsZhixueFillInIdMode}"
+                                                  Content="同步到辑册时记录准考证号填涂区" FontSize="11.5" />
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
                             <CheckBox IsChecked="{Binding SyncAsAnswerCardMode, Mode=TwoWay}" Content="同步到辑册时默认采用「答题卡判卡模式」" />
                         </StackPanel>
@@ -389,17 +561,27 @@
             </ScrollViewer>
         </Grid>
 
-        <!-- 底栏：发送到辑册与一键导出 -->
+        <!-- 底栏：AI Agent 助手、撤销、发送到辑册与一键导出 -->
         <Border Grid.Row="2" Classes="panel" Padding="16,10">
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="10">
-                <TextBlock Text="网页组卷由教师本人在浏览器完成；文件解析、重排与答题卡生成在本机运行。"
-                           Classes="helper" VerticalAlignment="Center" />
-                <Button Grid.Column="1" Classes="accent-outline" Content="同步到辑册 · 布置作业"
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                <TextBlock Text="文件解析、重排与答题卡生成在本机运行；可打开成卷 Agent 或通过 WorkBuddy 对话改卷。"
+                           Classes="helper" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="1" Classes="ghost" Content="{Binding UndoButtonText}"
+                        IsVisible="{Binding CanUndo}" Click="OnUndoPaper"
+                        ToolTip.Tip="撤销最近一步 Agent / WorkBuddy 修改（Ctrl+Z）"
+                        AutomationProperties.Name="撤销最近一步修改" />
+                <Button Grid.Column="2" Content="AI Agent…"
+                        Background="#FBF0EA" BorderBrush="#E5AF97" BorderThickness="1"
+                        Foreground="#8F3F2E" FontWeight="SemiBold" CornerRadius="6" Padding="12,6"
+                        Cursor="Hand" Click="OnOpenPaperCraftAgent"
+                        ToolTip.Tip="打开成卷 AI Agent 对话台：自然语言改题、改大题、调版面与智学网答题卡（共用辑册 AI 设置，支持 WorkBuddy 联动）"
+                        AutomationProperties.Name="打开成卷 AI Agent 对话台" />
+                <Button Grid.Column="3" Classes="accent-outline" Content="同步到辑册 · 布置作业"
                         IsEnabled="{Binding HasQuestions}" Click="OnSyncToHomework"
                         AutomationProperties.Name="同步到辑册布置作业" />
-                <Button Grid.Column="2" Classes="ghost" Content="同步并打开辑册"
+                <Button Grid.Column="4" Classes="ghost" Content="同步并打开辑册"
                         IsEnabled="{Binding HasQuestions}" Click="OnSyncAndLaunchHomework" />
-                <Button Grid.Column="3" Classes="primary" Content="一键导出排版成品…"
+                <Button Grid.Column="5" Classes="primary" Content="一键导出排版成品…"
                         IsEnabled="{Binding HasQuestions}" Click="OnExportAll"
                         AutomationProperties.Name="一键导出排版成品" />
             </Grid>

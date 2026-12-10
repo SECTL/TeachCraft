@@ -1009,7 +1009,9 @@ public static partial class ZxxkPaperParser
                     ? ParsedQuestionKind.MultipleChoice
                     : ParsedQuestionKind.SingleChoice;
             }
-            else if (SectionTitle.Contains("填空", StringComparison.Ordinal) || stem.Contains("____", StringComparison.Ordinal) || stem.Contains("（  ", StringComparison.Ordinal))
+            else if (SectionTitle.Contains("填空", StringComparison.Ordinal) ||
+                     (!ExamQuestionFormatHelper.IsExplicitNonFillSubjectiveSection(SectionTitle) &&
+                      (stem.Contains("____", StringComparison.Ordinal) || stem.Contains("（  ", StringComparison.Ordinal))))
             {
                 kind = ParsedQuestionKind.FillBlank;
             }

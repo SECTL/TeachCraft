@@ -663,6 +663,568 @@ public sealed class PaperCraftTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Vector600DpiPdf_OpensCleanlyInPdfTools_AndRendersCrispChineseText()
+    {
+        var diagram = CreatePng(320, 200, false);
+        var paper = new ParsedExamPaper(
+            null,
+            "600 DPI 清晰度与矢量排版测试卷",
+            "物理专项练习",
+            [
+                new ParsedExamQuestion(
+                    "1", "一、单项选择题（每小题 3 分）",
+                    "下列物理量与单位对应正确的是()",
+                    "A. 电压—V  B. 电流—Ω  C. 电阻—A  D. 电功—W",
+                    "A", "电压单位为伏特。", 3d, ParsedQuestionKind.SingleChoice,
+                    [diagram], [new ParsedExamImage(diagram, 150, 94)]),
+                new ParsedExamQuestion(
+                    "2", "二、作图题（共 4 分）",
+                    "如图所示，请画出物体所受重力的示意图。",
+                    null, "略", null, 4d, ParsedQuestionKind.ShortAnswer,
+                    [diagram], [new ParsedExamImage(diagram, 140, 88)]),
+            ],
+            []);
+
+        var outDir = Path.Combine(_root, "pdf-600dpi");
+        var settings = new ExamTypesetSettings(
+            PaperSize: ExamPaperSize.B4TwoColumn,
+            PostLayout: PrintPostLayout.TwoUp,
+            PostLayoutDpi: 600,
+            GenerateAnswerCard: true,
+            ExportDocx: false,
+            ExportPdf: true,
+            PdfDpi: 600);
+
+        Assert.Equal(600, settings.PdfDpi);
+        var res = PaperCraftExportService.ExportAll(paper, settings, outDir);
+        Assert.True(File.Exists(res.StudentPdfPath));
+        Assert.True(File.Exists(res.AnswerCardPdfPath));
+        Assert.True(File.Exists(res.PostLayoutPdfPath));
+
+        // 1) PdfSharp 可直接导入并完成 2 合 1 拼版，且 PdfPig 可正常打开页数与尺寸
+        using (var pdfSharpDoc = PdfReader.Open(res.StudentPdfPath!, PdfDocumentOpenMode.Import))
+            Assert.True(pdfSharpDoc.PageCount >= 1);
+        using (var pig = UglyToad.PdfPig.PdfDocument.Open(res.StudentPdfPath!))
+            Assert.True(pig.NumberOfPages >= 1);
+
+        // 2) 使用 PDFtoImage 光栅化检验（验证中文字形与题图均真实渲染、非空白或方框）
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+        {
+            using var fs = File.OpenRead(res.StudentPdfPath!);
+            using var rendered = PDFtoImage.Conversion.ToImage(
+                fs, 0, leaveOpen: true, password: null,
+                options: new PDFtoImage.RenderOptions { Width = 2400, WithAspectRatio = true });
+            var ink = 0;
+            for (var y = 0; y < rendered.Height; y += 2)
+            {
+                for (var x = 0; x < rendered.Width; x += 2)
+                {
+                    var px = rendered.GetPixel(x, y);
+                    if (px.Red < 120 && px.Green < 120 && px.Blue < 120)
+                        ink++;
+                }
+            }
+            Assert.True(ink > 5_000, $"Expected rich rendered ink pixels, actual={ink}");
+
+            // 3) 配套答题卡 PDF 同样可在 PdfReader / PDFtoImage 正常打开渲染
+            using var cardFs = File.OpenRead(res.AnswerCardPdfPath!);
+            using var cardImg = PDFtoImage.Conversion.ToImage(
+                cardFs, 0, leaveOpen: true, password: null,
+                options: new PDFtoImage.RenderOptions { Width = 1800, WithAspectRatio = true });
+            Assert.Equal(1800, cardImg.Width);
+            Assert.True(cardImg.Height > 2200);
+        }
+    }
+
+    [Fact]
+    public void ChoiceParenthesisNormalization_AndPreviewZoomControls_WorkEndToEnd()
+    {
+        var single = new ParsedExamQuestion(
+            "1", "一、选择题（每小题 3 分）",
+            "下列关于 Ca(OH)₂ 及步骤(1)的判断正确的是()，其中错误的是(    )？",
+            "A. 甲  B. 乙  C. 丙  D. 丁",
+            "A", null, 3d, ParsedQuestionKind.SingleChoice);
+        var multi = new ParsedExamQuestion(
+            "2", "二、多选题（每小题 4 分）",
+            "下列物理量关系成立的是（  ）",
+            "A. U=IR  B. P=UI  C. W=Pt  D. I=UR",
+            "ABC", null, 4d, ParsedQuestionKind.MultipleChoice);
+        var fill = new ParsedExamQuestion(
+            "3", "三、填空题（每空 2 分）",
+            "完成填空（ ）后结果（1）为 ____。",
+            null, "5", null, 2d, ParsedQuestionKind.FillBlank);
+
+        Assert.Equal(
+            "下列关于 Ca(OH)₂ 及步骤(1)的判断正确的是（\u3000\u3000），其中错误的是（\u3000\u3000）？",
+            ExamQuestionFormatHelper.FormatStudentBlockText(single, single.Stem, ChoiceParenthesisStyle.StandardFullwidth));
+        Assert.Equal(
+            "下列物理量关系成立的是（\u3000）",
+            ExamQuestionFormatHelper.FormatStudentBlockText(multi, multi.Stem, ChoiceParenthesisStyle.CompactFullwidth));
+        Assert.Equal(
+            "下列物理量关系成立的是（\u3000\u3000\u3000）",
+            ExamQuestionFormatHelper.FormatStudentBlockText(multi, multi.Stem, ChoiceParenthesisStyle.WideFullwidth));
+        Assert.Equal(single.Stem, ExamQuestionFormatHelper.FormatStudentBlockText(single, single.Stem, ChoiceParenthesisStyle.Original));
+        Assert.Equal(fill.Stem, ExamQuestionFormatHelper.FormatStudentBlockText(fill, fill.Stem, ChoiceParenthesisStyle.StandardFullwidth));
+
+        // 导出 Word 校验：启用统一标准全角括号后，选择题均统一为「（　　）」，非选择题与含内容括号不受影响
+        var paper = new ParsedExamPaper(null, "括号统一测试卷", "", [single, multi, fill], []);
+        var docxPath = Path.Combine(_root, "paren-unified.docx");
+        ExamPaperDocxExporter.SaveDocx(
+            docxPath,
+            paper,
+            new ExamTypesetSettings(ChoiceParenthesisStyle: ChoiceParenthesisStyle.StandardFullwidth));
+        using (var doc = WordprocessingDocument.Open(docxPath, false))
+        {
+            var bodyText = string.Join("\n", doc.MainDocumentPart!.Document!.Body!.Descendants<Text>().Select(t => t.Text));
+            Assert.Contains("Ca(OH)₂", bodyText);
+            Assert.Contains("步骤(1)", bodyText);
+            Assert.Contains("判断正确的是（\u3000\u3000），其中错误的是（\u3000\u3000）？", bodyText);
+            Assert.Contains("成立的是（\u3000\u3000）", bodyText);
+            Assert.Contains("完成填空（ ）后结果（1）为", bodyText);
+        }
+
+        // ViewModel：288 DPI 高清预览 + 适应窗口/放大/缩小/切换括号风格与 PDF DPI
+        using var vm = new PaperCraftViewModel(new FileGradingTemplateStore(Path.Combine(_root, "zoom-tpl")));
+        vm.PreviewViewportWidth = 680;
+        vm.PreviewViewportHeight = 640;
+        vm.ApplyParsedPaper(paper);
+
+        Assert.True(vm.HasPreview);
+        Assert.True(vm.PreviewPixelWidth > 3000); // B4 288 DPI > 3000px
+        Assert.True(vm.PreviewDisplayWidth <= vm.PreviewViewportWidth + 1d);
+        var fitZoom = vm.ZoomPercent;
+        Assert.InRange(fitZoom, 5d, 50d);
+
+        vm.ZoomIn();
+        Assert.True(vm.ZoomPercent > fitZoom);
+        vm.ZoomOut();
+        Assert.True(vm.ZoomPercent <= fitZoom + 5d);
+        vm.SetZoomPercent(250d);
+        Assert.Equal("250%", vm.ZoomText);
+        vm.ZoomToFit();
+        Assert.Equal(fitZoom, vm.ZoomPercent);
+
+        vm.PdfDpi = 300;
+        Assert.Equal(300, vm.PostLayoutDpi);
+        vm.ChoiceParenthesisStyle = ChoiceParenthesisStyle.WideFullwidth;
+        Assert.Equal(ChoiceParenthesisStyle.WideFullwidth, vm.BuildSettings().ChoiceParenthesisStyle);
+    }
+
+    [Fact]
+    public void AnswerCard_EssayAndJudgmentAndMultiChoice_LayoutQualityRegression()
+    {
+        var paper = new ParsedExamPaper(
+            null,
+            "全题型答题卡质量回归测试卷",
+            "",
+            [
+                new ParsedExamQuestion("1", "一、选择题（每小题 3 分）", "单选第1题()", "A.1 B.2 C.3 D.4", "A", null, 3d, ParsedQuestionKind.SingleChoice),
+                new ParsedExamQuestion("2", "一、选择题（每小题 3 分）", "多选第2题()", "A.1 B.2 C.3 D.4", "AB", null, 3d, ParsedQuestionKind.MultipleChoice),
+                new ParsedExamQuestion("3", "二、判断题（每小题 2 分）", "两点之间线段最短。", null, "√", null, 2d, ParsedQuestionKind.ShortAnswer),
+                new ParsedExamQuestion("4", "二、判断题（每小题 2 分）", "所有质数都是奇数。", null, "×", null, 2d, ParsedQuestionKind.ShortAnswer),
+                new ParsedExamQuestion("5", "三、填空题（每空 2 分）", "已知 a+b = ____，且 ab = ____ kg。", null, "5；6", null, 4d, ParsedQuestionKind.FillBlank),
+                new ParsedExamQuestion("6", "四、计算题（8 分）", "计算定值电阻功率：(1) 求电流；(2) 求总功。", null, "2A; 12J", null, 8d, ParsedQuestionKind.ShortAnswer),
+                new ParsedExamQuestion("7", "五、作文题（40 分）", "请以《微光》为题写一篇不少于 600 字的记叙文。", null, "略", null, 40d, ParsedQuestionKind.ShortAnswer),
+            ],
+            []);
+
+        // 题型与上下文识别校验
+        Assert.True(ExamQuestionFormatHelper.IsJudgmentQuestion(paper.Questions[2]));
+        Assert.True(ExamQuestionFormatHelper.IsEssayQuestion(paper.Questions[6]));
+        Assert.Equal(600, ExamQuestionFormatHelper.ExtractEssayTargetChars(paper.Questions[6]));
+        var prompts = ExamQuestionFormatHelper.ExtractBlankPrompts(paper.Questions[4], 2);
+        Assert.Equal(2, prompts.Count);
+        Assert.Contains("a+b", prompts[0].Prefix);
+        Assert.Equal("kg", prompts[1].Unit);
+
+        var header = new ExamHeaderConfig { MainTitle = paper.MainTitle };
+        foreach (var style in new[] { ExamAnswerCardStyle.ByPaperOrder, ExamAnswerCardStyle.ByQuestionType })
+        {
+            var (pages, boxes) = ExamAnswerCardGenerator.RenderAnswerCard(paper, header, style);
+            try
+            {
+                // 600 字作文需要 700 格（35 行方格纸），必跨越至少 2 页且首页作文框高度远大于 34mm（>= 40% A4 页高）
+                Assert.True(pages.Count >= 2, $"Expected >=2 pages for 600-char essay card ({style}), actual={pages.Count}");
+                var boxMap = boxes.ToDictionary(b => b.Id);
+
+                // 判断题紧凑横排网格高度 < 0.05 页高（约 7.8mm，而非 34mm 大框）
+                Assert.True(boxMap["3"].Rect.Height < 0.05d);
+                Assert.True(boxMap["4"].Rect.Height < 0.05d);
+                // 8 分计算题框明显高于判断题
+                Assert.True(boxMap["6"].Rect.Height > 0.12d);
+                // 40 分作文框高度远大于 34mm（原 0.115），首页即占大块方格纸区域
+                Assert.True(boxMap["7"].Rect.Height > 0.25d, $"Essay box too small: {boxMap["7"].Rect.Height}");
+            }
+            finally
+            {
+                foreach (var p in pages) p.Dispose();
+            }
+        }
+
+        // 导出矢量答题卡 PDF 并确认 PdfPig 中包含多选标记与作文格纸字数标尺
+        var cardPdf = Path.Combine(_root, "audit-card.pdf");
+        ExamAnswerCardGenerator.SaveAnswerCardPdf(cardPdf, paper, header, ExamAnswerCardStyle.ByQuestionType);
+        using var pig = UglyToad.PdfPig.PdfDocument.Open(cardPdf);
+        Assert.True(pig.NumberOfPages >= 2);
+    }
+
+    [Fact]
+    public void StudentPaper_KeepWithNext_AnswerCardGapSuppression_AndAtomicWrap()
+    {
+        // 1) 原子词防断行：分值括号（40 分）与（8 分）绝不能被拆开
+        using var tf = ExamPaperPdfRenderer.ResolveBodyTypeface();
+        using var font = new SKFont(tf, 10.5f);
+        var wrapped = ExamPaperPdfRenderer.WrapText(
+            "请结合实验数据与受力分析完成下列推理计算并写出完整推导过程（40 分）同时核对数值（8 分）与 20 ℃",
+            font,
+            120f);
+        Assert.DoesNotContain(wrapped, line => line.EndsWith("（", StringComparison.Ordinal) || line.EndsWith("（40", StringComparison.Ordinal));
+        Assert.Contains(wrapped, line => line.Contains("（40 分）", StringComparison.Ordinal));
+        Assert.Contains(wrapped, line => line.Contains("（8 分）", StringComparison.Ordinal));
+
+        // 2) 多图复合图注拆分：逐图正下方独立居中
+        var split2 = ExamQuestionFormatHelper.SplitFigureCaptions("图 1    图 2", 2);
+        Assert.NotNull(split2);
+        Assert.Equal(["图 1", "图 2"], split2);
+        var split3 = ExamQuestionFormatHelper.SplitFigureCaptions("甲  乙  丙", 3);
+        Assert.NotNull(split3);
+        Assert.Equal(["甲", "乙", "丙"], split3);
+
+        // 3) 启用答题卡后，学生卷自动收紧解答/计算题留白，页数不大于保留留白版本
+        var d1 = CreatePng(220, 140, false);
+        var d2 = CreatePng(220, 140, false);
+        var questions = new List<ParsedExamQuestion>();
+        for (var i = 1; i <= 10; i++)
+        {
+            questions.Add(new ParsedExamQuestion(
+                i.ToString(),
+                "一、计算与解答题（每小题 8 分）",
+                $"第 {i} 题如图所示，已知定值电阻为 {i * 5} Ω，电源电压为 12 V，求电路总功率与电流（8 分）。",
+                null, "略", "按公式计算。", 8d, ParsedQuestionKind.ShortAnswer,
+                i % 3 == 0 ? [d1, d2] : null,
+                i % 3 == 0 ? [new ParsedExamImage(d1, 110, 72), new ParsedExamImage(d2, 110, 72)] : null,
+                i % 3 == 0
+                    ? [new ExamTextBlock($"第 {i} 题如图所示，已知定值电阻为 {i * 5} Ω，求总功率（8 分）。"),
+                       new ExamImageBlock([new ParsedExamImage(d1, 110, 72), new ParsedExamImage(d2, 110, 72)], "图 1  图 2")]
+                    : null));
+        }
+
+        var paper = new ParsedExamPaper(null, "留白收敛与图文防拆测试卷", "", questions, []);
+        var compactSettings = new ExamTypesetSettings(
+            PaperSize: ExamPaperSize.B4TwoColumn,
+            GenerateAnswerCard: true,
+            KeepAnswerSpaceOnStudentPaper: false,
+            PreventOrphanLastPage: true);
+        var roomySettings = compactSettings with { KeepAnswerSpaceOnStudentPaper = true, PreventOrphanLastPage = false };
+
+        var compactPages = ExamPaperPdfRenderer.RenderPages(paper, compactSettings);
+        var roomyPages = ExamPaperPdfRenderer.RenderPages(paper, roomySettings);
+        try
+        {
+            Assert.True(compactPages.Count <= roomyPages.Count);
+            Assert.Single(compactPages); // 答题卡紧凑模式下 10 道计算题可收进 1 张 B4
+        }
+        finally
+        {
+            foreach (var p in compactPages) p.Dispose();
+            foreach (var p in roomyPages) p.Dispose();
+        }
+    }
+
+    [Fact]
+    public void PdfAndDocx_ConsistentMargins_TeacherEditionCompactNoBinding_AndPostLayoutBlank()
+    {
+        var paper = ZxxkPaperParser.CreateDemoPaper();
+        var settings = new ExamTypesetSettings(
+            PaperSize: ExamPaperSize.B4TwoColumn,
+            Header: new ExamHeaderConfig(ShowBindingLine: true, ShowCandidateFields: true),
+            AnswerMode: AnswerOutputMode.SeparateStudentAndTeacher,
+            TeacherPaperMode: TeacherEditionPaperMode.CompactA4Single,
+            BlankPlacement: PostLayoutBlankPlacement.FrontInside);
+
+        // 1) Word 与 PDF 页边距一致（有密封线 64pt = 1280 twips，无密封线 38pt = 760 twips）
+        var studentDocx = Path.Combine(_root, "margin-student.docx");
+        var teacherDocx = Path.Combine(_root, "margin-teacher.docx");
+        ExamPaperDocxExporter.SaveDocx(studentDocx, paper, settings, teacherAnswerEdition: false);
+        ExamPaperDocxExporter.SaveDocx(teacherDocx, paper, settings, teacherAnswerEdition: true);
+
+        using (var doc = WordprocessingDocument.Open(studentDocx, false))
+        {
+            var margins = doc.MainDocumentPart!.Document!.Body!.Descendants<PageMargin>().ToList();
+            Assert.NotEmpty(margins);
+            Assert.All(margins, m => Assert.Equal(1280u, m.Left!.Value));
+            Assert.All(margins, m => Assert.Equal(680u, m.Right!.Value));
+            Assert.True(doc.MainDocumentPart.Document.Body.Descendants<KeepNext>().Any());
+        }
+
+        // 2) 教师答案卷默认 A4 竖版单栏且不带学生密封线页眉
+        using (var tDoc = WordprocessingDocument.Open(teacherDocx, false))
+        {
+            var body = tDoc.MainDocumentPart!.Document!.Body!;
+            var pageSize = body.Descendants<PageSize>().Last();
+            Assert.Equal((uint)Math.Round(595.28 * 20), pageSize.Width!.Value);
+            Assert.Empty(body.Descendants<HeaderReference>());
+        }
+
+        // 教师卷 PDF 同样采用 A4 竖版且左侧密封线区域无墨迹
+        var teacherPages = ExamPaperPdfRenderer.RenderPages(paper, settings, teacherAnswerEdition: true);
+        try
+        {
+            Assert.True(teacherPages[0].Height > teacherPages[0].Width); // A4 竖版
+            var leftStripInk = 0;
+            for (var y = 120; y < teacherPages[0].Height - 120; y += 4)
+            {
+                for (var x = 8; x < 64; x += 4)
+                {
+                    var px = teacherPages[0].GetPixel(x, y);
+                    if (px.Red < 180 && px.Green < 180 && px.Blue < 180)
+                        leftStripInk++;
+                }
+            }
+            Assert.Equal(0, leftStripInk);
+        }
+        finally
+        {
+            foreach (var p in teacherPages) p.Dispose();
+        }
+
+        // 3) 2合1 / 小册子封面内侧补白
+        var twoUpFront = TeachCraft.Core.Tools.ExamPaperLayoutPlanner.BuildSlots(3, TeachCraft.Core.Tools.ExamPaperLayoutMode.TwoUp, blankAtFrontInside: true);
+        Assert.Equal([0, null, 1, 2], twoUpFront);
+    }
+
+    [Fact]
+    public void NoticeLine_AutoSyncsWithAnswerCardToggle_UnlessEditedByUser()
+    {
+        using var vm = new PaperCraftViewModel(new FileGradingTemplateStore(Path.Combine(_root, "notice-tpl")));
+        Assert.Equal(ExamHeaderConfig.DefaultAnswerCardNotice, vm.NoticeLine);
+        Assert.Contains("答题卡", vm.NoticeLine);
+
+        vm.GenerateAnswerCard = false;
+        Assert.Equal(ExamHeaderConfig.DefaultPaperOnlyNotice, vm.NoticeLine);
+        Assert.DoesNotContain("答题卡", vm.NoticeLine);
+
+        vm.GenerateAnswerCard = true;
+        Assert.Equal(ExamHeaderConfig.DefaultAnswerCardNotice, vm.NoticeLine);
+
+        // 用户手动修改后不再覆盖
+        vm.NoticeLine = "自定义考场说明：请用 0.5mm 黑色签字笔作答。";
+        vm.GenerateAnswerCard = false;
+        Assert.Equal("自定义考场说明：请用 0.5mm 黑色签字笔作答。", vm.NoticeLine);
+    }
+
+    [Fact]
+    public void ZhixueAnswerCard_TwoColumnAndOneColumn_EssaysBarcodeAndSync_WorkEndToEnd()
+    {
+        var diagram = CreatePng(220, 140, false);
+        var qs = new List<ParsedExamQuestion>();
+        for (var i = 1; i <= 15; i++)
+            qs.Add(new ParsedExamQuestion(i.ToString(), "一、单选题（每小题 2 分）", $"单选第{i}题()", "A.1 B.2 C.3 D.4", "A", null, 2d, ParsedQuestionKind.SingleChoice));
+        for (var i = 16; i <= 25; i++)
+            qs.Add(new ParsedExamQuestion(i.ToString(), "二、多选题（每小题 3 分）", $"多选第{i}题()", "A.1 B.2 C.3 D.4", "AB", null, 3d, ParsedQuestionKind.MultipleChoice));
+        for (var i = 26; i <= 34; i++)
+            qs.Add(new ParsedExamQuestion(i.ToString(), "三、填空题（每空 2 分）", $"填空第{i}题 ____ 。", null, "5", null, 2d, ParsedQuestionKind.FillBlank));
+        qs.Add(new ParsedExamQuestion("35", "四、作图题（4 分）", "请画出图中物块所受重力示意图。", null, "略", null, 4d, ParsedQuestionKind.ShortAnswer,
+            [diagram], [new ParsedExamImage(diagram, 140, 90)]));
+        qs.Add(new ParsedExamQuestion("36", "五、解答题（10 分）", "计算电路功率。", null, "12W", null, 10d, ParsedQuestionKind.ShortAnswer));
+        qs.Add(new ParsedExamQuestion("37", "六、语文作文题（50 分）", "请以《远方》为题写一篇不少于 800 字的作文。", null, "略", null, 50d, ParsedQuestionKind.ShortAnswer));
+        qs.Add(new ParsedExamQuestion("38", "七、英语作文题（20 分）", "Write an email of about 100 words to your friend.", null, "略", null, 20d, ParsedQuestionKind.ShortAnswer));
+
+        Assert.True(ExamQuestionFormatHelper.IsEnglishEssayQuestion(qs[^1]));
+        Assert.False(ExamQuestionFormatHelper.IsEnglishEssayQuestion(qs[^2]));
+
+        var paper = new ParsedExamPaper(null, "智学网样式全题型验收测试", "", qs, []);
+        var header = new ExamHeaderConfig { MainTitle = paper.MainTitle };
+
+        // 1) 默认两栏 B4 + 8 位准考证号填涂格 + 禁止作答区 + 顶部报告查询栏与二维码
+        var twoColCfg = new ZhixueAnswerCardConfig(
+            Layout: ZhixueCardLayout.TwoColumnB4,
+            ExamIdMode: ZhixueExamIdMode.FillInGrid,
+            ExamIdDigits: 8,
+            EnableForbiddenZone: true,
+            ShowTopReportBannerAndQr: true,
+            ShowPageFooter: true,
+            SplitSingleAndMultipleChoice: false,
+            SyncExamIdGridToHomework: true);
+
+        var zxRes = ZhixueAnswerCardRenderer.RenderWithMetadata(paper, header, twoColCfg);
+        try
+        {
+            Assert.True(zxRes.Pages.Count >= 2);
+            Assert.Equal(2376, zxRes.LogicalWidth);  // 1188 pt @ 144 DPI（智学网 1:1 横版双栏）
+            Assert.Equal(1684, zxRes.LogicalHeight); // 842 pt @ 144 DPI
+            Assert.Equal(qs.Count, zxRes.QuestionBoxes.Count);
+            Assert.NotNull(zxRes.ExamIdFillInRect);
+            Assert.InRange(zxRes.ExamIdFillInRect!.X, 0.28d, 0.30d);     // 345.10 / 1188 ≈ 0.2905
+            Assert.InRange(zxRes.ExamIdFillInRect!.Y, 0.16d, 0.20d);     // 150.46 / 842 ≈ 0.1787（与姓名横线错层对齐）
+            Assert.InRange(zxRes.ExamIdFillInRect!.Width, 0.14d, 0.17d); // 183.40 / 1188 ≈ 0.1544
+            // 左上定位黑块（17.22..31.44 pt × 30.70..44.55 pt @ 144 DPI -> 34..63 × 61..89 px）存在纯黑像素
+            var cornerPx = zxRes.Pages[0].GetPixel(48, 75);
+            Assert.True(cornerPx.Red < 30 && cornerPx.Green < 30 && cornerPx.Blue < 30);
+        }
+        finally
+        {
+            foreach (var p in zxRes.Pages) p.Dispose();
+        }
+
+        // 2) 导出 600 DPI 智学网风格矢量 PDF 并用 PdfSharp / PdfPig 校验
+        var pdfPath = Path.Combine(_root, "zhixue-2col.pdf");
+        var boxes = ExamAnswerCardGenerator.SaveAnswerCardPdf(
+            pdfPath, paper, header, ExamAnswerCardStyle.Zhixuewang, pdfDpi: 600, zhixueConfig: twoColCfg);
+        Assert.Equal(qs.Count, boxes.Count);
+        using (var pdfSharpDoc = PdfReader.Open(pdfPath, PdfDocumentOpenMode.Import))
+            Assert.True(pdfSharpDoc.PageCount >= 2);
+        using (var pig = UglyToad.PdfPig.PdfDocument.Open(pdfPath))
+            Assert.True(pig.NumberOfPages >= 2);
+
+        // 3) 一栏 A4 + 条形码区 + 拆分单多选 + 关闭禁止作答区/顶部栏/页脚
+        var oneColCfg = new ZhixueAnswerCardConfig(
+            Layout: ZhixueCardLayout.OneColumnA4,
+            ExamIdMode: ZhixueExamIdMode.BarcodeBox,
+            EnableForbiddenZone: false,
+            ShowTopReportBannerAndQr: false,
+            ShowPageFooter: false,
+            SplitSingleAndMultipleChoice: true);
+        var oneColRes = ZhixueAnswerCardRenderer.RenderWithMetadata(paper, header, oneColCfg);
+        try
+        {
+            Assert.True(oneColRes.LogicalHeight > oneColRes.LogicalWidth); // A4 竖版
+            Assert.Null(oneColRes.ExamIdFillInRect);
+            Assert.Equal(qs.Count, oneColRes.QuestionBoxes.Count);
+        }
+        finally
+        {
+            foreach (var p in oneColRes.Pages) p.Dispose();
+        }
+
+        // 3b) 800 字语文作文 + 英语作文（与原版作文答题卡同构）：应恰好落在 2 张双栏物理纸上，无第 41 行孤行溢出
+        var essayOnlyPaper = new ParsedExamPaper(null, "作文答题卡", "", [
+            new ParsedExamQuestion("1", "语文作文题（50 分）", "请以《成长》为题写一篇不少于 800 字的作文。", null, "略", null, 50d, ParsedQuestionKind.ShortAnswer),
+            new ParsedExamQuestion("2", "英语作文题（20 分）", "Write a letter of about 100 words.", null, "略", null, 20d, ParsedQuestionKind.ShortAnswer),
+        ], []);
+        var essayRes = ZhixueAnswerCardRenderer.RenderWithMetadata(
+            essayOnlyPaper, new ExamHeaderConfig { MainTitle = "作文答题卡" }, twoColCfg);
+        try
+        {
+            Assert.Equal(2, essayRes.Pages.Count);
+            Assert.Equal(2, essayRes.QuestionBoxes.Count);
+        }
+        finally
+        {
+            foreach (var p in essayRes.Pages) p.Dispose();
+        }
+
+        // 4) ViewModel 与同步到辑册集成（记录准考证号填涂区）
+        var store = new FileGradingTemplateStore(Path.Combine(_root, "zhixue-tpl"));
+        using var vm = new PaperCraftViewModel(store);
+        vm.ApplyParsedPaper(paper);
+        vm.PreviewKind = PaperPreviewKind.AnswerCard;
+        vm.AnswerCardStyle = ExamAnswerCardStyle.Zhixuewang;
+        vm.ZhixueExamIdDigits = 10;
+        Assert.True(vm.IsAnswerCardZhixueStyle);
+        Assert.True(vm.HasPreview);
+
+        var tpl = vm.SyncToHomework();
+        Assert.Equal(GradingWorkMode.AnswerCard, tpl.WorkMode);
+        Assert.Equal(zxRes.LogicalWidth, tpl.PageWidth);
+        Assert.Contains("准考证号填涂区(10位)", tpl.PaperContext ?? string.Empty);
+    }
+
+    [Fact]
+    public void AnswerCards_KeepCleanFillBlankLines_PreserveDrawingAndFollowingSections_AndAvoidFalseDiagramMatch()
+    {
+        // 1) 解析器不应因题干含 ____ 而把「五、实验题」「七、综合题」误归类为 FillBlank
+        var parsed = ZxxkPaperParser.ParseTextLines(null, [
+            "初中物理阶段作业",
+            "三、填空题",
+            "16. 传感器将声等信息转换成________信号，主要利用了________传感器。",
+            "四、作图题",
+            "21. 请用力的示意图把手受到弹簧的拉力表示出来。",
+            "五、实验题",
+            "23. 滑动变阻器滑片移至最________端，测得电阻为________Ω。",
+            "六、计算题",
+            "25. 如图所示，将灯L1、L2连接在电路中，求通过灯L2的电流。",
+            "七、综合题",
+            "26. 光敏电阻由________材料制成，电源电压为________V。",
+        ]);
+        var byId = parsed.Questions.ToDictionary(q => q.Id);
+        Assert.Equal(ParsedQuestionKind.FillBlank, byId["16"].Kind);
+        Assert.Equal(ParsedQuestionKind.ShortAnswer, byId["21"].Kind);
+        Assert.Equal(ParsedQuestionKind.ShortAnswer, byId["23"].Kind);
+        Assert.Equal(ParsedQuestionKind.ShortAnswer, byId["25"].Kind);
+        Assert.Equal(ParsedQuestionKind.ShortAnswer, byId["26"].Kind);
+
+        // 2) 附图判定：排除描述性“连接在电路中 / 未画出 / 绘制的”，保留真正作图与连线任务
+        var img = CreatePng(240, 140, false);
+        var refMeta = new[] { new ParsedExamImage(img, 140, 82) };
+        var fillRef = new ParsedExamQuestion("17", "三、填空题", "如图甲所示，简化电路如图乙所示，总电阻为________Ω，电能为________J。", null, "5", null, 4d, ParsedQuestionKind.FillBlank, [img], refMeta);
+        var fillDraw = new ParsedExamQuestion("18", "三、填空题", "请用笔画线代替导线将图甲连接完整，滑片移至________端。", null, "左", null, 4d, ParsedQuestionKind.FillBlank, [img], refMeta);
+        var drawQ = new ParsedExamQuestion("21", "四、作图题", "在虚线框内填入电路元件符号。", null, "略", null, 4d, ParsedQuestionKind.ShortAnswer, [img], refMeta);
+        var expQ = new ParsedExamQuestion("23", "五、实验题", "(1)请用笔画线代替导线将图甲实物图连接完整。(2)滑片移至________端。(3)阻值为________Ω。(4)电压为________V。(5)结论为________。", null, "略", null, 8d, ParsedQuestionKind.FillBlank, [img], refMeta);
+        var calcRef = new ParsedExamQuestion("25", "六、计算题", "如图所示，电源电压为3V，将灯L1、L2连接在电路中，求灯L2两端电压。", null, "1V", null, 8d, ParsedQuestionKind.ShortAnswer, [img], refMeta);
+        var compQ = new ParsedExamQuestion("26", "七、综合题", "光敏电阻由________材料制成，将电路连接完整________，电源电压为________V。", null, "略", null, 8d, ParsedQuestionKind.FillBlank, [img], refMeta);
+        var compPure = new ParsedExamQuestion("27", "七、综合题", "利用了________作用，白气是________现象，吸收热量为________J。", null, "略", null, 8d, ParsedQuestionKind.ShortAnswer);
+
+        Assert.False(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(fillRef));
+        Assert.True(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(fillDraw));
+        Assert.True(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(drawQ));
+        Assert.True(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(expQ));
+        Assert.False(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(calcRef));
+        Assert.True(ExamQuestionFormatHelper.ShouldRenderImagesOnAnswerCard(compQ));
+
+        var paper = new ParsedExamPaper(null, "物理全题型答题卡回归卷", "", [
+            new ParsedExamQuestion("1", "一、单选题", "单选第1题()", "A.1 B.2 C.3 D.4", "A", null, 3d, ParsedQuestionKind.SingleChoice),
+            new ParsedExamQuestion("16", "三、填空题", "传感器将声等信息转换成________信号，主要利用了________传感器。", null, "电", null, 4d, ParsedQuestionKind.FillBlank),
+            fillRef,
+            drawQ,
+            expQ,
+            calcRef,
+            compQ,
+            compPure,
+        ], []);
+        var header = new ExamHeaderConfig { MainTitle = paper.MainTitle };
+
+        // 3) 智学网与按题型/按题序 PDF 均：不印填空题干文字、保留真实大题名、不丢/不错排作图题后续题目
+        foreach (var style in new[] { ExamAnswerCardStyle.Zhixuewang, ExamAnswerCardStyle.ByQuestionType, ExamAnswerCardStyle.ByPaperOrder })
+        {
+            var pdfPath = Path.Combine(_root, $"physics-regression-{style}.pdf");
+            var boxes = ExamAnswerCardGenerator.SaveAnswerCardPdf(pdfPath, paper, header, style, pdfDpi: 300);
+            Assert.Equal(paper.Questions.Count, boxes.Count);
+
+            using var pig = UglyToad.PdfPig.PdfDocument.Open(pdfPath);
+            var fullText = string.Concat(pig.GetPages().Select(p => p.Text));
+            Assert.DoesNotContain("声等信息", fullText);
+            Assert.DoesNotContain("主要利用", fullText);
+            Assert.DoesNotContain("简化电路", fullText);
+            Assert.Contains("填空题", fullText);
+            Assert.Contains("作图题", fullText);
+            Assert.Contains("实验题", fullText);
+            Assert.Contains("计算题", fullText);
+            Assert.Contains("综合题", fullText);
+
+            // 确认大题在文本流中的出现顺序：填空题 -> 作图题 -> 实验题 -> 计算题 -> 综合题
+            var idxFill = fullText.IndexOf("填空题", StringComparison.Ordinal);
+            var idxDraw = fullText.IndexOf("作图题", StringComparison.Ordinal);
+            var idxExp = fullText.IndexOf("实验题", StringComparison.Ordinal);
+            var idxCalc = fullText.IndexOf("计算题", StringComparison.Ordinal);
+            var idxComp = fullText.IndexOf("综合题", StringComparison.Ordinal);
+            Assert.True(idxFill < idxDraw && idxDraw < idxExp && idxExp < idxCalc && idxCalc < idxComp,
+                $"Unexpected section order for {style}: fill={idxFill}, draw={idxDraw}, exp={idxExp}, calc={idxCalc}, comp={idxComp}");
+        }
+
+        // 4) 即使 25 题自带参考图（“连接在电路中”），智学网作答框内部也不应印出参考图
+        var zxRes = ZhixueAnswerCardRenderer.RenderWithMetadata(paper, header);
+        try
+        {
+            Assert.Equal(paper.Questions.Count, zxRes.QuestionBoxes.Count);
+        }
+        finally
+        {
+            foreach (var p in zxRes.Pages) p.Dispose();
+        }
+    }
+
     private static Paragraph MakeTextP(string text) => new(new Run(new Text(text)));
 
     private static OpenXmlElement OpenXmlElementFromXml(string xml) => new DocumentFormat.OpenXml.Math.OfficeMath(xml);

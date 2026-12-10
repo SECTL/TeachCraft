@@ -18,6 +18,9 @@ public static class HomeworkLiveActions
     public const string ApplyLiveMatches = "apply_live_matches";
     public const string ApplyLiveGradings = "apply_live_gradings";
     public const string ReportLiveProgress = "report_live_progress";
+    public const string PaperCraftGetState = "papercraft_get_state";
+    public const string PaperCraftExecuteTool = "papercraft_execute_tool";
+    public const string PaperCraftInspectPreview = "papercraft_inspect_preview";
 }
 
 /// <summary>WorkBuddy / TeachCraft.Mcp 发送给运行中知微桌面端的高保真可视化操控指令。</summary>

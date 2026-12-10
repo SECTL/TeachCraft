@@ -1,3 +1,4 @@
+using Homework.App;
 using Homework.Core.Matching;
 using Homework.Core.Models;
 
@@ -167,5 +168,134 @@ public sealed class HomeworkUndoTests
     {
         var p = Guid.NewGuid();
         Assert.NotEqual(Snap([p], (p, null)), Snap([p], (p, Guid.NewGuid())));
+    }
+
+    // ----------------------------- 工作区撤销对齐 -----------------------------
+
+    [Fact]
+    public void SequentialContinuation_Undo_RestoresExpectedPages()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "hw-undo-seq-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            string MakePage(string name)
+            {
+                var path = Path.Combine(tempDir, name + ".png");
+                File.WriteAllText(path, "x");
+                return path;
+            }
+
+            var batch = HomeworkBatch.Create("顺延撤销测试");
+            var cls = new HomeworkClass(Guid.NewGuid(), "八年级1班");
+            var s1 = new HomeworkStudent(Guid.NewGuid(), cls.Id, "001", "苏晚晴");
+            var s2 = new HomeworkStudent(Guid.NewGuid(), cls.Id, "002", "陈屿");
+            batch.LoadRoster([cls], [s1, s2]);
+
+            Assert.True(batch.TryAddPage(MakePage("p1f"), HomeworkPageKind.Image, 1, "h1", 100, 100, out var f1, out _));
+            Assert.True(batch.TryAddPage(MakePage("p1b"), HomeworkPageKind.Image, 1, "h2", 100, 100, out var b1, out _));
+            Assert.True(batch.TryAddPage(MakePage("p2f"), HomeworkPageKind.Image, 1, "h3", 100, 100, out var f2, out _));
+            Assert.True(batch.TryAddPage(MakePage("p2b"), HomeworkPageKind.Image, 1, "h4", 100, 100, out var b2, out _));
+
+            batch.Match(f1!.Id, s1.Id);
+            batch.Match(f2!.Id, s2.Id);
+            Assert.Equal(1, batch.ExpectedPagesPerStudent);
+
+            var vm = new BatchWorkspaceViewModel(batch);
+            var paired = vm.ApplySequentialContinuation(expandExpectedToTwoIfNeeded: true);
+
+            Assert.Equal(2, paired);
+            Assert.Equal(2, batch.ExpectedPagesPerStudent);
+            Assert.Equal(2m, vm.ExpectedPagesPerStudent);
+            Assert.Equal(s1.Id, b1!.StudentId);
+            Assert.Equal(s2.Id, b2!.StudentId);
+            Assert.True(vm.CanUndo);
+            Assert.Equal("顺延匹配", vm.UndoLabel);
+
+            vm.Undo();
+
+            Assert.Equal(1, batch.ExpectedPagesPerStudent);
+            Assert.Equal(1m, vm.ExpectedPagesPerStudent);
+            Assert.Null(b1.StudentId);
+            Assert.Null(b2.StudentId);
+            Assert.Equal(s1.Id, f1.StudentId);
+            Assert.Equal(s2.Id, f2.StudentId);
+            Assert.True(vm.CanRedo);
+
+            vm.Redo();
+
+            Assert.Equal(2, batch.ExpectedPagesPerStudent);
+            Assert.Equal(2m, vm.ExpectedPagesPerStudent);
+            Assert.Equal(s1.Id, b1.StudentId);
+            Assert.Equal(s2.Id, b2.StudentId);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ExpectedPagesPerStudent_Setter_IsUndoable()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "hw-undo-exp-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var path = Path.Combine(tempDir, "p1.png");
+            File.WriteAllText(path, "x");
+
+            var batch = HomeworkBatch.Create("应交页数撤销测试");
+            var cls = new HomeworkClass(Guid.NewGuid(), "八年级1班");
+            var s1 = new HomeworkStudent(Guid.NewGuid(), cls.Id, "001", "苏晚晴");
+            batch.LoadRoster([cls], [s1]);
+            Assert.True(batch.TryAddPage(path, HomeworkPageKind.Image, 1, "h1", 100, 100, out _, out _));
+
+            var vm = new BatchWorkspaceViewModel(batch);
+            Assert.Equal(1, batch.ExpectedPagesPerStudent);
+            Assert.False(vm.CanUndo);
+
+            vm.ExpectedPagesPerStudent = 3;
+
+            Assert.Equal(3, batch.ExpectedPagesPerStudent);
+            Assert.Equal(3m, vm.ExpectedPagesPerStudent);
+            Assert.True(vm.CanUndo);
+            Assert.Equal("设置应交页数", vm.UndoLabel);
+
+            // 设为同值不追加撤销步。
+            vm.ExpectedPagesPerStudent = 3;
+            Assert.Equal("设置应交页数", vm.UndoLabel);
+
+            vm.Undo();
+
+            Assert.Equal(1, batch.ExpectedPagesPerStudent);
+            Assert.Equal(1m, vm.ExpectedPagesPerStudent);
+            Assert.False(vm.CanUndo);
+            Assert.True(vm.CanRedo);
+
+            vm.Redo();
+
+            Assert.Equal(3, batch.ExpectedPagesPerStudent);
+            Assert.Equal(3m, vm.ExpectedPagesPerStudent);
+
+            // 越界值保持原值并通知属性回弹控件。
+            var notified = new List<string?>();
+            vm.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+            vm.ExpectedPagesPerStudent = 0;
+            Assert.Equal(3, batch.ExpectedPagesPerStudent);
+            Assert.Contains(nameof(BatchWorkspaceViewModel.ExpectedPagesPerStudent), notified);
+
+            // 非编辑态同样保持原值并通知属性回弹控件。
+            notified.Clear();
+            batch.Match(batch.Pages[0].Id, s1.Id);
+            batch.Commit();
+            vm.ExpectedPagesPerStudent = 5;
+            Assert.Equal(3, batch.ExpectedPagesPerStudent);
+            Assert.Contains(nameof(BatchWorkspaceViewModel.ExpectedPagesPerStudent), notified);
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir)) Directory.Delete(tempDir, recursive: true);
+        }
     }
 }

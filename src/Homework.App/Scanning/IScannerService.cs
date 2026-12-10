@@ -32,14 +32,20 @@ public interface IScannerService
     Task<ScanOutput> AcquireWithDriverUiAsync(CancellationToken token);
 }
 
+/// <summary>一次扫描或收件夹会话在启动时钉住的导入目标批次。</summary>
+public readonly record struct ScanImportTarget(bool CreateNewBatch, Guid? ExpectedBatchId);
+
 /// <summary>扫描件导入辑册的落点。由 HomeworkWindow 实现，扫描窗口不直接碰批次。</summary>
 public interface IScanImportSink
 {
     bool HasCurrentBatch { get; }
 
+    Guid? CurrentBatchId { get; }
+
     Task<ScanImportOutcome> ImportAsync(
         IReadOnlyList<string> paths,
         bool createNewBatch,
+        Guid? expectedBatchId,
         CancellationToken token);
 }
 

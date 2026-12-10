@@ -9,6 +9,7 @@
   <ItemGroup>
     <ProjectReference Include="..\TeachCraft.Core\TeachCraft.Core.csproj" />
     <ProjectReference Include="..\Homework.Core\Homework.Core.csproj" />
+    <ProjectReference Include="..\PaperCraft.Core\PaperCraft.Core.csproj" />
   </ItemGroup>
 
   <ItemGroup>

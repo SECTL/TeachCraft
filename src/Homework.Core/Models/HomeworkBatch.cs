@@ -177,6 +177,32 @@ public sealed class HomeworkBatch
         page.MatchSuggestion = null;
     }
 
+    /// <summary>
+    /// 人工改匹配 / 重新归属的专用入口：
+    /// 若页已归属同一学生，仅清理可能残留的 AI 匹配建议并返回 false；
+    /// 否则无条件清除旧的填涂识别与 AI 匹配建议（保留批改结果），写入新归属并返回原本是否已匹配。
+    /// </summary>
+    public bool Rematch(Guid pageId, Guid studentId)
+    {
+        EnsureEditing();
+        var page = FindPage(pageId) ?? throw new HomeworkException("找不到这一页，无法改匹配。");
+        if (!_students.Any(s => s.Id == studentId))
+            throw new HomeworkException("找不到该学生，无法匹配。");
+
+        if (page.StudentId == studentId)
+        {
+            if (page.MatchSuggestion is not null)
+                page.MatchSuggestion = null;
+            return false;
+        }
+
+        var wasMatched = page.StudentId is not null;
+        page.Recognition = null;
+        page.MatchSuggestion = null;
+        page.StudentId = studentId;
+        return wasMatched;
+    }
+
     /// <summary>删除一页并压紧 Index；UnknownLabel 不重编号。</summary>
     public void DeletePage(Guid pageId)
     {
@@ -268,11 +294,49 @@ public sealed class HomeworkBatch
         foreach (var page in _pages) page.Grading = null;
     }
 
-    /// <summary>设置批次级填涂区域；传 null 表示清除。</summary>
+    /// <summary>设置批次级填涂区域；传 null 表示清除。值变化时清空所有未设单页覆盖的页的识别结果。</summary>
     public void SetFillInRegion(NormalizedRect? region)
     {
         EnsureEditing();
+        if (FillInRegion == region) return;
         FillInRegion = region;
+        foreach (var page in _pages)
+        {
+            if (page.FillInRegionOverride is null)
+                page.Recognition = null;
+        }
+    }
+
+    /// <summary>设置或清除单页填涂区域覆盖；值变化时清空该页识别结果并返回 true。</summary>
+    public bool SetPageFillInRegionOverride(Guid pageId, NormalizedRect? region)
+    {
+        EnsureEditing();
+        var page = FindPage(pageId) ?? throw new HomeworkException("找不到这一页，无法设置单页识别区域。");
+        if (page.FillInRegionOverride == region) return false;
+        page.FillInRegionOverride = region;
+        page.Recognition = null;
+        return true;
+    }
+
+    /// <summary>清除批次级填涂区域与全部单页覆盖，并清空受影响页的识别结果；原本全为空时返回 false。</summary>
+    public bool ClearAllFillInRegions()
+    {
+        EnsureEditing();
+        var hadBatchRegion = FillInRegion is not null;
+        var hadAnyOverride = _pages.Any(p => p.FillInRegionOverride is not null);
+        if (!hadBatchRegion && !hadAnyOverride) return false;
+
+        foreach (var page in _pages)
+        {
+            var hasOverride = page.FillInRegionOverride is not null;
+            if (hasOverride)
+                page.FillInRegionOverride = null;
+            if (hasOverride || hadBatchRegion)
+                page.Recognition = null;
+        }
+
+        FillInRegion = null;
+        return true;
     }
 
     /// <summary>设置老师框选的姓名 / 学号区域（AI 匹配裁切用）；传 null 表示清除。坐标越界夹回 0..1。</summary>
@@ -290,13 +354,15 @@ public sealed class HomeworkBatch
         page.MatchSuggestion = suggestion;
     }
 
-    /// <summary>设置填涂列数；null 表示自动，显式值必须在 1 到 12 之间。</summary>
+    /// <summary>设置填涂列数；null 表示自动，显式值必须在 1 到 12 之间。值变化时清空全部页识别结果。</summary>
     public void SetFillInColumns(int? columns)
     {
         EnsureEditing();
         if (columns.HasValue && (columns.Value < FillInOptions.MinColumns || columns.Value > FillInOptions.MaxColumns))
             throw new HomeworkException($"填涂列数必须在 {FillInOptions.MinColumns} 到 {FillInOptions.MaxColumns} 之间。");
+        if (FillInColumns == columns) return;
         FillInColumns = columns;
+        foreach (var page in _pages) page.Recognition = null;
     }
 
     /// <summary>该页实际使用的填涂区域：单页覆盖优先于批次区域。</summary>
@@ -318,7 +384,7 @@ public sealed class HomeworkBatch
     }
 
     /// <summary>
-    /// 拍下当前页顺序、匹配、识别、批改结果与 AI 匹配建议，供撤销栈使用。
+    /// 拍下当前页顺序、匹配、识别、批改结果、AI 匹配建议与每人应交页数，供撤销栈使用。
     /// 外层字典每次新建；内层批改字典复用同一引用——快照按引用比较内层，深拷会产生假撤销步。
     /// </summary>
     public BatchEditSnapshot Capture()
@@ -335,12 +401,13 @@ public sealed class HomeworkBatch
             gradings[page.Id] = page.Grading;
             suggestions[page.Id] = page.MatchSuggestion;
         }
-        return new BatchEditSnapshot(order, matches, recognitions, gradings, suggestions);
+        return new BatchEditSnapshot(order, matches, recognitions, gradings, suggestions, ExpectedPagesPerStudent);
     }
 
     /// <summary>
-    /// 恢复页顺序、匹配、识别、批改结果与 AI 匹配建议。快照里的页 / 学生 Id 必须都还存在于本批次，
-    /// 否则拒绝；已删除的页仍保留在批次内，因此删除也可以撤销。各维结果按页写回（含 null）。
+    /// 恢复页顺序、匹配、识别、批改结果、AI 匹配建议与每人应交页数。快照里的页 / 学生 Id 必须都还存在于本批次，
+    /// 否则拒绝；已删除的页仍保留在批次内，因此删除也可以撤销。各维结果按页写回（含 null）；
+    /// 应交页数仅在快照显式携带合法值（1..99）时恢复，避免旧快照误改。
     /// </summary>
     public void Restore(BatchEditSnapshot snapshot)
     {
@@ -384,6 +451,8 @@ public sealed class HomeworkBatch
             page.MatchSuggestion =
                 snapshot.MatchSuggestions.TryGetValue(page.Id, out var suggestion) ? suggestion : null;
         }
+        if (snapshot.ExpectedPagesPerStudent is int expected and >= 1 and <= 99)
+            ExpectedPagesPerStudent = expected;
         Compact();
     }
 

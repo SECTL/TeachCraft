@@ -77,6 +77,38 @@ public sealed class ScanInboxWatcher : IDisposable
         _watcher.EnableRaisingEvents = false;
     }
 
+    /// <summary>清除指定文件已记录的去重状态，使被拒收或待补导的文件可以重新进入接收队列。</summary>
+    public void Forget(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        string fullPath;
+        try
+        {
+            fullPath = Path.GetFullPath(path);
+        }
+        catch
+        {
+            fullPath = path;
+        }
+
+        var prefix = fullPath + "|";
+        lock (_seenLock)
+        {
+            var removed = _seen.RemoveWhere(key =>
+                key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
+            if (removed == 0) return;
+
+            var count = _seenOrder.Count;
+            for (var i = 0; i < count; i++)
+            {
+                var entry = _seenOrder.Dequeue();
+                if (!entry.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    _seenOrder.Enqueue(entry);
+            }
+        }
+    }
+
     /// <summary>显式把文件夹里已有的文件排队导入；监听本身不会自动导入旧文件。</summary>
     public void EnqueueExistingFiles()
     {
@@ -137,11 +169,14 @@ public sealed class ScanInboxWatcher : IDisposable
 
     private async Task WaitAndRaiseAsync(string path)
     {
+        string? readyPath = null;
+        string? failedReason = null;
         try
         {
             var deadline = DateTime.UtcNow + _maxWait;
             long lastLength = -1;
             var stableChecks = 0;
+            var settled = false;
 
             while (!_disposed && DateTime.UtcNow < deadline)
             {
@@ -167,24 +202,29 @@ public sealed class ScanInboxWatcher : IDisposable
 
                 if (length > 0 && stableChecks >= 1 && CanOpenForRead(path))
                 {
+                    settled = true;
                     var key = SeenKey(path, length);
                     if (TryRememberSeen(key))
-                    {
-                        if (!_disposed) FileReady?.Invoke(path);
-                    }
-                    return;
+                        readyPath = path;
+                    break;
                 }
 
                 await Task.Delay(_settleDelay).ConfigureAwait(false);
             }
 
-            if (!_disposed && File.Exists(path))
-                FileFailed?.Invoke(path, "文件仍在写入或无法读取，稍后可点「导入现有文件」重试。");
+            if (!settled && !_disposed && File.Exists(path))
+                failedReason = "文件仍在写入或无法读取，稍后可点「导入现有文件」重试。";
         }
         finally
         {
             _pending.TryRemove(path, out _);
         }
+
+        if (_disposed) return;
+        if (readyPath is not null)
+            FileReady?.Invoke(readyPath);
+        else if (failedReason is not null)
+            FileFailed?.Invoke(path, failedReason);
     }
 
     private bool IsSeen(string key)

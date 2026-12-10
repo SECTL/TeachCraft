@@ -4,13 +4,14 @@ using Homework.Core.Recognition;
 namespace Homework.Core.Models;
 
 /// <summary>
-/// 一次编辑前后的整份快照：页顺序 + 每页匹配的学生 + 每页的识别结果 + 每页的批改结果 + AI 匹配建议。
+/// 一次编辑前后的整份快照：页顺序 + 每页匹配的学生 + 每页的识别结果 + 每页的批改结果 + AI 匹配建议 + 每人应交页数。
 /// <para>
 /// 这是 record，但默认的引用相等对 IReadOnlyList / IReadOnlyDictionary 不成立，
 /// 因此显式实现「序列相等 + 字典相等」，撤销栈的去重与内容比较都依赖它。
 /// 识别结果纳入快照后，只改识别元数据也能撤销 / 重做，且相同识别内容不会重复入栈。
 /// 批改结果同理：内层字典按引用比较，写入路径必须整份替换，Capture 只复制外层。
 /// AI 匹配建议同理：只改建议标记也能撤销 / 重做。
+/// 每人应交页数默认为 null，兼容历史 2/3/4/5 参构造；非空且在 1..99 时由 Restore 恢复。
 /// </para>
 /// </summary>
 public sealed record BatchEditSnapshot(
@@ -18,7 +19,8 @@ public sealed record BatchEditSnapshot(
     IReadOnlyDictionary<Guid, Guid?> Matches,
     IReadOnlyDictionary<Guid, PageRecognition?> Recognitions,
     IReadOnlyDictionary<Guid, IReadOnlyDictionary<string, GradingResult>?> Gradings,
-    IReadOnlyDictionary<Guid, PageMatchSuggestion?> MatchSuggestions)
+    IReadOnlyDictionary<Guid, PageMatchSuggestion?> MatchSuggestions,
+    int? ExpectedPagesPerStudent = null)
 {
     /// <summary>兼容只关心页序与匹配的调用方：识别与批改结果为空。</summary>
     private static readonly IReadOnlyDictionary<Guid, PageRecognition?> EmptyRecognitions =
@@ -31,7 +33,7 @@ public sealed record BatchEditSnapshot(
         new Dictionary<Guid, PageMatchSuggestion?>();
 
     public BatchEditSnapshot(IReadOnlyList<Guid> pageOrder, IReadOnlyDictionary<Guid, Guid?> matches)
-        : this(pageOrder, matches, EmptyRecognitions, EmptyGradings, EmptyMatchSuggestions)
+        : this(pageOrder, matches, EmptyRecognitions, EmptyGradings, EmptyMatchSuggestions, null)
     {
     }
 
@@ -39,7 +41,7 @@ public sealed record BatchEditSnapshot(
         IReadOnlyList<Guid> pageOrder,
         IReadOnlyDictionary<Guid, Guid?> matches,
         IReadOnlyDictionary<Guid, PageRecognition?> recognitions)
-        : this(pageOrder, matches, recognitions, EmptyGradings, EmptyMatchSuggestions)
+        : this(pageOrder, matches, recognitions, EmptyGradings, EmptyMatchSuggestions, null)
     {
     }
 
@@ -48,7 +50,17 @@ public sealed record BatchEditSnapshot(
         IReadOnlyDictionary<Guid, Guid?> matches,
         IReadOnlyDictionary<Guid, PageRecognition?> recognitions,
         IReadOnlyDictionary<Guid, IReadOnlyDictionary<string, GradingResult>?> gradings)
-        : this(pageOrder, matches, recognitions, gradings, EmptyMatchSuggestions)
+        : this(pageOrder, matches, recognitions, gradings, EmptyMatchSuggestions, null)
+    {
+    }
+
+    public BatchEditSnapshot(
+        IReadOnlyList<Guid> pageOrder,
+        IReadOnlyDictionary<Guid, Guid?> matches,
+        IReadOnlyDictionary<Guid, PageRecognition?> recognitions,
+        IReadOnlyDictionary<Guid, IReadOnlyDictionary<string, GradingResult>?> gradings,
+        IReadOnlyDictionary<Guid, PageMatchSuggestion?> matchSuggestions)
+        : this(pageOrder, matches, recognitions, gradings, matchSuggestions, null)
     {
     }
 
@@ -56,6 +68,7 @@ public sealed record BatchEditSnapshot(
     {
         if (other is null) return false;
         if (ReferenceEquals(this, other)) return true;
+        if (ExpectedPagesPerStudent != other.ExpectedPagesPerStudent) return false;
         if (!PageOrder.SequenceEqual(other.PageOrder)) return false;
         if (!DictionaryEquals(Matches, other.Matches)) return false;
         if (!DictionaryEquals(Recognitions, other.Recognitions)) return false;
@@ -72,6 +85,7 @@ public sealed record BatchEditSnapshot(
         hash.Add(DictionaryHash(Recognitions));
         hash.Add(DictionaryHash(Gradings));
         hash.Add(DictionaryHash(MatchSuggestions));
+        hash.Add(ExpectedPagesPerStudent);
         return hash.ToHashCode();
     }
 
