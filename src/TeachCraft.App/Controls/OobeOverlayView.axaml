@@ -14,62 +14,66 @@
         <Border Grid.Row="0" Classes="oobe-card card" MaxWidth="720"
                 VerticalAlignment="Center" HorizontalAlignment="Center"
                 CornerRadius="12" Padding="40,30,40,26">
-            <StackPanel Spacing="0">
+            <!-- 内容超出卡片时在卡片内部滚动：遮罩没有折叠规则，放不下也不能画到卡片外面去。 -->
+            <ScrollViewer x:Name="CardScroll" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="CardContent" Spacing="0">
 
-                <!-- 页眉：等宽小标 -->
-                <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Border Width="18" Height="1" Background="{StaticResource AccentBrush}"
-                            VerticalAlignment="Center" Opacity="0.8" />
-                    <TextBlock Text="{Binding CurrentStep.Eyebrow}" FontFamily="{StaticResource MonoFont}"
-                               FontSize="9.5" LetterSpacing="2.2" Foreground="{StaticResource MutedBrush}" />
+                    <!-- 页眉：等宽小标 -->
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Border Width="18" Height="1" Background="{StaticResource AccentBrush}"
+                                VerticalAlignment="Center" Opacity="0.8" />
+                        <TextBlock Text="{Binding CurrentStep.Eyebrow}" FontFamily="{StaticResource MonoFont}"
+                                   FontSize="9.5" LetterSpacing="2.2" Foreground="{StaticResource MutedBrush}" />
+                    </StackPanel>
+
+                    <!-- 标题 -->
+                    <TextBlock Text="{Binding CurrentStep.Title}" FontFamily="{StaticResource SerifFont}"
+                               FontSize="30" LetterSpacing="-0.4" Foreground="{StaticResource InkBrush}"
+                               TextWrapping="Wrap" Margin="0,12,0,0" />
+
+                    <!-- 导语 -->
+                    <TextBlock Text="{Binding CurrentStep.Lead}" FontSize="13.5" LineHeight="24"
+                               Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap"
+                               Margin="0,12,0,0" />
+
+                    <!-- 正文 -->
+                    <TextBlock Text="{Binding CurrentStep.Body}" FontSize="12.5" LineHeight="22"
+                               Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                               Margin="0,10,0,0" IsVisible="{Binding CurrentStep.Body, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
+                    <!-- 要点 -->
+                    <ItemsControl ItemsSource="{Binding CurrentStep.Bullets}" Margin="0,15,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,8">
+                                    <Border Grid.Column="0" Width="4" Height="4" CornerRadius="2"
+                                            Background="{StaticResource AccentBrush}" Margin="0,8,11,0"
+                                            VerticalAlignment="Top" />
+                                    <TextBlock Grid.Column="1" Text="{Binding}" FontSize="12.5" LineHeight="21"
+                                               Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- 第 4 页的可点击入口 -->
+                    <ItemsControl ItemsSource="{Binding CurrentStep.Actions}" Margin="0,14,0,0">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:OobeAction">
+                                <!-- 三个入口错开 60ms 出现：让「有三件事可以做」这个事实被看见，
+                                     而不是一次性砸出来。只动透明度与 6px 位移，不动布局。 -->
+                                <Button Classes="ghost oobe-action" Content="{Binding Label}" FontSize="12"
+                                        HorizontalAlignment="Left" Margin="0,0,0,7"
+                                        Tag="{Binding Kind}" Click="OnActionClick"
+                                        AttachedToVisualTree="OnActionAttached"
+                                        AutomationProperties.Name="{Binding Label}" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
                 </StackPanel>
-
-                <!-- 标题 -->
-                <TextBlock Text="{Binding CurrentStep.Title}" FontFamily="{StaticResource SerifFont}"
-                           FontSize="30" LetterSpacing="-0.4" Foreground="{StaticResource InkBrush}"
-                           TextWrapping="Wrap" Margin="0,12,0,0" />
-
-                <!-- 导语 -->
-                <TextBlock Text="{Binding CurrentStep.Lead}" FontSize="13.5" LineHeight="24"
-                           Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap"
-                           Margin="0,12,0,0" />
-
-                <!-- 正文 -->
-                <TextBlock Text="{Binding CurrentStep.Body}" FontSize="12.5" LineHeight="22"
-                           Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
-                           Margin="0,10,0,0" IsVisible="{Binding CurrentStep.Body, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-
-                <!-- 要点 -->
-                <ItemsControl ItemsSource="{Binding CurrentStep.Bullets}" Margin="0,15,0,0">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="x:String">
-                            <Grid ColumnDefinitions="Auto,*" Margin="0,0,0,8">
-                                <Border Grid.Column="0" Width="4" Height="4" CornerRadius="2"
-                                        Background="{StaticResource AccentBrush}" Margin="0,8,11,0"
-                                        VerticalAlignment="Top" />
-                                <TextBlock Grid.Column="1" Text="{Binding}" FontSize="12.5" LineHeight="21"
-                                           Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap" />
-                            </Grid>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-                <!-- 第 4 页的可点击入口 -->
-                <ItemsControl ItemsSource="{Binding CurrentStep.Actions}" Margin="0,14,0,0">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate x:DataType="vm:OobeAction">
-                            <!-- 三个入口错开 60ms 出现：让「有三件事可以做」这个事实被看见，
-                                 而不是一次性砸出来。只动透明度与 6px 位移，不动布局。 -->
-                            <Button Classes="ghost oobe-action" Content="{Binding Label}" FontSize="12"
-                                    HorizontalAlignment="Left" Margin="0,0,0,7"
-                                    Tag="{Binding Kind}" Click="OnActionClick"
-                                    AttachedToVisualTree="OnActionAttached"
-                                    AutomationProperties.Name="{Binding Label}" />
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-
-            </StackPanel>
+            </ScrollViewer>
         </Border>
 
         <!-- 操作条：跳过 / 进度轨 / 上一步 + 下一步 -->

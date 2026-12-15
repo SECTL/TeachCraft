@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>TeachCraft.Roster</RootNamespace>
+    <AssemblyName>TeachCraft.Roster</AssemblyName>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- xlsx / xls / csv 统一走 ExcelDataReader（与归位、辑册同一套读取口径）。
+         学号是文本格时原样保留；是数字格且套了 00000 这类补零格式时按格式补回前导零。 -->
+    <PackageReference Include="ExcelDataReader" Version="3.9.0" />
+    <PackageReference Include="ExcelDataReader.DataSet" Version="3.9.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- meta.json 的更新走本机输出事务：整份写完才原子替换，失败不破坏原文件。 -->
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TeachCraft.Tests" />
+  </ItemGroup>
+
+</Project>

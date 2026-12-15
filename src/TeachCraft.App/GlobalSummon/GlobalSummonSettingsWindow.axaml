@@ -1,0 +1,25 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TeachCraft.App.GlobalSummon"
+        x:Class="TeachCraft.App.GlobalSummon.GlobalSummonSettingsWindow"
+        Title="知微 · 全局唤起"
+        Width="480"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+
+    <Border Padding="24,20" Background="{StaticResource PaperBrush}">
+        <StackPanel Spacing="12">
+            <TextBlock Text="全局唤起" FontFamily="{StaticResource SerifFont}" FontSize="18"
+                       FontWeight="Medium" Foreground="{StaticResource InkBrush}" />
+            <!-- 设置中心与本窗口共用同一份内容本体：开关与组合键逻辑只有一套。 -->
+            <vm:GlobalSummonSettingsView x:Name="SettingsView" />
+
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <Button Classes="ghost" Content="完成" Click="OnCloseClick"
+                        AutomationProperties.Name="关闭设置窗口" />
+            </StackPanel>
+        </StackPanel>
+    </Border>
+</Window>

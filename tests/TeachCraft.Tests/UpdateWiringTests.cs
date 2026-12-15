@@ -49,23 +49,24 @@ public sealed class UpdateWiringTests
     }
 
     [Fact]
-    public void OpenUpdatePanel_IsMutuallyExclusiveWithOtherPanels()
+    public void OpenUpdateSettings_ClosesDrawersAndOpensTheUpdateSection()
     {
-        // 三个面板共用同一个抽屉；同时开两个会叠在一起。
+        // 设置页占主内容区：进设置页之前抽屉必须让位，否则分类导航会被盖住。
         var vm = new MainViewModel();
         vm.OpenProject();
         Assert.True(vm.IsProjectPanelOpen);
 
-        vm.OpenUpdatePanel();
+        vm.OpenSettings(SettingsSection.UpdateAbout);
 
-        Assert.True(vm.IsUpdatePanelOpen);
+        Assert.True(vm.Settings.IsOpen);
+        Assert.Equal(SettingsSection.UpdateAbout, vm.Settings.CurrentSection);
         Assert.False(vm.IsProjectPanelOpen);
         Assert.False(vm.IsToolPanelOpen);
-        Assert.True(vm.IsPanelOpen, "抽屉必须算作打开，否则整块不可见");
+        Assert.False(vm.IsPanelOpen);
     }
 
     [Fact]
-    public void OpenUpdatePanel_DoesNotGoOnline()
+    public void OpenUpdateSettings_DoesNotGoOnline()
     {
         // 打开页面只摆信息；联网必须由用户在页面里再点一次。
         // 注入一个会抛「真实网络请求」的服务：打开面板若联网，这里就会炸。
@@ -75,21 +76,21 @@ public sealed class UpdateWiringTests
             installInfo: new InstallInfo(InstallKind.InnoInstall, @"C:pp", "sc", "win-x64"),
             stateStore: new MemoryStateStore());
 
-        vm.OpenUpdatePanel();
+        vm.OpenSettings(SettingsSection.UpdateAbout);
 
-        Assert.True(vm.IsUpdatePanelOpen);
+        Assert.True(vm.Settings.IsOpen);
         Assert.False(vm.IsUpdateAvailable);
     }
 
     [Fact]
-    public void OpenUpdatePanel_DescribesWhichBuildIsInstalled()
+    public void OpenUpdateSettings_DescribesWhichBuildIsInstalled()
     {
         var vm = new MainViewModel(
             identity: BuildIdentity.Parse("1.17.0.fdd.win-x64"),
             installInfo: new InstallInfo(InstallKind.InnoInstall, @"C:pp", "fdd", "win-x64"),
             stateStore: new MemoryStateStore());
 
-        vm.OpenUpdatePanel();
+        vm.OpenSettings(SettingsSection.UpdateAbout);
 
         // 老师要能看出自己装的是哪一支，而不用懂 sc/fdd 这些词。
         Assert.Contains("安装包版本", vm.InstallDescription);
@@ -98,14 +99,14 @@ public sealed class UpdateWiringTests
     }
 
     [Fact]
-    public void ClosePanels_AlsoClosesUpdatePanel()
+    public void CloseSettings_LeavesNoSettingsPageOpen()
     {
         var vm = new MainViewModel();
-        vm.OpenUpdatePanel();
+        vm.OpenSettings(SettingsSection.UpdateAbout);
 
-        vm.ClosePanels();
+        vm.CloseSettings();
 
-        Assert.False(vm.IsUpdatePanelOpen);
+        Assert.False(vm.Settings.IsOpen);
         Assert.False(vm.IsPanelOpen);
     }
 

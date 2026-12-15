@@ -6,6 +6,7 @@ using ClosedXML.Excel;
 using SeatGrid.Core.Models;
 using SeatGrid.Core.Rendering;
 using SeatGrid.Core.Seating;
+using TeachCraft.IO;
 
 namespace SeatGrid.Core.Export;
 
@@ -19,7 +20,8 @@ public static class SeatChartExcelExporter
         string path,
         string sourcePath,
         ArrangeConstraints? constraints = null,
-        bool includeSettingsSheet = true)
+        bool includeSettingsSheet = true,
+        OutputTransactionOptions? transactionOptions = null)
     {
         SeatGridExportGuard.EnsureNotOverwritingSource(path, sourcePath);
         var settings = document.Settings;
@@ -230,10 +232,7 @@ public static class SeatChartExcelExporter
         if (!examSnapshot && constraints is { IsEmpty: false })
             SeatGridConfigIO.WriteConstraintSheet(workbook, constraints, students);
 
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-        workbook.SaveAs(path);
+        AtomicExport.Write(path, sourcePath, staged => workbook.SaveAs(staged), transactionOptions);
     }
 
     /// <summary>

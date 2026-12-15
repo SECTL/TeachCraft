@@ -14,7 +14,7 @@ public sealed class WeavePdfExporter
         {
             WeaveExportSupport.Prepare(project, path);
             var png = new WeaveImageRenderer().RenderClassPng(project, classId, 3);
-            WritePdf(png, path);
+            WeaveOutput.Write(path, [project.SourceFile], "导入的课表文件", staged => WritePdf(png, staged));
         }
         catch (GradeWeaveException)
         {
@@ -32,7 +32,7 @@ public sealed class WeavePdfExporter
         {
             WeaveExportSupport.Prepare(project, path);
             var png = new WeaveImageRenderer().RenderTeacherPng(project, teacherId, 3);
-            WritePdf(png, path);
+            WeaveOutput.Write(path, [project.SourceFile], "导入的课表文件", staged => WritePdf(png, staged));
         }
         catch (GradeWeaveException)
         {

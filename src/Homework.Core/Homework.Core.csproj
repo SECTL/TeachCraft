@@ -23,6 +23,12 @@
     <ProjectReference Include="..\TeachCraft.Core\TeachCraft.Core.csproj" />
   </ItemGroup>
 
+  <!-- 多文件归档走本机输出事务：整份归档先写暂存区，全部成功才一次性发布。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster\TeachCraft.Roster.csproj" />
+  </ItemGroup>
+
   <ItemGroup>
     <InternalsVisibleTo Include="TeachCraft.Tests" />
   </ItemGroup>

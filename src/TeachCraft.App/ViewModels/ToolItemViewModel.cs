@@ -22,6 +22,8 @@ public partial class ToolItemViewModel : ObservableObject
     public string CategoryLabel { get; }
     public string CategoryEn { get; }
     public string Glyph { get; }
+    public string IoBadge { get; }
+    public string IconPathData { get; }
     public string InputText { get; }
     public string OutputText { get; }
 
@@ -103,6 +105,8 @@ public partial class ToolItemViewModel : ObservableObject
             _ => "FILE / PDF",
         };
         Glyph = glyph;
+        IoBadge = ResolveIoBadge(kind);
+        IconPathData = ResolveIconPath(kind);
         InputText = inputText;
         OutputText = outputText;
         Formats = formats?.ToArray() ?? Array.Empty<string>();
@@ -580,4 +584,42 @@ public partial class ToolItemViewModel : ObservableObject
     }
 
     private static int? ToInt(decimal? value) => value is > 0 ? (int)Math.Round(value.Value) : null;
+
+    private static string ResolveIoBadge(ToolKind kind) => kind switch
+    {
+        ToolKind.ImageConvert => "PNG ↔ JPG / WebP",
+        ToolKind.ImageResize => "像素 / 百分比",
+        ToolKind.ImageCompress => "画质 40–100",
+        ToolKind.ImageWatermark => "五档落点",
+        ToolKind.PdfToWord => "PDF → DOCX",
+        ToolKind.WordToPdf => "DOCX → A4 PDF",
+        ToolKind.ImagesToPdf => "多图 → PDF",
+        ToolKind.PdfToImages => "PDF → 逐页 PNG",
+        ToolKind.PdfMerge => "多份 PDF → 1",
+        ToolKind.PdfSplit => "页码提取",
+        ToolKind.RosterCompare => "两份名单核对",
+        ToolKind.ExcelClassSplit => "XLSX → 按班分表",
+        ToolKind.ExamPaperLayout => "2 合 1 / 小册子",
+        ToolKind.CertificateBatch => "底图 + 名单 → PDF",
+        _ => string.Empty,
+    };
+
+    private static string ResolveIconPath(ToolKind kind) => kind switch
+    {
+        ToolKind.ImageConvert => "M 2.2,2.8 H 10 V 10.6 H 2.2 Z M 8,7.4 H 15.8 V 15.2 H 8 Z M 12.5,3.4 H 15 V 5.9 M 15,3.4 L 12.4,6",
+        ToolKind.ImageResize => "M 2.5,2.5 H 15.5 V 15.5 H 2.5 Z M 10.5,5.5 H 12.5 V 7.5 M 7.5,12.5 H 5.5 V 10.5 M 12.5,5.5 L 5.5,12.5",
+        ToolKind.ImageCompress => "M 3,6.5 H 7 V 2.5 M 15,6.5 H 11 V 2.5 M 3,11.5 H 7 V 15.5 M 15,11.5 H 11 V 15.5",
+        ToolKind.ImageWatermark => "M 2.5,3 H 15.5 V 15 H 2.5 Z M 5.5,11.5 L 12.5,6.5 M 6.2,7.2 H 8.4 M 9.8,11.4 H 12.4",
+        ToolKind.PdfToWord => "M 3.2,2.5 H 9 L 12,5.5 V 15.5 H 3.2 Z M 10.5,11.5 H 15.5 M 13.5,9.5 L 15.5,11.5 L 13.5,13.5 M 5.5,7.5 H 9.5 M 5.5,10 H 8.5",
+        ToolKind.WordToPdf => "M 4,2.5 H 10.5 L 14,6 V 15.5 H 4 Z M 10.5,2.5 V 6 H 14 M 6.5,9.2 H 11.5 M 6.5,12 H 10",
+        ToolKind.ImagesToPdf => "M 2.5,4.5 H 12 V 15 H 2.5 Z M 6,4.5 V 2 H 15.5 V 12.5 H 12 M 4.2,12.2 L 6.5,9.9 L 8.2,11.5 L 9.7,10 L 11,11.4",
+        ToolKind.PdfToImages => "M 2.5,2.5 H 8 V 8 H 2.5 Z M 10,2.5 H 15.5 V 8 H 10 Z M 2.5,10 H 8 V 15.5 H 2.5 Z M 10,10 H 15.5 V 15.5 H 10 Z",
+        ToolKind.PdfMerge => "M 4,3 V 7.5 L 9,11 L 14,7.5 V 3 M 9,11 V 15.5 M 6.8,13.3 L 9,15.5 L 11.2,13.3",
+        ToolKind.PdfSplit => "M 2.5,3 H 7.7 V 15 H 2.5 Z M 10.3,3 H 15.5 V 15 H 10.3 Z M 9,2 V 4.2 M 9,6.5 V 8.7 M 9,11 V 13.2 M 9,15 V 16.2",
+        ToolKind.RosterCompare => "M 3,4.8 H 8 M 3,9 H 8 M 3,13.2 H 7 M 10.5,5 L 12,6.5 L 15,3.5 M 10.5,10.5 L 14.5,14.5 M 14.5,10.5 L 10.5,14.5",
+        ToolKind.ExcelClassSplit => "M 2.5,2.5 H 15.5 V 7.5 H 2.5 Z M 9,7.5 V 10.5 M 4.5,10.5 H 13.5 M 4.5,10.5 V 12.5 M 9,10.5 V 12.5 M 13.5,10.5 V 12.5 M 2.5,12.5 H 6.5 V 15.5 H 2.5 Z M 7,12.5 H 11 V 15.5 H 7 Z M 11.5,12.5 H 15.5 V 15.5 H 11.5 Z",
+        ToolKind.ExamPaperLayout => "M 2,3.5 H 16 V 14.5 H 2 Z M 9,3.5 V 14.5 M 4.2,6.8 H 6.8 M 4.2,9.2 H 6.8 M 11.2,6.8 H 13.8 M 11.2,9.2 H 13.8",
+        ToolKind.CertificateBatch => "M 2.2,3 H 15.8 V 12.8 H 2.2 Z M 9.8,10.2 A 2,2 0 1 1 13.8,10.2 A 2,2 0 1 1 9.8,10.2 M 10.8,12.2 V 15.5 L 11.8,14.7 L 12.8,15.5 V 12.2 M 4.8,6.5 H 9.3 M 4.8,9 H 7.8",
+        _ => "M 3,3 H 15 V 15 H 3 Z",
+    };
 }

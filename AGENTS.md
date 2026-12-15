@@ -6,7 +6,7 @@
 
 ## 一、项目定位
 
-「知微」是面向教师的本地工具箱：14 件图片 / PDF / 表格小工具，加上「分晓 · GradeStrip」成绩条生成器、「归位 · SeatGrid」座位表生成器、「时序 · ClassBlock」课程表生成器、「织序 · GradeWeave」全年级课表编排器、「竞名 · MeetRoster」运动会报名与赛程与「辑册 · WorkFolio」扫描作业归档，共 6 件常备应用，统一使用分晓的纸墨设计语言与本地优先原则。技术栈为 **C# / .NET 10 + Avalonia 12**，所有文件处理在本机完成。联网只有四处、都由用户明确开启：①点「检查更新」读取版本号（GitHub Releases，或用户选定的 SECTL 镜像）；②在「账号与云同步」里主动登录 SECTL 后，手动发布 / 拉取共享名单与关联座位表（云存档也归这一条：当前服务不支持云端存试卷，改为导出到老师选择的本机文件夹，导出过程不经过网络）；③主动开启「启用 SECTL 集控」后以设备身份保持一条 WebSocket 长连接接收大屏展示指令与只读摘要查询（不传学生姓名、学号与成绩）；④在作业窗口里显式发起「AI 批改」时，只把裁剪后的题目区域发给模型；显式发起「AI 匹配」时，只把老师框选的姓名/学号区域发给模型。整页不会被上传，也不新增第五处联网。四处默认关闭，关闭时不建立连接、不发送任何文件；云同步不做心跳、不上传原始文件；归位座位表另有可选的「自动同步」（默认关闭、事件触发、无定时器）。
+「知微」是面向教师的本地工具箱：14 件图片 / PDF / 表格小工具，加上「分晓 · GradeStrip」成绩条生成器、「归位 · SeatGrid」座位表生成器、「时序 · ClassBlock」课程表生成器、「织序 · GradeWeave」全年级课表编排器、「竞名 · MeetRoster」运动会报名与赛程、「辑册 · WorkFolio」扫描作业归档、「成卷 · PaperCraft」组卷衔接与试卷精排与「制式 · FormLedger」班级表格模板，共 8 件常备应用，统一使用分晓的纸墨设计语言与本地优先原则。技术栈为 **C# / .NET 10 + Avalonia 12**，所有文件处理在本机完成。联网只有五处、都由用户明确开启：①点「检查更新」读取版本号（GitHub Releases，或用户选定的 SECTL 镜像）；②在「账号与云同步」里主动登录 SECTL 后，手动发布 / 拉取共享名单与关联座位表（云存档也归这一条：当前服务不支持云端存试卷，改为导出到老师选择的本机文件夹，导出过程不经过网络）；③主动开启「启用 SECTL 集控」后以设备身份保持一条 WebSocket 长连接接收大屏展示指令与只读摘要查询（不传学生姓名、学号与成绩）；④在作业窗口里显式发起「AI 批改」时，只把裁剪后的题目区域发给模型；显式发起「AI 匹配」时，只把老师框选的姓名/学号区域发给模型，整页不会被上传；⑤「Agent 模型连接」——在 Agent 设置里显式开启「启用模型连接」并保存接口地址、模型与密钥后，本地命令之外的输入会连同近期历史消息发给你配置的模型服务；默认关闭，不开启就不建立连接，可选勾选「连同常驻记忆与未完成任务一起发送」（不勾选时仅发送历史对话且阻断记忆/待办工具读取），默认不勾。五处默认关闭，关闭时不建立连接、不发送任何文件；云同步不做心跳、不上传原始文件；归位座位表另有可选的「自动同步」（默认关闭、事件触发、无定时器）。
 
 ---
 
@@ -41,7 +41,9 @@ $$\text{v}\{Major\}.\{Minor\}.\{Patch\}[-\text{preview}.\{RunNumber\}]$$
 
 ### 3. 晋级规则
 
-当前基线：`1.49.0`（唯一版本源仍是 `Directory.Build.props`）。本轮按新功能升 Minor：新增「安全设置与多窗口只读锁定」（侧栏「安全」面板、可配无操作时长、窗口内纸墨过渡动画、默认清晰只读 + 可选内容遮蔽、Windows Hello / PIN / Windows 登录本机验证解锁，不新增第五处联网），集成成卷 · PaperCraft「智学网 1:1 答题卡 / 对话式 AI 改卷助手 / WorkBuddy MCP 6 项协同工具」、辑册操作顺序守卫与完整撤销、试卷排版封面内侧留白，并汇总上一轮 `1.48.0` 性能加固成果（`tests/TeachCraft.PerfBench` 32 项、排查清单见 `.memory/17-性能优化.md`，`baseline_results.{json,md}` 仍锁定在未改动基线、不得改写）。`1.47.0` 的 WorkBuddy MCP 与 `1.48.0` 的成卷 · PaperCraft / 辑册作文与答题卡见 `.memory/README.md` 与 `.memory/05`。
+当前基线：`1.54.0`（唯一版本源仍是 `Directory.Build.props`）。本轮按新功能升 Minor：新增「本机班级名单库」（`src/TeachCraft.Roster` + `src/TeachCraft.Roster.App`，见第十七节与 `.memory/22-本机名单库.md`）。本轮按新功能升 Minor：在主界面 WorkBuddy 之上新增「知微 Agent」本机工作台（`src/TeachCraft.App/Agent/`，1320×880 大窗口、多会话、长期记忆库与任务清单、9 条本地命令与「打开应用」，存储落在 `%LOCALAPPDATA%\TeachCraft\Agent\workspace.json`；默认不调用模型、不发起网络请求，只有用户在 Agent 设置里显式开启并配齐接口地址、模型与密钥后，认不出的输入才会发给所配置的模型服务（第五处联网，默认关闭），与辑册内的批改 Agent 完全分开）。上一版 `1.51.0` 将「制式 · FormLedger」内置模板扩充至 20 张；`1.50.0` 新增第 8 件常备应用及首次引导矮窗口版式修复。详见 `.memory/20-主界面Agent.md`、`.memory/18-制式表格.md` 与 `.memory/07-验证与测试资产.md`。
+
+上一版基线（`1.49.0`）：新增「安全设置与多窗口只读锁定」（侧栏「安全」面板、可配无操作时长、窗口内纸墨过渡动画、默认清晰只读 + 可选内容遮蔽、Windows Hello / PIN / Windows 登录及 macOS LocalAuthentication 触控 ID / Apple Watch / 登录密码本机验证解锁，不新增第五处联网），集成成卷 · PaperCraft「智学网 1:1 答题卡 / 对话式 AI 改卷助手 / WorkBuddy MCP 6 项协同工具」、辑册操作顺序守卫与完整撤销、试卷排版封面内侧留白，并汇总上一轮 `1.48.0` 性能加固成果（`tests/TeachCraft.PerfBench` 32 项、排查清单见 `.memory/17-性能优化.md`，`baseline_results.{json,md}` 仍锁定在未改动基线、不得改写）。`1.47.0` 的 WorkBuddy MCP 与 `1.48.0` 的成卷 · PaperCraft / 辑册作文与答题卡见 `.memory/README.md` 与 `.memory/05`。
 
 上一版基线（`1.46.0`）：完成 SECTL 集控中心接入（`platform: "teachcraft"`、v4 协议、默认关闭、侧栏「集控」面板、双因子配对码与已登录 SECTL 账号双通道接入、班级树/占班/座签几何只读查询、8 条大屏展示与只读摘要指令），按新功能升 Minor。契约与实现记录见 `.memory/16-SECTL集控接入.md`。
 
@@ -75,9 +77,9 @@ $$\text{v}\{Major\}.\{Minor\}.\{Patch\}[-\text{preview}.\{RunNumber\}]$$
 
 工作流：`.github/workflows/release-draft.yml`
 
-本节测试数量以 1.46.0 仓库加固验证为当前基线：本轮全量 **2070 项**（`TeachCraft.Tests` **1785 项**（含单实例信号 5 项全过 / 非单实例 1780 项）+ `GradeStrip.Tests` **110 项** + `GradeWeave.Tests` **175 项**）全部通过，`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误。1.45.0 的 2006 项（非单实例）/ 2011 项（全量）、1.44.0 的 1640 项（非单实例）/ 1645 项（全量）、1.43.0 的 1615 项、1.42.0 的 1557 项与 1.41.0 的 1433 项作为历史保留。
+本节测试数量以 1.52.0 实测为当前基线：全量 **3133 项**（`TeachCraft.Tests` **2840 项**（含单实例信号 5 项全过 / 非单实例 2835 项）+ `GradeStrip.Tests` **111 项** + `GradeWeave.Tests` **182 项**）全部通过，`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误。1.50.0 的 3082 项（非单实例 3077 项）、1.48.0 的 2800 项（非单实例 2795 项）、1.46.0 的 2070 项、1.45.0 的 2006 项（非单实例）/ 2011 项（全量）、1.44.0 的 1640 项（非单实例）/ 1645 项（全量）、1.43.0 的 1615 项、1.42.0 的 1557 项与 1.41.0 的 1433 项作为历史保留。
 
-1. **测试**：`windows-latest` 上依次运行 `dotnet test tests/GradeStrip.Tests/GradeStrip.Tests.csproj -c Release`（110 项，分晓导入 / 报表 / 成绩文本与并列竞争排名 / 导出回归 / Core 导出守卫）、`dotnet test tests/TeachCraft.Tests/TeachCraft.Tests.csproj -c Release`（1785 项，工具箱、时序模板与日块右界、竞名报名/赛程/秩序册/名单导入导出端到端与导出设置、工具说明展开、检查更新页与镜像回退与下载速度、发布身份与版本脚本、归位考场导出与座号、全样式撤销重做与考场快照交叉、清空画布回归、奖状生成、作业整理批次 / 名单 / 拆页 / 导出 / 视图模型 / 应交页数与撤回、填涂识别 / 模板 / 选区、扫描任务 / WIA 映射 / 收件监听 / 扫描能力、SECTL 集控双通道配对与摘要脱敏/看门狗回归）与 `dotnet test tests/GradeWeave.Tests/GradeWeave.Tests.csproj -c Release`（175 项，织序自动保存守卫 / 作息时间表 / 导入与拖拽确认 / 编排 / 活动 / 走班与孤儿课 / 手动放课 / 锁课 / 冲突聚合台 / 教师名单与分工五视角 / 导出设置与三样式 / 希沃模板导出 / xls 导入 / 导出 / 工程往返 / 岗位匹配回归），失败则阻止发布。数量为 2026-11-26 `1.46.0` 加固后本地 Release 实测基线，合计 2070 项全部通过（单实例信号 5 项全过；若本机另有常驻 Debug 实例运行，按既有口径 `--filter "FullyQualifiedName!~SingleInstanceSignalTests"` 排除单实例信号为 2065 项全过）。
+1. **测试**：`windows-latest` 上依次运行 `dotnet test tests/GradeStrip.Tests/GradeStrip.Tests.csproj -c Release`（111 项，分晓导入 / 报表 / 成绩文本与并列竞争排名 / 导出回归 / Core 导出守卫）、`dotnet test tests/TeachCraft.Tests/TeachCraft.Tests.csproj -c Release`（2840 项，工具箱、时序模板与日块右界、竞名报名/赛程/秩序册/名单导入导出端到端与导出设置、工具说明展开、检查更新页与镜像回退与下载速度、发布身份与版本脚本、归位考场导出与座号、全样式撤销重做与考场快照交叉、清空画布回归、奖状生成、作业整理批次 / 名单 / 拆页 / 导出 / 视图模型 / 应交页数与撤回、填涂识别 / 模板 / 选区、扫描任务 / WIA 映射 / 收件监听 / 扫描能力、SECTL 集控双通道配对与摘要脱敏/看门狗回归、制式模板 / 表格构建 / 分页与 PDF 渲染 / Excel 导出 / 名单导入 / 工作区落盘 / 视图模型 / 工具箱接线、主界面 Agent 工作区 / 命令 / 视图模型、引导版式护栏）与 `dotnet test tests/GradeWeave.Tests/GradeWeave.Tests.csproj -c Release`（182 项，织序自动保存守卫 / 作息时间表 / 导入与拖拽确认 / 编排 / 活动 / 走班与孤儿课 / 手动放课 / 锁课 / 冲突聚合台 / 教师名单与分工五视角 / 导出设置与三样式 / 希沃模板导出 / xls 导入 / 导出 / 工程往返 / 岗位匹配回归），失败则阻止发布。数量为 2026-12-14 `1.52.0` 本地 Release 实测基线，合计 3133 项全部通过（单实例信号 5 项全过；若本机另有常驻 Debug 实例运行，按既有口径 `--filter "FullyQualifiedName!~SingleInstanceSignalTests"` 排除单实例信号为 3128 项）。
 2. **构建矩阵**：7 个 RID × 2 种部署模式 = 14 个包。
 
 | RID | 运行器 | 产物 |
@@ -116,12 +118,14 @@ chmod +x bundle/macos/build-dmg.sh
 
 ## 四、仓库结构
 
-下列测试数量为 `1.42.0` 本轮实测基线。
+下列测试数量为 `1.52.0` 本轮实测基线。
 
 ```
 TeachCraft.slnx
 Directory.Build.props        # 版本号唯一来源
-src/TeachCraft.App           # Avalonia 桌面端（工具箱壳 + 六只常备应用入口 + 账号面板）
+src/TeachCraft.App           # Avalonia 桌面端（工具箱壳 + 八只常备应用入口 + 账号面板）
+src/TeachCraft.App/Agent     # 主界面「知微 Agent」本机工作台（会话 / 记忆 / 任务 / 本地命令，默认不调用模型、不发起网络请求；显式开启模型连接后才联网）
+src/TeachCraft.Core/Agent    # Agent 工作区模型、原子存储与本地命令解析（纯函数，不引用 Avalonia）
 src/TeachCraft.App/Cloud     # 账号与云同步宿主桥接（接口实现、面板接线、走查注入）
 src/TeachCraft.Core          # 图片 / PDF 处理引擎
 src/TeachCraft.Core/Cloud    # SECTL OAuth / 云 KV / 共享名单文档与投影（不引用 Avalonia）
@@ -141,9 +145,13 @@ src/Homework.App             # 辑册 · WorkFolio 窗口（批次列表、三�
 src/Homework.App/Cloud       # 辑册共享名单拉取适配器
 src/Homework.Core            # 作业页 / 名单导入、批次与撤销、命名与路径保护、四种导出、填涂检测 / 学号解析 / 模板渲染、扫描设置 / 收件监听 / 偏好、扫描能力
 src/Homework.Core/Roster/SharedRosterImport.cs  # 共享名单拉取与多班合并（只拉取、不上传）
-tests/GradeStrip.Tests       # xUnit 测试（108 项，分晓导入 / 报表 / 导出回归 + 合成 fixtures）
-tests/GradeWeave.Tests       # xUnit 测试（168 项，织序自动保存 / 作息时间表 / 导入 / 编排 / 活动 / 走班 / 手动放课 / 锁课 / 冲突聚合台 / 教师名单与分工五视角 / 导出设置与三样式 / 希沃模板导出 / xls 导入 / 导出 / 工程往返 / 岗位匹配回归 + 合成 fixtures）
-tests/TeachCraft.Tests       # xUnit 测试（1730 项，工具箱、时序模板、竞名报名/赛程/秩序册/名单导入导出端到端与导出设置、工具说明展开与检查更新页、归位考场导出与座号、撤销重做与清空画布回归、奖状生成、辑册批次 / 名单 / 拆页 / 导出 / 视图模型 / 应交页数与撤回、填涂识别 / 模板 / 选区、扫描任务 / WIA 映射 / 收件监听 / 扫描能力）
+src/PaperCraft.App           # 成卷 · PaperCraft 窗口（试卷导入、版面精排、答题卡、导出）
+src/PaperCraft.Core          # 试卷解析、版面渲染、答题卡生成与导出
+src/FormLedger.App           # 制式 · FormLedger 窗口（模板库、名单、表格设置、打印预览、导出）
+src/FormLedger.Core          # 模板目录、表格构建与分页、名单识别（复用归位）、Excel / PDF 导出、工作区落盘
+tests/GradeStrip.Tests       # xUnit 测试（111 项，分晓导入 / 报表 / 导出回归 + 合成 fixtures）
+tests/GradeWeave.Tests       # xUnit 测试（182 项，织序自动保存 / 作息时间表 / 导入 / 编排 / 活动 / 走班 / 手动放课 / 锁课 / 冲突聚合台 / 教师名单与分工五视角 / 导出设置与三样式 / 希沃模板导出 / xls 导入 / 导出 / 工程往返 / 岗位匹配回归 + 合成 fixtures）
+tests/TeachCraft.Tests       # xUnit 测试（2840 项，工具箱、时序模板、竞名报名/赛程/秩序册/名单导入导出端到端与导出设置、工具说明展开与检查更新页、归位考场导出与座号、撤销重做与清空画布回归、奖状生成、辑册批次 / 名单 / 拆页 / 导出 / 视图模型 / 应交页数与撤回、填涂识别 / 模板 / 选区、扫描任务 / WIA 映射 / 收件监听 / 扫描能力、制式模板 / 表格构建 / 分页 / Excel 与 PDF 导出 / 名单导入 / 工作区落盘 / 视图模型 / 接线、主界面 Agent 工作区 / 命令 / 视图模型）
                              # 1.45.0 新增云相关测试：SectlOAuthClientTests / LoopbackOAuthReceiverTests / SectlTokenStoreTests / SectlCloudKvClientTests / SectlCloudDocumentStoreTests / SharedRosterDocumentTests / SharedRosterProjectionTests / SharedRosterStoreTests / SharedRosterValidatorTests / SectlAccountServiceTests / AccountViewModelTests / AccountWiringTests / CloudWiringTests / CloudSyncSettingsTests / CloudGuardFixtures / FakeSectlApiHandler / MemoryDocumentStore / ShellBrowserLauncherTests / DesktopAccountSignInFlowTests / SeatGridCloudMapperTests / SeatGridCloudViewModelTests / SeatGridRosterBridgeMapperTests / SeatGridRosterProjectionTests / HomeworkSharedRosterImportTests / HomeworkRosterBridgeTests / HomeworkRosterPickerTests
 installer                    # Inno Setup 脚本与中文语言文件
 bundle/macos                 # Info.plist / Entitlements / DMG 脚本
@@ -219,7 +227,7 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 
 1. **语言**：界面中文，工具 ID 用等宽拉丁（`image-convert` 等）；异常消息面向老师，必须是可读中文。**所有面向用户的报错必须经 `ErrorText.Describe(ex, "动作")` 或固定中文句，不得拼接 `ex.Message` / `ex.ToString()` / 英文异常类型；`UserFacingErrorTextTests` 守护。**
 2. **设计语言**：沿用分晓的 Anthropic 纸墨色板（`#FAF9F5` / `#141413` / `#D97757`）、Anthropic Serif + Mono 字体、1px 细边白卡、无阴影、0.12–0.32s 克制动效。
-3. **本地优先**：不得加入遥测与使用统计；账号只做可选的 SECTL OAuth 身份，不自建账号密码体系。联网只允许四处，且都必须由用户明确开启：①「检查更新」读取版本号——GitHub Releases 或 SECTL 镜像；②「账号与云同步」——用户主动登录 SECTL 后，手动发布 / 拉取共享名单与关联座位表；云存档也归这一条，当前服务不支持云端存试卷，降级为导出到老师选择的本机文件夹，导出过程不经过网络；③「接入 SECTL 集控」——用户在设置里主动开启后，以设备身份与集控 Hub 保持长连接、上报班级与运行状态并接收指令；④「AI 批改」——用户在作业窗口显式发起后，只把裁剪后的题目区域发给模型；「AI 匹配」共用这一条路径，只把老师框选的姓名/学号区域发给模型。整页不会被上传，也不新增第五处联网。**四处默认关闭**，关闭时不建立任何常驻连接、不上传任何文件；云同步不做心跳、不上传原始文件；唯一的自动同步是归位座位表的可选开关（默认关闭、事件触发、无定时器、设置里可见可关）。任何新增联网行为都必须同时在设置里可见、可关，并在 `LocalFirstCopyTests` 里补一条守护。
+3. **本地优先**：不得加入遥测与使用统计；账号只做可选的 SECTL OAuth 身份，不自建账号密码体系。联网只允许五处，且都必须由用户明确开启：①「检查更新」读取版本号——GitHub Releases 或 SECTL 镜像；②「账号与云同步」——用户主动登录 SECTL 后，手动发布 / 拉取共享名单与关联座位表；云存档也归这一条，当前服务不支持云端存试卷，降级为导出到老师选择的本机文件夹，导出过程不经过网络；③「接入 SECTL 集控」——用户在设置里主动开启后，以设备身份与集控 Hub 保持长连接、上报班级与运行状态并接收指令；④「AI 批改」——用户在作业窗口显式发起后，只把裁剪后的题目区域发给模型；「AI 匹配」共用这一条路径，只把老师框选的姓名/学号区域发给模型，整页不会被上传；⑤「Agent 模型连接」——用户在 Agent 设置里显式开启「启用模型连接」并保存接口地址、模型与密钥后，认不出的输入会连同最近几轮对话发给所配置的模型服务，默认关闭、不开启就不建立连接。**五处默认关闭**，关闭时不建立任何常驻连接、不上传任何文件；云同步不做心跳、不上传原始文件；唯一的自动同步是归位座位表的可选开关（默认关闭、事件触发、无定时器、设置里可见可关）。任何新增联网行为都必须同时在设置里可见、可关，并在 `LocalFirstCopyTests` 里补一条守护。
 4. **工具定义**：工具 ID 与顺序是稳定契约，变更需升 Minor 以上并同步 `.memory/03-功能与工具面板.md`。
 5. **异步**：所有文件处理走 `Task.Run`，UI 线程只做选择与展示；`Progress<int>` 仅在长任务（PDF 转图片）上报进度。
 6. **错误处理**：预期内失败抛 `ToolboxException`（中文、可操作）；未知异常统一包装为「处理失败：…」并写入状态栏。
@@ -232,15 +240,17 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 13. **辑册扫描任务**（1.43.0，`homework`）：两条接收路径共用同一个导入落点。Windows 直接扫描走 WIA（`WIA.DeviceManager`，后台 STA 线程；平板 / 输稿器单面 / 双面，A4 / A3 / B5 / 8K / 16K / 自动，200 / 300 / 600 dpi，黑白 / 灰度 / 彩色，全部 / 仅第 1 页；逐页 PNG，失败回退 JPEG；输稿器最多 100 页；需要安装扫描仪 WIA 驱动）。其他平台走收件文件夹：`ScanInboxWatcher` 只在文件大小稳定且可读时通知，过滤 `~$` / `.tmp` / `.crdownload` / `Thumbs.db`，同一文件不重复导入，旧文件只由「导入现有文件」显式处理。两条路都经 `IScanImportSink` 导入当前批次或新建批次；扫描文件保存到 `%LOCALAPPDATA%\TeachCraft\Homework\Scans`，偏好保存到 `%LOCALAPPDATA%\TeachCraft\Homework\scan-task.json`；不新增联网，不引入 TWAIN，直接扫描只在 Windows 可用，其他平台明确引导到收件文件夹。界面为原创 `ScanTaskWindow`（纸墨卡片、直接扫描 / 收件文件夹两个页签、接收记录与错误行），不照抄 Windows 传真和扫描。
 14. **扫描驱动能力**（1.44.0，`homework`）：扫描选项不再硬编码。`ScannerCapabilities` + `WiaCapabilityReader` 读取 WIA `3086` / `3088`、`6146`、`6147` / `6148`、`3097`、`3096`；界面只显示驱动报告的来源 / 尺寸 / 分辨率 / 色彩，未报告时用保守默认值并提示；8K/16K 不在 A 中显示（WIA 无标准枚举），需要 B 或收件文件夹 / ScanGear 2；分辨率允许 75–1200，`ScanSettings.NormalizedForDriver()` 只做范围保护。C（TWAIN）待决策见 `.memory/14-扫描驱动能力与TWAIN待决策.md`；C 只做 Windows x64、成本高。
 
+15. **制式表格**（1.50.0 起，`formledger`）：模板是「列定义 + 行来源」的数据描述（`FormTemplateCatalog`），新增模板只加一条、不动引擎；1.51.0 起内置 20 张，原有 ID 与顺序保持不变。名单识别直接复用归位的 `RosterImporter`，不另写一套；`FormSheetBuilder` 产出的 `FormSheet` 由 xlsx 导出、PDF 导出与界面预览共用，`FormPdfRenderer.DecideLayout` 是方向 / 缩放 / 拆列的唯一判定（Excel 打印设置也读它）。宽表按列拆页、每组重复身份列，不靠缩小字号换页数。导出不得覆盖导入的名单文件（`FormPathGuard`）。工作区只存班级、名单、当前模板与每张模板的设置，表里的内容不进工作区、不承诺回读。不新增联网。
+
 ---
 
 ## 九、验证要求
 
-1.48.0 性能加固轮实测为当前口径：`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误；全量 **2800 项**（`TeachCraft.Tests` **2507 项**含单实例信号 5 项 + `GradeStrip.Tests` **111 项** + `GradeWeave.Tests` **182 项**）。本机常驻一个 `TeachCraft` 实例时按既有口径排除 `SingleInstanceSignalTests`，非单实例 **2795 项**全过（2502 + 111 + 182）。PerfBench 全量 32/32，墙钟 118.18 s → 66.12 s。详见 `.memory/17-性能优化.md`。
+1.52.0 实测为当前口径：`dotnet build TeachCraft.slnx -c Release --no-incremental` 0 警告 0 错误；全量 **3133 项**（`TeachCraft.Tests` **2840 项**含单实例信号 5 项 + `GradeStrip.Tests` **111 项** + `GradeWeave.Tests` **182 项**）全部通过。本机常驻一个 `TeachCraft` 实例时按既有口径排除 `SingleInstanceSignalTests`，非单实例为 **3128 项**（2835 + 111 + 182）。1.50.0 的 3082 项（非单实例 3077 项）与 1.48.0 性能加固轮的 2800 项（非单实例 2795 项）与 PerfBench 全量 32/32（墙钟 118.18 s → 66.12 s）作为上一版口径保留，详见 `.memory/17-性能优化.md`。
 
 1.46.0 加固基线为上一版口径：全量 **2070 项**全部通过（`TeachCraft.Tests` **1785 项**含单实例信号 5 项全过 / 非单实例 **1780 项** + `GradeStrip.Tests` **110 项** + `GradeWeave.Tests` **175 项**）。1.45.0（2006 / 2011 项）、1.44.0（1640 / 1645 项）、1.43.0（1615 项）、1.42.0（1557 项）与 1.41.0（1433 项）为历史基线。
 
-- 提交前必须通过：`dotnet build TeachCraft.slnx -c Release` 与全部 xUnit 测试（2026-11-26 `1.46.0` 加固后实测：GradeStrip.Tests 110 项 + TeachCraft.Tests 1785 项 + GradeWeave.Tests 175 项，合计 2070 项；若本机另有常驻 Debug 实例干扰单实例信号，非单实例 2065 项全过）。
+- 提交前必须通过：`dotnet build TeachCraft.slnx -c Release` 与全部 xUnit 测试（2026-12-14 `1.52.0` 实测：GradeStrip.Tests 111 项 + TeachCraft.Tests 2840 项 + GradeWeave.Tests 182 项，合计 3133 项全部通过；若本机另有常驻 Debug 实例干扰单实例信号，非单实例 3128 项）。
 - 涉及图片 / PDF 引擎的改动，必须额外用真实文件跑一遍：格式转换、PDF 合并、Word→PDF、PDF 转图片。
 - 涉及归位的改动，必须额外验证：带表头 / 无表头名单识别、配置 xlsx 往返、PNG / PDF / Excel 三种导出。
 - 涉及时序的改动，必须额外验证：真实总表的年级/学期/月份/班级数识别、目标班级 7 节课与课服/午学/晚修提取、PNG 与 PDF 输出。
@@ -250,7 +260,9 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 - 涉及辑册的改动，必须额外验证：填涂模板 PNG 2480×3508 / PDF 1 页 A4、合成填涂页的检测数字串与失败原因、学号精确与去前导零唯一匹配、跨班重复 / 空 / 非数字进待处理、一次运行一步撤销、取消不写入、名单重导清理识别结果；`--homework-fillin-shot --homework-fillin-demo` 走查状态 `recognized=3; matched=3; pending=0; columns=3`。
 - 涉及扫描任务的改动，必须额外验证：Windows 直接扫描的扫描仪枚举与设置映射（无硬件时用 `WiaScanRequest` 映射测试）、输稿器多页与取消、收件文件夹的稳定写入 / 临时文件过滤 / 重复抑制 / 导入现有文件、两条路导入当前批次与新建批次、扫描文件与偏好只落本机；`--homework-scan-shot <png>` 走查直接扫描与 `.inbox.png` 两个状态（`scanners=2; selected=Canon iR-ADV C5560i; direct=True; received=3; window=820,740`；直接扫描页只显示驱动报告的来源 / A4–A3 / 200–300–600 dpi / 黑白–灰度（演示驱动）；C 待决策见 `.memory/14-扫描驱动能力与TWAIN待决策.md`），`--homework-shot --homework-demo --width 1120` 核对主窗口「扫描」按钮不挤占顶栏。
 - 涉及 SECTL 账号与云同步的改动，必须额外验证：授权 / 换 token / 刷新 / userinfo / KV 全链路用假 handler（`FakeSectlApiHandler`）钉死请求形状，不联网；字段级同意的哨兵测试证明未勾选字段为 null 且不出现在云端 JSON；名单版本（store revision）与冲突检测、考场快照拒绝上传、64 KB 边界（39 KB / 41 KB / 压缩后 61 KB）、DPAPI 失败即 fail-closed；辑册多班名单拉取与同名班级合并；`git status` 确认 `Account/` 下 token 文件未进仓库。走查参数 `--account-shot` / `--account-panel` / `--seatgrid-cloud-shot` / `--homework-roster-shot`，一律注入假 handler 与 Noop 凭据存储，不碰真实账号状态。
-- 发布前用 `--shot` / `--panel <tool-id>` / `--gradestrip-shot` / `--seatgrid-shot` / `--classblock-shot` / `--gradeweave-shot` / `--meetroster-shot` / `--homework-fillin-shot` / `--homework-scan-shot` / `--account-shot` / `--seatgrid-cloud-shot` / `--homework-roster-shot` 做一次视觉走查（详见 `.memory/07-验证与测试资产.md`）。
+- 涉及制式的改动，必须额外验证：20 张模板各自能生成表格、日期列的间隔与跳过周末、宽表按列拆页且每组重复身份列、Excel 与 PDF 的方向 / 缩放口径一致、导出不覆盖导入的名单文件、工作区往返与损坏留备份；`--formledger-shot <png> [--formledger-demo] [--formledger-template <id>] [--formledger-span <n>] [--width <px>] [--height <px>]` 走查（注入内存工作区与合成班级，不碰真实 `%LOCALAPPDATA%`）。
+- 涉及主界面 Agent 的改动，必须额外验证：命令解析（斜杠与自然语言两种写法）、记忆新增 / 编辑 / 置顶 / 删除 / 搜索、常驻记忆随新会话带入、任务新增 / 完成 / 恢复 / 删除、`/打开` 经宿主单实例入口、工作区往返与损坏备份、保存失败可见；`--agent-shot <png> [--agent-demo] [--width <px>] [--height <px>]` 走查（注入 `InMemoryAgentWorkspaceStore`，不写开发者本机），可选 `[--agent-composer] [--agent-rename] [--agent-memory-search <关键词>] [--agent-interact]` 取证界面状态与真实控件交互。
+- 发布前用 `--shot` / `--panel <tool-id>` / `--gradestrip-shot` / `--seatgrid-shot` / `--classblock-shot` / `--gradeweave-shot` / `--meetroster-shot` / `--homework-fillin-shot` / `--homework-scan-shot` / `--account-shot` / `--seatgrid-cloud-shot` / `--homework-roster-shot` / `--formledger-shot` / `--agent-shot` 做一次视觉走查（详见 `.memory/07-验证与测试资产.md`）。
 
 ---
 
@@ -326,7 +338,7 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 - **64 KB 策略**：KV value 上限 64 KB，gzip 后再 base64 会膨胀约 4/3；原始 JSON > 40 KB 才压缩，压缩后 envelope 的 UTF-8 字节 > 60 KB 即拒绝上传并提示精简字段，不等服务端 429。每命名空间软上限 200 份，索引丢失时按 list 结果逐 key 回读重建。
 - **凭据与 fail-closed**：token 只写 `%LOCALAPPDATA%\TeachCraft\Account\`，Windows 用 DPAPI、其它平台明文但收紧权限，`ToString()` 脱敏，`.gitignore` 按文件名忽略。刷新单飞 + 先原子落盘后使用；加密 / 解密失败即 fail-closed，不降级成明文写入。`offline_access` 未启用，桌面 public client 是否返回 `refresh_token` 待联通烟测确认；没有就按「到期重新登录」处理，不臆造 token、不静默续用过期 token，疑似重放时整族吊销。
 - **模块矩阵（文档与 UI 必须如实写明）**：归位可发布、拉取共享名单；辑册可拉取；分晓等其他应用后续接入。辑册无性别字段，只能拉取、不能发布；多班拉取时同名班级要提示而非静默覆盖。
-- **非目标**：本版本不实现集控（不建 `Control/`、不写 `device_secret`、不长连接）；不做心跳、定时刷新、重试循环；不做定时器驱动的自动同步（归位座位表的可选自动同步是事件触发、无定时器，且默认关闭）；不上传原始 Excel / CSV / PDF / 图片与文件路径；不提供用户可改的 base URL / client id 开关。四处联网都默认关闭、手动触发，关闭时不建立任何常驻连接。
+- **非目标**：本版本不实现集控（不建 `Control/`、不写 `device_secret`、不长连接）；不做心跳、定时刷新、重试循环；不做定时器驱动的自动同步（归位座位表的可选自动同步是事件触发、无定时器，且默认关闭）；不上传原始 Excel / CSV / PDF / 图片与文件路径；不提供用户可改的 base URL / client id 开关——这句说的是 SECTL，主界面 Agent 模型连接的接口地址则在 Agent 设置里由用户自己配置（第五处联网）。五处联网都默认关闭、手动触发，关闭时不建立任何常驻连接。
 - **走查**：`--account-shot` / `--account-panel` / `--seatgrid-cloud-shot` / `--homework-roster-shot` 一律注入假 handler 与 Noop 凭据存储，不联网、不写真实账号状态；契约与未确认项见 `.memory/15-SECTL账号与共享名单.md`。
 
 ---
@@ -340,3 +352,47 @@ design-preview               # 已评审的 HTML 视觉稿（只读参考）
 - **不变量**：性能改动不得改变功能行为、界面流程、输出文件格式与联网边界；不得靠降低导出清晰度、改用矢量 PDF、去掉校验或减少校验项来换速度。分晓 / 辑册 / 织序 / 竞名 / 时序的既有导出守卫（覆盖来源、页数、工作表数、冲突数）必须保持。
 - **放弃的优化要写理由**：试卷排版不改更快的 PNG 级别（文件大 3 倍）、竞名不改矢量 PDF（违反既定决策）、ClassBlock 不降渲染倍率（掉打印清晰度）——这类「测过但不做」的结论同样记进 `.memory/17`，避免下一轮重复试错。
 - **验证**：性能轮提交前必须通过 `dotnet build TeachCraft.slnx -c Release --no-incremental`（0 警告 0 错误）、三个测试工程全量（本机常驻实例时按既有口径排除 `SingleInstanceSignalTests`）与 PerfBench 全量 32/32。
+
+
+---
+
+## 十五、制式（FormLedger）集成约定
+
+- 制式以独立 Avalonia 窗口运行，由工具箱同进程打开（`FormLedger.App.FormLedgerWindow`），单实例复用；`FormLedger.App` 保持 `Library`，不要改成外部 exe。首页第三行是它的横幅卡（独占一行，不参与前两行的行内互斥），侧栏「制式 · 表格模板」是第二个入口。
+- 数据管线固定为：`FormRosterImporter` → `FormSheetBuilder`（模板 + 设置 + 名单 → `FormSheet`）→ `FormPdfRenderer.Plan`（分页）→ `FormExcelExporter` / `FormPdfRenderer.Export`。界面预览、xlsx、PDF 共用同一份 `FormSheet` 与分页结果，不得各自写一套版面。
+- 模板是「列定义 + 行来源」的数据描述（`FormTemplateCatalog`，1.51.0 起 20 张）；模板 ID 写进工作区文件，是稳定契约。新增模板只加一条描述、不动引擎；新增模板或导出格式按 Minor 晋级并同步 `.memory/03-功能与工具面板.md`。
+- 名单识别直接复用归位的 `RosterImporter`（带表头 / 无表头的 xlsx / xls / csv 都认），不另写一套；粘贴文本支持「姓名」「学号 姓名」「学号,姓名,性别,小组」与 Excel 制表符粘贴。名单一次导入后所有模板共用。
+- 表格设置按模板各自保存：表头、展开列数、起始日期、间隔天数、跳过周末、行数、行标签、末尾空白行与列（改表头 / 宽度、增删列）。序号、姓名与行标签列不可删除；「恢复默认」只还列，不动其它设置。
+- **版面判定单源**：`FormPdfRenderer.DecideLayout` 决定纵向 / 横向、缩放与是否按列拆组；PDF 排版与 Excel 打印设置都读它，同一张表在两条导出路径上的口径必须一致。宽表按原大拆组、每组重复身份列（身份列占半页以上时不重复），不靠缩小字号换页数。打印 PDF 沿用「Skia 画 200 DPI PNG → QuestPDF 嵌 A4」，不要改成内嵌整套中文字体的矢量 PDF。
+- **导出即交接**：xlsx 交给老师继续维护；工作区（`%LOCALAPPDATA%\TeachCraft\FormLedger\workspace.json`，原子写、损坏留备份）只存班级、名单、当前模板与每张模板的设置，表里的内容不进工作区、不承诺回读。
+- 导出路径不得覆盖导入的名单文件；UI 的保存框之外，`FormPathGuard` 在 Core 层再挡一次。
+- 本地优先：全程本机处理，不新增联网、不做模板市场、不做通用表格设计器。测试、演示与截图一律使用合成班级与姓名（八年级1班、苏晚晴、陈屿等）。
+- 走查：`--formledger-shot <png> [--formledger-demo] [--formledger-template <id>] [--formledger-span <n>] [--width <px>] [--height <px>]` 一律注入内存工作区与合成名单，不写开发者本机的工作区文件。
+
+---
+
+## 十六、主界面 Agent（知微 Agent · 本机工作台，1.52.0）
+
+- **形态**：工具箱外壳自己的工作台，不是第 9 件常备应用。入口在主界面底部系统坞「WorkBuddy」按钮**上方**的 `Agent` 磁贴（`Button.wb-tile`），由 `MainWindow.EnsureAgentWindowOpen()` 同进程单实例打开；最小化时先还原再激活。窗口 `TeachCraft.App.Agent.AgentWindow`（1320×880，MinWidth 1100 / MinHeight 720）。
+- **与辑册 Agent 的边界**：辑册的 `MasterAgentWindow` 面向当前批次的批改 / 匹配，可按用户显式发起走 AI 批改联网；主界面 Agent 面向跨应用的会话、记忆与待办，**默认不调用模型、不发起网络请求**；所有输入一律先走 `AgentCommandEngine.Parse` 本机解析，只有在 Agent 设置里显式开启并配齐接口地址（限 `https://` 或本机回环 `http://`）、模型与密钥后，本地命令之外的输入才会发给所配置的模型服务，且模型发起的写操作/打开应用均需老师点击「确认」才落盘，未开启「连同常驻记忆与未完成任务一起发送」时不向模型暴露记忆/待办查询工具。两者不得合并，也不得复用同一条模型通道。
+- **数据管线**：`AgentWorkspaceStore`（`src/TeachCraft.Core/Agent/`）→ `AgentViewModel` 分部模块（`src/TeachCraft.App/Agent/AgentViewModel*.cs`）→ `AgentWindow`。命令解析是纯函数 `AgentCommandEngine.Parse`，副作用由视图模型事务性施加（`TryCommitWorkspace`）；模型关闭时，本地命令之外的输入回落到 `Guidance`，**不得**假装成模型回答。
+- **三块状态**：会话（多会话 / 改名 / 删除 / 清空 / 自动命名）、记忆库（新增 / 就地编辑 / 置顶 / 删除 / 按正文与标签搜索）、任务清单（新增 / 完成 / 恢复 / 删除）。新建会话把当前常驻记忆 ID 写入 `AgentSession.MemorySnapshotIds`，问候语写明带入数量。
+- **本地命令**：`/记住`、`/记忆`、`/忘掉`、`/任务`、`/完成`、`/总结`、`/打开`、`/清空`、`/帮助`，并接受「记住 ……」「新建任务 ……」「打开归位」等自然说法。`/打开` 只经宿主 `OpenAppByKey` 接到既有单实例入口，不启动外部 exe。
+- **存储**：`%LOCALAPPDATA%\TeachCraft\Agent\workspace.json`，`.tmp` + `File.Move` 原子写；损坏文件先改名备份再当空工作区；保存失败在状态栏如实显示。只存文字与时间，不存学生名单、成绩或文件内容。
+- **不变量**：主界面 Agent 只有一条可选联网——第五处「Agent 模型连接」，默认关闭：不开启就不把 HTTP 客户端构造进请求、不发起任何网络请求；开关与接口地址、模型、密钥都在 Agent 设置里可见、可改、可关。界面只承诺「不发起网络请求」（默认态），不得写「无需联网」「不上传」以及「不×留存」这类绝对表述（`LocalFirstCopyTests` 会打红）；走查一律注入 `InMemoryAgentWorkspaceStore`，不写开发者本机。
+- **走查**：`--agent-shot <png> [--agent-demo] [--width <px>] [--height <px>]`；`--agent-open-shot <png>` 从主窗口走一次真实入口 `EnsureAgentWindowOpen`，证明磁贴接线可用；`--agent-composer` / `--agent-rename` / `--agent-memory-search <关键词>` / `--agent-interact` 取证表单展开、改名、搜索无命中与真实控件交互。会话行是自绘 `Button.session-hit`，不要改回 `ListBox`——Fluent 的选中态会盖掉自定义底色；选中态用白卡 + 标题前墨点，**不要加回彩色侧条**。
+- 新增命令、记忆字段或任务状态时按 Minor 晋级，并同步 `.memory/20-主界面Agent.md` 与 `.memory/03-功能与工具面板.md`。
+
+---
+
+## 十七、本机班级名单库（1.54.0）
+
+- **形态**：两个新工程——`src/TeachCraft.Roster`（纯模型 / 存储 / 差异 / 身份匹配 / 原子持久化，不引用 Avalonia）与 `src/TeachCraft.Roster.App`（名单库窗口、统一选择器、存入对话框、升级确认页）。名单落在 `%LOCALAPPDATA%\TeachCraft\Rosters\<RosterId>\`，`meta.json` 记当前版本，每个版本一个 `rev-NNNN.json`。
+- **身份与版本**：身份是随机 `RosterId`（**不是班级名**），每次修改产生新的 `Revision`。应用保存 `RosterLink`（编号 + 版本）与自己的名单快照——**引用的是具体版本**。
+- **差异判定只有三条**：① 学号相同且两边都唯一 → 确认同一人；② 姓名相同且两边都唯一但学号变了 / 缺失，或学号在某一侧重复 → 疑似匹配，**必须老师逐条确认，不自动合并**；③ 其余一律新增 + 移除。
+- **升级是显式动作**：名单库更新后已打开的工程保持不变，只提示「有新版本可用」（本进程事件，不轮询）；点升级 → 差异确认页 → 确认后才按方案套用（延续的保留应用侧对象身份与映射，移除的连同映射删除，新增的新建）。取消则工程一个字都不改。
+- **落盘纪律**：版本文件只写一次、永不覆盖（目标已存在按版本冲突拒绝）；`meta.json` 走本机输出事务原子替换；读操作不写盘，损坏文件原样保留并如实报告；删除只移进 `.trash`。
+- **不变量**：名单只读写自己的文件夹，不扫描任何其他应用的数据；不新增联网、不写日志正文、不发给模型或 SECTL；所有存入 / 取用 / 更新都由用户明确触发；删除名单库条目不影响已引用它的工程快照。
+- **各应用接入**：制式（工作区记引用，旧工作区无损读入）、归位（替换名单时明确是否保留座位映射；升级保留座位与约束，整套改动一次 `RecordChange`）、辑册（批次快照记引用，更新名单沿用现有 `LoadRoster` 规则）、竞名（纯内存工程，是否继承学籍信息按既有规则）、分晓（用同一份名单校验成绩导入对象，同名无法确认的标为需人工核对）。主界面与命令面板有「打开名单库」入口；Agent 只开窗口、不读学生内容。
+- **走查**：`--roster-shot <png> [--roster-demo] [--width <px>] [--height <px>]`，一律注入内存名单库与合成名单。
+- 新增名单字段、存储布局或身份判定规则时按 Minor 晋级，并同步 `.memory/22-本机名单库.md`。

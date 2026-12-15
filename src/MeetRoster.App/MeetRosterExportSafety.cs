@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using MeetRoster.Core.Export;
 
 namespace MeetRoster.App;
 
@@ -25,9 +26,13 @@ public sealed record RegistrationExportPlan(
 
 public static class RegistrationExportPlanner
 {
-    /// <summary>与 <c>RegistrationWorkbookExporter.Export</c> 的目标文件名一致。</summary>
+    /// <summary>
+    /// 与 <c>RegistrationWorkbookExporter.Export</c> 的目标文件名**同源**（审计 P2-1）：
+    /// 直接复用写入器那条公式，不再各写一份。旧实现这里用未消毒的班级名，
+    /// 班级名含 <c>/ \ : * ? " &lt; &gt; |</c> 时「将覆盖 N 份」与来源守卫判的都不是真正要写的路径。
+    /// </summary>
     public static string TargetPath(string directory, string className) =>
-        Path.Combine(directory, className + "运动会报名表.xlsx");
+        RegistrationWorkbookExporter.TargetPath(directory, className);
 
     /// <summary>
     /// 把班级分成「可写」与「目标就是原件、跳过」两组，并只对可写目标统计同名文件数。

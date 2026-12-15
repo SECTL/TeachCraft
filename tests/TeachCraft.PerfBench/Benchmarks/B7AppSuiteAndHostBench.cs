@@ -259,8 +259,10 @@ public static class B7AppSuiteAndHostBench
                 LastHostRun = default;
                 BenchAssert.True(brushOk, "B7_MainHost: ResultBrush non-null");
                 BenchAssert.Equal(50, counts.Count, "B7_MainHost: 50 queries");
-                // Empty query at the end must restore full 14 tools + 7 app cards = 21 matches
-                BenchAssert.Equal(21, counts[^1], "B7_MainHost: full MatchCount on empty query");
+                // 空查询必须恢复全部工具与常备卡。数量从目录取而不是写死：
+                // 每新增一件工具或常备应用，写死的数字就会让整套基准自校验失败。
+                var expectedAll = ToolDescriptionCatalog.ToolIds.Count + ToolDescriptionCatalog.AppKeys.Count;
+                BenchAssert.Equal(expectedAll, counts[^1], "B7_MainHost: full MatchCount on empty query");
                 BenchAssert.Equal(4, vm!.VisibleImageTools.Count, "B7_MainHost: VisibleImageTools");
                 BenchAssert.Equal(6, vm.VisibleFileTools.Count, "B7_MainHost: VisibleFileTools");
                 BenchAssert.Equal(4, vm.VisibleTeachTools.Count, "B7_MainHost: VisibleTeachTools");

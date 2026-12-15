@@ -4,6 +4,7 @@ using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using SkiaSharp;
+using TeachCraft.IO;
 
 namespace MeetRoster.Core.Export;
 
@@ -39,7 +40,10 @@ public static class MeetPdfExporter
     private static readonly SKColor Highlight = Hex("#FBE4D7");
     private static readonly SKColor Paper = Hex("#FFFFFF");
 
-    public static string Export(MeetProject project, MeetExportOptions options, string path)
+    public static string Export(
+        MeetProject project, MeetExportOptions options, string path,
+        CancellationToken cancellationToken = default,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (project.Classes.Count == 0)
             throw new InvalidOperationException("还没有导入任何班级，无法导出。");
@@ -49,32 +53,44 @@ public static class MeetPdfExporter
         MeetExportSourceGuard.EnsureNotOverwritingSources(
             path, project, "导入的原工作簿", "原始报名表");
 
-        var summaries = MeetExportBuilder.Build(project, options);
-
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-        QuestPDF.Settings.License = LicenseType.Community;
-
-        // 卡片版式：每个比赛日装箱到 A4，卡片不会从中间被劈开；表格版式走原来的分页器。
-        var images = options.Layout == MeetPdfLayout.Card
-            ? BuildCardPages(project, summaries, options)
-            : RenderTablePages(project, summaries, options);
-
-        Document.Create(container =>
-        {
-            foreach (var image in images)
+        // 先登记事务再排版：目标正被另一次导出占用时立刻失败，不必白排几十页；
+        // 排版或写入中途失败、取消则整体回滚，目标位置不会留下半截 PDF，原有文件也不会被破坏。
+        MeetAtomicExport.Write(
+            path,
+            MeetAtomicExport.ProjectSources(project),
+            "导入的原工作簿或原始报名表",
+            staged =>
             {
-                var png = image;
-                container.Page(page =>
+                var summaries = MeetExportBuilder.Build(project, options);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                QuestPDF.Settings.License = LicenseType.Community;
+
+                // 卡片版式：每个比赛日装箱到 A4，卡片不会从中间被劈开；表格版式走原来的分页器。
+                var images = options.Layout == MeetPdfLayout.Card
+                    ? BuildCardPages(project, summaries, options, cancellationToken)
+                    : RenderTablePages(project, summaries, options, cancellationToken);
+
+                // 落盘前最后一道：取消发生在渲染期间时，一个字节都不写（遮罩上的「取消」才有意义）。
+                cancellationToken.ThrowIfCancellationRequested();
+
+                Document.Create(container =>
                 {
-                    page.Size(PageSizes.A4);
-                    page.Margin(9, Unit.Millimetre);
-                    page.PageColor(Colors.White);
-                    page.Content().Image(png).FitArea();
-                });
-            }
-        }).GeneratePdf(path);
+                    foreach (var image in images)
+                    {
+                        var png = image;
+                        container.Page(page =>
+                        {
+                            page.Size(PageSizes.A4);
+                            page.Margin(9, Unit.Millimetre);
+                            page.PageColor(Colors.White);
+                            page.Content().Image(png).FitArea();
+                        });
+                    }
+                }).GeneratePdf(staged);
+            },
+            transactionOptions,
+            cancellationToken);
 
         return Path.GetFullPath(path);
     }
@@ -98,29 +114,36 @@ public static class MeetPdfExporter
     // ----------------------------- 卡片版式分页 -----------------------------
 
     private static List<byte[]> RenderTablePages(
-        MeetProject project, IReadOnlyList<ClassExportSummary> summaries, MeetExportOptions options)
+        MeetProject project, IReadOnlyList<ClassExportSummary> summaries, MeetExportOptions options,
+        CancellationToken cancellationToken)
     {
         var pages = BuildPages(project, summaries, options);
         return RenderPagesParallel(pages, (page, _) =>
-            RenderPage(page, project, summaries, options, pages.Count));
+            RenderPage(page, project, summaries, options, pages.Count), cancellationToken);
     }
 
     /// <summary>
     /// 逐页渲染互不共享画布（每页各自建 surface / 字体 / 画笔），按页并行即可。
     /// 上限 8 路：1.8 倍画布单页约 18MB，再高只会把内存顶上去而收益递减。
     /// </summary>
-    private static List<byte[]> RenderPagesParallel<T>(IReadOnlyList<T> pages, Func<T, int, byte[]> render)
+    private static List<byte[]> RenderPagesParallel<T>(
+        IReadOnlyList<T> pages, Func<T, int, byte[]> render, CancellationToken cancellationToken)
     {
         var images = new byte[pages.Count][];
         if (pages.Count == 0) return [];
         if (pages.Count == 1)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             images[0] = render(pages[0], 0);
             return images.ToList();
         }
 
         Parallel.For(0, pages.Count,
-            new ParallelOptions { MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 8) },
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount, 1, 8),
+                CancellationToken = cancellationToken,
+            },
             index => images[index] = render(pages[index], index));
         return images.ToList();
     }
@@ -141,7 +164,8 @@ public static class MeetPdfExporter
     public const float ContinuationTitleHeight = 28f;
 
     private static List<byte[]> BuildCardPages(
-        MeetProject project, IReadOnlyList<ClassExportSummary> summaries, MeetExportOptions options)
+        MeetProject project, IReadOnlyList<ClassExportSummary> summaries, MeetExportOptions options,
+        CancellationToken cancellationToken)
     {
         var document = MeetCardBuilder.Build(project, summaries, options);
         var footerLeft = $"{project.Title} · {document.Scope} · 本机生成，文件未上传";
@@ -154,7 +178,7 @@ public static class MeetPdfExporter
             includeHeader: index == 0,
             footerLeft,
             $"共 {pages.Count} 页 · 第 {index + 1} 页",
-            CardPageHeight));
+            CardPageHeight), cancellationToken);
     }
 
     /// <summary>

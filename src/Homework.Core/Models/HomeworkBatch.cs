@@ -2,6 +2,8 @@ using Homework.Core;
 using Homework.Core.Grading;
 using Homework.Core.Persistence;
 using Homework.Core.Recognition;
+using Homework.Core.Roster;
+using TeachCraft.Roster;
 
 namespace Homework.Core.Models;
 
@@ -37,6 +39,32 @@ public sealed class HomeworkBatch
 
     /// <summary>本机归档最近一次落盘时间；只用于首页排序与展示。</summary>
     public DateTimeOffset UpdatedAt { get; internal set; } = DateTimeOffset.Now;
+
+    /// <summary>
+    /// 本实例所基于的磁盘归档版本号（0 = 还没落过盘 / 旧格式归档）。
+    /// <see cref="Snapshot"/> 在它上面加一；真正写盘成功后由调用方 <see cref="MarkSaved"/> 跟上。
+    /// 存储层只接受「磁盘版本 + 1」的写入，所以读档之后被别的进程写过就会在保存时被拒绝（审计 P1-1）。
+    /// </summary>
+    public long Revision { get; private set; }
+
+    /// <summary>记录「这份快照已经写进磁盘」；只前进，不回退。</summary>
+    public void MarkSaved(long revision)
+    {
+        if (revision > Revision) Revision = revision;
+    }
+
+    /// <summary>
+    /// 本批次名单引用的名单库版本；null 表示名单不是从名单库来的（文件导入 / 粘贴 / 共享名单 / 还没有名单）。
+    /// 只记「哪一份、哪一版」：名单库之后怎么改，这份名单都不会跟着变。
+    /// </summary>
+    public RosterLink? RosterLink { get; private set; }
+
+    /// <summary>登记 / 解除名单库引用（名单本身不变）；只允许在编辑态修改。</summary>
+    public void SetRosterLink(RosterLink? link)
+    {
+        EnsureEditing();
+        RosterLink = link;
+    }
 
     /// <summary>每人应交页数，用于判断谁还缺页；默认 1 页。</summary>
     public int ExpectedPagesPerStudent { get; private set; } = 1;
@@ -76,6 +104,9 @@ public sealed class HomeworkBatch
         _students.Clear();
         _students.AddRange(students);
 
+        // 名单整份换掉：原来的名单库引用不再对应任何一版，之后不能拿它去升级。
+        RosterLink = null;
+
         foreach (var page in _pages)
         {
             page.StudentId = null;
@@ -87,6 +118,61 @@ public sealed class HomeworkBatch
         _warnings.Clear();
         foreach (var group in students.GroupBy(s => (s.ClassId, s.Name)).Where(g => g.Count() > 1))
             _warnings.Add($"班级内存在同名学生「{group.Key.Name}」，请核对。");
+    }
+
+    /// <summary>
+    /// 把老师确认过的升级方案套到当前批次：延续的学生保留 Id（页匹配与批改结果都还挂在它身上），
+    /// 被移除的学生连同页匹配一起清掉，新增的学生补进来；名单顺序按名单库新版本走。
+    /// 方案不完整、或升级后班级内学号重复时整批拒绝，名单与页匹配都保持原样。
+    /// 返回因此失去匹配的页数。
+    /// </summary>
+    public int ApplyRosterUpgrade(RosterSnapshot target, RosterUpgradePlan plan)
+    {
+        EnsureEditing();
+
+        var upgraded = HomeworkRosterLibrary.ApplyUpgrade(_classes, _students, target, plan);
+
+        // 先在副本上校验（与 LoadRoster 同一不变量：班级内非空学号不重复），通过才动真数据。
+        var seenNumbers = new HashSet<(Guid ClassId, string Number)>();
+        foreach (var student in upgraded.Students)
+        {
+            if (string.IsNullOrWhiteSpace(student.Number)) continue;
+            if (!seenNumbers.Add((student.ClassId, student.Number)))
+                throw new HomeworkException($"升级后班级内学号「{student.Number}」重复，当前名单没有改动。");
+        }
+
+        var removedIds = upgraded.RemovedStudentIds.ToHashSet();
+
+        _classes.Clear();
+        _classes.AddRange(upgraded.Classes);
+        _students.Clear();
+        _students.AddRange(upgraded.Students);
+
+        var unmatched = 0;
+        foreach (var page in _pages)
+        {
+            if (page.StudentId is not { } studentId || !removedIds.Contains(studentId)) continue;
+            page.StudentId = null;
+            // 与 LoadRoster 同一口径：指向已移除学生的识别与批改结果一并清掉，不能留幽灵结果。
+            page.Recognition = null;
+            page.Grading = null;
+            page.MatchSuggestion = null;
+            unmatched++;
+        }
+
+        // 已删除的页仍留在批次里（删除可撤销），它们身上的匹配同样不能指向已移除的学生。
+        foreach (var page in _removedPages.Values)
+        {
+            if (page.StudentId is not { } studentId || !removedIds.Contains(studentId)) continue;
+            page.StudentId = null;
+            page.Recognition = null;
+            page.Grading = null;
+            page.MatchSuggestion = null;
+        }
+
+        RosterLink = target.ToLink();
+        RebuildWarnings();
+        return unmatched;
     }
 
     /// <summary>
@@ -236,16 +322,58 @@ public sealed class HomeworkBatch
         _pages.Where(p => p.StudentId is null).ToList();
 
     /// <summary>名单里还没有任何页的学生。</summary>
-    public IReadOnlyList<HomeworkStudent> StudentsWithoutPages =>
-        _students.Where(s => !_pages.Any(p => p.StudentId == s.Id)).ToList();
+    public IReadOnlyList<HomeworkStudent> StudentsWithoutPages
+    {
+        get
+        {
+            var counts = CountPagesByStudent();
+            return _students.Where(s => !counts.ContainsKey(s.Id)).ToList();
+        }
+    }
 
     /// <summary>已匹配页数少于应交页数的学生。</summary>
-    public IReadOnlyList<HomeworkStudent> IncompleteStudents =>
-        _students.Where(s => _pages.Count(p => p.StudentId == s.Id) < ExpectedPagesPerStudent).ToList();
+    public IReadOnlyList<HomeworkStudent> IncompleteStudents
+    {
+        get
+        {
+            var counts = CountPagesByStudent();
+            return _students.Where(s => counts.GetValueOrDefault(s.Id) < ExpectedPagesPerStudent).ToList();
+        }
+    }
 
     /// <summary>所有缺页学生合计还差多少页。</summary>
-    public int MissingPageCount =>
-        IncompleteStudents.Sum(s => ExpectedPagesPerStudent - _pages.Count(p => p.StudentId == s.Id));
+    public int MissingPageCount
+    {
+        get
+        {
+            var counts = CountPagesByStudent();
+            var missing = 0;
+            foreach (var student in _students)
+            {
+                var have = counts.GetValueOrDefault(student.Id);
+                if (have < ExpectedPagesPerStudent) missing += ExpectedPagesPerStudent - have;
+            }
+
+            return missing;
+        }
+    }
+
+    /// <summary>
+    /// 每个学生已匹配的页数：一次遍历页表建索引。
+    /// 旧实现三个属性各自对每个学生扫一遍全部页，是 O(学生 × 页)——3000 人 × 12000 页 ≈ 3600 万次比较，
+    /// 每轮刷新与每次导出计划都会调用（审计 P3-16）。
+    /// </summary>
+    private Dictionary<Guid, int> CountPagesByStudent()
+    {
+        var counts = new Dictionary<Guid, int>();
+        foreach (var page in _pages)
+        {
+            if (page.StudentId is not { } studentId) continue;
+            counts[studentId] = counts.TryGetValue(studentId, out var count) ? count + 1 : 1;
+        }
+
+        return counts;
+    }
 
     /// <summary>设置每人应交页数；只允许在编辑态修改。</summary>
     public void SetExpectedPages(int pages)
@@ -495,7 +623,10 @@ public sealed class HomeworkBatch
                     p.MatchSuggestion,
                     p.FillInRegionOverride,
                     p.Grading is null ? null : new Dictionary<string, GradingResult>(p.Grading)))
-                .ToArray());
+                .ToArray(),
+            // 纯读：不改 Revision。写盘成功由调用方 MarkSaved 跟上，失败时下次快照仍是同一个版本号。
+            Revision + 1,
+            RosterLink);
     }
 
     /// <summary>
@@ -522,6 +653,8 @@ public sealed class HomeworkBatch
             MatchRegion = snapshot.MatchRegion,
             FillInColumns = snapshot.FillInColumns,
             UpdatedAt = snapshot.UpdatedAt,
+            Revision = snapshot.Revision,
+            RosterLink = NormalizeLink(snapshot.RosterLink),
         };
         batch._unknownCounter = Math.Max(0, snapshot.UnknownCounter);
         batch._classes.AddRange(snapshot.Classes);
@@ -582,6 +715,8 @@ public sealed class HomeworkBatch
         MatchRegion = validated.MatchRegion;
         FillInColumns = validated.FillInColumns;
         UpdatedAt = validated.UpdatedAt;
+        Revision = validated.Revision;
+        RosterLink = validated.RosterLink;
         _unknownCounter = validated._unknownCounter;
 
         _classes.Clear();
@@ -629,6 +764,13 @@ public sealed class HomeworkBatch
         if (State != HomeworkBatchState.Editing)
             throw new HomeworkException("当前批次已结束编辑，不能修改。");
     }
+
+    /// <summary>
+    /// 名单库引用「能用就留、不能用就丢」：编号为空或版本号不是正数时当作没引用，
+    /// 绝不让一个坏掉的引用把整份归档判成无法识别——老师的归档不能因此打不开。
+    /// </summary>
+    private static RosterLink? NormalizeLink(RosterLink? link) =>
+        link is null || string.IsNullOrWhiteSpace(link.RosterId) || link.Revision <= 0 ? null : link;
 
     private HomeworkPage? FindPage(Guid pageId) => _pages.FirstOrDefault(p => p.Id == pageId);
 

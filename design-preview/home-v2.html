@@ -1,0 +1,3429 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>知微 · TeachCraft — 新版首页原型 (v2)</title>
+<style>
+/* ==========================================================================
+   知微 · TeachCraft — 首页布局重设计原型 (v2)
+   沿用分晓纸墨色板与字体系统，重构信息密度、侧栏秩序与 7 常备 + 14 工具层次
+   ========================================================================== */
+
+@font-face {
+  font-family: "Anthropic Serif";
+  src: url("assets/fonts/AnthropicSerif-Medium.ttf") format("truetype");
+  font-weight: 500;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Anthropic Serif";
+  src: url("assets/fonts/AnthropicSerif-Light.ttf") format("truetype");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Anthropic Sans";
+  src: url("assets/fonts/AnthropicSans-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Anthropic Sans";
+  src: url("assets/fonts/AnthropicSans-SemiBold.ttf") format("truetype");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Anthropic Mono";
+  src: url("assets/fonts/AnthropicMono-Regular.ttf") format("truetype");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --ink: #141413;
+  --ink-soft: #3D3B36;
+  --muted: #6F6A5E;
+  --paper: #FAF9F5;
+  --paper-deep: #F4F2EC;
+  --sidebar: #F6F4ED;
+  --card: #FFFFFF;
+  --wash: #FCFAF4;
+  --wash-hover: #FBF3EC;
+  --highlight: #FFF7F0;
+  --highlight-line: #D9A58E;
+  --line: #E7E3D8;
+  --line-strong: #CFC8B6;
+  --accent: #D97757;
+  --accent-deep: #A34A36;
+  --accent-wash: #FBE4D7;
+  --moss: #5A7A4B;
+  --moss-bg: #EFF4EC;
+  --moss-line: #C4D6B8;
+
+  --tier-1: #70AD47;
+  --tier-2: #C6E0B4;
+  --tier-3: #DDEBF7;
+  --tier-4: #FFF2CC;
+  --tier-5: #F8CBAD;
+
+  --serif: "Anthropic Serif", "Songti SC", "SimSun", "Source Han Serif SC", serif;
+  --sans: "Anthropic Sans", "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+  --mono: "Anthropic Mono", "Consolas", "SFMono-Regular", monospace;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: var(--sans);
+  color: var(--ink-soft);
+  background: var(--paper);
+  -webkit-font-smoothing: antialiased;
+  font-size: 13.5px;
+  overflow: hidden;
+}
+::selection { background: #F3D9CC; color: var(--ink); }
+
+button { font-family: inherit; }
+
+/* 极轻纸纹 */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+  opacity: .035;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: #DED8C9;
+  border: 2px solid var(--paper);
+  border-radius: 8px;
+}
+::-webkit-scrollbar-thumb:hover { background: #C9C1AE; }
+
+/* ============================ 主框架 ============================ */
+
+.shell {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  height: 100vh;
+  position: relative;
+}
+
+/* ============================ 侧栏 ============================ */
+
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+  padding: 18px 14px 12px;
+  user-select: none;
+  position: relative;
+  z-index: 6;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 2px 4px 14px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 12px;
+}
+.brand-icon {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: block;
+}
+.brand-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.brand-name {
+  font-family: var(--serif);
+  font-size: 17px;
+  font-weight: 500;
+  color: var(--ink);
+  letter-spacing: 2.5px;
+  line-height: 1.05;
+}
+.brand-sub {
+  font-family: var(--mono);
+  font-size: 7.5px;
+  letter-spacing: 2px;
+  color: var(--muted);
+}
+.brand-ver {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--muted);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px 5px;
+  letter-spacing: .4px;
+}
+
+.sidebar-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.sidebar-scroll::-webkit-scrollbar-thumb { border-color: var(--sidebar); }
+
+.nav-section-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 6px 6px;
+  font-size: 10px;
+  letter-spacing: 1.5px;
+  color: var(--muted);
+}
+.nav-section-label:first-child { margin-top: 2px; }
+.nav-section-label::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+
+.nav-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.nav-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px 7px 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.nav-btn:active { transform: scale(0.985); }
+@media (hover: hover) and (pointer: fine) {
+  .nav-btn:hover { background: #EEEAE0; color: var(--ink); }
+}
+.nav-btn.active {
+  background: #ECE7DB;
+  color: var(--ink);
+  font-weight: 600;
+}
+.nav-btn.active::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 50%;
+  width: 2.5px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.nav-btn .nav-icon {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+}
+.nav-btn.active .nav-icon { color: var(--accent-deep); }
+.nav-btn .nav-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nav-btn .nav-count {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+.nav-btn.active .nav-count { color: var(--ink-soft); }
+
+/* 快捷启动应用行：克制、清爽、悬停显箭头 */
+.quick-app-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5.5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+.quick-app-btn:active { transform: scale(0.985); }
+.quick-app-btn svg { width: 16px; height: 16px; flex: none; }
+.quick-app-btn .qa-name {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quick-app-btn .qa-sub {
+  color: var(--muted);
+  font-size: 11px;
+  margin-left: 2px;
+}
+.quick-app-btn .qa-launch {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--accent-deep);
+  opacity: 0;
+  transform: translate(-2px, 1px);
+  transition: opacity 140ms var(--ease-out), transform 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .quick-app-btn:hover { background: #EEEAE0; color: var(--ink); }
+  .quick-app-btn:hover .qa-launch { opacity: 1; transform: translate(0, 0); }
+}
+
+/* 底部系统坞：取代旧版 6 枚纵向按钮 + 10 行文字墙 */
+.sidebar-dock {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  position: relative;
+}
+
+.wb-tile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), transform 100ms var(--ease-out);
+}
+.wb-tile:active { transform: scale(0.98); }
+@media (hover: hover) and (pointer: fine) {
+  .wb-tile:hover { border-color: var(--highlight-line); background: var(--wash); }
+}
+.wb-tile.live {
+  border-color: var(--highlight-line);
+  background: var(--highlight);
+}
+.wb-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--moss);
+  flex: none;
+}
+.wb-tile.live .wb-dot {
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.22);
+}
+.wb-label { font-weight: 600; font-size: 11.5px; color: var(--ink); }
+.wb-badge {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--accent-deep);
+  background: rgba(217, 119, 87, .09);
+  border: 1px solid rgba(198, 97, 63, .28);
+  border-radius: 3px;
+  padding: 1px 5px;
+}
+
+.dock-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+}
+.dock-tile {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6.5px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 100ms var(--ease-out);
+}
+.dock-tile:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .dock-tile:hover { border-color: var(--line-strong); background: var(--card); color: var(--ink); }
+}
+.dock-tile.active-drawer {
+  border-color: var(--highlight-line);
+  background: var(--highlight);
+  color: var(--ink);
+}
+.dock-tile svg { width: 13px; height: 13px; flex: none; color: var(--muted); }
+.dock-tile:hover svg, .dock-tile.active-drawer svg { color: var(--accent-deep); }
+.dock-tile .dock-status {
+  margin-left: auto;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: transparent;
+}
+.dock-tile .dock-status.on { background: var(--moss); }
+.dock-tile .dock-status.warn { background: var(--accent); }
+
+.dock-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 2px;
+}
+.privacy-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 7px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--moss);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: .4px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .privacy-trigger:hover { background: var(--moss-bg); border-color: var(--moss-line); }
+}
+.privacy-trigger .dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--moss);
+}
+.guide-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .guide-mini:hover { background: #EEEAE0; color: var(--ink); }
+}
+
+/* 本机优先 · 4 处联网说明 Popover（锚定左下触发器） */
+.privacy-popover {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  width: 316px;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  padding: 14px 15px;
+  box-shadow: 0 12px 32px rgba(20, 20, 19, 0.11);
+  z-index: 30;
+  transform-origin: left bottom;
+  opacity: 0;
+  transform: scale(0.96) translateY(4px);
+  pointer-events: none;
+  transition: opacity 160ms var(--ease-out), transform 160ms var(--ease-out);
+}
+.privacy-popover.open {
+  opacity: 1;
+  transform: scale(1) translateY(0);
+  pointer-events: auto;
+}
+.pp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.pp-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 1.3px;
+  color: var(--moss);
+}
+.pp-close {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  font-size: 13px;
+}
+.pp-close:hover { background: var(--paper-deep); color: var(--ink); }
+.pp-lead {
+  margin: 0 0 10px;
+  font-size: 11.5px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+.pp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+.pp-list li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 6px;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+.pp-list li .num {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--accent-deep);
+  padding-top: 1px;
+}
+.pp-list li b { color: var(--ink); font-weight: 600; }
+.pp-foot {
+  margin-top: 9px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+  font-size: 10.5px;
+  color: var(--moss);
+}
+
+/* ============================ 主内容区 ============================ */
+
+.main {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+  min-width: 0;
+  height: 100vh;
+  background: var(--paper);
+  position: relative;
+}
+
+/* 顶部紧凑命令栏：释放首屏 140px+ 纵向空间 */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  height: 62px;
+  padding: 0 32px;
+  background: rgba(250, 249, 245, 0.94);
+  border-bottom: 1px solid var(--line);
+  position: relative;
+  z-index: 5;
+}
+.topbar-left {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  min-width: 0;
+}
+.topbar-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 500;
+  font-size: 22px;
+  color: var(--ink);
+  letter-spacing: 1px;
+  white-space: nowrap;
+}
+.topbar-sep {
+  color: #D2CBB9;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.topbar-sub {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+}
+
+.search-box {
+  display: flex;
+  align-items: center;
+  width: 288px;
+  height: 36px;
+  padding: 0 8px 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  transition: border-color 150ms var(--ease-out), width 200ms var(--ease-out);
+}
+.search-box:focus-within {
+  border-color: var(--highlight-line);
+  width: 324px;
+}
+.search-box svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+  flex: none;
+}
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  padding: 0 8px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.search-box input::placeholder { color: #9C9688; }
+.search-clear {
+  display: none;
+  border: 0;
+  background: var(--paper-deep);
+  color: var(--muted);
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 11px;
+  cursor: pointer;
+  place-items: center;
+  margin-right: 4px;
+}
+.search-clear.show { display: grid; }
+.search-clear:hover { color: var(--ink); background: #E7E3D8; }
+.kbd {
+  flex: none;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: .6px;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 2px 5px;
+  background: var(--paper);
+}
+
+.topbar-lock {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--card);
+  color: var(--ink-soft);
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 140ms var(--ease-out), background-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 100ms var(--ease-out);
+}
+.topbar-lock:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .topbar-lock:hover { border-color: var(--line-strong); background: var(--wash); color: var(--ink); }
+}
+.topbar-lock svg { width: 13px; height: 13px; color: var(--muted); }
+.topbar-lock:hover svg { color: var(--accent-deep); }
+
+/* 滚动主画布 */
+.scroll {
+  overflow-y: auto;
+  overflow-x: hidden;
+  min-height: 0;
+}
+.canvas {
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 22px 32px 32px;
+}
+
+/* 搜索激活条 */
+.search-banner {
+  display: none;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 14px;
+  margin-bottom: 18px;
+  border: 1px solid var(--highlight-line);
+  border-radius: 8px;
+  background: var(--highlight);
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.search-banner.show { display: flex; }
+.search-banner strong { color: var(--ink); }
+.search-banner button {
+  border: 0;
+  background: transparent;
+  color: var(--accent-deep);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* 区块头 */
+.sec { margin-bottom: 26px; }
+.sec:last-of-type { margin-bottom: 12px; }
+.sec-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 13px;
+}
+.sec-no {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 1px;
+  color: var(--accent-deep);
+}
+.sec-title {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 500;
+  color: var(--ink);
+  letter-spacing: 1px;
+}
+.sec-en {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 2px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.sec-rule {
+  flex: 1;
+  height: 1px;
+  background: var(--line);
+}
+.sec-meta {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  color: var(--muted);
+  letter-spacing: .6px;
+}
+
+/* ============================ 01 案头常备：12 列 3+4 Bento ============================ */
+
+.app-bento {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 11px;
+}
+
+/* 第一行 3 张核心闭环卡 (span 4)，第二行 4 张教务班务卡 (span 3) */
+.app-card {
+  grid-column: span 4;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  padding: 15px 16px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  cursor: pointer;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+  min-width: 0;
+}
+.app-card.tier-b {
+  grid-column: span 3;
+  padding: 13px 14px 12px;
+}
+
+/* 左侧陶土强调线：悬停或展开详情时轻现 */
+.app-card::before {
+  content: "";
+  position: absolute;
+  left: -1px;
+  top: 14px;
+  bottom: 14px;
+  width: 2.5px;
+  border-radius: 0 2px 2px 0;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 150ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-card:hover {
+    border-color: var(--line-strong);
+    background: #FEFCF8;
+  }
+  .app-card:hover::before { opacity: 0.65; }
+  .app-card:hover .btn-launch-soft {
+    background: var(--ink);
+    border-color: var(--ink);
+    color: var(--paper);
+  }
+}
+.app-card.inspecting {
+  border-color: var(--highlight-line);
+  background: var(--highlight);
+}
+.app-card.inspecting::before { opacity: 1; }
+
+.app-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  margin-bottom: 9px;
+}
+.app-card.tier-b .app-top { gap: 8px; margin-bottom: 8px; }
+.app-card.tier-b .app-info-btn { padding: 2px 4px; }
+
+.app-icon-box {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+.app-card.tier-b .app-icon-box { width: 36px; height: 36px; }
+.app-icon-box svg { width: 40px; height: 40px; display: block; }
+.app-card.tier-b .app-icon-box svg { width: 36px; height: 36px; }
+
+.app-heading {
+  flex: 1;
+  min-width: 0;
+}
+.app-code-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+.app-code {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 1.5px;
+  color: var(--muted);
+}
+.app-stage-pill {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  padding: 0.5px 5px;
+  border-radius: 3px;
+  color: var(--accent-deep);
+  background: rgba(217, 119, 87, .09);
+  border: 1px solid rgba(198, 97, 63, .24);
+}
+.app-title-line {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.app-zh {
+  font-family: var(--serif);
+  font-size: 19px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.15;
+  white-space: nowrap;
+  flex: none;
+}
+.app-card.tier-b .app-zh { font-size: 18px; }
+.app-en {
+  font-family: var(--serif);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.app-card.tier-b .app-en-sub {
+  display: block;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.2px;
+  color: var(--muted);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.app-info-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px 6px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 10.5px;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .app-info-btn:hover { background: var(--paper-deep); color: var(--ink); border-color: var(--line); }
+}
+.app-card.inspecting .app-info-btn {
+  background: rgba(217, 119, 87, .12);
+  color: var(--accent-deep);
+  border-color: rgba(198, 97, 63, .3);
+}
+.app-info-btn svg {
+  width: 10px;
+  height: 10px;
+  transition: transform 200ms var(--ease-out);
+}
+.app-card.inspecting .app-info-btn svg { transform: rotate(180deg); }
+
+.app-summary {
+  margin: 0 0 11px;
+  font-size: 11.8px;
+  line-height: 1.55;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 36px;
+}
+.app-card.tier-b .app-summary {
+  font-size: 11.3px;
+  margin-bottom: 10px;
+  min-height: 34px;
+}
+
+/* 第一行卡片的迷你视觉纹理条，强化辨识度与纸墨质感 */
+.app-micro-strip {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 11px;
+  padding: 5px 8px;
+  border-radius: 5px;
+  background: var(--wash);
+  border: 1px solid #EFECE2;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--muted);
+  overflow: hidden;
+}
+.tier-dots {
+  display: inline-flex;
+  gap: 2.5px;
+  margin-right: 4px;
+  flex: none;
+}
+.tier-dots i {
+  width: 11px;
+  height: 5px;
+  border-radius: 1.5px;
+  display: block;
+}
+.micro-flow {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  font-family: var(--sans);
+  font-size: 10px;
+  color: var(--muted);
+}
+.micro-tag {
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+.micro-tag.accent {
+  padding: 0.5px 5px;
+  border-radius: 3px;
+  background: rgba(217, 119, 87, .10);
+  border: 1px solid rgba(198, 97, 63, .26);
+  color: var(--accent-deep);
+  font-size: 9.5px;
+}
+
+.app-foot {
+  margin-top: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 9px;
+  border-top: 1px solid #F0ECE1;
+}
+.app-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: hidden;
+}
+.mini-chip {
+  font-size: 10px;
+  color: var(--muted);
+  background: var(--paper-deep);
+  border-radius: 4px;
+  padding: 2px 6px;
+  white-space: nowrap;
+}
+.btn-launch-soft {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4.5px 10px;
+  border-radius: 6px;
+  border: 1px solid #DDD7C7;
+  background: #FAF8F2;
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out), transform 90ms var(--ease-out);
+}
+.btn-launch-soft:active { transform: scale(0.96); }
+
+/* 案头常备行下展开面板：满宽展开，绝不挤压单张卡片 */
+.app-inspector-slot {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 240ms var(--ease-out), opacity 200ms var(--ease-out), margin 240ms var(--ease-out);
+  margin: -5px 0;
+}
+.app-inspector-slot.open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  margin: 0;
+}
+.app-inspector-inner { overflow: hidden; }
+.app-inspector-card {
+  border: 1px solid var(--highlight-line);
+  border-radius: 10px;
+  background: var(--highlight);
+  padding: 18px 22px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 26px;
+  align-items: start;
+}
+.insp-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 2px;
+  color: var(--accent-deep);
+  margin-bottom: 8px;
+}
+.insp-eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 1px;
+  background: var(--accent);
+}
+.insp-title {
+  margin: 0 0 6px;
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 500;
+  color: var(--ink);
+}
+.insp-title em { font-style: normal; font-size: 14px; color: var(--muted); margin-left: 6px; }
+.insp-tagline {
+  margin: 0 0 12px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--ink-soft);
+}
+.insp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.insp-chip {
+  font-size: 10.5px;
+  color: #6B6557;
+  border: 1px solid #E2DCCC;
+  border-radius: 4px;
+  padding: 2.5px 7px;
+  background: rgba(255, 255, 255, .75);
+}
+.insp-specs {
+  display: grid;
+  grid-template-columns: 42px minmax(0, 1fr);
+  gap: 5px 10px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+}
+.insp-specs dt { color: var(--muted); }
+.insp-specs dd { margin: 0; color: var(--ink-soft); }
+.insp-specs dd.mono { font-family: var(--mono); font-size: 10.5px; }
+.insp-features {
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.insp-features li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 4px;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--ink-soft);
+}
+.insp-features li::before {
+  content: "◆";
+  font-size: 7px;
+  color: var(--accent);
+  margin-top: 4px;
+}
+.insp-right {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.insp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* 通用按钮 */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 6px;
+  padding: 8px 14px;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 90ms var(--ease-out);
+}
+.btn:active:not(:disabled) { transform: scale(0.97); }
+.btn:disabled { cursor: not-allowed; }
+.btn-primary { background: var(--ink); color: var(--paper); }
+.btn-primary:disabled {
+  background: var(--paper-deep);
+  border-color: var(--line);
+  color: #A7A192;
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:hover:not(:disabled) { background: #2D2B27; }
+}
+.btn-ghost {
+  background: var(--card);
+  color: var(--ink);
+  border-color: #D6D1C4;
+}
+.btn-ghost:disabled {
+  background: transparent;
+  border-color: var(--line);
+  color: #B3AD9E;
+}
+@media (hover: hover) and (pointer: fine) {
+  .btn-ghost:hover:not(:disabled) { background: #F1EEE5; border-color: #BDB6A4; }
+}
+.btn-link {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 6px;
+  cursor: pointer;
+}
+.btn-link:hover { color: var(--ink); text-decoration: underline; }
+
+/* 迷你预览卡（成绩条 & 示意图） */
+.preview-sheet {
+  background: var(--card);
+  border: 1px solid #DDD7C6;
+  border-radius: 7px;
+  padding: 11px 12px;
+}
+.ps-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #EFEBE0;
+  margin-bottom: 6px;
+}
+.ps-title { font-size: 10px; font-weight: 600; color: var(--ink); }
+.ps-sub { font-family: var(--mono); font-size: 8px; letter-spacing: 1px; color: var(--muted); }
+.ss-legend {
+  display: flex;
+  gap: 8px;
+  padding-bottom: 6px;
+  font-family: var(--mono);
+  font-size: 7.5px;
+  color: var(--muted);
+}
+.ss-legend span { display: inline-flex; align-items: center; gap: 3px; }
+.ss-legend i { width: 6px; height: 6px; border-radius: 1px; background: var(--c); display: inline-block; }
+.ss-table { display: grid; gap: 2px; }
+.ss-row {
+  display: grid;
+  grid-template-columns: 1.2fr .72fr .72fr .92fr .56fr;
+  gap: 2px;
+}
+.ss-row > span {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 19px;
+  font-family: var(--mono);
+  font-size: 8.5px;
+  border-radius: 2px;
+}
+.ss-headrow > span { background: #F7F9FC; color: #595959; font-family: var(--sans); font-size: 8px; min-height: 17px; }
+.ss-name { justify-content: flex-start !important; padding-left: 5px; background: #EAF2FF; color: #1F3864; font-family: var(--sans) !important; }
+.ss-total { background: #FFE699; color: #9C5700; font-weight: 600; }
+.ss-rank { background: #F2F2F2; color: #262626; }
+.t1 { background: var(--tier-1); color: #FFFFFF; }
+.t2 { background: var(--tier-2); color: #262626; }
+.t3 { background: var(--tier-3); color: #262626; }
+.t4 { background: var(--tier-4); color: #262626; }
+.t5 { background: var(--tier-5); color: #262626; }
+
+/* ============================ 02 即用小工具：分段切换 + 精炼双列卡 ============================ */
+
+.cat-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper-deep);
+}
+.cat-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4.5px 10px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.cat-tab .cnt {
+  font-family: var(--mono);
+  font-size: 9px;
+  opacity: .75;
+}
+.cat-tab:hover { color: var(--ink); }
+.cat-tab.active {
+  background: var(--card);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(20, 20, 19, 0.06);
+}
+.cat-tab.active .cnt { color: var(--accent-deep); opacity: 1; }
+
+.tool-group { margin-bottom: 18px; }
+.tool-group:last-child { margin-bottom: 0; }
+.tool-group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+.tg-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--ink-soft);
+  letter-spacing: .5px;
+}
+.tg-en {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  letter-spacing: 1.4px;
+  color: var(--muted);
+}
+.tg-line { flex: 1; height: 1px; background: #EDEAE0; }
+.tg-cnt { font-family: var(--mono); font-size: 9px; color: var(--muted); }
+
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+  align-items: start;
+}
+
+.tool-card {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out);
+  overflow: hidden;
+}
+@media (hover: hover) and (pointer: fine) {
+  .tool-card:hover { border-color: var(--line-strong); background: #FEFCF8; }
+  .tool-card:hover .tc-icon {
+    border-color: rgba(198, 97, 63, .38);
+    background: rgba(217, 119, 87, .07);
+    color: var(--accent-deep);
+  }
+  .tool-card:hover .tc-open-btn {
+    border-color: var(--ink);
+    background: var(--ink);
+    color: var(--paper);
+  }
+}
+.tool-card.expanded {
+  border-color: var(--highlight-line);
+  background: var(--highlight);
+}
+.tool-card.expanded .tc-name {
+  color: var(--accent-deep);
+}
+
+.tc-main {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 12px 14px;
+  cursor: pointer;
+}
+.tc-icon {
+  width: 38px;
+  height: 38px;
+  border-radius: 7px;
+  border: 1px solid #E3DDCE;
+  background: var(--wash);
+  color: #5C574B;
+  display: grid;
+  place-items: center;
+  transition: border-color 150ms var(--ease-out), background-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+.tc-icon svg { width: 18px; height: 18px; }
+
+.tc-body { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.tc-row1 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.tc-no {
+  font-family: var(--mono);
+  font-size: 9px;
+  color: var(--accent-deep);
+  flex: none;
+}
+.tc-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.tc-io {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  color: var(--muted);
+  background: var(--paper-deep);
+  border: 1px solid #E9E5DA;
+  border-radius: 4px;
+  padding: 1px 5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tc-desc {
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tc-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.tc-open-btn {
+  padding: 4px 10px;
+  border: 1px solid #DDD7C7;
+  border-radius: 5px;
+  background: #FAF8F2;
+  color: var(--ink-soft);
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), transform 90ms var(--ease-out);
+}
+.tc-open-btn:active { transform: scale(0.96); }
+.tc-expand-btn {
+  width: 26px;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out);
+}
+@media (hover: hover) and (pointer: fine) {
+  .tc-expand-btn:hover { background: var(--paper-deep); color: var(--ink); }
+}
+.tc-expand-btn svg {
+  width: 11px;
+  height: 11px;
+  transition: transform 200ms var(--ease-out);
+}
+.tool-card.expanded .tc-expand-btn svg { transform: rotate(180deg); }
+
+/* 工具卡内展开说明 */
+.tc-detail-wrap {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 240ms var(--ease-out), opacity 180ms var(--ease-out);
+}
+.tool-card.expanded .tc-detail-wrap {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+.tc-detail-inner { overflow: hidden; }
+.tc-detail {
+  padding: 0 14px 14px;
+  border-top: 1px solid var(--line);
+  margin-top: 0;
+  padding-top: 12px;
+}
+.tc-detail-tag {
+  margin: 0 0 9px;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink-soft);
+}
+.tc-detail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 11px;
+}
+
+/* 空状态 */
+.empty {
+  display: none;
+  padding: 56px 0;
+  text-align: center;
+  color: var(--muted);
+}
+.empty.show { display: block; }
+.empty-glyph {
+  font-family: var(--serif);
+  font-size: 32px;
+  color: #C6BFAE;
+  margin-bottom: 8px;
+}
+.empty-text { font-size: 12.5px; }
+.empty-text b { color: var(--ink); }
+
+/* 页脚 */
+.canvas-foot {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 26px;
+  padding-top: 14px;
+  border-top: 1px solid var(--line);
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: #9A9383;
+}
+.canvas-foot .right { margin-left: auto; }
+
+/* ============================ WorkBuddy 实时活动条 ============================ */
+
+.live-bar {
+  display: none;
+  background: #FFFDF9;
+  border-top: 1px solid var(--accent);
+  padding: 9px 32px;
+  gap: 8px;
+  flex-direction: column;
+}
+.live-bar.show { display: flex; }
+.lb-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 3px rgba(217, 119, 87, .22);
+  animation: pulse 1.6s ease-in-out infinite;
+}
+@keyframes pulse {
+  0%, 100% { box-shadow: 0 0 0 2px rgba(217, 119, 87, .28); }
+  50% { box-shadow: 0 0 0 5px rgba(217, 119, 87, .08); }
+}
+.lb-title { font-size: 12px; font-weight: 600; color: var(--ink); }
+.lb-badge {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  padding: 1.5px 6px;
+  border-radius: 4px;
+  background: var(--accent-wash);
+  border: 1px solid var(--accent);
+  color: var(--accent-deep);
+}
+.lb-summary { font-size: 11px; color: var(--muted); flex: 1; min-width: 140px; }
+.lb-verdict {
+  width: 112px;
+  height: 5px;
+  border-radius: 3px;
+  overflow: hidden;
+  display: flex;
+  background: var(--paper-deep);
+}
+.lb-verdict span:nth-child(1) { background: var(--moss); width: 58%; }
+.lb-verdict span:nth-child(2) { background: #D9A14A; width: 16%; }
+.lb-verdict span:nth-child(3) { background: var(--accent-deep); width: 10%; }
+.lb-verdict span:nth-child(4) { background: #E0DBD0; width: 16%; }
+.lb-stages {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 9.5px;
+}
+.lb-stage {
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  color: var(--muted);
+}
+.lb-stage.done { background: var(--moss-bg); border-color: var(--moss-line); color: var(--moss); }
+.lb-stage.now { background: var(--highlight); border-color: var(--accent); color: var(--accent-deep); font-weight: 600; }
+
+/* ============================ 状态栏 ============================ */
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 32px;
+  border-top: 1px solid var(--line);
+  background: var(--paper);
+  font-size: 11px;
+  color: var(--muted);
+}
+.status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--moss);
+  flex: none;
+}
+.status-right {
+  margin-left: auto;
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 1.1px;
+  color: var(--muted);
+}
+
+/* ============================ 右侧滑入抽屉 ============================ */
+
+.backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  background: rgba(20, 20, 19, .18);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--ease-out);
+}
+.backdrop.open { opacity: 1; pointer-events: auto; }
+
+.drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  z-index: 41;
+  width: 456px;
+  max-width: 92vw;
+  height: 100vh;
+  background: var(--paper);
+  border-left: 1px solid var(--line);
+  box-shadow: -22px 0 60px rgba(20, 20, 19, .09);
+  display: flex;
+  flex-direction: column;
+  transform: translateX(102%);
+  transition: transform 280ms var(--ease-drawer);
+}
+.drawer.open { transform: translateX(0); }
+.drawer-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 24px 26px 32px;
+}
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.drawer-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 2px;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+.drawer-eyebrow::before {
+  content: "";
+  width: 14px;
+  height: 1px;
+  background: var(--accent);
+}
+.drawer-close {
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  color: var(--muted);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+.drawer-close:hover { background: var(--paper-deep); color: var(--ink); border-color: var(--line-strong); }
+
+.drawer-title {
+  margin: 0 0 4px;
+  font-family: var(--serif);
+  font-size: 28px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.2;
+}
+.drawer-id {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 1px;
+  color: var(--accent-deep);
+  margin-bottom: 12px;
+}
+.drawer-desc {
+  margin: 0 0 18px;
+  font-size: 12.5px;
+  line-height: 1.75;
+  color: var(--ink-soft);
+}
+
+.dropzone {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 24px 16px;
+  border: 1.5px dashed #D6D1C4;
+  border-radius: 9px;
+  background: var(--wash);
+  cursor: pointer;
+  transition: background-color 140ms var(--ease-out), border-color 140ms var(--ease-out);
+}
+.dropzone:hover { background: #F5F2E8; border-color: #B5AE9C; }
+.dropzone svg { color: var(--accent); }
+.dropzone-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.dropzone-sub { font-size: 10.5px; color: var(--muted); }
+
+.file-queue {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 11.5px;
+}
+.file-row .idx { font-family: var(--mono); font-size: 9.5px; color: var(--accent-deep); }
+.file-row .fname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); }
+.file-row .fsize { font-family: var(--mono); font-size: 9.5px; color: var(--muted); }
+.file-row .fbtn {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 3px;
+  font-size: 11px;
+}
+.file-row .fbtn:hover { background: var(--paper-deep); color: var(--ink); }
+
+.drawer-card {
+  margin-top: 14px;
+  padding: 14px 15px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--card);
+}
+.dc-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink);
+  margin-bottom: 9px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dc-sub { font-size: 11px; line-height: 1.65; color: var(--muted); margin: 0; }
+.seg-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.seg-opt {
+  padding: 5px 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--paper);
+  color: var(--ink-soft);
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.seg-opt.active {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+  font-weight: 600;
+}
+.range-row {
+  margin-top: 12px;
+}
+.range-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.check-row input { accent-color: var(--accent); }
+.check-row.disabled { opacity: 0.65; cursor: default; }
+
+.run-result {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 7px;
+  background: var(--moss-bg);
+  border: 1px solid var(--moss-line);
+  color: #3D5731;
+  font-size: 11.5px;
+  line-height: 1.6;
+  display: none;
+}
+.run-result.show { display: block; }
+
+/* ============================ 多窗口只读安全锁定遮罩 (v1.49) ============================ */
+
+.lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: rgba(250, 249, 245, 0.56);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 240ms var(--ease-out), backdrop-filter 240ms var(--ease-out);
+}
+.lock-overlay.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.lock-overlay.masked {
+  background: rgba(250, 249, 245, 0.86);
+  backdrop-filter: blur(10px);
+}
+.lock-card {
+  width: 390px;
+  max-width: 90vw;
+  background: var(--card);
+  border: 1px solid var(--line-strong);
+  border-radius: 12px;
+  padding: 24px 26px;
+  box-shadow: 0 20px 56px rgba(20, 20, 19, 0.12);
+  text-align: center;
+  transform: scale(0.96);
+  transition: transform 240ms var(--ease-out);
+}
+.lock-overlay.open .lock-card { transform: scale(1); }
+.lock-badge {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  margin: 0 auto 12px;
+  background: var(--highlight);
+  border: 1px solid var(--highlight-line);
+  color: var(--accent-deep);
+  display: grid;
+  place-items: center;
+}
+.lock-title {
+  margin: 0 0 6px;
+  font-family: var(--serif);
+  font-size: 21px;
+  color: var(--ink);
+}
+.lock-desc {
+  margin: 0 0 16px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--muted);
+}
+.lock-mode-row {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+/* 吐司 */
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 48px;
+  z-index: 60;
+  transform: translate(-50%, 8px);
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 11.5px;
+  padding: 9px 15px;
+  border-radius: 6px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms var(--ease-out), transform 180ms var(--ease-out);
+}
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+/* 响应式保护（兼容 1120 窄桌面与更小预览窗口） */
+@media (max-width: 1040px) {
+  .app-card { grid-column: span 6; }
+  .app-card.tier-b { grid-column: span 6; }
+  .app-inspector-card { grid-template-columns: 1fr; }
+}
+@media (max-width: 820px) {
+  .shell { grid-template-columns: 1fr; }
+  .sidebar { display: none; }
+  .tool-grid { grid-template-columns: 1fr; }
+  .topbar { padding: 0 18px; }
+  .canvas { padding: 18px; }
+}
+</style>
+</head>
+<body>
+
+<div class="shell" id="shell">
+  <!-- ==================== 侧栏 ==================== -->
+  <aside class="sidebar">
+    <div class="brand">
+      <svg class="brand-icon" viewBox="0 0 120 120" fill="none" aria-hidden="true">
+        <rect x="10" y="10" width="100" height="100" rx="24" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/>
+        <rect x="26" y="30" width="46" height="12" rx="3" fill="#141413"/>
+        <rect x="76" y="30" width="18" height="12" rx="3" fill="#D97757"/>
+        <rect x="26" y="48" width="68" height="16" rx="3" fill="#E7E3D8"/>
+        <rect x="28" y="50" width="22" height="12" rx="2" fill="#3D3B36"/>
+        <rect x="54" y="50" width="38" height="12" rx="2" fill="#FAF9F5"/>
+        <rect x="58" y="53" width="20" height="6" rx="1.5" fill="#85806F"/>
+        <rect x="26" y="70" width="20" height="14" rx="3" fill="#3D3B36"/>
+        <rect x="50" y="70" width="20" height="14" rx="3" fill="#85806F"/>
+        <rect x="74" y="70" width="20" height="14" rx="3" fill="#141413"/>
+        <line x1="74" y1="22" x2="74" y2="94" stroke="#D97757" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="74" cy="22" r="3.5" fill="#D97757"/>
+        <circle cx="74" cy="94" r="2.5" fill="#D97757"/>
+      </svg>
+      <div class="brand-text">
+        <span class="brand-name">知微</span>
+        <span class="brand-sub">TEACHCRAFT</span>
+      </div>
+      <span class="brand-ver">v1.49</span>
+    </div>
+
+    <div class="sidebar-scroll">
+      <div class="nav-section-label">工作台</div>
+      <nav class="nav-list" id="primary-nav">
+        <button class="nav-btn active" data-view="all">
+          <span class="nav-icon">
+            <svg viewBox="0 0 16 16" fill="none"><rect x="2" y="2" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="2" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="9" y="9" width="5" height="5" rx="1.2" stroke="currentColor" stroke-width="1.3"/></svg>
+          </span>
+          <span class="nav-label">工作台总览</span>
+          <span class="nav-count">21</span>
+        </button>
+        <button class="nav-btn" data-view="apps">
+          <span class="nav-icon">
+            <svg viewBox="0 0 16 16" fill="none"><path d="M2.5 4.5A1.5 1.5 0 014 3h8a1.5 1.5 0 011.5 1.5v7A1.5 1.5 0 0112 13H4a1.5 1.5 0 01-1.5-1.5v-7z" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 6.2h11" stroke="currentColor" stroke-width="1.2"/></svg>
+          </span>
+          <span class="nav-label">案头常备</span>
+          <span class="nav-count">07</span>
+        </button>
+        <button class="nav-btn" data-view="image">
+          <span class="nav-icon">
+            <svg viewBox="0 0 16 16" fill="none"><rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.5" stroke="currentColor" stroke-width="1.3"/><circle cx="5.8" cy="6" r="1.1" fill="currentColor"/><path d="M2.8 11.2l3.1-2.8 2.4 2.1 2.2-2.2 2.7 2.9" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          </span>
+          <span class="nav-label">图片处理</span>
+          <span class="nav-count">04</span>
+        </button>
+        <button class="nav-btn" data-view="file">
+          <span class="nav-icon">
+            <svg viewBox="0 0 16 16" fill="none"><path d="M4 2.2h5.2L12.5 5.5v8.3H4V2.2z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M9 2.2v3.5h3.5M6 8.5h4M6 11h2.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>
+          </span>
+          <span class="nav-label">格式工厂</span>
+          <span class="nav-count">06</span>
+        </button>
+        <button class="nav-btn" data-view="teach">
+          <span class="nav-icon">
+            <svg viewBox="0 0 16 16" fill="none"><path d="M2.5 4.2L8 2l5.5 2.2L8 6.4 2.5 4.2z" stroke="currentColor" stroke-width="1.25" stroke-linejoin="round"/><path d="M4.2 5.4v4.4c0 1.2 1.7 2.2 3.8 2.2s3.8-1 3.8-2.2V5.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>
+          </span>
+          <span class="nav-label">教学工具</span>
+          <span class="nav-count">04</span>
+        </button>
+      </nav>
+
+      <div class="nav-section-label">快捷启动</div>
+      <nav class="nav-list" id="quick-apps-nav"></nav>
+    </div>
+
+    <!-- 底部紧凑系统坞 -->
+    <div class="sidebar-dock">
+      <div class="privacy-popover" id="privacy-popover" role="dialog" aria-label="本机优先与联网说明">
+        <div class="pp-head">
+          <span class="pp-eyebrow"><span class="dot"></span>LOCAL FIRST · 四处可选联网</span>
+          <button class="pp-close" id="pp-close" aria-label="关闭">×</button>
+        </div>
+        <p class="pp-lead">所有日常文件与名单都在本机处理。联网严格限定为以下四处，且全部默认关闭、由你主动触发：</p>
+        <ul class="pp-list">
+          <li><span class="num">01</span><span><b>检查更新</b>：手动点检查时读取 GitHub Releases 或 SECTL 镜像版本号。</span></li>
+          <li><span class="num">02</span><span><b>账号与云同步</b>：登录 SECTL 后，按勾选字段手动同步共享名单与座位表；云存档导出至本机目录，不传云端。</span></li>
+          <li><span class="num">03</span><span><b>SECTL 集控</b>：主动开启后以设备身份接收大屏指令与只读摘要，不传学生姓名、学号与成绩。</span></li>
+          <li><span class="num">04</span><span><b>AI 批改 / 匹配</b>：显式发起时仅上传裁剪后的题目区域或框选的姓名/学号区域，整页不上传。</span></li>
+        </ul>
+        <div class="pp-foot">● 不新增第五处联网，关闭时不建立连接、不发送任何信息。</div>
+      </div>
+
+      <button class="wb-tile" id="btn-workbuddy" data-sys="workbuddy">
+        <span class="wb-dot"></span>
+        <span class="wb-label">WorkBuddy</span>
+        <span class="wb-badge" id="wb-badge-text">MCP</span>
+      </button>
+
+      <div class="dock-grid">
+        <button class="dock-tile" data-sys="account" title="账号与云同步">
+          <svg viewBox="0 0 16 16" fill="none"><circle cx="8" cy="5" r="2.8" stroke="currentColor" stroke-width="1.3"/><path d="M2.6 13.8c.5-2.6 2.6-4.2 5.4-4.2s4.9 1.6 5.4 4.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span>账号</span>
+          <span class="dock-status" id="dot-account"></span>
+        </button>
+        <button class="dock-tile" data-sys="control" title="SECTL 集控中心">
+          <svg viewBox="0 0 16 16" fill="none"><rect x="2" y="3" width="12" height="8" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 13.5h5M8 11v2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
+          <span>集控</span>
+          <span class="dock-status" id="dot-control"></span>
+        </button>
+        <button class="dock-tile" data-sys="security" title="安全设置与只读锁定">
+          <svg viewBox="0 0 16 16" fill="none"><path d="M4.8 7V5a3.2 3.2 0 016.4 0v2M3.6 7h8.8a1.1 1.1 0 011.1 1.1v5.1a1.1 1.1 0 01-1.1 1.1H3.6a1.1 1.1 0 01-1.1-1.1V8.1A1.1 1.1 0 013.6 7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          <span>安全</span>
+          <span class="dock-status on" id="dot-security"></span>
+        </button>
+        <button class="dock-tile" data-sys="update" title="检查更新">
+          <svg viewBox="0 0 16 16" fill="none"><path d="M13.2 8a5.2 5.2 0 11-1.2-3.4M12 2.2v2.4H9.6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>
+          <span>更新</span>
+          <span class="dock-status" id="dot-update"></span>
+        </button>
+      </div>
+
+      <div class="dock-foot">
+        <button class="privacy-trigger" id="privacy-trigger" aria-expanded="false">
+          <span class="dot"></span>
+          <span>本机优先 · 4 处联网</span>
+        </button>
+        <button class="guide-mini" id="btn-oobe" title="重看首次引导">引导</button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- ==================== 主区 ==================== -->
+  <main class="main">
+    <!-- 顶部命令栏 -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <h1 class="topbar-title" id="view-title">工作台</h1>
+        <span class="topbar-sep">/</span>
+        <span class="topbar-sub" id="view-sub">见微知著 · 7 件案头常备与 14 件即用小工具，全部本机处理</span>
+      </div>
+      <div class="topbar-right">
+        <div class="search-box">
+          <svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.6" stroke="currentColor" stroke-width="1.35"/>
+            <path d="M10.6 10.6L14 14" stroke="currentColor" stroke-width="1.35" stroke-linecap="round"/>
+          </svg>
+          <input id="search-input" type="text" placeholder="搜索应用、工具、格式或功能…" autocomplete="off" aria-label="搜索应用或工具" />
+          <button class="search-clear" id="search-clear" aria-label="清空搜索">×</button>
+          <span class="kbd">CTRL K</span>
+        </div>
+        <button class="topbar-lock" id="btn-quick-lock" title="只读锁定所有知微窗口">
+          <svg viewBox="0 0 16 16" fill="none"><path d="M5 7V5a3 3 0 016 0v2M3.8 7h8.4a1 1 0 011 1v5a1 1 0 01-1 1H3.8a1 1 0 01-1-1V8a1 1 0 011-1z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+          <span>锁定</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- 主内容滚动区 -->
+    <div class="scroll" id="main-scroll">
+      <div class="canvas">
+
+        <div class="search-banner" id="search-banner">
+          <span>正在检索「<strong id="search-term"></strong>」，找到 <strong id="search-count">0</strong> 项结果</span>
+          <button id="search-reset">恢复全部</button>
+        </div>
+
+        <!-- 01 案头常备 -->
+        <section class="sec" id="sec-apps">
+          <div class="sec-head">
+            <span class="sec-no">01</span>
+            <h2 class="sec-title">案头常备</h2>
+            <span class="sec-en">DESKTOP APPS</span>
+            <span class="sec-rule"></span>
+            <span class="sec-meta" id="apps-meta">07 APPS · 同进程窗口</span>
+          </div>
+
+          <div class="app-bento" id="app-bento"></div>
+        </section>
+
+        <!-- 02 即用小工具 -->
+        <section class="sec" id="sec-tools">
+          <div class="sec-head">
+            <span class="sec-no">02</span>
+            <h2 class="sec-title">即用小工具</h2>
+            <span class="sec-en">UTILITIES</span>
+            <span class="sec-rule"></span>
+            <div class="cat-tabs" id="cat-tabs" role="tablist" aria-label="工具分类">
+              <button class="cat-tab active" data-cat="all" role="tab">全部 <span class="cnt">14</span></button>
+              <button class="cat-tab" data-cat="image" role="tab">图片处理 <span class="cnt">04</span></button>
+              <button class="cat-tab" data-cat="file" role="tab">格式工厂 <span class="cnt">06</span></button>
+              <button class="cat-tab" data-cat="teach" role="tab">教学工具 <span class="cnt">04</span></button>
+            </div>
+          </div>
+
+          <div id="tools-container"></div>
+        </section>
+
+        <div class="empty" id="empty-state">
+          <div class="empty-glyph">微</div>
+          <div class="empty-text">没有找到与「<b id="empty-q"></b>」匹配的应用或工具，试试搜 <b>PDF</b>、<b>座位</b> 或 <b>EXIF</b>。</div>
+        </div>
+
+        <footer class="canvas-foot">
+          <span>知微 · TEACHCRAFT</span>
+          <span>见微知著</span>
+          <span class="right">DESIGNED AFTER 分晓 · GRADESTRIP</span>
+        </footer>
+      </div>
+    </div>
+
+    <!-- WorkBuddy Agent 实时活动条（仅在协同运行时出现） -->
+    <div class="live-bar" id="live-bar">
+      <div class="lb-row">
+        <span class="pulse-dot"></span>
+        <span class="lb-title">WorkBuddy 正在并行批改</span>
+        <span class="lb-badge">3 工位并行</span>
+        <span class="lb-summary">九6班 · 第三次单元检测 · 已完成 28 / 36 份（仅上传裁剪题块）</span>
+        <div class="lb-verdict" title="全对 / 部分对 / 错误 / 待批">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <button class="tc-open-btn" id="lb-open-hw">打开辑册</button>
+        <button class="tc-open-btn" id="lb-open-wb">详情</button>
+        <button class="pp-close" id="lb-dismiss" aria-label="收起活动条">×</button>
+      </div>
+      <div class="lb-row">
+        <div class="lb-stages">
+          <span class="lb-stage done">01 识别答题卡</span>
+          <span class="lb-stage done">02 匹配学生</span>
+          <span class="lb-stage now">03 逐题批改 78%</span>
+          <span class="lb-stage">04 汇总写回辑册</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 底部状态栏 -->
+    <div class="statusbar">
+      <span class="status-dot" id="status-dot"></span>
+      <span id="status-text">本机处理就绪 · 点击应用立即启动，点「说明」展开规格，按 Ctrl+K 快速搜索</span>
+      <span class="status-right">V1.49.0 · 7 APPS · 14 TOOLS</span>
+    </div>
+  </main>
+</div>
+
+<!-- 右侧滑入抽屉 -->
+<div class="backdrop" id="backdrop"></div>
+<aside class="drawer" id="drawer" role="dialog" aria-modal="true" aria-hidden="true">
+  <div class="drawer-scroll" id="drawer-body"></div>
+</aside>
+
+<!-- 多窗口只读安全锁定遮罩 (v1.49 预览) -->
+<div class="lock-overlay" id="lock-overlay" aria-hidden="true">
+  <div class="lock-card">
+    <div class="lock-badge">
+      <svg width="20" height="20" viewBox="0 0 16 16" fill="none"><path d="M5 7V5a3 3 0 016 0v2M3.8 7h8.4a1 1 0 011 1v5a1 1 0 01-1 1H3.8a1 1 0 01-1-1V8a1 1 0 011-1z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>
+    </div>
+    <h3 class="lock-title">知微已只读锁定</h3>
+    <p class="lock-desc" id="lock-desc">当前处于「清晰只读」模式：讲台大屏可继续浏览，但所有编辑、导出与窗口切换已暂停。</p>
+    <div class="lock-mode-row">
+      <button class="seg-opt active" data-lockmode="clear">清晰只读（默认）</button>
+      <button class="seg-opt" data-lockmode="mask">内容遮蔽</button>
+    </div>
+    <button class="btn btn-primary" id="btn-unlock" style="width:100%;">使用 Windows Hello / PIN 验证解锁</button>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script>
+/* ==========================================================================
+   数据层：与 ToolDescriptionCatalog.cs (v1.49.0) 100% 同源
+   ========================================================================== */
+
+const APP_ICONS = {
+  gradestrip: `<svg viewBox="0 0 120 120" fill="none"><rect x="10" y="10" width="100" height="100" rx="22" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/><rect x="26" y="32" width="68" height="12" rx="3" fill="#141413"/><rect x="26" y="52" width="68" height="16" rx="3" fill="#E7E3D8"/><rect x="28" y="54" width="38" height="12" rx="2" fill="#3D3B36"/><rect x="26" y="76" width="68" height="12" rx="3" fill="#85806F"/><line x1="72" y1="22" x2="72" y2="96" stroke="#D97757" stroke-width="3.5" stroke-linecap="round"/><circle cx="72" cy="22" r="4" fill="#D97757"/></svg>`,
+  homework: `<svg viewBox="0 0 120 120" fill="none"><rect x="10" y="10" width="100" height="100" rx="22" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/><rect x="30" y="30" width="60" height="8" rx="3" fill="#141413"/><rect x="30" y="48" width="44" height="8" rx="3" fill="#6F6A5E"/><rect x="30" y="66" width="52" height="8" rx="3" fill="#E7E3D8"/><path d="M68 84l9 9 18-20" stroke="#D97757" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  papercraft: `<svg viewBox="0 0 120 120" fill="none"><rect x="10" y="10" width="100" height="100" rx="22" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/><line x1="36" y1="24" x2="36" y2="96" stroke="#D97757" stroke-width="4" stroke-dasharray="6 5"/><rect x="48" y="32" width="44" height="8" rx="3" fill="#141413"/><rect x="48" y="52" width="34" height="8" rx="3" fill="#6F6A5E"/><rect x="48" y="72" width="42" height="8" rx="3" fill="#E7E3D8"/></svg>`,
+  seatgrid: `<svg viewBox="0 0 120 120" fill="none"><rect x="10" y="10" width="100" height="100" rx="22" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/><rect x="38" y="24" width="44" height="9" rx="2.5" fill="#141413"/><rect x="26" y="42" width="14" height="11" rx="2" fill="#3D3B36"/><rect x="43" y="42" width="14" height="11" rx="2" fill="#E7E3D8"/><rect x="65" y="42" width="14" height="11" rx="2" fill="#85806F"/><rect x="82" y="42" width="14" height="11" rx="2" fill="#141413"/><rect x="26" y="59" width="14" height="11" rx="2" fill="#85806F"/><rect x="43" y="59" width="14" height="11" rx="2" fill="#D97757"/><rect x="65" y="59" width="14" height="11" rx="2" fill="#E7E3D8"/><rect x="82" y="59" width="14" height="11" rx="2" fill="#3D3B36"/><rect x="26" y="76" width="14" height="11" rx="2" fill="#141413"/><rect x="43" y="76" width="14" height="11" rx="2" fill="#E7E3D8"/><rect x="65" y="76" width="14" height="11" rx="2" fill="#3D3B36"/><rect x="82" y="76" width="14" height="11" rx="2" fill="#85806F"/><line x1="61" y1="18" x2="61" y2="94" stroke="#D97757" stroke-width="3" stroke-linecap="round"/></svg>`,
+  classblock: `<svg viewBox="0 0 120 120" fill="none"><rect x="10" y="10" width="100" height="100" rx="22" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/><rect x="24" y="26" width="72" height="68" rx="6" fill="#FFFFFF" stroke="#D6D1C4" stroke-width="3"/><line x1="24" y1="48" x2="96" y2="48" stroke="#D6D1C4" stroke-width="2.5"/><line x1="24" y1="71" x2="96" y2="71" stroke="#D6D1C4" stroke-width="2.5"/><line x1="48" y1="26" x2="48" y2="94" stroke="#D6D1C4" stroke-width="2.5"/><line x1="72" y1="26" x2="72" y2="94" stroke="#D6D1C4" stroke-width="2.5"/><rect x="51" y="51" width="18" height="17" rx="3" fill="#D97757"/></svg>`,
+  gradeweave: `<svg viewBox="0 0 120 120" fill="none"><rect x="10" y="10" width="100" height="100" rx="22" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/><line x1="45" y1="26" x2="45" y2="94" stroke="#D6D1C4" stroke-width="3"/><line x1="75" y1="26" x2="75" y2="94" stroke="#D6D1C4" stroke-width="3"/><line x1="26" y1="48" x2="94" y2="48" stroke="#D6D1C4" stroke-width="3"/><line x1="26" y1="72" x2="94" y2="72" stroke="#D6D1C4" stroke-width="3"/><polyline points="26,62 38,44 50,74 62,42 74,72 88,48 94,62" stroke="#D97757" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/><circle cx="26" cy="62" r="4" fill="#D97757"/></svg>`,
+  meetroster: `<svg viewBox="0 0 120 120" fill="none"><rect x="10" y="10" width="100" height="100" rx="22" fill="#FAF9F5" stroke="#E7E3D8" stroke-width="3"/><rect x="28" y="34" width="48" height="8" rx="3" fill="#141413"/><rect x="28" y="54" width="42" height="8" rx="3" fill="#3D3B36"/><rect x="28" y="74" width="48" height="8" rx="3" fill="#D6D1C4"/><line x1="88" y1="28" x2="88" y2="90" stroke="#D97757" stroke-width="4.5" stroke-linecap="round"/><circle cx="76" cy="58" r="5" fill="#D97757"/></svg>`
+};
+
+const APPS = [
+  // Row 1 (tier A, span 4 × 3 = 12): 教学考评与卷面闭环
+  {
+    key: 'gradestrip', tier: 'a', row: 1,
+    code: 'GRADESTRIP', name: '分晓', en: 'GradeStrip', shortSub: '成绩条',
+    badge: '常备',
+    summary: '把智学网导出的成绩总表，变成一叠可以裁开的成绩条，同步算好进退步与学科诊断。',
+    chips: ['成绩条', '多考对比'],
+    microType: 'tiers',
+    tagline: '一位老师从智学网导出总表，到手里攥着一叠裁好的成绩条，中间只隔着一次拖放。多场考试按顺序排好，进退步、学科诊断与学生画像一并计算。',
+    highlights: ['成绩条导出', '多考对比', '学科诊断', '学生画像'],
+    input: '.xlsx / .xlsm / .xls（成绩总表与智学网分析报表）',
+    output: 'A4 横向成绩条 .xlsx',
+    processing: '本机处理',
+    features: [
+      '多场考试按时间排序，任选一场作基准算进退步。',
+      '学科诊断：得分率、分段分布与教学建议。',
+      '学生画像：单科对照、班级位置、历次走势。'
+    ]
+  },
+  {
+    key: 'homework', tier: 'a', row: 1,
+    code: 'WORKFOLIO', name: '辑册', en: 'WorkFolio', shortSub: '作业归档',
+    badge: '归档',
+    summary: '扫描或导入作业页，填涂识别学号后逐张匹配学生，支持四种归档导出与可选 AI 批改。',
+    chips: ['WIA 扫描', '填涂识别'],
+    microType: 'flow',
+    microSteps: ['扫描拆页', '学号匹配', '按班归档'],
+    tagline: '把扫描的作业页按学生归档：导入图片或 PDF，或用扫描任务直接接收，逐张匹配，四种导出一次配好。',
+    highlights: ['扫描任务', '图片与 PDF 拆页', '填涂识别', '四种导出'],
+    input: '作业照片 JPG / PNG、扫描 PDF；WIA 扫描仪或收件文件夹；班级名单',
+    output: '按学生归档文件夹、每人合并 PDF，或带 Excel 索引的成品',
+    processing: '本机 SkiaSharp / PdfSharp 处理；原始文件只读不改',
+    features: [
+      '扫描任务：Windows 按 WIA 驱动能力显示选项，其他平台监听收件文件夹自动导入。',
+      '智学网式学号填涂识别：一次运行一步撤销，自动匹配不覆盖手动。',
+      '四种导出：改名归档、每人合并 PDF、归档加索引、仅分文件夹。'
+    ]
+  },
+  {
+    key: 'papercraft', tier: 'a', row: 1,
+    code: 'PAPERCRAFT', name: '成卷', en: 'PaperCraft', shortSub: '组排试卷',
+    badge: '新版',
+    summary: '衔接学科网组卷下载，自动清水印重排双栏/三栏密封线、生成 1:1 答题卡并直通辑册。',
+    chips: ['B4/A3 多栏', '答题卡'],
+    microType: 'flow',
+    microSteps: ['清水印排卷', '1:1 答题卡', '直通辑册'],
+    tagline: '在浏览器打开学科网登录组卷并下载后，自动清除水印、重排双栏/三栏密封线考卷、生成答题卡并一键同步到「辑册 · 布置作业」。',
+    highlights: ['学科网衔接', 'B4/A3 多栏密封线', '题答分离', '配套答题卡', '直通辑册批改'],
+    input: '学科网 / 组卷网下载的 .docx / .pdf 试卷',
+    output: '精排考卷 PDF & Word + 教师解析卷 + 配套 A4 答题卡',
+    processing: '组卷由老师在系统浏览器操作；解析、排版与答题卡均在本机完成',
+    features: [
+      '自动剥离页眉水印与随题答案解析，支持 A4 / B4 双栏 / A3 三栏与装订密封线。',
+      '生成智学网 1:1 配套 A4 答题卡（含精确判卡框）。',
+      '一键写入「辑册 · 布置作业」，形成出卷到批改闭环。'
+    ]
+  },
+
+  // Row 2 (tier B, span 3 × 4 = 12): 教务排课、班务与赛事
+  {
+    key: 'seatgrid', tier: 'b', row: 2,
+    code: 'SEATGRID', name: '归位', en: 'SeatGrid', shortSub: '座位表',
+    badge: '班务',
+    summary: '名单自动识别性别身高视力；锁定、互斥与结对排座，支持考场桌贴与大屏投影。',
+    chips: ['八种排法'],
+    tagline: '导入班级名单，自动识别姓名、性别、身高与视力；可锁定座位、设互斥与结对，支持过道门窗、考场模式与桌贴打印。',
+    highlights: ['名单自动识别', '八种排法', '考场与桌贴', '教室画布'],
+    input: '.xlsx / .xls / .csv（带表头或不带表头的名单都认）',
+    output: 'PNG / A4 PDF / Excel 座位表 + 考场桌贴 + PPTX',
+    processing: '本机 SkiaSharp + QuestPDF，可选云同步共享名单',
+    features: [
+      '八种排法：名单顺序、男女交替、随机、按身高、按视力、同性同桌、成绩均衡与分层。',
+      '支持锁定座位、「绝不相邻」与「必须同桌」，重排保留并逐条汇报约束情况。',
+      '考场模式排单人桌并导桌贴，支持双击拼音找人与全屏投影。'
+    ]
+  },
+  {
+    key: 'classblock', tier: 'b', row: 2,
+    code: 'CLASSBLOCK', name: '时序', en: 'ClassBlock', shortSub: '课程表',
+    badge: '课表',
+    summary: '导入课程总表自动识别全部班级与早读午学晚修，一键套用作息模板打印课表。',
+    chips: ['作息模板'],
+    tagline: '导入课程总表，自动认出年级、学期、月份与全部班级；选中一个班，就能得到一张可直接打印的课程表。',
+    highlights: ['只收 xlsx', '班级自动识别', '作息模板', 'PNG + PDF'],
+    input: '.xlsx 课程总表（带分工表、午学、课服 / 晚修更好）',
+    output: 'PNG 图片 / A4 PDF',
+    processing: '本机 ClosedXML 读取 + QuestPDF 排版',
+    features: [
+      '行序由作息模板驱动，内置七 / 八 / 九年级预设并可自定义另存。',
+      '主课默认只显学科，勾选任课教师后学科加粗、教师排第二行。',
+      '课服五天内容一致才合并，不一致则逐日如实展示。'
+    ]
+  },
+  {
+    key: 'gradeweave', tier: 'b', row: 2,
+    code: 'GRADEWEAVE', name: '织序', en: 'GradeWeave', shortSub: '课表编排',
+    badge: '排课',
+    summary: '时序的上游：先定作息、教研、分层走班与会议约束，全年级一次排清七类冲突。',
+    chips: ['自动编排'],
+    tagline: '时序的上游：先把全年级的课排出来，再交给时序排版。教研、走班、会议先定，剩下的一次排清冲突。',
+    highlights: ['五步流程', '自动编排', '七类冲突', 'Excel / PNG / PDF'],
+    input: '年级工作簿 .xlsx / .xls 或 .weave.json 工程，也支持全新制作',
+    output: '总表 / 分工表 / 教师职位表 / 班级与教师课表 / 冲突报告',
+    processing: '本机编排引擎 + 每 2 秒自动保存',
+    features: [
+      '五步流程：确认作息 → 教研 → 分层走班 → 领导会议 → 正式编排。',
+      '20 班 / 62 教师 / 694 节真实规模可排满，排不完如实汇报冲突位置。',
+      '支持教师分工五视角草稿与锁课微调，关窗前自动补写快照。'
+    ]
+  },
+  {
+    key: 'meetroster', tier: 'b', row: 2,
+    code: 'MEETROSTER', name: '竞名', en: 'MeetRoster', shortSub: '运动会',
+    badge: '赛事',
+    summary: '多班报名表与秩序册整本导入，自动体检兼项规则，导出全校或单班高亮参赛手册。',
+    chips: ['秩序册导入'],
+    tagline: '一份秩序册也能整本导进来：名单、日程与分组表一次读齐，选中班级即高亮，还能导出只含该班选手的参赛手册。',
+    highlights: ['秩序册整本导入', '规则体检', '单班高亮', '导出参赛手册'],
+    input: '班级报名表 .xlsx（可多选）、秩序册 .xlsx 或竞赛日程表',
+    output: '按班回写报名表 + 四页 Excel / 纸墨 A4 PDF 参赛手册',
+    processing: '本机 ClosedXML 读写、SkiaSharp 实时预览排版',
+    features: [
+      '统一导入入口自动识别秩序册与赛程，号码布、领队与工作人员一次带入。',
+      '自动核验每项男女各 2 人、每人限报 2 单项等规则，违规才提示。',
+      '支持单班高亮导出表格手册或时段赛程卡 PDF，跨页自动重复表头。'
+    ]
+  }
+];
+
+const TOOL_ICONS = {
+  'image-convert': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.2" y="2.8" width="7.8" height="7.8" rx="1.4" stroke="currentColor" stroke-width="1.3"/><rect x="8" y="7.4" width="7.8" height="7.8" rx="1.4" fill="#FAF9F5" stroke="currentColor" stroke-width="1.3"/><path d="M12.5 3.4h2.5v2.5M15 3.4l-2.6 2.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  'image-resize': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="2.5" width="13" height="13" rx="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M10.5 5.5h2v2M7.5 12.5h-2v-2M12.5 5.5l-7 7" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  'image-compress': `<svg viewBox="0 0 18 18" fill="none"><path d="M3 6.5h4V2.5M15 6.5h-4V2.5M3 11.5h4v4M15 11.5h-4v4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/><rect x="7" y="7" width="4" height="4" rx=".8" fill="currentColor" opacity=".25"/></svg>`,
+  'image-watermark': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="3" width="13" height="12" rx="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 11.5l7-5M6.2 7.2h2.2M9.8 11.4h2.6" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`,
+  'pdf-word': `<svg viewBox="0 0 18 18" fill="none"><path d="M3.2 2.5h5.8L12 5.5v10H3.2v-13z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M10.5 11.5h5M13.5 9.5l2 2-2 2M5.5 7.5h4M5.5 10h3" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  'word-pdf': `<svg viewBox="0 0 18 18" fill="none"><path d="M4 2.5h6.5L14 6v9.5H4v-13z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M10.5 2.5V6H14M6.5 9.2h5M6.5 12h3.5" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/></svg>`,
+  'images-pdf': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="4.5" width="9.5" height="10.5" rx="1.4" stroke="currentColor" stroke-width="1.3"/><path d="M6 4.5V3a1 1 0 011-1h7.5a1 1 0 011 1v9.5a1 1 0 01-1 1H12" stroke="currentColor" stroke-width="1.25"/><path d="M4.2 12.2l2.3-2.3 1.7 1.6 1.5-1.5 1.3 1.4" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>`,
+  'pdf-images': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="2.5" width="5.5" height="5.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="10" y="2.5" width="5.5" height="5.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="2.5" y="10" width="5.5" height="5.5" rx="1" stroke="currentColor" stroke-width="1.3"/><rect x="10" y="10" width="5.5" height="5.5" rx="1" stroke="currentColor" stroke-width="1.3"/></svg>`,
+  'pdf-merge': `<svg viewBox="0 0 18 18" fill="none"><path d="M4 3v4.5L9 11l5-3.5V3M9 11v4.5M6.8 13.3L9 15.5l2.2-2.2" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  'pdf-split': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="3" width="5.2" height="12" rx="1.2" stroke="currentColor" stroke-width="1.3"/><rect x="10.3" y="3" width="5.2" height="12" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M9 2v2M9 6.5v2M9 11v2M9 15v1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>`,
+  'roster-compare': `<svg viewBox="0 0 18 18" fill="none"><path d="M3 4.8h5M3 9h5M3 13.2h4M10.5 5l1.5 1.5L15 3.5M10.5 10.5l4 4M14.5 10.5l-4 4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  'excel-class-split': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.5" y="2.5" width="13" height="5" rx="1.2" stroke="currentColor" stroke-width="1.3"/><path d="M9 7.5v3M4.5 10.5h9M4.5 10.5v2M9 10.5v2M13.5 10.5v2" stroke="currentColor" stroke-width="1.25" stroke-linecap="round"/><rect x="2.5" y="12.5" width="4" height="3" rx=".7" stroke="currentColor" stroke-width="1.2"/><rect x="7" y="12.5" width="4" height="3" rx=".7" stroke="currentColor" stroke-width="1.2"/><rect x="11.5" y="12.5" width="4" height="3" rx=".7" stroke="currentColor" stroke-width="1.2"/></svg>`,
+  'exam-paper-layout': `<svg viewBox="0 0 18 18" fill="none"><rect x="2" y="3.5" width="14" height="11" rx="1.5" stroke="currentColor" stroke-width="1.3"/><line x1="9" y1="3.5" x2="9" y2="14.5" stroke="currentColor" stroke-width="1.2" stroke-dasharray="2 2"/><path d="M4.2 6.8h2.6M4.2 9.2h2.6M11.2 6.8h2.6M11.2 9.2h2.6" stroke="currentColor" stroke-width="1.15" stroke-linecap="round"/></svg>`,
+  'certificate-batch': `<svg viewBox="0 0 18 18" fill="none"><rect x="2.2" y="3" width="13.6" height="9.8" rx="1.5" stroke="currentColor" stroke-width="1.3"/><circle cx="11.8" cy="10.2" r="2.2" fill="#FAF9F5" stroke="currentColor" stroke-width="1.2"/><path d="M10.8 12.2v3.3l1-0.8 1 0.8v-3.3M4.8 6.5h4.5M4.8 9h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+};
+
+const TOOLS = [
+  {
+    no: '01', id: 'image-convert', cat: 'image', io: 'PNG ↔ JPG / WebP',
+    name: '图片格式转换', desc: 'PNG、JPG、WebP 格式之间自由互转。',
+    tagline: '把 PNG、JPG、WebP 互相转一遍。手机拍的竖图按 EXIF 方向摆正；透明背景转 JPG 时先铺白底，不会压出一块黑。',
+    highlights: ['三格式互转', 'EXIF 摆正', '白底兜底', '画质可调'],
+    input: 'PNG / JPG / WebP / BMP / GIF', output: '*-转换.png | jpg | webp', processing: '本机 SkiaSharp 解码与编码',
+    features: ['格式任选：PNG 无损，JPG / WebP 可调画质 40–100。', '透明背景转 JPG 前先画一层白底，不会变成纯黑。', '输出名自动加「-转换」，不会覆盖原图。'],
+    sampleFile: '九6班-班级合影.webp'
+  },
+  {
+    no: '02', id: 'image-resize', cat: 'image', io: '像素 / 百分比',
+    name: '图片尺寸调整', desc: '自定义像素、分辨率或等比例缩放。',
+    tagline: '按宽高、按百分比或等比缩放，一次把像素尺寸改到位；EXIF 方向照样摆正，竖拍的照片不会躺倒。',
+    highlights: ['宽高像素', '等比缩放', '百分比', '方向摆正'],
+    input: 'PNG / JPG / WebP / BMP / GIF', output: '*-缩放.<原扩展名>', processing: '本机 SkiaSharp 三次卷积缩放',
+    features: ['只填宽度或高度，另一边按原图比例自动算。', '填百分比则整图等比缩到指定比例，适合课件配图。', '目标边长超过 40000 像素直接拒绝，防止内存溢出。'],
+    sampleFile: '物理实验板书.jpg'
+  },
+  {
+    no: '03', id: 'image-compress', cat: 'image', io: '画质 40–100',
+    name: '图片压缩', desc: '调节画质与体积，减小图片占用空间。',
+    tagline: '在画质与体积之间找平衡：JPG / WebP 调画质，所有格式都能限制最长边；完成后直接告诉你省了多少 KB。',
+    highlights: ['画质 40–100', '最长边限制', '体积对比', 'PNG 无损'],
+    input: 'PNG / JPG / WebP', output: '*-压缩.<原扩展名>', processing: '本机重编码，文件不离开本机',
+    features: ['PNG 无损，体积收益主要来自缩小最长边。', 'JPG / WebP 按画质重编码，适合公众号与课件。', '结果栏直接对比压缩前后体积。'],
+    sampleFile: '运动会入场式原图.jpg'
+  },
+  {
+    no: '04', id: 'image-watermark', cat: 'image', io: '五档落点',
+    name: '图片加水印', desc: '添加自定义文字水印，保护版式版权。',
+    tagline: '给图片压一行文字水印：五个落点、字号与不透明度都可调；深色图自动用白字、浅色图自动用墨字并加反色阴影。',
+    highlights: ['五档位置', '自动黑白字', '反色阴影', '字号倍率'],
+    input: '任意常见图片', output: '*-水印.<原扩展名>', processing: '本机 SkiaSharp 绘制',
+    features: ['字号按图宽 3.2% 起算，支持 0.4–4 倍调整。', '自动识别底图亮度并叠加反色阴影，浅底深底都清晰。', '水印留空时提醒，不会输出空白覆盖图。'],
+    sampleFile: '示例中学-公开课海报.png'
+  },
+  {
+    no: '05', id: 'pdf-word', cat: 'file', io: 'PDF → DOCX',
+    name: 'PDF 转 Word', desc: '提取可编辑文字，或保留页面版式转换为 DOCX。',
+    tagline: '两种转换方式：要改文字选「可编辑文字」，要保版式选「保留版面」。前者抽段落，后者把每页渲成图片嵌进 DOCX。',
+    highlights: ['文字可编辑', '版面保真', 'DPI 72–300', '分页保留'],
+    input: 'PDF 文档（加密需先解除）', output: '*-转换.docx', processing: '本机 PdfPig 提取 / PDFium 渲染',
+    features: ['文字模式逐行抽取正文并保留分页，适合二次编辑。', '版面模式按 DPI 渲成 PNG 按 A4 内容区嵌入，存档更稳。', '全部在本机完成，试卷与教案不外传。'],
+    sampleFile: '九年级语文期中复习提纲.pdf'
+  },
+  {
+    no: '06', id: 'word-pdf', cat: 'file', io: 'DOCX → A4 PDF',
+    name: 'Word 转 PDF', desc: '保留标题、段落与表格，排成 A4 PDF（无需装 Word）。',
+    tagline: '把 DOCX 排成 A4 PDF：标题层级、加粗斜体下划线、居左居右与表格边框都保留，页脚带页码。',
+    highlights: ['A4 自动排版', '表格保留', '页脚页码', '无需装 Word'],
+    input: '.docx（Word 文档）', output: '同名 .pdf（可另选位置）', processing: '本机 QuestPDF 排版',
+    features: ['直接读取段落与表格，不依赖本机是否安装 Word。', '自动保留标题样式与表格细框，页脚附页码。', '拒绝覆盖源 DOCX，原文件始终安全。'],
+    sampleFile: '家访记录表模板.docx'
+  },
+  {
+    no: '07', id: 'images-pdf', cat: 'file', io: '多图 → PDF',
+    name: '图片合成 PDF', desc: '多张图片或照片按顺序合并生成一份 PDF。',
+    tagline: '多张图片按你排的顺序合成一份 PDF，一页一张；A4 按图片横竖自动切换，长边适配、内容居中。',
+    highlights: ['顺序可控', '横竖自适应', 'A4 居中', '一页一图'],
+    input: '多张图片（可追加并调序）', output: '图片合成.pdf', processing: '本机 QuestPDF 排版',
+    features: ['列表每行支持上移、下移与移除，所见即页序。', '横图自动匹配横向 A4，竖图匹配纵向 A4。', '遇到同名输出会先确认，不静默覆盖。'],
+    sampleFile: '实验报告-第1页.jpg'
+  },
+  {
+    no: '08', id: 'pdf-images', cat: 'file', io: 'PDF → 逐页 PNG',
+    name: 'PDF 转图片', desc: '逐页导出高清 PNG 图片到指定文件夹。',
+    tagline: '把 PDF 逐页导成 PNG，DPI 可从 72 调到 300；长文档会在进度条上实时显示「第 N 页 / 共 M 页」。',
+    highlights: ['逐页 PNG', 'DPI 72–300', '进度可见', '输出到文件夹'],
+    input: 'PDF 文档', output: '<文件夹>\\*-第N页.png', processing: '本机 PDFium 逐页渲染写盘',
+    features: ['逐页写盘，几十页扫描件也不撑爆内存。', '150 DPI 适合课件截图，300 DPI 适合印刷投稿。', '绝不写回或覆盖源 PDF。'],
+    sampleFile: '家长会幻灯片讲义.pdf'
+  },
+  {
+    no: '09', id: 'pdf-merge', cat: 'file', io: '多份 PDF → 1',
+    name: 'PDF 合并', desc: '多份 PDF 文档按顺序拼接合为一份。',
+    tagline: '两份以上的 PDF 按你排的顺序拼成一份；列表顺序就是页序，排错了可以上移下移再合并。',
+    highlights: ['顺序可调', '至少两份', '原文件不动', '输出保护'],
+    input: '多份 PDF（至少 2 份）', output: '合并结果.pdf', processing: '本机 PDFsharp 导入页对象',
+    features: ['列表顺序即最终页序，支持上下移动微调。', 'Core 层拒绝输出路径覆盖任何输入文件。', '合并后可配合「PDF 拆分提取」做二次裁剪。'],
+    sampleFile: '月考数学-A卷.pdf'
+  },
+  {
+    no: '10', id: 'pdf-split', cat: 'file', io: '页码提取',
+    name: 'PDF 拆分提取', desc: '选取指定页码范围，生成新的 PDF 文件。',
+    tagline: '填一段页码范围就能抽出想要的那几页，写成 1-3,5 就够；留空表示整份原样另存一份。',
+    highlights: ['页码范围', '中英文逗号', '越界即报错', '原文件不动'],
+    input: 'PDF 文档', output: '*-提取.pdf', processing: '本机 PDFsharp 复制页对象',
+    features: ['支持 1-3,5 与 1~3 等写法，中英文逗号都认。', '页码越界直接明确报错，绝不静默截断。', '原文件全程只读，拒绝覆盖源路径。'],
+    sampleFile: '全学年教案合集.pdf'
+  },
+  {
+    no: '11', id: 'roster-compare', cat: 'teach', io: '两份名单核对',
+    name: '名单核对', desc: '核对应交与已交名单，列出未交、重复和名单外姓名。',
+    tagline: '把应交名单与已交名单逐行核对，列出未交、重复提交与名单外姓名，并将应交名单重名标为错误。',
+    highlights: ['两份名单', '精确匹配', '重复计数', '本机核对'],
+    input: '两份 .txt / .xlsx / .xls 名单', output: '*-核对报告.txt（UTF-8）', processing: '本机逐行比较与输出文本',
+    features: ['第 1 份应交、第 2 份已交，可调换顺序。', 'TXT 按行读，Excel 自动找「姓名」列并规整空白。', '保留重复计数，应交重名显式报错不静默去重。'],
+    sampleFile: '九6班-应交名单.xlsx'
+  },
+  {
+    no: '12', id: 'excel-class-split', cat: 'teach', io: 'XLSX → 按班分表',
+    name: 'Excel按班拆表', desc: '将一份 Excel 总表按班级分别导出为独立工作簿。',
+    tagline: '把 Excel 总表按班级拆成单独的工作簿，导出前先核对工作表、班级列和班级预览。',
+    highlights: ['一份总表', '班级预览', '每班一份', '本机处理'],
+    input: '一份 .xlsx / .xls 工作簿', output: '<文件夹>\\<班级>.xlsx', processing: '本机预览并按选定班级列分组',
+    features: ['先识别唯一班级列，多候选时必须由老师确认。', '拆分前展示工作表、班级列与班级数量预览。', '原工作簿不动，已有同名文件拒绝静默覆盖。'],
+    sampleFile: '全年级体测成绩汇总.xlsx'
+  },
+  {
+    no: '13', id: 'exam-paper-layout', cat: 'teach', io: '2合1 / 小册子',
+    name: '试卷排版', desc: '把 PDF 试卷排成 2 合 1 或小册子版式（最高 1200 DPI）。',
+    tagline: '把单页 PDF 试卷重新排成 2 合 1 或小册子版式，可选 300 / 600 / 1200 DPI 最终印刷清晰度，含封面内侧留白。',
+    highlights: ['2 合 1', '小册子折页', '高清晰度', '原文件不动'],
+    input: '一份 PDF 试卷', output: '排版后的 PDF', processing: '本机 PDFium 分块渲染后排版',
+    features: ['2 合 1：两页原试卷并排印在一张横向 A4 上。', '小册子：自动按骑马钉折页重排，不足 4 页自动补白。', '保持原比例居中，输出不能覆盖原 PDF。'],
+    sampleFile: '九年级英语单元测试卷.pdf'
+  },
+  {
+    no: '14', id: 'certificate-batch', cat: 'teach', io: '底图 + 名单 → PDF',
+    name: '奖状生成', desc: '用奖状底图和获奖名单批量生成 A4 PDF，一人一页。',
+    tagline: '把一张奖状底图套入获奖名单，生成一人一页的 PDF；工作表、表头行与姓名/奖项列均由你明确指定。',
+    highlights: ['底图加名单', '列映射明确', '定位手柄可拖', '批量 PDF'],
+    input: '图片底图 + XLSX / XLS 名单', output: 'A4 PDF · 每位获奖者一页', processing: '本机 SkiaSharp 绘制，预览与导出共坐标',
+    features: ['明确指定工作表与列，不猜列；可选「不印奖项」。', '姓名与奖项位置/字号可拖动与微调，预览即成品。', '逐行生成不合并重名，拒绝覆盖底图或名单。'],
+    sampleFile: '三好学生奖状底图.png'
+  }
+];
+
+const CATS = [
+  { key: 'image', label: '图片处理', en: 'IMAGE' },
+  { key: 'file',  label: '格式工厂', en: 'FILE / PDF' },
+  { key: 'teach', label: '教学工具', en: 'TEACH / CLASS' }
+];
+
+/* ==========================================================================
+   状态
+   ========================================================================== */
+
+let activeView = 'all';         // all | apps | image | file | teach
+let activeToolCat = 'all';      // all | image | file | teach
+let searchQuery = '';
+let inspectingAppKey = null;    // 当前展开行下说明的常备应用
+let expandedTools = new Set();  // 当前展开说明的工具 ID
+let activeDrawer = null;        // { type: 'tool'|'project'|'sys', id }
+let demoFiles = [];
+let liveActivityOn = false;
+let lockMaskMode = false;
+
+/* ==========================================================================
+   渲染：侧栏快捷启动 + 案头常备 Bento + 工具矩阵
+   ========================================================================== */
+
+function renderQuickAppsNav() {
+  const el = document.getElementById('quick-apps-nav');
+  el.innerHTML = APPS.map(app => `
+    <button class="quick-app-btn" data-launch-app="${app.key}" title="启动 ${app.name} · ${app.en}">
+      ${APP_ICONS[app.key]}
+      <span class="qa-name">${app.name}<span class="qa-sub"> · ${app.shortSub}</span></span>
+      <span class="qa-launch">↗</span>
+    </button>
+  `).join('');
+}
+
+function appMicroHTML(app) {
+  if (app.microType === 'tiers') {
+    return `<div class="app-micro-strip">
+      <span class="tier-dots">
+        <i style="background:var(--tier-1)"></i>
+        <i style="background:var(--tier-2)"></i>
+        <i style="background:var(--tier-3)"></i>
+        <i style="background:var(--tier-4)"></i>
+        <i style="background:var(--tier-5)"></i>
+      </span>
+      <span>五档色阶成绩条 · 多考走势</span>
+    </div>`;
+  }
+  if (app.microType === 'flow') {
+    return `<div class="app-micro-strip">
+      <div class="micro-flow">
+        ${app.microSteps.map((s, idx) =>
+          `<span class="micro-tag ${idx === app.microSteps.length - 1 ? 'accent' : ''}">${s}</span>${idx < app.microSteps.length - 1 ? '<span>→</span>' : ''}`
+        ).join('')}
+      </div>
+    </div>`;
+  }
+  return '';
+}
+
+function appPreviewRightHTML(app) {
+  if (app.key === 'gradestrip') {
+    return `
+      <div class="preview-sheet">
+        <div class="ps-head">
+          <span class="ps-title">九6班 · 第一次段考</span>
+          <span class="ps-sub">个人成绩条预览</span>
+        </div>
+        <div class="ss-legend">
+          <span><i style="--c:var(--tier-1)"></i>1–3</span>
+          <span><i style="--c:var(--tier-2)"></i>4–10</span>
+          <span><i style="--c:var(--tier-3)"></i>11–20</span>
+          <span><i style="--c:var(--tier-4)"></i>21–35</span>
+          <span><i style="--c:var(--tier-5)"></i>36+</span>
+        </div>
+        <div class="ss-table">
+          <div class="ss-row ss-headrow"><span>姓名</span><span>语文</span><span>数学</span><span>总分</span><span>班次</span></div>
+          <div class="ss-row"><span class="ss-name">陆知远</span><span class="t1">103</span><span class="t1">86</span><span class="ss-total">752.6</span><span class="ss-rank">1</span></div>
+          <div class="ss-row"><span class="ss-name">沈亦舟</span><span class="t1">97</span><span class="t1">90</span><span class="ss-total">746.8</span><span class="ss-rank">2</span></div>
+          <div class="ss-row"><span class="ss-name">江语桐</span><span class="t1">95</span><span class="t1">78</span><span class="ss-total">701.5</span><span class="ss-rank">3</span></div>
+          <div class="ss-row"><span class="ss-name">魏青禾</span><span class="t2">92</span><span class="t2">85</span><span class="ss-total">653.7</span><span class="ss-rank">8</span></div>
+          <div class="ss-row"><span class="ss-name">程星野</span><span class="t4">72</span><span class="t4">64</span><span class="ss-total">549.1</span><span class="ss-rank">24</span></div>
+        </div>
+      </div>
+      <div class="insp-actions">
+        <button class="btn btn-primary" style="flex:1" data-launch-app="gradestrip">打开 分晓</button>
+        <button class="btn btn-ghost" data-open-project="gradestrip">项目详情</button>
+        <button class="btn-link" data-close-insp>收起</button>
+      </div>
+    `;
+  }
+
+  // 其他六件常备的轻量纸墨摘要卡
+  const modeLabel = {
+    homework: '三栏匹配 · 扫描接收 · 填涂识别',
+    papercraft: 'B4 双栏 / A3 三栏 · 装订密封线 · 1:1 答题卡',
+    seatgrid: '4 组 × 6 排 · 教师/学生视角 · 考场桌贴',
+    classblock: '七 / 八 / 九年级作息模板 · A4 即打',
+    gradeweave: '五步排课 · 教研/走班/会议先定 · 自动保存',
+    meetroster: '秩序册整本读入 · 单班高亮 · 四页手册'
+  }[app.key];
+
+  return `
+    <div class="preview-sheet">
+      <div class="ps-head">
+        <span class="ps-title">${app.name} · ${app.en}</span>
+        <span class="ps-sub">同进程独立窗口</span>
+      </div>
+      <div style="display:flex;align-items:center;gap:12px;padding:8px 0 10px;">
+        <div style="width:46px;height:46px;flex:none;">${APP_ICONS[app.key]}</div>
+        <div style="font-size:11.5px;line-height:1.6;color:var(--ink-soft);">
+          <div style="font-weight:600;color:var(--ink);margin-bottom:2px;">${modeLabel}</div>
+          <div style="color:var(--muted);font-size:11px;">单实例复用，打开后立即可处理本机文件。</div>
+        </div>
+      </div>
+      <div style="display:flex;align-items:center;gap:6px;padding-top:8px;border-top:1px solid #EFEBE0;font-family:var(--mono);font-size:9px;color:var(--moss);">
+        <span style="width:6px;height:6px;border-radius:50%;background:var(--moss);display:inline-block;"></span>
+        READY · 窗口已内嵌，无需外部组件
+      </div>
+    </div>
+    <div class="insp-actions">
+      <button class="btn btn-primary" style="flex:1" data-launch-app="${app.key}">打开 ${app.name}</button>
+      <button class="btn-link" data-close-insp>收起说明</button>
+    </div>
+  `;
+}
+
+function inspectorContentHTML(app) {
+  if (!app) return '';
+  return `<div class="app-inspector-card">
+    <div>
+      <div class="insp-eyebrow">ABOUT / 说明 · ${app.code}</div>
+      <h3 class="insp-title">${app.name}<em>· ${app.en}</em></h3>
+      <p class="insp-tagline">${app.tagline}</p>
+      <div class="insp-chips">${app.highlights.map(h => `<span class="insp-chip">${h}</span>`).join('')}</div>
+      <dl class="insp-specs">
+        <dt>输入</dt><dd>${app.input}</dd>
+        <dt>输出</dt><dd class="mono">${app.output}</dd>
+        <dt>处理</dt><dd>${app.processing}</dd>
+      </dl>
+      <ul class="insp-features">${app.features.map(f => `<li><span>${f}</span></li>`).join('')}</ul>
+    </div>
+    <div class="insp-right">${appPreviewRightHTML(app)}</div>
+  </div>`;
+}
+
+function appMatches(app, q) {
+  if (!q) return true;
+  const hay = [app.name, app.en, app.code, app.shortSub, app.summary, app.tagline, app.input, app.output, ...app.highlights, ...app.features].join(' ').toLowerCase();
+  return hay.includes(q);
+}
+
+function toolMatches(t, q) {
+  if (!q) return true;
+  const hay = [t.no, t.id, t.name, t.io, t.desc, t.tagline, t.input, t.output, ...t.highlights, ...t.features].join(' ').toLowerCase();
+  return hay.includes(q);
+}
+
+function renderApps() {
+  const sec = document.getElementById('sec-apps');
+  const bento = document.getElementById('app-bento');
+  const q = searchQuery.trim().toLowerCase();
+
+  // 如果侧栏选了某一个工具分类（且没有搜索词），隐藏常备应用区，让老师专注工具
+  const hideForToolCat = !q && ['image', 'file', 'teach'].includes(activeView);
+  const filtered = APPS.filter(a => appMatches(a, q));
+
+  if (hideForToolCat || filtered.length === 0) {
+    sec.style.display = 'none';
+    return 0;
+  }
+  sec.style.display = '';
+  document.getElementById('apps-meta').textContent = `${String(filtered.length).padStart(2, '0')} APPS · 同进程窗口`;
+
+  const row1 = filtered.filter(a => a.row === 1);
+  const row2 = filtered.filter(a => a.row === 2);
+
+  // 搜索缩减后保持整齐列宽
+  const cardSpan = (app, rowList) => {
+    if (!q) return app.tier === 'a' ? 4 : 3;
+    if (rowList.length === 1) return 12;
+    if (rowList.length === 2) return 6;
+    if (rowList.length === 3) return 4;
+    return 3;
+  };
+
+  const renderCard = (app, rowList) => {
+    const isInsp = inspectingAppKey === app.key;
+    const span = cardSpan(app, rowList);
+    const chevron = `<svg viewBox="0 0 12 8" fill="none"><path d="M1.5 1.5L6 6l4.5-4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const headingHTML = app.tier === 'a'
+      ? `<div class="app-heading">
+          <div class="app-code-row">
+            <span class="app-code">${app.code}</span>
+            ${app.badge === '新版' ? `<span class="app-stage-pill">${app.badge}</span>` : ''}
+          </div>
+          <div class="app-title-line">
+            <span class="app-zh">${app.name}</span>
+            <span class="app-en">${app.en}</span>
+          </div>
+        </div>`
+      : `<div class="app-heading">
+          <div class="app-title-line">
+            <span class="app-zh">${app.name}</span>
+          </div>
+          <span class="app-en-sub">${app.en}</span>
+        </div>`;
+
+    return `<article class="app-card tier-${app.tier} ${isInsp ? 'inspecting' : ''}" style="grid-column:span ${span}" data-inspect-app="${app.key}">
+      <div class="app-top">
+        <div class="app-icon-box">${APP_ICONS[app.key]}</div>
+        ${headingHTML}
+        <button class="app-info-btn" data-inspect-btn="${app.key}" title="展开或收起说明" aria-expanded="${isInsp}">
+          <span>说明</span>${chevron}
+        </button>
+      </div>
+      <p class="app-summary">${app.summary}</p>
+      ${app.tier === 'a' ? appMicroHTML(app) : ''}
+      <div class="app-foot">
+        <div class="app-chips">${app.chips.map(c => `<span class="mini-chip">${c}</span>`).join('')}</div>
+        <button class="btn-launch-soft" data-launch-app="${app.key}">打开 →</button>
+      </div>
+    </article>`;
+  };
+
+  const inspRow1App = row1.find(a => a.key === inspectingAppKey) || null;
+  const inspRow2App = row2.find(a => a.key === inspectingAppKey) || null;
+
+  let html = '';
+  if (row1.length) {
+    html += row1.map(a => renderCard(a, row1)).join('');
+    html += `<div class="app-inspector-slot ${inspRow1App ? 'open' : ''}" id="insp-slot-1">
+      <div class="app-inspector-inner">${inspectorContentHTML(inspRow1App)}</div>
+    </div>`;
+  }
+  if (row2.length) {
+    html += row2.map(a => renderCard(a, row2)).join('');
+    html += `<div class="app-inspector-slot ${inspRow2App ? 'open' : ''}" id="insp-slot-2">
+      <div class="app-inspector-inner">${inspectorContentHTML(inspRow2App)}</div>
+    </div>`;
+  }
+
+  bento.innerHTML = html;
+  return filtered.length;
+}
+
+function renderTools() {
+  const sec = document.getElementById('sec-tools');
+  const container = document.getElementById('tools-container');
+  const q = searchQuery.trim().toLowerCase();
+
+  const hideForAppsOnly = !q && activeView === 'apps';
+  if (hideForAppsOnly) {
+    sec.style.display = 'none';
+    return 0;
+  }
+
+  // 更新标签计数（基于搜索）
+  const matchedAll = TOOLS.filter(t => toolMatches(t, q));
+  document.querySelectorAll('#cat-tabs .cat-tab').forEach(tab => {
+    const c = tab.dataset.cat;
+    const count = c === 'all' ? matchedAll.length : matchedAll.filter(t => t.cat === c).length;
+    tab.querySelector('.cnt').textContent = String(count).padStart(2, '0');
+    tab.classList.toggle('active', c === activeToolCat);
+  });
+
+  const catsToShow = activeToolCat === 'all' ? CATS : CATS.filter(c => c.key === activeToolCat);
+  let totalRendered = 0;
+  let html = '';
+
+  catsToShow.forEach(cat => {
+    const list = matchedAll.filter(t => t.cat === cat.key);
+    if (!list.length) return;
+    totalRendered += list.length;
+
+    const showGroupHead = activeToolCat === 'all';
+    html += `<div class="tool-group">
+      ${showGroupHead ? `<div class="tool-group-head">
+        <span class="tg-label">${cat.label}</span>
+        <span class="tg-en">${cat.en}</span>
+        <span class="tg-line"></span>
+        <span class="tg-cnt">${String(list.length).padStart(2, '0')}</span>
+      </div>` : ''}
+      <div class="tool-grid">
+        ${list.map(t => {
+          const isExp = expandedTools.has(t.id);
+          return `<div class="tool-card ${isExp ? 'expanded' : ''}" data-tool-card="${t.id}">
+            <div class="tc-main" data-open-tool="${t.id}">
+              <div class="tc-icon">${TOOL_ICONS[t.id]}</div>
+              <div class="tc-body">
+                <div class="tc-row1">
+                  <span class="tc-no">${t.no}</span>
+                  <span class="tc-name">${t.name}</span>
+                  <span class="tc-io">${t.io}</span>
+                </div>
+                <div class="tc-desc">${t.desc}</div>
+              </div>
+              <div class="tc-actions">
+                <button class="tc-open-btn" data-open-tool="${t.id}">打开</button>
+                <button class="tc-expand-btn" data-toggle-tool="${t.id}" title="展开或收起说明" aria-expanded="${isExp}">
+                  <svg viewBox="0 0 12 8" fill="none"><path d="M1.5 1.5L6 6l4.5-4.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                </button>
+              </div>
+            </div>
+            <div class="tc-detail-wrap">
+              <div class="tc-detail-inner">
+                <div class="tc-detail">
+                  <p class="tc-detail-tag">${t.tagline}</p>
+                  <div class="insp-chips">${t.highlights.map(h => `<span class="insp-chip">${h}</span>`).join('')}</div>
+                  <dl class="insp-specs">
+                    <dt>输入</dt><dd>${t.input}</dd>
+                    <dt>输出</dt><dd class="mono">${t.output}</dd>
+                    <dt>处理</dt><dd>${t.processing}</dd>
+                  </dl>
+                  <ul class="insp-features">${t.features.map(f => `<li><span>${f}</span></li>`).join('')}</ul>
+                  <div class="tc-detail-foot">
+                    <button class="btn btn-primary" style="padding:6px 12px;font-size:11.5px;" data-open-tool="${t.id}">打开工具面板</button>
+                    <button class="btn-link" data-toggle-tool="${t.id}">收起说明</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+  });
+
+  if (totalRendered === 0) {
+    sec.style.display = 'none';
+  } else {
+    sec.style.display = '';
+    container.innerHTML = html;
+  }
+  return totalRendered;
+}
+
+function renderAll() {
+  const q = searchQuery.trim();
+  const appCount = renderApps();
+  const toolCount = renderTools();
+  const total = appCount + toolCount;
+
+  // 顶栏标题随视角更新
+  const viewTitles = {
+    all: ['工作台', '见微知著 · 7 件案头常备与 14 件即用小工具，全部本机处理'],
+    apps: ['案头常备', '7 件独立常备应用 · 同进程单实例秒开，专注课堂与教务全流程'],
+    image: ['图片处理', '4 件本机图片工具 · SkiaSharp 解码，EXIF 自动摆正'],
+    file: ['格式工厂', '6 件 PDF 与文档转换工具 · 全部在本机读写，拒绝覆盖原文件'],
+    teach: ['教学工具', '4 件高频教务工具 · 名单核对、按班拆表、试卷排版与批量奖状']
+  };
+  const [vt, vs] = q ? ['检索结果', `按名称、ID、格式与功能说明联合匹配`] : viewTitles[activeView];
+  document.getElementById('view-title').textContent = vt;
+  document.getElementById('view-sub').textContent = vs;
+
+  // 搜索提示条 & 空状态
+  document.getElementById('search-clear').classList.toggle('show', q.length > 0);
+  const banner = document.getElementById('search-banner');
+  banner.classList.toggle('show', q.length > 0 && total > 0);
+  document.getElementById('search-term').textContent = q;
+  document.getElementById('search-count').textContent = total;
+
+  const empty = document.getElementById('empty-state');
+  empty.classList.toggle('show', total === 0);
+  document.getElementById('empty-q').textContent = q;
+
+  // 同步侧栏激活态
+  document.querySelectorAll('#primary-nav .nav-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.view === activeView);
+  });
+}
+
+/* ==========================================================================
+   右侧抽屉：14 工具交互面板 + 分晓项目详情 + 5 系统面板
+   ========================================================================== */
+
+const drawer = document.getElementById('drawer');
+const drawerBody = document.getElementById('drawer-body');
+const backdrop = document.getElementById('backdrop');
+
+function drawerHeadHTML(eyebrow) {
+  return `<div class="drawer-head">
+    <span class="drawer-eyebrow">${eyebrow}</span>
+    <button class="drawer-close" data-close-drawer aria-label="关闭抽屉">
+      <svg width="12" height="12" viewBox="0 0 14 14" fill="none"><path d="M3 3l8 8M11 3l-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
+    </button>
+  </div>`;
+}
+
+function renderToolDrawer(t) {
+  const catObj = CATS.find(c => c.key === t.cat);
+  let optionsHTML = '';
+  if (t.id === 'image-convert') {
+    optionsHTML = `<div class="drawer-card">
+      <div class="dc-label"><span>目标格式与画质</span><span style="font-family:var(--mono);font-size:10px;color:var(--accent-deep)" id="opt-val">JPG · 90%</span></div>
+      <div class="seg-row" data-seg-group>
+        <button class="seg-opt">PNG（无损）</button>
+        <button class="seg-opt active">JPG</button>
+        <button class="seg-opt">WebP</button>
+      </div>
+      <div class="range-row"><input type="range" min="40" max="100" value="90" oninput="document.getElementById('opt-val').textContent='画质 '+this.value+'%'" /></div>
+    </div>`;
+  } else if (t.id === 'pdf-word') {
+    optionsHTML = `<div class="drawer-card">
+      <div class="dc-label"><span>转换模式</span></div>
+      <div class="seg-row" data-seg-group>
+        <button class="seg-opt active">可编辑文字</button>
+        <button class="seg-opt">保留版面（图片页）</button>
+      </div>
+    </div>`;
+  } else if (t.id === 'exam-paper-layout') {
+    optionsHTML = `<div class="drawer-card">
+      <div class="dc-label"><span>版式与印刷清晰度</span></div>
+      <div class="seg-row" data-seg-group>
+        <button class="seg-opt active">2 合 1 横版</button>
+        <button class="seg-opt">骑马钉小册子</button>
+      </div>
+      <div class="seg-row" style="margin-top:8px;" data-seg-group>
+        <button class="seg-opt">300 DPI</button>
+        <button class="seg-opt active">600 DPI（推荐）</button>
+        <button class="seg-opt">1200 DPI</button>
+      </div>
+    </div>`;
+  } else if (t.id === 'pdf-split') {
+    optionsHTML = `<div class="drawer-card">
+      <div class="dc-label"><span>页码范围（留空为全部）</span></div>
+      <input type="text" value="1-3, 5" style="width:100%;height:34px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-family:var(--mono);font-size:12px;background:var(--paper);color:var(--ink);" />
+    </div>`;
+  }
+
+  return `${drawerHeadHTML(`${t.no} · ${catObj.en} / ${catObj.label}`)}
+    <h2 class="drawer-title">${t.name}</h2>
+    <div class="drawer-id">${t.id}</div>
+    <p class="drawer-desc">${t.tagline}</p>
+
+    <button class="dropzone" data-sim-add="${t.id}">
+      <svg width="28" height="28" viewBox="0 0 36 36" fill="none"><path d="M18 7v16m0 0l-6-6m6 6l6-6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M8 25v2.5A2.5 2.5 0 0010.5 30h15A2.5 2.5 0 0028 27.5V25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+      <span class="dropzone-title">把文件拖到这里，或点击添加示例文件</span>
+      <span class="dropzone-sub">支持 ${t.input}</span>
+    </button>
+
+    <div class="file-queue" id="file-queue"></div>
+    ${optionsHTML}
+
+    <div style="display:flex;gap:8px;margin-top:16px;">
+      <button class="btn btn-primary" style="flex:1" id="btn-run-tool" disabled>开始处理</button>
+      <button class="btn btn-ghost" id="btn-clear-files" disabled>清空</button>
+    </div>
+    <div class="run-result" id="run-result"></div>
+
+    <div class="drawer-card" style="margin-top:18px;background:var(--paper-deep);">
+      <dl class="insp-specs" style="border:0;padding:0;">
+        <dt>输入</dt><dd>${t.input}</dd>
+        <dt>输出</dt><dd class="mono">${t.output}</dd>
+        <dt>处理</dt><dd>${t.processing}</dd>
+      </dl>
+    </div>`;
+}
+
+function renderProjectDrawer() {
+  return `${drawerHeadHTML('PINNED / 案头常备')}
+    <h2 class="drawer-title">分晓 <span style="font-size:17px;color:var(--muted);">· GradeStrip</span></h2>
+    <div class="drawer-id">GRADESTRIP · 内嵌同进程应用</div>
+    <p class="drawer-desc">一位老师从智学网导出总表，到手里攥着一叠裁好的成绩条，中间只隔着一次拖放。多场考试按顺序排好，进退步、学科诊断与学生画像一并计算。</p>
+    <div style="display:grid;gap:9px;margin-bottom:16px;">
+      <img src="assets/shots/overview.png" alt="分晓数据概览" style="width:100%;border-radius:6px;border:1px solid var(--line);display:block;" onerror="this.style.display='none'" />
+      <img src="assets/shots/strips.png" alt="分晓成绩条预览" style="width:100%;border-radius:6px;border:1px solid var(--line);display:block;" onerror="this.style.display='none'" />
+    </div>
+    <dl class="insp-specs">
+      <dt>输入</dt><dd>.xlsx / .xlsm / .xls（成绩总表与分析报表）</dd>
+      <dt>输出</dt><dd class="mono">A4 横向成绩条 .xlsx</dd>
+      <dt>数据</dt><dd>全程本机，文件不上传</dd>
+    </dl>
+    <div style="display:flex;gap:8px;margin-top:18px;">
+      <button class="btn btn-ghost" style="flex:1" data-close-drawer>关闭</button>
+      <button class="btn btn-primary" style="flex:1" data-launch-app="gradestrip">打开分晓</button>
+    </div>`;
+}
+
+function renderSysDrawer(kind) {
+  if (kind === 'workbuddy') {
+    return `${drawerHeadHTML('INTEGRATION / 协同接入')}
+      <h2 class="drawer-title">WorkBuddy</h2>
+      <div class="drawer-id">LOCAL MCP · 6 项教学协同工具</div>
+      <p class="drawer-desc">纯本机 MCP 配置与跳转。支持成卷组排、智学网 1:1 答题卡生成、对话式 AI 改卷助手及辑册实时进度回传。</p>
+      <div class="drawer-card">
+        <div class="dc-label"><span>实时活动条预览</span><span style="font-family:var(--mono);font-size:9.5px;color:var(--accent-deep);">${liveActivityOn ? 'RUNNING' : 'IDLE'}</span></div>
+        <p class="dc-sub">当 WorkBuddy Agent 在后台执行并行批改或成卷任务时，主窗口底部会自动滑出紧凑进度条，无需切窗。</p>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <button class="btn btn-primary" style="flex:1" id="btn-toggle-live">${liveActivityOn ? '停止模拟实时活动条' : '预览底部实时活动条'}</button>
+        </div>
+      </div>
+      <div class="drawer-card">
+        <div class="dc-label"><span>已注册本机 MCP 能力</span></div>
+        <ul class="insp-features" style="margin-top:4px;">
+          <li><span>试卷解析、清水印与多栏密封线排版</span></li>
+          <li><span>智学网 1:1 配套答题卡渲染与判卡框导出</span></li>
+          <li><span>辑册批次状态查询与逐题裁剪批改回写</span></li>
+        </ul>
+      </div>`;
+  }
+  if (kind === 'account') {
+    return `${drawerHeadHTML('CLOUD / 可选同步')}
+      <h2 class="drawer-title">账号与云同步</h2>
+      <div class="drawer-id">SECTL OAUTH · 默认关闭 · 可选</div>
+      <p class="drawer-desc">不登录不影响任何本机功能。主动登录后，可在「归位」发布或拉取共享名单与座位表，并在「辑册」只读拉取班级名单。</p>
+      <div class="drawer-card">
+        <div class="dc-label"><span>登录状态</span><span style="font-family:var(--mono);font-size:9.5px;color:var(--muted);">未登录</span></div>
+        <p class="dc-sub">使用 SECTL OAuth 身份登录，本机 Windows DPAPI 加密存 token，不做后台心跳。</p>
+        <button class="btn btn-primary" style="width:100%;margin-top:11px;" onclick="toast('预览稿：正式版将拉起系统浏览器完成 SECTL 登录')">登录 SECTL 账号（可选）</button>
+      </div>
+      <div class="drawer-card">
+        <div class="dc-label"><span>字段级上传同意</span></div>
+        <label class="check-row disabled"><input type="checkbox" checked disabled /> 姓名 / 性别 / 学号（共享名单必需）</label>
+        <label class="check-row"><input type="checkbox" /> 身高 / 视力（默认不上传）</label>
+        <label class="check-row"><input type="checkbox" /> 成绩 / 原小组 / 备注（默认不上传）</label>
+      </div>`;
+  }
+  if (kind === 'control') {
+    return `${drawerHeadHTML('CONTROL / 大屏协同')}
+      <h2 class="drawer-title">SECTL 集控中心</h2>
+      <div class="drawer-id">PROTOCOL V4 · 默认关闭</div>
+      <p class="drawer-desc">主动启用后以教室设备身份接入集控中心，支持大屏展示指令与只读摘要查询；绝不上传学生姓名、学号与成绩。</p>
+      <div class="drawer-card">
+        <div class="dc-label"><span>接入方式</span><span style="font-family:var(--mono);font-size:9.5px;color:var(--muted);">未启用</span></div>
+        <p class="dc-sub">支持双因子配对码快速绑定，或复用已登录 SECTL 账号的站点设备列表。</p>
+        <div style="display:flex;gap:8px;margin-top:12px;">
+          <button class="btn btn-primary" style="flex:1" onclick="toast('预览稿：正式版可在此输入 6 位配对码')">配对码接入</button>
+          <button class="btn btn-ghost" style="flex:1" onclick="toast('预览稿：请先登录 SECTL 账号')">账号接入</button>
+        </div>
+      </div>`;
+  }
+  if (kind === 'security') {
+    return `${drawerHeadHTML('SECURITY / 隐私保护')}
+      <h2 class="drawer-title">安全设置</h2>
+      <div class="drawer-id">LOCAL AUTH · 多窗口只读锁定 · 零联网</div>
+      <p class="drawer-desc">离开讲台或教室电脑无人操作时，自动将所有知微窗口切入只读锁定；通过 Windows Hello / PIN 或 macOS 触控 ID 本机验证解锁。</p>
+      <div class="drawer-card">
+        <div class="dc-label"><span>自动锁定策略</span><span style="font-family:var(--mono);font-size:9.5px;color:var(--moss);">已配置 · 5 分钟</span></div>
+        <label class="check-row"><input type="checkbox" checked /> 无操作超时后自动只读锁定所有窗口</label>
+        <div class="seg-row" style="margin-top:8px;" data-seg-group>
+          <button class="seg-opt">3 分钟</button>
+          <button class="seg-opt active">5 分钟</button>
+          <button class="seg-opt">10 分钟</button>
+          <button class="seg-opt">15 分钟</button>
+        </div>
+      </div>
+      <div class="drawer-card">
+        <div class="dc-label"><span>锁定遮蔽方式</span></div>
+        <div class="seg-row" data-seg-group>
+          <button class="seg-opt ${!lockMaskMode ? 'active' : ''}" data-set-mask="0">清晰只读（默认）</button>
+          <button class="seg-opt ${lockMaskMode ? 'active' : ''}" data-set-mask="1">模糊遮蔽内容</button>
+        </div>
+        <button class="btn btn-primary" style="width:100%;margin-top:12px;" id="btn-drawer-lock-now">立即锁定窗口（预览效果）</button>
+      </div>`;
+  }
+  if (kind === 'update') {
+    return `${drawerHeadHTML('UPDATE / 版本维护')}
+      <h2 class="drawer-title">检查更新</h2>
+      <div class="drawer-id">V1.49.0 · 安装包版本 · WIN-X64 · 自带运行时</div>
+      <p class="drawer-desc">打开此页本身不会联网。只有点击下方「检查更新」时才会请求选定来源读取最新版本号，不发送任何本机信息。</p>
+      <div class="drawer-card">
+        <div class="dc-label"><span>更新来源与通道</span></div>
+        <div class="seg-row" data-seg-group>
+          <button class="seg-opt active">GitHub Releases（自动回退镜像）</button>
+          <button class="seg-opt">SECTL 镜像</button>
+        </div>
+        <div class="seg-row" style="margin-top:8px;" data-seg-group>
+          <button class="seg-opt active">稳定通道</button>
+          <button class="seg-opt">预览通道</button>
+        </div>
+        <button class="btn btn-primary" style="width:100%;margin-top:12px;" id="btn-sim-check-update">立即检查更新</button>
+        <div class="run-result" id="update-result"></div>
+      </div>`;
+  }
+  return '';
+}
+
+function updateFileQueueUI() {
+  const qEl = document.getElementById('file-queue');
+  const runBtn = document.getElementById('btn-run-tool');
+  const clearBtn = document.getElementById('btn-clear-files');
+  if (!qEl) return;
+  qEl.innerHTML = demoFiles.map((f, i) => `
+    <div class="file-row">
+      <span class="idx">${String(i + 1).padStart(2, '0')}</span>
+      <span class="fname">${f.name}</span>
+      <span class="fsize">${f.size}</span>
+      <button class="fbtn" data-f-up="${i}" title="上移">↑</button>
+      <button class="fbtn" data-f-down="${i}" title="下移">↓</button>
+      <button class="fbtn" data-f-rm="${i}" title="移除">×</button>
+    </div>
+  `).join('');
+  runBtn.disabled = demoFiles.length === 0;
+  clearBtn.disabled = demoFiles.length === 0;
+}
+
+function openDrawer(type, id) {
+  closePrivacyPopover();
+  activeDrawer = { type, id };
+  demoFiles = [];
+
+  if (type === 'tool') {
+    const t = TOOLS.find(x => x.id === id);
+    if (!t) return;
+    drawerBody.innerHTML = renderToolDrawer(t);
+    setStatus(`正在使用 ${t.name}（本机处理）`);
+  } else if (type === 'project') {
+    drawerBody.innerHTML = renderProjectDrawer();
+    setStatus('正在查看 分晓 · GradeStrip 项目详情');
+  } else if (type === 'sys') {
+    drawerBody.innerHTML = renderSysDrawer(id);
+    const names = { workbuddy: 'WorkBuddy 协同接入', account: '账号与云同步', control: 'SECTL 集控中心', security: '安全设置', update: '检查更新' };
+    setStatus(`正在查看 ${names[id] || id}`);
+  }
+
+  document.querySelectorAll('.dock-tile').forEach(el => {
+    el.classList.toggle('active-drawer', type === 'sys' && el.dataset.sys === id);
+  });
+
+  drawer.classList.add('open');
+  backdrop.classList.add('open');
+  drawer.setAttribute('aria-hidden', 'false');
+}
+
+function closeDrawer() {
+  if (!drawer.classList.contains('open')) return;
+  drawer.classList.remove('open');
+  backdrop.classList.remove('open');
+  drawer.setAttribute('aria-hidden', 'true');
+  activeDrawer = null;
+  document.querySelectorAll('.dock-tile').forEach(el => el.classList.remove('active-drawer'));
+  setStatus('本机处理就绪 · 点击应用立即启动，点「说明」展开规格，按 Ctrl+K 快速搜索');
+}
+
+/* ==========================================================================
+   锁定遮罩 / 本机优先 Popover / 状态与提示
+   ========================================================================== */
+
+const lockOverlay = document.getElementById('lock-overlay');
+function openLockOverlay() {
+  closeDrawer();
+  closePrivacyPopover();
+  lockOverlay.classList.toggle('masked', lockMaskMode);
+  lockOverlay.classList.add('open');
+  lockOverlay.setAttribute('aria-hidden', 'false');
+  setStatus('所有知微窗口已只读锁定', 'accent');
+}
+function closeLockOverlay() {
+  lockOverlay.classList.remove('open');
+  lockOverlay.setAttribute('aria-hidden', 'true');
+  setStatus('验证通过，已解除只读锁定');
+  toast('已通过本机身份验证，窗口恢复操作');
+}
+
+const privacyPopover = document.getElementById('privacy-popover');
+const privacyTrigger = document.getElementById('privacy-trigger');
+function togglePrivacyPopover() {
+  const open = !privacyPopover.classList.contains('open');
+  privacyPopover.classList.toggle('open', open);
+  privacyTrigger.setAttribute('aria-expanded', String(open));
+}
+function closePrivacyPopover() {
+  privacyPopover.classList.remove('open');
+  privacyTrigger.setAttribute('aria-expanded', 'false');
+}
+
+function setStatus(text, tone) {
+  document.getElementById('status-text').textContent = text;
+  document.getElementById('status-dot').style.background = tone === 'accent' ? 'var(--accent)' : 'var(--moss)';
+}
+
+let toastTimer;
+function toast(msg) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+function setLiveActivity(on) {
+  liveActivityOn = on;
+  document.getElementById('live-bar').classList.toggle('show', on);
+  document.getElementById('btn-workbuddy').classList.toggle('live', on);
+  document.getElementById('wb-badge-text').textContent = on ? '78%' : 'MCP';
+}
+
+/* ==========================================================================
+   事件委派
+   ========================================================================== */
+
+document.addEventListener('click', e => {
+  // 点击隐私 popover 外部关闭
+  if (privacyPopover.classList.contains('open') && !e.target.closest('#privacy-popover') && !e.target.closest('#privacy-trigger')) {
+    closePrivacyPopover();
+  }
+
+  // 侧栏主导航
+  const navBtn = e.target.closest('#primary-nav .nav-btn');
+  if (navBtn) {
+    activeView = navBtn.dataset.view;
+    if (['image', 'file', 'teach'].includes(activeView)) {
+      activeToolCat = activeView;
+    } else {
+      activeToolCat = 'all';
+    }
+    searchQuery = '';
+    document.getElementById('search-input').value = '';
+    renderAll();
+    document.getElementById('main-scroll').scrollTo({ top: 0, behavior: 'smooth' });
+    return;
+  }
+
+  // 工具分类分段标签
+  const catTab = e.target.closest('#cat-tabs .cat-tab');
+  if (catTab) {
+    activeToolCat = catTab.dataset.cat;
+    if (activeView !== 'all' && activeView !== 'apps') {
+      activeView = activeToolCat === 'all' ? 'all' : activeToolCat;
+    }
+    renderAll();
+    return;
+  }
+
+  // 启动常备应用
+  const launchApp = e.target.closest('[data-launch-app]');
+  if (launchApp) {
+    const app = APPS.find(a => a.key === launchApp.dataset.launchApp);
+    if (app) {
+      toast(`同进程唤起 ${app.name} · ${app.en} 窗口`);
+      setStatus(`已打开 ${app.name} · ${app.en}`);
+    }
+    return;
+  }
+
+  // 打开分晓项目详情抽屉
+  if (e.target.closest('[data-open-project]')) {
+    openDrawer('project', 'gradestrip');
+    return;
+  }
+
+  // 关闭行下展开说明
+  if (e.target.closest('[data-close-insp]')) {
+    inspectingAppKey = null;
+    renderApps();
+    return;
+  }
+
+  // 点击常备卡说明按钮或卡片空白区 -> 行下满宽展开说明
+  const inspBtn = e.target.closest('[data-inspect-btn]');
+  if (inspBtn) {
+    const k = inspBtn.dataset.inspectBtn;
+    inspectingAppKey = inspectingAppKey === k ? null : k;
+    renderApps();
+    return;
+  }
+  const appCard = e.target.closest('[data-inspect-app]');
+  if (appCard && !e.target.closest('button')) {
+    const k = appCard.dataset.inspectApp;
+    inspectingAppKey = inspectingAppKey === k ? null : k;
+    renderApps();
+    return;
+  }
+
+  // 工具卡展开说明
+  const toggleTool = e.target.closest('[data-toggle-tool]');
+  if (toggleTool) {
+    const id = toggleTool.dataset.toggleTool;
+    if (expandedTools.has(id)) expandedTools.delete(id);
+    else expandedTools.add(id);
+    renderTools();
+    return;
+  }
+
+  // 工具卡打开抽屉
+  const openTool = e.target.closest('[data-open-tool]');
+  if (openTool && !e.target.closest('[data-toggle-tool]')) {
+    openDrawer('tool', openTool.dataset.openTool);
+    return;
+  }
+
+  // 系统坞按钮
+  const sysBtn = e.target.closest('[data-sys]');
+  if (sysBtn) {
+    openDrawer('sys', sysBtn.dataset.sys);
+    return;
+  }
+
+  // 关闭抽屉
+  if (e.target.closest('[data-close-drawer]') || e.target === backdrop) {
+    closeDrawer();
+    return;
+  }
+
+  // 抽屉内分段按钮
+  const segOpt = e.target.closest('[data-seg-group] .seg-opt');
+  if (segOpt) {
+    segOpt.parentElement.querySelectorAll('.seg-opt').forEach(b => b.classList.remove('active'));
+    segOpt.classList.add('active');
+    if (segOpt.dataset.setMask !== undefined) {
+      lockMaskMode = segOpt.dataset.setMask === '1';
+    }
+    return;
+  }
+
+  // 抽屉内模拟添加文件
+  const simAdd = e.target.closest('[data-sim-add]');
+  if (simAdd) {
+    const t = TOOLS.find(x => x.id === simAdd.dataset.simAdd);
+    if (t) {
+      const n = demoFiles.length + 1;
+      const base = t.sampleFile;
+      demoFiles.push({
+        name: n === 1 ? base : base.replace(/(\.[^.]+)$/, `-${n}$1`),
+        size: `${(1.1 + n * 0.4).toFixed(1)} MB`
+      });
+      updateFileQueueUI();
+    }
+    return;
+  }
+
+  // 队列上移/下移/移除
+  if (e.target.closest('[data-f-up]')) {
+    const i = Number(e.target.closest('[data-f-up]').dataset.fUp);
+    if (i > 0) { [demoFiles[i - 1], demoFiles[i]] = [demoFiles[i], demoFiles[i - 1]]; updateFileQueueUI(); }
+    return;
+  }
+  if (e.target.closest('[data-f-down]')) {
+    const i = Number(e.target.closest('[data-f-down]').dataset.fDown);
+    if (i < demoFiles.length - 1) { [demoFiles[i + 1], demoFiles[i]] = [demoFiles[i], demoFiles[i + 1]]; updateFileQueueUI(); }
+    return;
+  }
+  if (e.target.closest('[data-f-rm]')) {
+    const i = Number(e.target.closest('[data-f-rm]').dataset.fRm);
+    demoFiles.splice(i, 1);
+    updateFileQueueUI();
+    return;
+  }
+
+  if (e.target.id === 'btn-clear-files') {
+    demoFiles = [];
+    updateFileQueueUI();
+    document.getElementById('run-result').classList.remove('show');
+    return;
+  }
+
+  if (e.target.id === 'btn-run-tool') {
+    const res = document.getElementById('run-result');
+    res.textContent = `✓ 本机处理完成：已输出 ${demoFiles.length} 份文件，原文件保持只读未改动。`;
+    res.classList.add('show');
+    toast('处理完成（原型演示）');
+    return;
+  }
+
+  if (e.target.id === 'btn-toggle-live') {
+    setLiveActivity(!liveActivityOn);
+    drawerBody.innerHTML = renderSysDrawer('workbuddy');
+    toast(liveActivityOn ? '已展示底部 WorkBuddy 实时活动条' : '已收起底部实时活动条');
+    return;
+  }
+
+  if (e.target.id === 'btn-drawer-lock-now') {
+    openLockOverlay();
+    return;
+  }
+
+  if (e.target.id === 'btn-sim-check-update') {
+    const el = document.getElementById('update-result');
+    el.textContent = '✓ 已是最新版本（V1.49.0），检查来源：GitHub Releases。';
+    el.classList.add('show');
+    return;
+  }
+
+  // 锁屏遮罩内切换清晰只读/内容遮蔽
+  const lockModeBtn = e.target.closest('[data-lockmode]');
+  if (lockModeBtn) {
+    lockModeBtn.parentElement.querySelectorAll('.seg-opt').forEach(b => b.classList.remove('active'));
+    lockModeBtn.classList.add('active');
+    lockMaskMode = lockModeBtn.dataset.lockmode === 'mask';
+    lockOverlay.classList.toggle('masked', lockMaskMode);
+    document.getElementById('lock-desc').textContent = lockMaskMode
+      ? '当前处于「内容遮蔽」模式：所有窗口界面已做纸墨模糊遮挡，验证后立即恢复。'
+      : '当前处于「清晰只读」模式：讲台大屏可继续浏览，但所有编辑、导出与窗口切换已暂停。';
+    return;
+  }
+});
+
+privacyTrigger.addEventListener('click', togglePrivacyPopover);
+document.getElementById('pp-close').addEventListener('click', closePrivacyPopover);
+document.getElementById('btn-oobe').addEventListener('click', () => toast('将从第 1 页重新打开「首次引导」四页卡片'));
+document.getElementById('btn-quick-lock').addEventListener('click', openLockOverlay);
+document.getElementById('btn-unlock').addEventListener('click', closeLockOverlay);
+document.getElementById('lb-dismiss').addEventListener('click', () => setLiveActivity(false));
+document.getElementById('lb-open-wb').addEventListener('click', () => openDrawer('sys', 'workbuddy'));
+document.getElementById('lb-open-hw').addEventListener('click', () => toast('同进程唤起 辑册 · WorkFolio 查看批改批次'));
+
+// 搜索输入
+const searchInput = document.getElementById('search-input');
+searchInput.addEventListener('input', () => {
+  searchQuery = searchInput.value;
+  renderAll();
+});
+document.getElementById('search-clear').addEventListener('click', () => {
+  searchQuery = '';
+  searchInput.value = '';
+  renderAll();
+  searchInput.focus();
+});
+document.getElementById('search-reset').addEventListener('click', () => {
+  searchQuery = '';
+  searchInput.value = '';
+  renderAll();
+});
+
+// 快捷键：Ctrl+K 检索，Esc 逐层退出
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (lockOverlay.classList.contains('open')) { closeLockOverlay(); return; }
+    if (drawer.classList.contains('open')) { closeDrawer(); return; }
+    if (privacyPopover.classList.contains('open')) { closePrivacyPopover(); return; }
+    if (inspectingAppKey) { inspectingAppKey = null; renderApps(); return; }
+    if (searchQuery) { searchQuery = ''; searchInput.value = ''; renderAll(); return; }
+  }
+});
+
+// 初始化
+renderQuickAppsNav();
+renderAll();
+if (location.hash === '#inspect-gradestrip') {
+  inspectingAppKey = 'gradestrip';
+  renderApps();
+} else if (location.hash === '#drawer-tool') {
+  openDrawer('tool', 'exam-paper-layout');
+} else if (location.hash === '#privacy') {
+  togglePrivacyPopover();
+}
+</script>
+</body>
+</html>

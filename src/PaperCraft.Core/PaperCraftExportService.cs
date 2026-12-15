@@ -1,6 +1,7 @@
 using Homework.Core.Grading;
 using Homework.Core.Recognition;
 using TeachCraft.Core.Tools;
+using TeachCraft.IO;
 
 namespace PaperCraft.Core;
 
@@ -10,11 +11,20 @@ namespace PaperCraft.Core;
 /// </summary>
 public static class PaperCraftExportService
 {
+    /// <summary>
+    /// 把勾选的成品一次性导出到 <paramref name="outputDirectory"/>。
+    /// <para>
+    /// 输出走本机输出事务：全部成品先写进输出文件夹同级的暂存区，任何一件失败都整批回滚——
+    /// 目标文件夹里不会留下「考卷出来了、答题卡没出来」的半套成品，文件夹里原有的其它文件也不会被动。
+    /// <paramref name="transactionOptions"/> 仅供测试与故障演练注入文件系统 / 事务日志目录。
+    /// </para>
+    /// </summary>
     public static PaperCraftExportResult ExportAll(
         ParsedExamPaper paper,
         ExamTypesetSettings settings,
         string outputDirectory,
-        string? filePrefix = null)
+        string? filePrefix = null,
+        OutputTransactionOptions? transactionOptions = null)
     {
         ArgumentNullException.ThrowIfNull(paper);
         ArgumentNullException.ThrowIfNull(settings);
@@ -22,67 +32,128 @@ public static class PaperCraftExportService
             throw new PaperCraftException("请先选择导出输出文件夹。");
 
         var outDir = Path.GetFullPath(outputDirectory);
-        Directory.CreateDirectory(outDir);
 
         var rawTitle = string.IsNullOrWhiteSpace(filePrefix)
             ? (string.IsNullOrWhiteSpace(settings.EffectiveHeader.MainTitle) ? paper.MainTitle : settings.EffectiveHeader.MainTitle)
             : filePrefix!;
         var safeBase = SanitizeFileName(rawTitle);
 
-        string? studentPdf = null;
-        string? studentDocx = null;
-        string? teacherPdf = null;
-        string? teacherDocx = null;
-        string? answerCardPdf = null;
-        string? postLayoutPdf = null;
-        IReadOnlyList<GradingQuestion> answerCardBoxes = [];
+        var separateTeacher = settings.AnswerMode == AnswerOutputMode.SeparateStudentAndTeacher;
 
-        if (settings.ExportPdf)
+        var studentPdfName = settings.ExportPdf ? $"{safeBase}-考卷.pdf" : null;
+        var teacherPdfName = settings.ExportPdf && separateTeacher ? $"{safeBase}-教师答案解析.pdf" : null;
+        var studentDocxName = settings.ExportDocx ? $"{safeBase}-考卷.docx" : null;
+        var teacherDocxName = settings.ExportDocx && separateTeacher ? $"{safeBase}-教师答案解析.docx" : null;
+        var answerCardName = settings.GenerateAnswerCard ? $"{safeBase}-答题卡.pdf" : null;
+        var postLayoutName = settings.PostLayout != PrintPostLayout.None && studentPdfName is not null
+            ? $"{safeBase}-考卷-{(settings.PostLayout == PrintPostLayout.Booklet ? "小册子" : "2合1")}.pdf"
+            : null;
+
+        var planned = new[] { studentPdfName, teacherPdfName, studentDocxName, teacherDocxName, answerCardName, postLayoutName }
+            .Where(name => name is not null)
+            .Select(name => name!)
+            .ToArray();
+
+        if (planned.Length == 0)
         {
-            studentPdf = GuardNotSource(Path.Combine(outDir, $"{safeBase}-考卷.pdf"), paper.SourcePath);
-            ExamPaperPdfRenderer.SavePdf(studentPdf, paper, settings, teacherAnswerEdition: false);
+            // 一件成品都不勾：保持既有行为——建好文件夹、什么都不写。
+            Directory.CreateDirectory(outDir);
+            return new PaperCraftExportResult(null, null, null, null, null, null, []);
+        }
 
-            if (settings.AnswerMode == AnswerOutputMode.SeparateStudentAndTeacher)
+        // 动笔之前先按最终路径过一遍来源保护：任何一件成品会覆盖导入的原始试卷，就在这里拒绝。
+        var finalPaths = planned.ToDictionary(
+            name => name,
+            name => GuardNotSource(Path.Combine(outDir, name), paper.SourcePath));
+
+        return AtomicExport.WriteDirectory(
+            outDir,
+            finalPaths.Values,
+            AtomicExport.SourcesOf(paper),
+            transaction =>
             {
-                teacherPdf = GuardNotSource(Path.Combine(outDir, $"{safeBase}-教师答案解析.pdf"), paper.SourcePath);
-                ExamPaperPdfRenderer.SavePdf(teacherPdf, paper, settings, teacherAnswerEdition: true);
-            }
-        }
+                IReadOnlyList<GradingQuestion> answerCardBoxes = [];
 
-        if (settings.ExportDocx)
+                if (studentPdfName is not null)
+                    ExamPaperPdfRenderer.WritePdf(
+                        transaction.GetStagedPath(studentPdfName), paper, settings, teacherAnswerEdition: false);
+
+                if (teacherPdfName is not null)
+                    ExamPaperPdfRenderer.WritePdf(
+                        transaction.GetStagedPath(teacherPdfName), paper, settings, teacherAnswerEdition: true);
+
+                if (studentDocxName is not null)
+                    ExamPaperDocxExporter.WriteDocx(
+                        transaction.GetStagedPath(studentDocxName), paper, settings, teacherAnswerEdition: false);
+
+                if (teacherDocxName is not null)
+                    ExamPaperDocxExporter.WriteDocx(
+                        transaction.GetStagedPath(teacherDocxName), paper, settings, teacherAnswerEdition: true);
+
+                if (answerCardName is not null)
+                    answerCardBoxes = ExamAnswerCardGenerator.WriteAnswerCardPdf(
+                        transaction.GetStagedPath(answerCardName), paper, settings.EffectiveHeader, settings.AnswerCardStyle,
+                        settings.PdfDpi, settings.PreventOrphanLastPage, settings.EffectiveZhixueCard);
+
+                if (postLayoutName is not null)
+                    WritePostLayout(transaction, studentPdfName!, postLayoutName, settings, transactionOptions);
+
+                return new PaperCraftExportResult(
+                    studentPdfName is null ? null : finalPaths[studentPdfName],
+                    studentDocxName is null ? null : finalPaths[studentDocxName],
+                    teacherPdfName is null ? null : finalPaths[teacherPdfName],
+                    teacherDocxName is null ? null : finalPaths[teacherDocxName],
+                    answerCardName is null ? null : finalPaths[answerCardName],
+                    postLayoutName is null ? null : finalPaths[postLayoutName],
+                    answerCardBoxes);
+            },
+            transactionOptions);
+    }
+
+    /// <summary>
+    /// 印前拼版：读暂存区里的学生卷，产出同样进本次事务的暂存区。
+    /// <para>
+    /// 拼版工具自己也走输出事务，而事务层拒绝把目标落在别人的暂存区里（<c>.tc-txn-</c> 是保留前缀），
+    /// 所以不能让它直接写进本次暂存区。先在系统临时目录里拼好，再整份搬进本次事务的暂存区：
+    /// 两层暂存区互不嵌套，拼版工具的中间文件也不会跟着成品发布出去。
+    /// </para>
+    /// </summary>
+    private static void WritePostLayout(
+        OutputTransaction transaction,
+        string studentPdfName,
+        string postLayoutName,
+        ExamTypesetSettings settings,
+        OutputTransactionOptions? transactionOptions)
+    {
+        var mode = settings.PostLayout == PrintPostLayout.Booklet
+            ? ExamPaperLayoutMode.Booklet
+            : ExamPaperLayoutMode.TwoUp;
+
+        var scratch = Path.Combine(Path.GetTempPath(), "TeachCraft", "PaperCraft", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(scratch);
+        try
         {
-            studentDocx = GuardNotSource(Path.Combine(outDir, $"{safeBase}-考卷.docx"), paper.SourcePath);
-            ExamPaperDocxExporter.SaveDocx(studentDocx, paper, settings, teacherAnswerEdition: false);
-
-            if (settings.AnswerMode == AnswerOutputMode.SeparateStudentAndTeacher)
-            {
-                teacherDocx = GuardNotSource(Path.Combine(outDir, $"{safeBase}-教师答案解析.docx"), paper.SourcePath);
-                ExamPaperDocxExporter.SaveDocx(teacherDocx, paper, settings, teacherAnswerEdition: true);
-            }
-        }
-
-        if (settings.GenerateAnswerCard)
-        {
-            answerCardPdf = GuardNotSource(Path.Combine(outDir, $"{safeBase}-答题卡.pdf"), paper.SourcePath);
-            answerCardBoxes = ExamAnswerCardGenerator.SaveAnswerCardPdf(
-                answerCardPdf, paper, settings.EffectiveHeader, settings.AnswerCardStyle,
-                settings.PdfDpi, settings.PreventOrphanLastPage, settings.EffectiveZhixueCard);
-        }
-
-        if (settings.PostLayout != PrintPostLayout.None && studentPdf is not null)
-        {
-            var suffix = settings.PostLayout == PrintPostLayout.Booklet ? "小册子" : "2合1";
-            postLayoutPdf = GuardNotSource(Path.Combine(outDir, $"{safeBase}-考卷-{suffix}.pdf"), paper.SourcePath);
-            var mode = settings.PostLayout == PrintPostLayout.Booklet
-                ? ExamPaperLayoutMode.Booklet
-                : ExamPaperLayoutMode.TwoUp;
+            var temporary = Path.Combine(scratch, postLayoutName);
             ExamPaperLayoutToolbox.Layout(
-                studentPdf, postLayoutPdf, mode, settings.PostLayoutDpi,
-                blankAtFrontInside: settings.BlankPlacement == PostLayoutBlankPlacement.FrontInside);
-        }
+                transaction.GetStagedPath(studentPdfName),
+                temporary,
+                mode,
+                settings.PostLayoutDpi,
+                blankAtFrontInside: settings.BlankPlacement == PostLayoutBlankPlacement.FrontInside,
+                transactionOptions: transactionOptions);
 
-        return new PaperCraftExportResult(
-            studentPdf, studentDocx, teacherPdf, teacherDocx, answerCardPdf, postLayoutPdf, answerCardBoxes);
+            using var source = File.OpenRead(temporary);
+            transaction.WriteTemp(postLayoutName, source);
+        }
+        finally
+        {
+            try
+            {
+                if (Directory.Exists(scratch)) Directory.Delete(scratch, recursive: true);
+            }
+            catch (IOException) { /* 临时目录删不掉不该盖掉真正的失败原因 */ }
+            catch (UnauthorizedAccessException) { }
+        }
     }
 
     /// <summary>

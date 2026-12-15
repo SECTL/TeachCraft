@@ -44,10 +44,10 @@ public static class TimetableRenderer
     public static void RenderPng(ClassTimetable timetable, string path, string sourcePath, float scale = 2.5f)
     {
         TimetableExportGuard.EnsureNotOverwritingSource(path, sourcePath);
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        var png = RenderPngBytes(timetable, scale);
 
-        File.WriteAllBytes(path, RenderPngBytes(timetable, scale));
+        // 先写暂存区再发布：写失败或中途断电都不会留下半截 PNG，也不会动原有文件。
+        TimetableOutput.Write(path, sourcePath, staged => File.WriteAllBytes(staged, png));
     }
 
     public static byte[] RenderPngBytes(
@@ -102,19 +102,19 @@ public static class TimetableRenderer
 
         QuestPDF.Settings.License = LicenseType.Community;
 
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-        Document.Create(container =>
+        TimetableOutput.Write(path, sourcePath, staged =>
         {
-            container.Page(page =>
+            Document.Create(container =>
             {
-                page.Size(PageSizes.A4);
-                page.Margin(10, Unit.Millimetre);
-                page.PageColor(Colors.White);
-                page.Content().Image(png).FitArea();
-            });
-        }).GeneratePdf(path);
+                container.Page(page =>
+                {
+                    page.Size(PageSizes.A4);
+                    page.Margin(10, Unit.Millimetre);
+                    page.PageColor(Colors.White);
+                    page.Content().Image(png).FitArea();
+                });
+            }).GeneratePdf(staged);
+        });
     }
 
     // ----------------------------- 版面 -----------------------------

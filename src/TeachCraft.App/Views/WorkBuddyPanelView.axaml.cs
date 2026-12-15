@@ -5,6 +5,27 @@ namespace TeachCraft.App.Views;
 
 public partial class WorkBuddyPanelView : UserControl
 {
+    private bool _isEmbeddedInSettings;
+
+    /// <summary>
+    /// 嵌进设置中心时收起抽屉外壳（眉头关闭钮与大标题），并收起「Agent 实时活动台」：
+    /// 实时活动条留在工作台，不迁进设置页。
+    /// </summary>
+    public bool IsEmbeddedInSettings
+    {
+        get => _isEmbeddedInSettings;
+        set
+        {
+            _isEmbeddedInSettings = value;
+            DrawerChrome.IsVisible = !value;
+            DrawerTitle.IsVisible = !value;
+            // 活动台原本绑着 HasLiveActivity：嵌入时直接压掉，退出嵌入时把本地值清掉让绑定回来，
+            // 否则它会永远停在「显示」上。
+            if (value) LiveActivitySection.IsVisible = false;
+            else LiveActivitySection.ClearValue(IsVisibleProperty);
+        }
+    }
+
     public event EventHandler? CloseRequested;
     public event EventHandler? InstallAndLaunchRequested;
     public event EventHandler? InstallOnlyRequested;

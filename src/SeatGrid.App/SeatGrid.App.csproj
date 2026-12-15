@@ -20,6 +20,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\SeatGrid.Core\SeatGrid.Core.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster.App\TeachCraft.Roster.App.csproj" />
   </ItemGroup>
 
 </Project>

@@ -75,7 +75,8 @@ public sealed partial class WeaveExcelExporter
             if (opts.IncludeConflictSheet)
                 AddConflictSheet(workbook, index, conflictItems, names, style);
 
-            workbook.SaveAs(path);
+            // 先写暂存区再发布：写失败或中途断电都不会留下半截工作簿，也不会动原有文件。
+            WeaveOutput.Write(path, [project.SourceFile], "导入的课表文件", staged => workbook.SaveAs(staged));
         }
         catch (GradeWeaveException)
         {

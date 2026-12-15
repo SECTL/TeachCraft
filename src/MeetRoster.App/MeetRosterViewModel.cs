@@ -169,15 +169,19 @@ public sealed partial class MeetRosterViewModel : ObservableObject
 
     [ObservableProperty] private bool _showBusyOverlay;
 
+    /// <summary>遮罩上的「取消」是否已经点过：点过就置灰，避免重复点。</summary>
+    [ObservableProperty] private bool _cancelRequested;
+
     /// <summary>
     /// 开始一段可能较长的操作：先占住 IsBusy，400ms 后仍未结束才把遮罩亮出来。
-    /// 返回的令牌交给 <see cref="EndBusy"/> 收尾。
+    /// 返回的令牌交给长任务；<see cref="EndBusy"/> 负责收尾。
     /// </summary>
-    private void BeginBusy(string title, string detail)
+    private CancellationToken BeginBusy(string title, string detail)
     {
         BusyTitle = title;
         BusyDetail = detail;
         IsBusy = true;
+        CancelRequested = false;
 
         _busyCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -191,6 +195,22 @@ public sealed partial class MeetRosterViewModel : ObservableObject
                 if (!cts.IsCancellationRequested) ShowBusyOverlay = true;
             });
         }, TaskScheduler.Default);
+
+        return cts.Token;
+    }
+
+    /// <summary>
+    /// 忙碌遮罩上的「取消」入口（审计 P2-9）。旧实现遮罩只有一句「处理期间请勿关闭窗口」，
+    /// 选错文件只能等完或强关——而强关正是那句注释自己承认会丢正在写出的文件。
+    /// 长任务在各自的检查点停下：导入 / 导出在下一个文件或下一页之前，秩序册在下一个班块之前。
+    /// </summary>
+    public void CancelBusy()
+    {
+        var cts = _busyCts;
+        if (cts is null || cts.IsCancellationRequested) return;
+        CancelRequested = true;
+        BusyDetail = "正在取消…当前这一步完成后停止。";
+        cts.Cancel();
     }
 
     private void EndBusy()
@@ -198,6 +218,7 @@ public sealed partial class MeetRosterViewModel : ObservableObject
         _busyCts?.Cancel();
         _busyCts = null;
         ShowBusyOverlay = false;
+        CancelRequested = false;
         IsBusy = false;
     }
 
@@ -425,7 +446,7 @@ public sealed partial class MeetRosterViewModel : ObservableObject
     {
         if (paths.Count == 0) return;
 
-        BeginBusy($"正在导入 {paths.Count} 份报名表…", "逐个读取 Excel 模板，文件只在本机解析。");
+        var token = BeginBusy($"正在导入 {paths.Count} 份报名表…", "逐个读取 Excel 模板，文件只在本机解析。");
         SetStatus($"正在导入 {paths.Count} 份报名表…");
         try
         {
@@ -439,12 +460,21 @@ public sealed partial class MeetRosterViewModel : ObservableObject
                 var resultsBag = new System.Collections.Concurrent.ConcurrentBag<(int Index, RegistrationImportResult Result)>();
                 var errorBag = new System.Collections.Concurrent.ConcurrentBag<(int Index, string Error)>();
                 Parallel.ForEach(Enumerable.Range(0, paths.Count),
-                    new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount },
+                    new ParallelOptions
+                    {
+                        MaxDegreeOfParallelism = Environment.ProcessorCount,
+                        CancellationToken = token,
+                    },
                     i =>
                     {
                         try
                         {
                             resultsBag.Add((i, RegistrationWorkbookImporter.Import(paths[i])));
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            // 取消不是「这一份读失败」：交给外层统一收口，不能被记进逐份失败原因。
+                            throw;
                         }
                         catch (Exception ex)
                         {
@@ -455,7 +485,7 @@ public sealed partial class MeetRosterViewModel : ObservableObject
                     });
                 results.AddRange(resultsBag.OrderBy(t => t.Index).Select(t => t.Result));
                 errors.AddRange(errorBag.OrderBy(t => t.Index).Select(t => t.Error));
-            });
+            }, token);
 
             if (results.Count == 0)
             {
@@ -578,6 +608,11 @@ public sealed partial class MeetRosterViewModel : ObservableObject
             SetStatus(message, errors.Count > 0, detail, success: errors.Count == 0);
     
         }
+        catch (OperationCanceledException)
+        {
+            // 取消发生在合并之前：当前工程一个字节都没改。
+            SetStatus("已取消导入报名表，当前数据未改动。");
+        }
         finally
         {
             EndBusy();
@@ -589,7 +624,7 @@ public sealed partial class MeetRosterViewModel : ObservableObject
     /// 与逐班导入报名表互斥：秩序册自带全校名单，直接整体替换当前工程。
     /// </summary>
     public Task ImportOrderBookAsync(string path) =>
-        ImportOrderBookCoreAsync(path, () => OrderBookImporter.Import(path));
+        ImportOrderBookCoreAsync(path, token => OrderBookImporter.Import(path, token));
 
     /// <summary>
     /// 用一份**已经打开**的工作簿导入秩序册。顶栏「导入秩序册」先用
@@ -599,18 +634,26 @@ public sealed partial class MeetRosterViewModel : ObservableObject
     public Task ImportOrderBookAsync(string path, XLWorkbook workbook)
     {
         ArgumentNullException.ThrowIfNull(workbook);
-        return ImportOrderBookCoreAsync(path, () => OrderBookImporter.Import(path, workbook));
+        return ImportOrderBookCoreAsync(path, token => OrderBookImporter.Import(path, workbook, token));
     }
 
-    private async Task ImportOrderBookCoreAsync(string path, Func<OrderBookImportResult> read)
+    private async Task ImportOrderBookCoreAsync(
+        string path, Func<CancellationToken, OrderBookImportResult> read)
     {
-        BeginBusy("正在读取秩序册…", "整本秩序册要解析名单、日程与分组表，通常几秒；文件只在本机处理。");
+        var token = BeginBusy(
+            "正在读取秩序册…", "整本秩序册要解析名单、日程与分组表，通常几秒；文件只在本机处理。");
         SetStatus("正在读取秩序册…");
 
         OrderBookImportResult result;
         try
         {
-            result = await Task.Run(read);
+            result = await Task.Run(() => read(token), token);
+        }
+        catch (OperationCanceledException)
+        {
+            EndBusy();
+            SetStatus("已取消读取秩序册，当前数据未改动。");
+            return;
         }
         catch (InvalidDataException ex)
         {
@@ -746,7 +789,7 @@ public sealed partial class MeetRosterViewModel : ObservableObject
             return false;
         }
 
-        BeginBusy(
+        var token = BeginBusy(
             request.Format == MeetExportFormat.Pdf ? "正在导出 PDF…" : "正在导出 Excel…",
             "整本秩序册导出要排版数十页，通常十几秒；文件只写在本机。");
         SetStatus(request.Format == MeetExportFormat.Pdf ? "正在导出 PDF…" : "正在导出 Excel…");
@@ -757,15 +800,22 @@ public sealed partial class MeetRosterViewModel : ObservableObject
             await Task.Run(() =>
             {
                 if (request.Format == MeetExportFormat.Pdf)
-                    return MeetPdfExporter.Export(project, options, path);
+                    return MeetPdfExporter.Export(project, options, path, token);
                 return options.ExcelStyle == MeetExcelStyle.OriginalHighlight
-                    ? MeetOriginalWorkbookHighlighter.Export(project, options, path)
-                    : MeetWorkbookExporter.Export(project, options, path);
-            });
+                    ? MeetOriginalWorkbookHighlighter.Export(project, options, path, token)
+                    : MeetWorkbookExporter.Export(project, options, path, token);
+            }, token);
 
             EndBusy();
             SetStatus($"已导出 {Path.GetFileName(path)}", success: true, detail: path);
             return true;
+        }
+        catch (OperationCanceledException)
+        {
+            // 三条导出路径都在落盘前最后检查一次令牌：取消后一个字节都不写。
+            EndBusy();
+            SetStatus("已取消导出，没有写出文件。");
+            return false;
         }
         catch (Exception ex)
         {
@@ -795,7 +845,7 @@ public sealed partial class MeetRosterViewModel : ObservableObject
     }
 
     public Task ImportScheduleFileAsync(string path) =>
-        ImportScheduleFileCoreAsync(path, () => ScheduleWorkbookImporter.Import(path));
+        ImportScheduleFileCoreAsync(path, _ => ScheduleWorkbookImporter.Import(path));
 
     /// <summary>
     /// 用一份**已经打开**的工作簿导入赛程。与秩序册同理：顶栏判断类型时打开的那一个实例直接复用，
@@ -804,18 +854,25 @@ public sealed partial class MeetRosterViewModel : ObservableObject
     public Task ImportScheduleFileAsync(string path, XLWorkbook workbook)
     {
         ArgumentNullException.ThrowIfNull(workbook);
-        return ImportScheduleFileCoreAsync(path, () => ScheduleWorkbookImporter.Import(path, workbook));
+        return ImportScheduleFileCoreAsync(path, _ => ScheduleWorkbookImporter.Import(path, workbook));
     }
 
-    private async Task ImportScheduleFileCoreAsync(string path, Func<ScheduleImportResult> read)
+    private async Task ImportScheduleFileCoreAsync(
+        string path, Func<CancellationToken, ScheduleImportResult> read)
     {
-        BeginBusy("正在导入赛程…", "读取竞赛日程与项目分组表；文件只在本机处理。");
+        var token = BeginBusy("正在导入赛程…", "读取竞赛日程与项目分组表；文件只在本机处理。");
         SetStatus("正在导入赛程工作簿…");
 
         ScheduleImportResult result;
         try
         {
-            result = await Task.Run(read);
+            result = await Task.Run(() => read(token), token);
+        }
+        catch (OperationCanceledException)
+        {
+            EndBusy();
+            SetStatus("已取消导入赛程，当前数据未改动。");
+            return;
         }
         catch (InvalidDataException ex)
         {
@@ -909,27 +966,33 @@ public sealed partial class MeetRosterViewModel : ObservableObject
             return;
         }
 
-        BeginBusy($"正在导出 {classes.Count} 份报名表…", "按模板逐份回写，文件只写在本机。");
+        var token = BeginBusy($"正在导出 {classes.Count} 份报名表…", "按模板逐份回写，文件只写在本机。");
+        // 计数声明在 try 之前：取消分支要如实报「已写出几份」。
+        var exported = 0;
         try
         {
             SetStatus($"正在导出 {classes.Count} 份报名表…");
             var errors = new List<string>();
-            var exported = 0;
             await Task.Run(() =>
             {
                 foreach (var meetClass in classes)
                 {
+                    token.ThrowIfCancellationRequested();
                     try
                     {
                         RegistrationExporter(meetClass, outputDirectory);
                         exported++;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
                         errors.Add($"{meetClass.Name}：{ErrorText.Describe(ex, "导出")}");
                     }
                 }
-            });
+            }, token);
 
             if (exported == 0)
             {
@@ -942,6 +1005,11 @@ public sealed partial class MeetRosterViewModel : ObservableObject
                     ? $"到 {outputDirectory}（另有 {skip.Count} 份目标就是导入原件，已跳过）"
                     : $"到 {outputDirectory}",
                 successTailDetail: string.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            // 已写出的那几份是完整文件，留在目标文件夹里；没写的一份都不写。
+            SetStatus($"已取消导出：已写出 {exported} 份报名表，其余未写出。");
         }
         catch (Exception ex)
         {
@@ -967,28 +1035,33 @@ public sealed partial class MeetRosterViewModel : ObservableObject
             return;
         }
 
-        BeginBusy($"正在保存 {classes.Count} 份报名表…", "先备份为 .bak 再替换原文件。");
+        var token = BeginBusy($"正在保存 {classes.Count} 份报名表…", "先备份为 .bak 再替换原文件。");
+        var saved = 0;
         try
         {
             SetStatus($"正在保存 {classes.Count} 份报名表…");
 
             var errors = new List<string>();
-            var saved = 0;
             await Task.Run(() =>
             {
                 foreach (var meetClass in classes)
                 {
+                    token.ThrowIfCancellationRequested();
                     try
                     {
                         RegistrationSaver(meetClass);
                         saved++;
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
                     }
                     catch (Exception ex)
                     {
                         errors.Add($"{meetClass.Name}：{ErrorText.Describe(ex, "导出")}");
                     }
                 }
-            });
+            }, token);
 
             if (saved == 0)
             {
@@ -1000,6 +1073,10 @@ public sealed partial class MeetRosterViewModel : ObservableObject
             FinishWriteBack("已保存", saved, classes.Count, errors,
                 successTail: "到原文件 · 原文件备份为 .bak",
                 successTailDetail: string.Empty);
+        }
+        catch (OperationCanceledException)
+        {
+            SetStatus($"已取消保存：已保存 {saved} 份报名表，其余未保存。");
         }
         catch (Exception ex)
         {
@@ -1152,13 +1229,19 @@ public sealed partial class MeetRosterViewModel : ObservableObject
     /// 成功与否都会写进「导入时的提示」面板：状况摘要、失败原因一目了然。</summary>
     public async Task ImportRosterFileAsync(string path)
     {
-        BeginBusy("正在读取名单…", "识别姓名 / 性别列；文件只在本机处理。");
+        var token = BeginBusy("正在读取名单…", "识别姓名 / 性别列；文件只在本机处理。");
         SetStatus("正在读取名单…");
 
         RosterImportResult result;
         try
         {
-            result = await Task.Run(() => RosterNameImporter.Import(path));
+            result = await Task.Run(() => RosterNameImporter.Import(path), token);
+        }
+        catch (OperationCanceledException)
+        {
+            EndBusy();
+            SetStatus("已取消读取名单。");
+            return;
         }
         catch (InvalidDataException ex)
         {

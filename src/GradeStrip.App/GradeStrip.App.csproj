@@ -24,5 +24,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\GradeStrip.Core\GradeStrip.Core.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster.App\TeachCraft.Roster.App.csproj" />
   </ItemGroup>
 </Project>

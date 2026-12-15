@@ -1,0 +1,478 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TeachCraft.App.ViewModels"
+             xmlns:views="using:TeachCraft.App.Views"
+             xmlns:summon="using:TeachCraft.App.GlobalSummon"
+             x:DataType="vm:MainViewModel"
+             x:Class="TeachCraft.App.Views.SettingsPageView"
+             Background="{StaticResource PaperBrush}">
+
+    <UserControl.Styles>
+        <!-- 分类导航卡片：与主侧栏扁平列表区分，选中态用纸白卡片 + 细边 + 陶土图标块 -->
+        <Style Selector="Button.settings-nav">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Padding" Value="9,8" />
+            <Setter Property="Margin" Value="0,0,0,4" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector="Button.settings-nav /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="Button.settings-nav:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#F1EDE2" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.settings-nav.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+        </Style>
+        <Style Selector="Button.settings-nav.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+        </Style>
+
+        <Style Selector="Border.settings-icon-well">
+            <Setter Property="Width" Value="26" />
+            <Setter Property="Height" Value="26" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="{StaticResource PaperDeepBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.15" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.settings-icon-well.active">
+            <Setter Property="Background" Value="{StaticResource HighlightBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
+        </Style>
+
+        <Style Selector="Path.settings-nav-icon">
+            <Setter Property="Stroke" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="Path.settings-nav-icon.active">
+            <Setter Property="Stroke" Value="{StaticResource AccentDeepBrush}" />
+        </Style>
+
+        <Style Selector="TextBlock.settings-nav-title">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+        <Style Selector="TextBlock.settings-nav-title.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+
+        <!-- 窄宽度下的顶部横向分类 -->
+        <Style Selector="Button.settings-chip">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector="Button.settings-chip /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+        </Style>
+        <Style Selector="Button.settings-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#F1EEE5" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.settings-chip.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.settings-chip.active">
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid ColumnDefinitions="Auto,*">
+
+        <!-- 常规宽度：左侧分类索引栏（210 DIP） -->
+        <Border x:Name="SideNav" Grid.Column="0" Width="210"
+                Background="{StaticResource WashBrush}"
+                BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0"
+                Padding="12,16,12,14">
+            <Grid RowDefinitions="Auto,*,Auto">
+                <Grid Grid.Row="0" ColumnDefinitions="Auto,*" Margin="8,2,8,12">
+                    <TextBlock Grid.Column="0" Text="设置分类" FontSize="10.5" LetterSpacing="1.2"
+                               Foreground="{StaticResource MutedBrush}" />
+                    <Border Grid.Column="1" Height="1" Background="{StaticResource LineBrush}"
+                            Margin="8,0,0,0" VerticalAlignment="Center" />
+                </Grid>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Settings.Rows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SettingsSectionRow">
+                                <Button Classes="settings-nav" Classes.active="{Binding IsSelected}"
+                                        Tag="{Binding Section}" Click="OnSectionClick"
+                                        AutomationProperties.Name="{Binding Title}">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                                        <Border Grid.Column="0" Classes="settings-icon-well" Classes.active="{Binding IsSelected}">
+                                            <Path Width="13" Height="13" Stretch="Uniform"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                  Classes="settings-nav-icon" Classes.active="{Binding IsSelected}"
+                                                  Data="{Binding Glyph}"
+                                                  StrokeThickness="1.35" StrokeLineCap="Round" StrokeJoin="Round" />
+                                        </Border>
+                                        <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock Classes="settings-nav-title" Classes.active="{Binding IsSelected}"
+                                                       Text="{Binding Title}" />
+                                            <TextBlock Text="{Binding Subtitle}" FontSize="10"
+                                                       Foreground="{StaticResource MutedBrush}"
+                                                       MaxLines="1" TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0"
+                        Padding="8,10,8,0" Margin="0,10,0,0">
+                    <TextBlock Text="仅保存本机偏好 · 随时可改" FontFamily="{StaticResource MonoFont}"
+                               FontSize="9.5" Foreground="{StaticResource MutedBrush}" />
+                </Border>
+            </Grid>
+        </Border>
+
+        <!-- 右侧主设置区 -->
+        <Grid Grid.Column="1" RowDefinitions="Auto,Auto,*">
+
+            <!-- 分类页眉：面包屑「设置」+ 当前分类标题与说明 +「返回工作台」 -->
+            <Border Grid.Row="0" Background="{StaticResource PaperBrush}"
+                    BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"
+                    Padding="32,16,32,14">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <TextBlock Text="设置" FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                       LetterSpacing="1.2" Foreground="{StaticResource AccentDeepBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="/" FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                       Foreground="#C9C1AE" VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Settings.CurrentInfo.Key}"
+                                       FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                       LetterSpacing="0.8" Foreground="{StaticResource MutedBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="{Binding Settings.CurrentInfo.Title}"
+                                       FontFamily="{StaticResource SerifFont}" FontSize="20"
+                                       FontWeight="Medium" Foreground="{StaticResource InkBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="{Binding Settings.CurrentInfo.Subtitle}"
+                                       FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <Button Grid.Column="1" Classes="ghost" Padding="12,7" VerticalAlignment="Center"
+                            Click="OnCloseClick" AutomationProperties.Name="返回工作台">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                            <Path Width="11" Height="11" Stretch="Uniform" VerticalAlignment="Center"
+                                  Data="M 9.5,2.5 L 4.5,7.5 L 9.5,12.5"
+                                  Stroke="{Binding $parent[Button].Foreground}"
+                                  StrokeThickness="1.5" StrokeLineCap="Round" StrokeJoin="Round" />
+                            <TextBlock Text="返回工作台" FontSize="12" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                </Grid>
+            </Border>
+
+            <!-- 窄宽度：分类导航改为顶部横向一排，不把内容区压到不可用 -->
+            <Border x:Name="TopNav" Grid.Row="1" IsVisible="False"
+                    Background="{StaticResource WashBrush}"
+                    BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1"
+                    Padding="24,9">
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <ItemsControl ItemsSource="{Binding Settings.Rows}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <StackPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:SettingsSectionRow">
+                                <Button Classes="settings-chip" Classes.active="{Binding IsSelected}"
+                                        Tag="{Binding Section}" Click="OnSectionClick"
+                                        AutomationProperties.Name="{Binding Title}">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Path Width="12" Height="12" Stretch="Uniform" VerticalAlignment="Center"
+                                              Classes="settings-nav-icon" Classes.active="{Binding IsSelected}"
+                                              Data="{Binding Glyph}"
+                                              StrokeThickness="1.3" StrokeLineCap="Round" StrokeJoin="Round" />
+                                        <TextBlock Text="{Binding Title}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </Border>
+
+            <!-- 内容区：独立滚动，全宽伸展对齐 -->
+            <ScrollViewer x:Name="ContentScroll" Grid.Row="2"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <Border Padding="32,20,36,36">
+                    <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Spacing="0">
+
+                        <!-- ============ 常规与唤起 ============ -->
+                        <StackPanel IsVisible="{Binding Settings.IsGeneralSection}" Spacing="0">
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                    <TextBlock Text="01" Classes="settings-sec-num" />
+                                    <TextBlock Text="全局唤起" Classes="settings-sec-title" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="HOTKEY" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+
+                            <StackPanel x:Name="SummonHost" Margin="0,0,0,22">
+                                <summon:GlobalSummonSettingsView x:Name="SummonView" />
+                            </StackPanel>
+                            <Border x:Name="SummonUnavailable" Classes="settings-banner" IsVisible="False" Margin="0,0,0,22">
+                                <TextBlock Classes="settings-row-desc"
+                                           Text="全局唤起当前不可用：本次启动没有装配热键服务。" />
+                            </Border>
+
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                    <TextBlock Text="02" Classes="settings-sec-num" />
+                                    <TextBlock Text="应用行为与说明" Classes="settings-sec-title" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="APP" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Classes="card" Padding="20,4" CornerRadius="10">
+                                <StackPanel Spacing="0">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,14">
+                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Classes="settings-row-title" Text="首次使用引导" />
+                                            <TextBlock Classes="settings-row-desc"
+                                                       Text="重新观看四步功能导览，了解工作台与八件常备应用入口。" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Classes="ghost" Content="重新观看首次引导"
+                                                FontSize="12" Padding="13,7" VerticalAlignment="Center"
+                                                Click="OnOpenOobeClick" AutomationProperties.Name="重新观看首次引导" />
+                                    </Grid>
+
+                                    <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16" Margin="0,14">
+                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Classes="settings-row-title" Text="本机优先与联网说明" />
+                                            <TextBlock Classes="settings-row-desc"
+                                                       Text="查看五处由你明确开启的联网能力，以及本机文件处理的隐私边界。" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Classes="ghost" Content="查看本机优先与联网说明"
+                                                FontSize="12" Padding="13,7" VerticalAlignment="Center"
+                                                Click="OnShowPrivacyClick" AutomationProperties.Name="查看本机优先与联网说明" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- ============ 本机数据 ============ -->
+                        <StackPanel IsVisible="{Binding Settings.IsLocalDataSection}" Spacing="0">
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                    <TextBlock Text="01" Classes="settings-sec-num" />
+                                    <TextBlock Text="本机班级名单库" Classes="settings-sec-title" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="ROSTER LIBRARY" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Classes="card" Padding="20,18" CornerRadius="10" Margin="0,0,0,22">
+                                <StackPanel Spacing="14">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Classes="settings-row-title" Text="跨应用复用的本机名单库" />
+                                            <TextBlock Classes="settings-row-desc"
+                                                       Text="名单只存在本机。这里只显示份数、最后更新时间与存储位置；名单内容在名单库窗口里管理。" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Classes="primary" Content="管理名单" FontSize="12"
+                                                Padding="16,8" VerticalAlignment="Center"
+                                                Click="OnManageRostersClick" AutomationProperties.Name="管理名单" />
+                                    </Grid>
+
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                                        <Border Grid.Column="0" Classes="settings-tile">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="名单数量" Classes="settings-kv-key" FontSize="11" />
+                                                <TextBlock Text="{Binding Settings.RosterCountText}"
+                                                           FontSize="14" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource InkBrush}" />
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="1" Classes="settings-tile">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="最后更新" Classes="settings-kv-key" FontSize="11" />
+                                                <TextBlock Text="{Binding Settings.RosterUpdatedText}"
+                                                           FontSize="13" FontWeight="Medium"
+                                                           Foreground="{StaticResource InkSoftBrush}" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+
+                                    <Border Classes="settings-tile">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="存储位置" Classes="settings-kv-key" FontSize="11" />
+                                            <TextBlock Classes="settings-mono-val"
+                                                       Text="{Binding Settings.RosterDirectoryText}" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Border>
+
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                    <TextBlock Text="02" Classes="settings-sec-num" />
+                                    <TextBlock Text="只读目录说明" Classes="settings-sec-title" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="LOCAL PATHS" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Classes="card" Padding="20,16" CornerRadius="10">
+                                <StackPanel Spacing="12">
+                                    <TextBlock Classes="settings-row-desc"
+                                               Text="下面三个目录都只在本机读写，这里只作说明，不提供移动或清理入口。" />
+
+                                    <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                                    <Grid ColumnDefinitions="120,*" ColumnSpacing="16">
+                                        <TextBlock Grid.Column="0" Classes="settings-kv-key" Text="名单库目录" />
+                                        <TextBlock Grid.Column="1" Classes="settings-mono-val"
+                                                   Text="{Binding Settings.RosterDirectoryText}" />
+                                    </Grid>
+
+                                    <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                                    <Grid ColumnDefinitions="120,*" ColumnSpacing="16">
+                                        <TextBlock Grid.Column="0" Classes="settings-kv-key" Text="Agent 工作区" />
+                                        <TextBlock Grid.Column="1" Classes="settings-mono-val"
+                                                   Text="{Binding Settings.AgentWorkspaceDirectoryText}" />
+                                    </Grid>
+
+                                    <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                                    <Grid ColumnDefinitions="120,*" ColumnSpacing="16">
+                                        <TextBlock Grid.Column="0" Classes="settings-kv-key" Text="输出恢复记录" />
+                                        <TextBlock Grid.Column="1" Classes="settings-mono-val"
+                                                   Text="{Binding Settings.OutputRecoveryDirectoryText}" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- ============ 账号与同步 ============ -->
+                        <StackPanel IsVisible="{Binding Settings.IsAccountSyncSection}" Spacing="0">
+                            <!-- 必须显式绑定 Account：否则继承 MainViewModel，账号卡会整块空白。 -->
+                            <views:AccountPanelView x:Name="AccountPanelHost" DataContext="{Binding Account}" />
+                        </StackPanel>
+
+                        <!-- ============ 集控与设备 ============ -->
+                        <StackPanel IsVisible="{Binding Settings.IsControlDeviceSection}" Spacing="0">
+                            <views:ControlPanelView x:Name="ControlPanelHost" DataContext="{Binding ControlCenter}" />
+                        </StackPanel>
+
+                        <!-- ============ 协同与扩展 ============ -->
+                        <StackPanel IsVisible="{Binding Settings.IsCollaborationSection}" Spacing="0">
+                            <views:WorkBuddyPanelView x:Name="WorkBuddyPanelHost" DataContext="{Binding WorkBuddy}" />
+                        </StackPanel>
+
+                        <!-- ============ 安全与隐私 ============ -->
+                        <StackPanel IsVisible="{Binding Settings.IsSecurityPrivacySection}" Spacing="0">
+                            <views:SecurityPanelView x:Name="SecurityPanelHost" DataContext="{Binding SecurityPanel}" />
+
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,18,0,10">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                    <TextBlock Text="04" Classes="settings-sec-num" />
+                                    <TextBlock Text="隐私说明" Classes="settings-sec-title" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="PRIVACY" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Classes="card" Padding="18,15" CornerRadius="10">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Classes="settings-row-title" Text="五处可选联网边界" />
+                                        <TextBlock Classes="settings-row-desc"
+                                                   Text="联网只有五处，都由你明确开启；关闭时不建立连接、不发送任何信息。" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="ghost" Content="查看本机优先与联网说明"
+                                            FontSize="12" Padding="13,7" VerticalAlignment="Center"
+                                            Click="OnShowPrivacyClick" AutomationProperties.Name="查看本机优先与联网说明" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+
+                        <!-- ============ 更新与关于 ============ -->
+                        <StackPanel IsVisible="{Binding Settings.IsUpdateAboutSection}" Spacing="0">
+                            <views:UpdatePanelView x:Name="UpdatePanelHost" />
+
+                            <Grid ColumnDefinitions="*,Auto" Margin="0,18,0,10">
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                                    <TextBlock Text="04" Classes="settings-sec-num" />
+                                    <TextBlock Text="关于知微" Classes="settings-sec-title" />
+                                </StackPanel>
+                                <TextBlock Grid.Column="1" Text="ABOUT" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Border Classes="card" Padding="18,16" CornerRadius="10">
+                                <StackPanel Spacing="14">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                                        <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                                            <TextBlock Text="知微 · TeachCraft"
+                                                       FontFamily="{StaticResource SerifFont}" FontSize="16"
+                                                       FontWeight="Medium" Foreground="{StaticResource InkBrush}" />
+                                            <TextBlock Classes="settings-row-desc"
+                                                       Text="面向教师的本地工具箱：所有文件在本机处理。" />
+                                        </StackPanel>
+                                        <Border Grid.Column="1" Background="{StaticResource PaperDeepBrush}"
+                                                BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                                CornerRadius="5" Padding="9,4" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding VersionText}" FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="11" Foreground="{StaticResource InkSoftBrush}" />
+                                        </Border>
+                                    </Grid>
+
+                                    <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                                    <StackPanel Orientation="Horizontal" Spacing="10">
+                                        <Button Classes="ghost" Content="查看更新记录" FontSize="12" Padding="13,7"
+                                                Click="OnShowChangelogClick" AutomationProperties.Name="查看更新记录" />
+                                        <Button Classes="ghost" Content="恢复已跳过的版本提示" FontSize="12" Padding="13,7"
+                                                Click="OnRestoreSkippedClick" AutomationProperties.Name="恢复已跳过的版本提示" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                    </StackPanel>
+                </Border>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

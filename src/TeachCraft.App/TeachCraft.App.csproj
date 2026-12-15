@@ -23,6 +23,8 @@
 
       <ItemGroup>
     <ProjectReference Include="..\TeachCraft.Core\TeachCraft.Core.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster.App\TeachCraft.Roster.App.csproj" />
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
     <ProjectReference Include="..\TeachCraft.Mcp\TeachCraft.Mcp.csproj" />
     <ProjectReference Include="..\SeatGrid.App\SeatGrid.App.csproj" />
     <ProjectReference Include="..\ClassBlock.App\ClassBlock.App.csproj" />
@@ -30,6 +32,7 @@
     <ProjectReference Include="..\MeetRoster.App\MeetRoster.App.csproj" />
     <ProjectReference Include="..\Homework.App\Homework.App.csproj" />
     <ProjectReference Include="..\PaperCraft.App\PaperCraft.App.csproj" />
+    <ProjectReference Include="..\FormLedger.App\FormLedger.App.csproj" />
     <ProjectReference Include="..\GradeStrip.App\GradeStrip.App.csproj" />
   </ItemGroup>
 
@@ -40,4 +43,3 @@
   </Target>
 
 </Project>
-

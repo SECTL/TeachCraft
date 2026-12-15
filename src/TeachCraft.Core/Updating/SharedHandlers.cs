@@ -16,4 +16,16 @@ public static class SharedHandlers
         });
 
     public static HttpMessageHandler Default => _default.Value;
+
+    private static readonly Lazy<HttpMessageHandler> _noRedirect = new(() =>
+        new SocketsHttpHandler
+        {
+            AutomaticDecompression = System.Net.DecompressionMethods.All,
+            AllowAutoRedirect = false,
+        });
+
+    /// <summary>
+    /// 禁止自动跟随 HTTP 重定向的连接处理器，防止第三方模型接口通过 301/302 把 API 密钥与本地上下文转发到未授权地址。
+    /// </summary>
+    public static HttpMessageHandler NoRedirect => _noRedirect.Value;
 }

@@ -32,6 +32,7 @@ jobs:
 
       - name: Run Tests
         run: |
+          dotnet test tests/TeachCraft.IO.Tests/TeachCraft.IO.Tests.csproj --configuration Release --verbosity normal
           dotnet test tests/GradeStrip.Tests/GradeStrip.Tests.csproj --configuration Release --verbosity normal
           dotnet test tests/TeachCraft.Tests/TeachCraft.Tests.csproj --configuration Release --verbosity normal
           dotnet test tests/GradeWeave.Tests/GradeWeave.Tests.csproj --configuration Release --verbosity normal
@@ -283,7 +284,7 @@ jobs:
             > Linux 32 位 ARM 暂不提供：PDF 排版引擎 QuestPDF 没有该架构的原生库。
 
             ### 隐私与安全
-            - **Local Only**：文件处理全部在本机完成；联网只有四处，且都由你明确开启：点「检查更新」读取版本号、在「账号与云同步」里主动登录 SECTL 后手动上传或拉取共享名单与座位表（云存档也在这一条：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，不联网）、集控，以及使用 AI 批改时只把裁剪后的题目区域发给模型、整页不会被上传。四处都默认关闭，关闭时不发送任何信息；共享名单默认只含姓名、性别、学号，其余字段由你逐项勾选。
+            - **Local Only**：文件处理全部在本机完成；联网只有五处，且都由你明确开启：点「检查更新」读取版本号、在「账号与云同步」里主动登录 SECTL 后手动上传或拉取共享名单与座位表（云存档也在这一条：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，不联网）、集控，使用 AI 批改时只把裁剪后的题目区域发给模型、整页不会被上传，以及在 Agent 设置里显式开启「启用模型连接」并保存接口地址、模型与密钥后，认不出的输入会连同最近几轮对话发给你配置的模型服务；默认关闭，不开启就不建立连接。五处都默认关闭，关闭时不发送任何信息；共享名单默认只含姓名、性别、学号，其余字段由你逐项勾选。
             - 本仓库的预览版由 `main` 分支自动构建；带 `-preview.` 的版本为预发布版。预览版会保留在 Releases 中，由维护者按需清理。
 
             ---

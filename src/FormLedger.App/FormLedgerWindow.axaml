@@ -1,0 +1,421 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:FormLedger.App"
+        xmlns:core="using:FormLedger.Core.Models"
+        x:Class="FormLedger.App.FormLedgerWindow"
+        x:DataType="app:FormLedgerViewModel"
+        Title="制式 · FormLedger"
+        Icon="avares://TeachCraft/Assets/teachcraft.ico"
+        Width="1440" Height="920"
+        MinWidth="1120" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource PaperBrush}">
+
+    <Window.Resources>
+        <app:PngBytesToBitmapConverter x:Key="PngBytesToBitmap" />
+        <app:StatusBrushConverter x:Key="StatusBrush" />
+    </Window.Resources>
+
+    <Window.Styles>
+        <Style Selector="Border.panel">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector="TextBlock.eyebrow">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="9" />
+            <Setter Property="LetterSpacing" Value="1.4" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.section-title">
+            <Setter Property="FontFamily" Value="{StaticResource SerifFont}" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="TextBlock.field-label">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="LetterSpacing" Value="0.4" />
+        </Style>
+        <Style Selector="TextBlock.helper">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBox.field">
+            <Setter Property="Background" Value="#FCFBF7" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="30" />
+        </Style>
+        <Style Selector="NumericUpDown.field">
+            <Setter Property="Background" Value="#FCFBF7" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="DatePicker.field">
+            <Setter Property="Background" Value="#FCFBF7" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.top">
+            <Setter Property="Padding" Value="11,6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector="ListBox.roster">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="ListBox.roster ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Margin" Value="0,1" />
+        </Style>
+        <Style Selector="ListBox.roster ListBoxItem:pointerover">
+            <Setter Property="Background" Value="#F7F4EB" />
+        </Style>
+        <Style Selector="ListBox.roster ListBoxItem:selected">
+            <Setter Property="Background" Value="#F1EEE5" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- 顶栏：标题 + 名单入口 + 导出 -->
+        <Border Grid.Row="0" Classes="panel" Padding="16,10" CornerRadius="0" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="制式 · FormLedger" Classes="section-title" FontSize="18" VerticalAlignment="Center" />
+                        <Border Classes="seat-tag">
+                            <TextBlock Text="{Binding RosterSummary}" FontSize="11"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="选一张模板、套上班级名单，直接得到能打印的表格；成品交给 Excel 继续维护。"
+                               Classes="helper" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="ghost top" Content="导入名单…" Click="OnImportRoster"
+                            AutomationProperties.Name="导入名单文件" />
+                    <Button Classes="ghost top" Content="粘贴名单…" Click="OnPasteRoster"
+                            AutomationProperties.Name="粘贴名单" />
+                    <Button Classes="ghost top" Content="清空名单" Click="OnClearRoster"
+                            IsEnabled="{Binding HasRoster}" AutomationProperties.Name="清空名单" />
+                    <Border Width="1" Height="18" Background="{StaticResource LineBrush}" Margin="4,0" />
+                    <Button Classes="accent-outline top" Content="导出 Excel…" Click="OnExportXlsx"
+                            IsEnabled="{Binding CanExport}" AutomationProperties.Name="导出 Excel" />
+                    <Button Classes="primary top" Content="导出 PDF…" Click="OnExportPdf"
+                            IsEnabled="{Binding CanExport}" AutomationProperties.Name="导出 PDF" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 三栏：左模板库 / 中预览 / 右设置 -->
+        <Grid Grid.Row="1" ColumnDefinitions="300,*,340" ColumnSpacing="12" Margin="12,10">
+            <!-- 左栏：模板库 + 名单概况 -->
+            <Border Grid.Column="0" Classes="panel" Padding="12,10">
+                <Grid RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
+                    <StackPanel Grid.Row="0">
+                        <TextBlock Text="表格模板" Classes="section-title" />
+                        <TextBlock Text="TEMPLATES" Classes="eyebrow" />
+                    </StackPanel>
+
+                    <ListBox Grid.Row="1" Classes="roster" ItemsSource="{Binding Templates}"
+                             SelectedItem="{Binding SelectedTemplate, Mode=TwoWay}"
+                             AutomationProperties.Name="表格模板">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="core:FormTemplate">
+                                <StackPanel Spacing="2">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <TextBlock Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                                        <Border Background="{StaticResource PaperDeepBrush}" CornerRadius="3"
+                                                Padding="5,1" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Category}" FontSize="9.5"
+                                                       Foreground="{StaticResource MutedBrush}" />
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Summary}" Classes="helper" MaxLines="2"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <!-- 名单概况 -->
+                    <Border Grid.Row="2" Background="{StaticResource WashBrush}" BorderBrush="#EFECE2"
+                            BorderThickness="1" CornerRadius="6" Padding="10,8">
+                        <StackPanel Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="班级名单" FontSize="11" FontWeight="SemiBold"
+                                           Foreground="{StaticResource InkBrush}" />
+                                <TextBlock Grid.Column="1" Text="{Binding RosterSourceName}" FontSize="10"
+                                           Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                           MaxWidth="140" TextTrimming="CharacterEllipsis" />
+                            </Grid>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="班级" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding ClassName, Mode=TwoWay}"
+                                         PlaceholderText="例如 八年级1班" AutomationProperties.Name="班级名称" />
+                            </StackPanel>
+                            <TextBlock Text="一份名单供所有模板共用；按名单排行的模板在导入名单前排不出来。"
+                                       Classes="helper" />
+                            <TextBlock Text="{Binding RosterLinkSummary}" Classes="helper"
+                                       IsVisible="{Binding HasRosterLink}" />
+                            <TextBlock Text="{Binding RosterUpgradeHint}" Classes="helper" Foreground="#8F3F2E"
+                                       IsVisible="{Binding HasRosterUpgradeHint}" />
+                            <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                <Button Classes="ghost" Content="从名单库选…" Padding="7,3" FontSize="10.5"
+                                        Margin="0,0,4,4" Click="OnPickLibraryRoster"
+                                        AutomationProperties.Name="从名单库选择名单" />
+                                <Button Classes="ghost" Content="存入名单库…" Padding="7,3" FontSize="10.5"
+                                        Margin="0,0,4,4" IsEnabled="{Binding HasRoster}"
+                                        Click="OnSaveRosterToLibrary" AutomationProperties.Name="存入名单库" />
+                                <Button Classes="ghost" Content="升级…" Padding="7,3" FontSize="10.5"
+                                        Margin="0,0,4,4" IsEnabled="{Binding CanUpgradeRoster}"
+                                        Click="OnUpgradeRoster" AutomationProperties.Name="升级到名单库新版" />
+                            </WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 导入提醒：如实列出，不静默丢 -->
+                    <Border Grid.Row="3" Background="#FBF3EC" BorderBrush="#E5AF97" BorderThickness="1"
+                            CornerRadius="6" Padding="10,8" IsVisible="{Binding HasRosterWarnings}">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="导入提醒" FontSize="11" FontWeight="SemiBold" Foreground="#8F3F2E" />
+                            <ItemsControl ItemsSource="{Binding RosterWarnings}" MaxHeight="110">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="x:String">
+                                        <TextBlock Text="{Binding}" Classes="helper" Foreground="#8F3F2E" Margin="0,0,0,3" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- 中栏：整张表的打印预览 -->
+            <Border Grid.Column="1" Classes="panel" Padding="12,10">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <StackPanel>
+                            <TextBlock Text="打印预览" Classes="section-title" />
+                            <TextBlock Text="{Binding SheetSummary}" Classes="helper" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                            <Button Classes="ghost" Content="‹ 上页" Padding="8,4" Click="OnPrevPage"
+                                    IsEnabled="{Binding CanTurnPage}" AutomationProperties.Name="上一页" />
+                            <TextBlock Text="{Binding PreviewPageLabel}" Classes="helper" VerticalAlignment="Center" />
+                            <Button Classes="ghost" Content="下页 ›" Padding="8,4" Click="OnNextPage"
+                                    IsEnabled="{Binding CanTurnPage}" AutomationProperties.Name="下一页" />
+                        </StackPanel>
+                    </Grid>
+
+                    <Border Grid.Row="1" Background="{StaticResource WashBrush}" BorderBrush="{StaticResource LineBrush}"
+                            BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                        <Grid x:Name="PreviewViewportHost" SizeChanged="OnPreviewSizeChanged">
+                            <ScrollViewer IsVisible="{Binding HasPreview}"
+                                          VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Auto">
+                                <Panel Width="{Binding PreviewDisplayWidth}"
+                                       Height="{Binding PreviewDisplayHeight}"
+                                       HorizontalAlignment="Center"
+                                       VerticalAlignment="Center"
+                                       Margin="20">
+                                    <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
+                                            BorderThickness="1">
+                                        <Image Source="{Binding PreviewPng, Converter={StaticResource PngBytesToBitmap}}"
+                                               RenderOptions.BitmapInterpolationMode="HighQuality"
+                                               Stretch="Fill" />
+                                    </Border>
+                                </Panel>
+                            </ScrollViewer>
+
+                            <!-- 缩放条（与成卷同款右下角悬浮胶囊） -->
+                            <Border ZIndex="11" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                    Margin="0,0,12,12" IsVisible="{Binding HasPreview}"
+                                    Background="{StaticResource CardBrush}" BorderBrush="{StaticResource LineBrush}"
+                                    BorderThickness="1" CornerRadius="7" Padding="4,3">
+                                <StackPanel Orientation="Horizontal" Spacing="4">
+                                    <Button Classes="ghost" Content="−" Width="28" FontSize="14" Click="OnZoomOut"
+                                            Padding="0" HorizontalContentAlignment="Center"
+                                            AutomationProperties.Name="缩小" />
+                                    <TextBlock Text="{Binding ZoomText}" FontFamily="{StaticResource MonoFont}"
+                                               FontSize="10.5" Foreground="{StaticResource InkSoftBrush}"
+                                               VerticalAlignment="Center" MinWidth="38" TextAlignment="Center"
+                                               IsVisible="{Binding ZoomText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                    <Button Classes="ghost" Content="+" Width="28" FontSize="14" Click="OnZoomIn"
+                                            Padding="0" HorizontalContentAlignment="Center"
+                                            AutomationProperties.Name="放大" />
+                                    <Button Classes="ghost" Content="适应" Click="OnZoomFit" Padding="8,4" FontSize="11"
+                                            AutomationProperties.Name="适应窗口" />
+                                </StackPanel>
+                            </Border>
+
+                            <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
+                                        Margin="24" IsVisible="{Binding !HasSheet}">
+                                <TextBlock Text="现在还排不出这张表" Classes="section-title" FontSize="17" TextAlignment="Center" />
+                                <TextBlock Text="{Binding PreviewError}" Classes="helper" TextAlignment="Center" MaxWidth="380" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <Border Grid.Row="2" Background="{StaticResource WashBrush}" BorderBrush="#EFECE2"
+                            BorderThickness="1" CornerRadius="6" Padding="10,6">
+                        <TextBlock Text="预览与打印是同一份分页：宽表会按列拆成几组，每组都重复序号与姓名列。"
+                                   Classes="helper" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- 右栏：这张表的设置 -->
+            <Border Grid.Column="2" Classes="panel" Padding="12,10">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12">
+                        <StackPanel>
+                            <TextBlock Text="表格设置" Classes="section-title" />
+                            <TextBlock Text="SETTINGS" Classes="eyebrow" />
+                        </StackPanel>
+
+                        <!-- 表头 -->
+                        <StackPanel Spacing="2">
+                            <TextBlock Text="表头" Classes="field-label" />
+                            <TextBox Classes="field" Text="{Binding Title, Mode=TwoWay}"
+                                     PlaceholderText="留空则用「班级 + 模板名」" AutomationProperties.Name="表头" />
+                        </StackPanel>
+
+                        <!-- 展开列 -->
+                        <StackPanel Spacing="6" IsVisible="{Binding ShowSpanSettings}">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{Binding SpanUnitLabel}" Classes="field-label" />
+                                <NumericUpDown Classes="field" Minimum="1" Maximum="60" Increment="1"
+                                               FormatString="0" ShowButtonSpinner="False"
+                                               Value="{Binding SpanCount, Mode=TwoWay}"
+                                               AutomationProperties.Name="展开列数" />
+                            </StackPanel>
+
+                            <StackPanel Spacing="6" IsVisible="{Binding ShowDateSettings}">
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="起始日期" Classes="field-label" />
+                                    <DatePicker Classes="field" SelectedDate="{Binding SpanStart, Mode=TwoWay}"
+                                                AutomationProperties.Name="起始日期" />
+                                </StackPanel>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="间隔天数" Classes="field-label" />
+                                    <NumericUpDown Classes="field" Minimum="1" Maximum="30" Increment="1"
+                                                   FormatString="0" ShowButtonSpinner="False"
+                                                   Value="{Binding SpanStepDays, Mode=TwoWay}"
+                                                   AutomationProperties.Name="间隔天数" />
+                                </StackPanel>
+                                <CheckBox IsChecked="{Binding SkipWeekends, Mode=TwoWay}"
+                                          Content="跳过周末" AutomationProperties.Name="跳过周末" />
+                            </StackPanel>
+                        </StackPanel>
+
+                        <!-- 行数 / 行标签 -->
+                        <StackPanel Spacing="2" IsVisible="{Binding ShowRowCount}">
+                            <TextBlock Text="行数" Classes="field-label" />
+                            <NumericUpDown Classes="field" Minimum="1" Maximum="500" Increment="1"
+                                           FormatString="0" ShowButtonSpinner="False"
+                                           Value="{Binding RowCount, Mode=TwoWay}"
+                                           AutomationProperties.Name="行数" />
+                            <TextBlock Text="{Binding RowCountHint}" Classes="helper" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="2" IsVisible="{Binding ShowRowLabels}">
+                            <TextBlock Text="行标签（每行一个）" Classes="field-label" />
+                            <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
+                                     MinHeight="128" MaxHeight="220"
+                                     Text="{Binding RowLabelsText, Mode=TwoWay}"
+                                     AutomationProperties.Name="行标签" />
+                            <TextBlock Text="{Binding RowLabelsHint}" Classes="helper" />
+                        </StackPanel>
+
+                        <StackPanel Spacing="2" IsVisible="{Binding ShowBlankRows}">
+                            <TextBlock Text="末尾空白行" Classes="field-label" />
+                            <NumericUpDown Classes="field" Minimum="0" Maximum="200" Increment="1"
+                                           FormatString="0" ShowButtonSpinner="False"
+                                           Value="{Binding BlankRows, Mode=TwoWay}"
+                                           AutomationProperties.Name="末尾空白行" />
+                            <TextBlock Text="留给转学来的学生或临时补记。" Classes="helper" />
+                        </StackPanel>
+
+                        <!-- 列 -->
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="列" Classes="field-label" VerticalAlignment="Center" />
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4">
+                                    <Button Classes="ghost" Content="+ 空白列" Padding="7,3" FontSize="10.5"
+                                            Click="OnAddBlankColumn" AutomationProperties.Name="加一列空白列" />
+                                    <Button Classes="ghost" Content="+ 小组列" Padding="7,3" FontSize="10.5"
+                                            Click="OnAddGroupColumn" IsVisible="{Binding ShowGroupColumnButton}"
+                                            AutomationProperties.Name="加一列小组列" />
+                                    <Button Classes="ghost" Content="恢复默认" Padding="7,3" FontSize="10.5"
+                                            Click="OnResetColumns" AutomationProperties.Name="恢复默认列" />
+                                </StackPanel>
+                            </Grid>
+
+                            <ItemsControl ItemsSource="{Binding Columns}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="app:FormColumnViewModel">
+                                        <Grid ColumnDefinitions="*,58,22" ColumnSpacing="4" Margin="0,0,0,4">
+                                            <TextBox Grid.Column="0" Classes="field" Text="{Binding Header, Mode=TwoWay}"
+                                                     MinHeight="28" Padding="6,4" FontSize="11"
+                                                     AutomationProperties.Name="列名" />
+                                            <NumericUpDown Grid.Column="1" Classes="field" Minimum="3" Maximum="60"
+                                                           Increment="1" FormatString="0" ShowButtonSpinner="False"
+                                                           MinHeight="28" Value="{Binding Width, Mode=TwoWay}"
+                                                           ToolTip.Tip="列宽（同时是 Excel 的列宽）"
+                                                           AutomationProperties.Name="列宽" />
+                                            <Button Grid.Column="2" Classes="ghost" Content="×" Padding="0" FontSize="12"
+                                                    Click="OnRemoveColumn" Tag="{Binding}"
+                                                    IsVisible="{Binding CanRemove}"
+                                                    AutomationProperties.Name="删除这一列" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                            <TextBlock Text="列宽同时是 Excel 的列宽；序号、姓名与行标签列不能删除。"
+                                       Classes="helper" />
+                        </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- 状态栏 -->
+        <Border Grid.Row="2" Background="{StaticResource PaperDeepBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,1,0,0" Padding="16,8">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <Ellipse Grid.Column="0" Width="6" Height="6" VerticalAlignment="Center"
+                         Fill="{Binding StatusIsError, Converter={StaticResource StatusBrush}}" />
+                <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11"
+                           Foreground="{StaticResource InkSoftBrush}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" AutomationProperties.Name="制式状态栏" />
+                <TextBlock Grid.Column="2" Text="{Binding SaveError}" FontSize="10.5" Foreground="#A34A36"
+                           VerticalAlignment="Center" IsVisible="{Binding HasSaveError}"
+                           AutomationProperties.Name="工作区保存失败" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

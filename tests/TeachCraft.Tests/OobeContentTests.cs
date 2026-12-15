@@ -118,8 +118,8 @@ public sealed class OobeContentTests
     [Fact]
     public void Copy_NamesAllOptInNetworkSurfaces()
     {
-        // 现在是四处：更新、账号与云同步、集控、AI 批改。
-        // 引导页必须把「四处都默认关闭」讲清楚，
+        // 现在是五处：更新、账号与云同步、集控、AI 批改、Agent 模型连接。
+        // 引导页必须把「五处都默认关闭」讲清楚，
         // 否则老师会以为软件背着他在连网。
         var text = AllText();
         Assert.Contains("检查更新", text, StringComparison.Ordinal);
@@ -127,6 +127,7 @@ public sealed class OobeContentTests
         Assert.Contains("共享名单", text, StringComparison.Ordinal);
         Assert.Contains("集控", text, StringComparison.Ordinal);
         Assert.Contains("AI 批改", text, StringComparison.Ordinal);
+        Assert.Contains("Agent 模型连接", text, StringComparison.Ordinal);
         Assert.Contains("裁剪后的题目区域", text, StringComparison.Ordinal);
         Assert.Contains("默认关闭", text, StringComparison.Ordinal);
         Assert.DoesNotContain("联网只有两处", text, StringComparison.Ordinal);
@@ -157,6 +158,7 @@ public sealed class OobeContentTests
             (ToolDescriptionCatalog.MeetRosterKey, vm.MeetRosterCard),
             (ToolDescriptionCatalog.HomeworkKey, vm.HomeworkCard),
             (ToolDescriptionCatalog.PaperCraftKey, vm.PaperCraftCard),
+            (ToolDescriptionCatalog.FormLedgerKey, vm.FormLedgerCard),
         };
 
         foreach (var (key, card) in cards)

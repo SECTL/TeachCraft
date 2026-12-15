@@ -19,7 +19,7 @@
         <SolidColorBrush x:Key="AccentDeepBrush" Color="#A34A36" />
         <SolidColorBrush x:Key="MossBrush" Color="#5A7A4B" />
         <SolidColorBrush x:Key="SealBrush" Color="#A34A36" />
-        <SolidColorBrush x:Key="SidebarBrush" Color="#F8F6F0" />
+        <SolidColorBrush x:Key="SidebarBrush" Color="#F6F4ED" />
         <SolidColorBrush x:Key="PinnedBrush" Color="#F7F4EB" />
         <SolidColorBrush x:Key="OverlayBrush" Color="#33141413" />
         <!-- 表格/表单的暖白底与三档交互底色：竞名、归位等列表页共用，避免再写散值 -->
@@ -32,6 +32,37 @@
         <SolidColorBrush x:Key="HighlightLineBrush" Color="#D9A58E" />
         <SolidColorBrush x:Key="LineStrongBrush" Color="#CFC8B6" />
         <SolidColorBrush x:Key="TeamBrush" Color="#8A6A3C" />
+        <SolidColorBrush x:Key="NeutralPillBgBrush" Color="#F3F0E8" />
+        <SolidColorBrush x:Key="NeutralPillBorderBrush" Color="#E2DDD0" />
+        <SolidColorBrush x:Key="SuccessPillBgBrush" Color="#EFF4EC" />
+        <SolidColorBrush x:Key="SuccessPillBorderBrush" Color="#C6D7BD" />
+        <SolidColorBrush x:Key="SuccessInkBrush" Color="#446038" />
+        <SolidColorBrush x:Key="WarningPillBgBrush" Color="#FBF0EA" />
+        <SolidColorBrush x:Key="WarningPillBorderBrush" Color="#E5AF97" />
+        <SolidColorBrush x:Key="WarningInkBrush" Color="#8F3F2E" />
+        <SolidColorBrush x:Key="ErrorPillBgBrush" Color="#F7E8E5" />
+        <SolidColorBrush x:Key="ErrorPillBorderBrush" Color="#E1B2A8" />
+        <SolidColorBrush x:Key="RunningPillBgBrush" Color="#FBF3E6" />
+        <SolidColorBrush x:Key="RunningInkBrush" Color="#9A6118" />
+        <SolidColorBrush x:Key="RunningCardBgBrush" Color="#FFFDF9" />
+        <SolidColorBrush x:Key="SuccessCardBorderBrush" Color="#D4E2CB" />
+        <SolidColorBrush x:Key="ErrorCardBgBrush" Color="#FFF8F7" />
+        <SolidColorBrush x:Key="CardBorderMutedBrush" Color="#E5E0D5" />
+        <SolidColorBrush x:Key="DoneRailBrush" Color="#D5CEBF" />
+        <SolidColorBrush x:Key="SoftTagBorderBrush" Color="#E4DACE" />
+        <SolidColorBrush x:Key="MutedBorderBrush" Color="#DDD7C8" />
+        <SolidColorBrush x:Key="SurfaceSubtleBrush" Color="#F7F5EE" />
+        <SolidColorBrush x:Key="SurfaceHoverAltBrush" Color="#EFECE2" />
+        <SolidColorBrush x:Key="BannerMutedBgBrush" Color="#F5F3EC" />
+        <SolidColorBrush x:Key="BannerAccentBgBrush" Color="#FDF3ED" />
+        <SolidColorBrush x:Key="SelectedPillBgBrush" Color="#F4E3DA" />
+        <SolidColorBrush x:Key="PressedMutedBgBrush" Color="#E7D1C5" />
+        <SolidColorBrush x:Key="PrimaryHoverBrush" Color="#2E2D2A" />
+        <SolidColorBrush x:Key="PrimaryPressedBrush" Color="#45433E" />
+        <SolidColorBrush x:Key="AccentHoverBrush" Color="#C6613F" />
+        <SolidColorBrush x:Key="AccentPressedBrush" Color="#A34A36" />
+        <SolidColorBrush x:Key="DangerHoverBgBrush" Color="#FCEFE9" />
+        <SolidColorBrush x:Key="DangerPressedBgBrush" Color="#F8DED4" />
 
         <!-- 成绩条分档色，和 xlsx 导出保持同一套值 -->
         <SolidColorBrush x:Key="Tier1Brush" Color="#70AD47" />
@@ -150,6 +181,7 @@
             <Setter Property="Padding" Value="15,8" />
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
@@ -206,8 +238,10 @@
             <Setter Property="Background" Value="#000000" />
         </Style>
         <Style Selector="Button.primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#DDD9CE" />
-            <Setter Property="Foreground" Value="#6F6A5E" />
+            <Setter Property="Background" Value="#EAE6DC" />
+            <Setter Property="BorderBrush" Value="#DAD4C5" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#8A8375" />
         </Style>
 
         <Style Selector="Button.ghost">
@@ -296,6 +330,16 @@
             <Setter Property="Background" Value="#F8EDE4" />
             <Setter Property="BorderBrush" Value="{StaticResource AccentDeepBrush}" />
             <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+        </Style>
+        <Style Selector="Button.report-chip:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource PaperBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="Foreground" Value="#A8A193" />
+        </Style>
+        <Style Selector="Button.report-chip.active:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#FBF3EC" />
+            <Setter Property="BorderBrush" Value="#E3C1B1" />
+            <Setter Property="Foreground" Value="#B06B55" />
         </Style>
 
         <!-- 分晓报表 chip 右侧的移除钮（审计 P2-23）。分晓在本进程内运行，样式取自这里——
@@ -398,19 +442,19 @@
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="16,15" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Padding" Value="14,12" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.16" />
-                    <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+                    <BrushTransition Property="Background" Duration="0:0:0.15" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
                 </Transitions>
             </Setter>
         </Style>
         <Style Selector="Border.tool-card:pointerover">
-            <Setter Property="Background" Value="#FEFCF7" />
+            <Setter Property="Background" Value="#FEFCF8" />
             <Setter Property="BorderBrush" Value="#CFC8B6" />
         </Style>
         <!-- 说明展开时卡片改用暖白底与陶土描边，和未展开的卡片区分开 -->
@@ -424,7 +468,7 @@
             <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Foreground" Duration="0:0:0.16" />
+                    <BrushTransition Property="Foreground" Duration="0:0:0.15" />
                 </Transitions>
             </Setter>
         </Style>
@@ -444,6 +488,17 @@
         <Style Selector="Border.tool-card:pointerover TextBlock.tool-glyph-text">
             <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
         </Style>
+        <Style Selector="Path.tool-glyph-icon">
+            <Setter Property="Stroke" Value="#5C574B" />
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Stroke" Duration="0:0:0.15" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.tool-card:pointerover Path.tool-glyph-icon">
+            <Setter Property="Stroke" Value="{StaticResource AccentDeepBrush}" />
+        </Style>
         <!-- 键盘聚焦：1px 陶土描边（置于 pointerover 之后，聚焦优先显示） -->
         <Style Selector="Border.tool-card:focus-visible">
             <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
@@ -456,7 +511,7 @@
                 <Transitions>
                     <TransformOperationsTransition Property="RenderTransform"
                                                   Duration="0:0:0.22" Easing="CubicEaseOut" />
-                    <BrushTransition Property="Stroke" Duration="0:0:0.16" />
+                    <BrushTransition Property="Stroke" Duration="0:0:0.15" />
                 </Transitions>
             </Setter>
         </Style>
@@ -468,45 +523,238 @@
             <Setter Property="Stroke" Value="{StaticResource InkBrush}" />
         </Style>
 
-        <!-- 卡片右上「打开」：轻量描边按钮，不与整卡点击抢视觉 -->
+        <!-- 卡片右上「打开」：常态轻量纸边，悬停转墨色 -->
         <Style Selector="Button.card-open">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="#D6D1C4" />
+            <Setter Property="Background" Value="#FAF8F2" />
+            <Setter Property="BorderBrush" Value="#DDD7C7" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
             <Setter Property="Padding" Value="10,4" />
             <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="CornerRadius" Value="5" />
         </Style>
+        <Style Selector="Border.tool-card:pointerover Button.card-open /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
+            <Setter Property="Foreground" Value="#FAF9F5" />
+        </Style>
         <Style Selector="Button.card-open:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource AccentWashBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
-            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+            <Setter Property="Background" Value="{StaticResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
+            <Setter Property="Foreground" Value="#FAF9F5" />
         </Style>
 
-        <!-- 案头常备卡：整卡可点展开说明，悬停只提亮描边，不搬动卡片 -->
+        <!-- 案头常备卡：12 列 Bento 网格卡，常态素净白卡，悬停微暖，展开说明时转 Highlight -->
         <Style Selector="Border.app-card">
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+                    <BrushTransition Property="Background" Duration="0:0:0.15" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
                 </Transitions>
             </Setter>
         </Style>
         <Style Selector="Border.app-card:pointerover">
+            <Setter Property="Background" Value="#FEFCF8" />
             <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
         </Style>
         <Style Selector="Border.app-card.expanded">
+            <Setter Property="Background" Value="{StaticResource HighlightBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
         </Style>
         <Style Selector="Border.app-card:focus-visible">
             <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
         </Style>
 
+        <!-- 案头常备卡片内「打开 →」按钮：常态纸感细边，卡片或按钮悬停转墨色 -->
+        <Style Selector="Button.app-launch-soft">
+            <Setter Property="Background" Value="#FAF8F2" />
+            <Setter Property="BorderBrush" Value="#DDD7C7" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+            <Setter Property="Padding" Value="10,4.5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Border.app-card:pointerover Button.app-launch-soft /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
+            <Setter Property="Foreground" Value="#FAF9F5" />
+        </Style>
+        <Style Selector="Button.app-launch-soft:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
+            <Setter Property="Foreground" Value="#FAF9F5" />
+        </Style>
+
+        <!-- 案头常备卡片右上「说明」轻钮 -->
+        <Style Selector="Button.app-info-toggle">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Padding" Value="5,2.5" />
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="CornerRadius" Value="5" />
+        </Style>
+        <Style Selector="Button.app-info-toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource PaperDeepBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.app-info-toggle.expanded /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#1FD97757" />
+            <Setter Property="BorderBrush" Value="#4DC6613F" />
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+        </Style>
+
+        <!-- 案头常备行下满宽说明面板 -->
+        <Style Selector="Border.app-inspector">
+            <Setter Property="Background" Value="{StaticResource HighlightBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="20,18" />
+        </Style>
+
+        <!-- 侧栏快捷启动应用行 -->
+        <Style Selector="Button.quick-app">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+            <Setter Property="Padding" Value="8,5.5" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button.quick-app:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#EEEAE0" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.quick-app TextBlock.qa-arrow">
+            <Setter Property="Opacity" Value="0" />
+        </Style>
+        <Style Selector="Button.quick-app:pointerover TextBlock.qa-arrow">
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+
+        <!-- 侧栏底部 WorkBuddy 协同卡 -->
+        <Style Selector="Button.wb-tile">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="9,7" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.wb-tile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
+        </Style>
+        <Style Selector="Button.wb-tile.live /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource HighlightBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
+        </Style>
+        <!-- 侧栏底部「设置」处于打开态 -->
+        <Style Selector="Button.wb-tile.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource HighlightBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
+        </Style>
+
+        <!-- 侧栏底部 2x2 系统坞瓷片 -->
+        <Style Selector="Button.dock-tile">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Background" Value="{StaticResource PaperBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="8,6.5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+        <Style Selector="Button.dock-tile:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.dock-tile.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource HighlightBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+
+        <!-- 侧栏底部「本机优先 · 5 处联网」胶囊 -->
+        <Style Selector="Button.privacy-pill">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="6,4" />
+            <Setter Property="FontSize" Value="9.5" />
+            <Setter Property="Foreground" Value="{StaticResource MossBrush}" />
+        </Style>
+        <Style Selector="Button.privacy-pill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#EFF4EC" />
+            <Setter Property="BorderBrush" Value="#C4D6B8" />
+        </Style>
+
+        <!-- 顶栏快速锁定按钮 -->
+        <Style Selector="Button.topbar-lock">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="12,0" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+        <Style Selector="Button.topbar-lock:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+
+        <!-- 工具区行内分类分段标签 -->
+        <Style Selector="Button.cat-tab">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="10,4.5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="Normal" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="Button.cat-tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.cat-tab.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.cat-tab.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+
         <Style Selector="Border.tool-glyph">
-            <Setter Property="Width" Value="44" />
-            <Setter Property="Height" Value="44" />
+            <Setter Property="Width" Value="38" />
+            <Setter Property="Height" Value="38" />
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="BorderBrush" Value="#E3DDCE" />
@@ -514,8 +762,8 @@
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.16" />
-                    <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+                    <BrushTransition Property="Background" Duration="0:0:0.15" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
                 </Transitions>
             </Setter>
         </Style>
@@ -533,14 +781,15 @@
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="31,8,54,8" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="30,6,54,6" />
             <Setter Property="FontSize" Value="12.5" />
-            <Setter Property="MinHeight" Value="40" />
+            <Setter Property="MinHeight" Value="36" />
+            <Setter Property="Height" Value="36" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="TextBox.search:focus /template/ Border#PART_BorderElement">
-            <Setter Property="BorderBrush" Value="#C9BFA9" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
             <Setter Property="Background" Value="#FFFEFB" />
         </Style>
 
@@ -640,6 +889,10 @@
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
         </Style>
+        <Style Selector="ComboBox:disabled /template/ Border#Background">
+            <Setter Property="Background" Value="{StaticResource PaperDeepBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        </Style>
         <Style Selector="NumericUpDown">
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="FontSize" Value="12.5" />
@@ -653,6 +906,148 @@
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="MinHeight" Value="32" />
+        </Style>
+        <Style Selector="TextBox:pointerover /template/ Border#PART_BorderElement">
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+        </Style>
+        <Style Selector="TextBox:focus /template/ Border#PART_BorderElement">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+        </Style>
+        <Style Selector="TextBox:disabled">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="TextBox:disabled /template/ Border#PART_BorderElement">
+            <Setter Property="Background" Value="{StaticResource PaperDeepBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        </Style>
+        <Style Selector="TextBox.code-block">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+
+        <!-- 纸墨单选按钮与折叠块（供设置中心与内嵌面板共用） -->
+        <Style Selector="RadioButton.paper-radio">
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="2,2" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
+                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Grid Width="16" Height="16" VerticalAlignment="Center">
+                                <Ellipse Name="OuterRing"
+                                         Stroke="{StaticResource LineStrongBrush}"
+                                         StrokeThickness="1.5"
+                                         Fill="{StaticResource CardBrush}" />
+                                <Ellipse Name="InnerDot"
+                                         Width="8" Height="8"
+                                         Fill="{StaticResource AccentBrush}"
+                                         IsVisible="False" />
+                            </Grid>
+                            <ContentPresenter Content="{TemplateBinding Content}"
+                                              ContentTemplate="{TemplateBinding ContentTemplate}"
+                                              VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="RadioButton.paper-radio:pointerover /template/ Ellipse#OuterRing">
+            <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Fill" Value="#FFFBF8" />
+        </Style>
+        <Style Selector="RadioButton.paper-radio:checked /template/ Ellipse#OuterRing">
+            <Setter Property="Stroke" Value="{StaticResource AccentBrush}" />
+        </Style>
+        <Style Selector="RadioButton.paper-radio:checked /template/ Ellipse#InnerDot">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="RadioButton.paper-radio:disabled">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="RadioButton.paper-radio:disabled /template/ Ellipse#OuterRing">
+            <Setter Property="Stroke" Value="{StaticResource LineBrush}" />
+            <Setter Property="Fill" Value="{StaticResource PaperDeepBrush}" />
+        </Style>
+        <Style Selector="RadioButton.paper-radio:checked:disabled /template/ Ellipse#InnerDot">
+            <Setter Property="Fill" Value="{StaticResource MutedBrush}" />
+        </Style>
+
+        <Style Selector="Expander.paper-expander">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="14,12" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}">
+                        <StackPanel>
+                            <ToggleButton Name="ExpanderHeader"
+                                          IsChecked="{TemplateBinding IsExpanded, Mode=TwoWay}"
+                                          Content="{TemplateBinding Header}"
+                                          ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                          Background="Transparent"
+                                          BorderThickness="0"
+                                          HorizontalAlignment="Stretch"
+                                          HorizontalContentAlignment="Stretch"
+                                          Padding="14,10"
+                                          Cursor="Hand">
+                                <ToggleButton.Template>
+                                    <ControlTemplate>
+                                        <Border Name="HeaderSurface"
+                                                Background="{TemplateBinding Background}"
+                                                Padding="{TemplateBinding Padding}"
+                                                CornerRadius="7">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <ContentPresenter Grid.Column="0"
+                                                                  Content="{TemplateBinding Content}"
+                                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                                  VerticalAlignment="Center" />
+                                                <Path Grid.Column="1" Name="ExpanderChevron"
+                                                      Width="10" Height="10" Stretch="Uniform"
+                                                      VerticalAlignment="Center"
+                                                      Data="M 2,3.5 L 5,6.5 L 8,3.5"
+                                                      Stroke="{StaticResource MutedBrush}"
+                                                      StrokeThickness="1.4" StrokeLineCap="Round" StrokeJoin="Round"
+                                                      RenderTransformOrigin="50%,50%" />
+                                            </Grid>
+                                        </Border>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <Border Name="ExpanderContent"
+                                    IsVisible="{TemplateBinding IsExpanded}"
+                                    BorderBrush="{StaticResource LineBrush}"
+                                    BorderThickness="0,1,0,0"
+                                    Padding="{TemplateBinding Padding}">
+                                <ContentPresenter Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}" />
+                            </Border>
+                        </StackPanel>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+        </Style>
+        <Style Selector="Expander.paper-expander /template/ ToggleButton#ExpanderHeader:pointerover /template/ Border#HeaderSurface">
+            <Setter Property="Background" Value="#F3EFE4" />
+        </Style>
+        <Style Selector="Expander.paper-expander:expanded /template/ ToggleButton#ExpanderHeader /template/ Path#ExpanderChevron">
+            <Setter Property="RenderTransform" Value="rotate(180deg)" />
+            <Setter Property="Stroke" Value="{StaticResource InkBrush}" />
         </Style>
         <!-- 纸墨滑块：2px 细轨 + 陶土已填充段 + 15px 墨边纸面圆钮。
              选择器必须带 :horizontal：Fluent 的 Slider 主题把模板挂在 `^:horizontal` 触发器上，
@@ -888,6 +1283,68 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="12" />
             <Setter Property="Padding" Value="28,22" />
+        </Style>
+
+        <!-- 设置中心与独立设置窗口共用的纸墨组件样式 -->
+        <Style Selector="Border.settings-banner">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="14,10" />
+        </Style>
+        <Style Selector="Border.settings-banner.warn">
+            <Setter Property="Background" Value="{StaticResource AccentWashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
+        </Style>
+        <Style Selector="Border.settings-tile">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="14,11" />
+        </Style>
+        <Style Selector="TextBlock.settings-sec-num">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.settings-sec-title">
+            <Setter Property="FontSize" Value="13.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.settings-row-title">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="FontWeight" Value="Medium" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="TextBlock.settings-row-desc">
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="LineHeight" Value="18" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.settings-kv-key">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.settings-kv-val">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="LineHeight" Value="18" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.settings-mono-val">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="LineHeight" Value="17" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
         </Style>
 
         <!-- 统一样式字阶 -->

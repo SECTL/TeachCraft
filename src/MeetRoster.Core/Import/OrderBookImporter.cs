@@ -50,19 +50,28 @@ public static class OrderBookImporter
     /// 改用 <see cref="Import(string, XLWorkbook)"/> 复用同一个实例（见 <see cref="WorkbookSession"/>）。
     /// </summary>
     public static OrderBookImportResult Import(string path)
+        => Import(path, CancellationToken.None);
+
+    /// <summary>
+    /// 按路径导入并支持取消：自己开一次工作簿，读完即关。
+    /// 只导入一本时用它；需要先 <see cref="DetectKind(string)"/> 再导入时，
+    /// 改用 <see cref="Import(string, XLWorkbook, CancellationToken)"/> 复用同一个实例（见 <see cref="WorkbookSession"/>）。
+    /// </summary>
+    public static OrderBookImportResult Import(string path, CancellationToken cancellationToken)
     {
         if (!File.Exists(path))
             throw new InvalidDataException("找不到秩序册文件：" + path);
 
         using var session = WorkbookSession.Open(path);
-        return Import(path, session.Workbook);
+        return Import(path, session.Workbook, cancellationToken);
     }
 
     /// <summary>
     /// 用一份**已经打开**的工作簿导入。工作簿归调用方所有：这里只读，不释放它，
     /// 调用方可以在同一次会话里先 <see cref="DetectKind(XLWorkbook)"/> 再导入。
     /// </summary>
-    public static OrderBookImportResult Import(string path, XLWorkbook workbook)
+    public static OrderBookImportResult Import(
+        string path, XLWorkbook workbook, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(path);
         ArgumentNullException.ThrowIfNull(workbook);
@@ -79,7 +88,7 @@ public static class OrderBookImporter
         };
 
         var rosterSheet = FindSheet(workbook, "代表队名单") ?? FindSheet(workbook, "名单");
-        var hasRoster = rosterSheet is not null && ReadRoster(rosterSheet, project, issues);
+        var hasRoster = rosterSheet is not null && ReadRoster(rosterSheet, project, issues, cancellationToken);
         if (!hasRoster)
         {
             // 没有代表队名单时，退到「参赛队统计」只建班级，避免整份文件读不出来。
@@ -101,7 +110,7 @@ public static class OrderBookImporter
             issues.Add(new RegistrationIssue(ErrorText.Describe(ex, "读取秩序册"), false));
         }
 
-        ApplyRegistration(project, days, issues);
+        ApplyRegistration(project, days, issues, cancellationToken);
 
         foreach (var day in days)
             project.Days.Add(day);
@@ -115,7 +124,9 @@ public static class OrderBookImporter
             .ToList();
 
         var athleteCount = project.Classes.Sum(c => c.Athletes.Count);
-        if (athleteCount == 0 && !hasSchedule)
+        // 认出了班组块（哪怕一个运动员都没读到）就不算「什么都没有」：如实给提醒，
+        // 而不是抛一句与事实不符的「没有读到代表队名单」（审计 P2-2）。
+        if (athleteCount == 0 && !hasSchedule && !hasRoster)
             throw new InvalidDataException(
                 "这份工作簿里没有读到「代表队名单」或「竞赛日程」。秩序册需要至少包含其中一张表。");
 
@@ -184,9 +195,14 @@ public static class OrderBookImporter
 
     // ----------------------------- 代表队名单 -----------------------------
 
-    private static bool ReadRoster(IXLWorksheet sheet, MeetProject project, List<RegistrationIssue> issues)
+    private static bool ReadRoster(
+        IXLWorksheet sheet, MeetProject project, List<RegistrationIssue> issues,
+        CancellationToken cancellationToken)
     {
         var lastRow = sheet.LastRowUsed()?.RowNumber() ?? 0;
+        // 姓名列固定是 3 / 5 / 7 / 9 …（号码在它左边一列）。旧实现把上界写死在第 9 列，
+        // 一行排 5–6 人的名单会**静默**丢掉第 11 列起的人（审计 P2-2）；这里按内容末列读。
+        var lastColumn = sheet.LastColumnUsed(XLCellsUsedOptions.Contents)?.ColumnNumber() ?? 0;
         var headers = new List<(int Row, string Grade, int Number)>();
         for (var row = 1; row <= lastRow; row++)
         {
@@ -202,8 +218,12 @@ public static class OrderBookImporter
         if (headers.Count == 0) return false;
 
         var placeholders = 0;
+        var emptyClasses = new List<string>();
+        var undeterminedRows = new List<int>();
         for (var index = 0; index < headers.Count; index++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             var (startRow, grade, number) = headers[index];
             var endRow = index + 1 < headers.Count ? headers[index + 1].Row : lastRow + 1;
             var meetClass = new MeetClass
@@ -234,25 +254,47 @@ public static class OrderBookImporter
                     continue;
                 }
 
-                if (first is "男子" or "女子")
+                if (NormalizeGender(first) is { Length: > 0 } marker)
                 {
-                    gender = first;
+                    gender = marker;
                     // 同一个单元格后面可能直接跟着一对号码 + 姓名。
-                    placeholders += ReadAthletePairs(sheet, row, 2, gender, meetClass);
+                    placeholders += ReadAthletePairs(sheet, row, 2, gender, meetClass, lastColumn);
                     continue;
                 }
 
-                if (gender.Length == 0) continue;
-                placeholders += ReadAthletePairs(sheet, row, 2, gender, meetClass);
+                // 块内重复的表头行（「号码 姓名 …」）不是运动员。
+                if (LooksLikeHeaderRow(sheet, row, lastColumn)) continue;
+
+                // 还没遇到「男子 / 女子」标记时不能整行丢掉：有的秩序册不写标记行，
+                // 而是把性别写在行内某一列。先按行内内容推断；仍然认不出才记一条提醒（审计 P2-2）。
+                var rowGender = gender.Length > 0 ? gender : InferRowGender(sheet, row, lastColumn);
+                if (rowGender.Length == 0)
+                {
+                    if (HasAthleteName(sheet, row, lastColumn)) undeterminedRows.Add(row);
+                    continue;
+                }
+
+                placeholders += ReadAthletePairs(sheet, row, 2, rowGender, meetClass, lastColumn);
             }
 
-            if (meetClass.Athletes.Count > 0)
-                project.Classes.Add(meetClass);
+            // 一个运动员都没读到也要把班留下：整班不出现在工程里是**无告警**的数据丢失（审计 P2-2）。
+            project.Classes.Add(meetClass);
+            if (meetClass.Athletes.Count == 0) emptyClasses.Add(meetClass.Name);
         }
 
         if (placeholders > 0)
             issues.Add(new RegistrationIssue(
                 $"名单里有 {placeholders} 处“例：张三”占位，已跳过。", false));
+        if (emptyClasses.Count > 0)
+            issues.Add(new RegistrationIssue(
+                $"有 {emptyClasses.Count} 个班没读到运动员（{string.Join("、", emptyClasses.Take(5))}"
+                + (emptyClasses.Count > 5 ? " 等" : string.Empty)
+                + "），已按空班保留，请核对名单的写法。", false));
+        if (undeterminedRows.Count > 0)
+            issues.Add(new RegistrationIssue(
+                $"名单里有 {undeterminedRows.Count} 行在「男子 / 女子」标记之前，行内也没写性别，"
+                + $"未能确定性别已跳过（第 {string.Join("、", undeterminedRows.Take(6))} 行"
+                + (undeterminedRows.Count > 6 ? " 等" : string.Empty) + "）。", false));
 
         var duplicateBibs = project.Classes
             .SelectMany(c => c.Athletes.Select(a => a.Bib))
@@ -270,10 +312,10 @@ public static class OrderBookImporter
 
     /// <summary>读取一行里成对的「号码 + 姓名」，返回跳过的占位行数。</summary>
     private static int ReadAthletePairs(
-        IXLWorksheet sheet, int row, int firstColumn, string gender, MeetClass meetClass)
+        IXLWorksheet sheet, int row, int firstColumn, string gender, MeetClass meetClass, int lastColumn)
     {
         var placeholders = 0;
-        for (var column = firstColumn; column <= 9; column += 2)
+        for (var column = firstColumn; column <= lastColumn; column += 2)
         {
             var name = Clean(sheet.Cell(row, column + 1).GetString());
             if (name.Length == 0) continue;
@@ -284,6 +326,9 @@ public static class OrderBookImporter
                 placeholders++;
                 continue;
             }
+
+            // 行内的性别格（「男 / 女」）落在姓名位时不是人名：按性别词跳过，不造出叫「男」的运动员。
+            if (NormalizeGender(name).Length > 0) continue;
 
             var bib = Clean(sheet.Cell(row, column).GetString());
             meetClass.Athletes.Add(new Athlete
@@ -297,10 +342,57 @@ public static class OrderBookImporter
         return placeholders;
     }
 
+    /// <summary>把「男 / 男子 / 女 / 女子」归一成项目里用的「男子 / 女子」；认不出返回空串。</summary>
+    private static string NormalizeGender(string value) => value switch
+    {
+        "男" or "男子" => "男子",
+        "女" or "女子" => "女子",
+        _ => string.Empty,
+    };
+
+    /// <summary>行内任意一列写了性别（整格就是「男 / 女 / 男子 / 女子」）时取它；否则返回空串。</summary>
+    private static string InferRowGender(IXLWorksheet sheet, int row, int lastColumn)
+    {
+        for (var column = 1; column <= lastColumn; column++)
+        {
+            var gender = NormalizeGender(Clean(sheet.Cell(row, column).GetString()));
+            if (gender.Length > 0) return gender;
+        }
+
+        return string.Empty;
+    }
+
+    private static readonly HashSet<string> RosterHeaderTokens = new(StringComparer.Ordinal)
+    {
+        "姓名", "性别", "号码", "号码布", "序号", "编号",
+    };
+
+    /// <summary>这一行是不是块内重复的表头（「号码 姓名 号码 姓名 …」）。</summary>
+    private static bool LooksLikeHeaderRow(IXLWorksheet sheet, int row, int lastColumn)
+    {
+        for (var column = 1; column <= lastColumn; column++)
+            if (RosterHeaderTokens.Contains(Clean(sheet.Cell(row, column).GetString())))
+                return true;
+
+        return false;
+    }
+
+    /// <summary>这一行的姓名位上有没有内容（用来判断「没读到性别」的那一行值不值得提醒）。</summary>
+    private static bool HasAthleteName(IXLWorksheet sheet, int row, int lastColumn)
+    {
+        for (var column = 2; column <= lastColumn; column += 2)
+            if (Clean(sheet.Cell(row, column + 1).GetString()).Length > 0)
+                return true;
+
+        return false;
+    }
+
     /// <summary>没有代表队名单时，至少按「参赛队统计」建出班级（无运动员）。</summary>
     private static void ReadTeamStatistics(IXLWorksheet sheet, MeetProject project)
     {
         var lastRow = sheet.LastRowUsed()?.RowNumber() ?? 0;
+        // 行循环里逐行 project.Classes.Any(...) 是 O(行 × 班)（审计 P3-15）；班级名进 HashSet 后 O(1)。
+        var existing = project.Classes.Select(c => c.Name).ToHashSet(StringComparer.Ordinal);
         for (var row = 1; row <= lastRow; row++)
         {
             var unit = Clean(sheet.Cell(row, 2).GetString());
@@ -309,14 +401,16 @@ public static class OrderBookImporter
             if (!unit.EndsWith("班", StringComparison.Ordinal)) continue;
 
             var name = unit.StartsWith(group, StringComparison.Ordinal) ? unit : group + unit;
-            if (project.Classes.Any(c => c.Name == name)) continue;
+            if (!existing.Add(name)) continue;
             project.Classes.Add(new MeetClass { Name = name, Group = group });
         }
     }
 
     // ----------------------------- 报名（日程 + 分组表） -----------------------------
 
-    private static void ApplyRegistration(MeetProject project, List<MeetDay> days, List<RegistrationIssue> issues)
+    private static void ApplyRegistration(
+        MeetProject project, List<MeetDay> days, List<RegistrationIssue> issues,
+        CancellationToken cancellationToken)
     {
         var byName = project.Classes.ToDictionary(c => c.Name, c => c, StringComparer.Ordinal);
         var byAthlete = new Dictionary<(string Class, string Name), Athlete>();
@@ -338,6 +432,8 @@ public static class OrderBookImporter
 
         foreach (var day in days)
         {
+            cancellationToken.ThrowIfCancellationRequested();
+
             foreach (var slot in day.Slots)
             {
                 if (slot.Category == MeetEventCategory.Ceremony) continue;

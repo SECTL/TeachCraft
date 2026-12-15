@@ -1,0 +1,94 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:TeachCraft.Roster.App"
+        x:Class="TeachCraft.Roster.App.RosterPickerWindow"
+        x:DataType="app:RosterPickerViewModel"
+        Title="{Binding Title}"
+        Width="960" Height="640"
+        MinWidth="760" MinHeight="520"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+
+  <Grid RowDefinitions="Auto,*,Auto" Margin="20,16" RowSpacing="10">
+
+    <StackPanel Grid.Row="0" Spacing="4">
+      <TextBlock Text="{Binding Title}" Classes="section-title" FontSize="18" />
+      <TextBlock Classes="helper" TextWrapping="Wrap"
+                 Text="选一份名单，再选要用的版本。应用会记住这份名单的编号与版本；名单库之后更新，这里引用的版本不会跟着变。" />
+    </StackPanel>
+
+    <Grid Grid.Row="1" ColumnDefinitions="280,1*,1.4*" ColumnSpacing="12">
+
+      <Border Grid.Column="0" Classes="panel" Padding="10">
+        <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+          <TextBox Grid.Row="0" Classes="search" Text="{Binding SearchText}" PlaceholderText="搜索名单名称或班级" />
+          <ListBox Grid.Row="1" ItemsSource="{Binding Rosters}" SelectedItem="{Binding SelectedRoster}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:RosterListItem">
+                <StackPanel Spacing="2" Margin="2,4">
+                  <TextBlock Text="{Binding Headline}" FontSize="13" />
+                  <TextBlock Text="{Binding Meta}" Classes="caption" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <TextBlock Grid.Row="2" Classes="caption" Text="{Binding StatusText}" TextWrapping="Wrap" />
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="1" Classes="panel" Padding="10">
+        <Grid RowDefinitions="Auto,*" RowSpacing="8">
+          <TextBlock Grid.Row="0" Classes="field-label" Text="版本" />
+          <ListBox Grid.Row="1" ItemsSource="{Binding Revisions}" SelectedItem="{Binding SelectedRevision}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:RosterRevisionItem">
+                <StackPanel Spacing="2" Margin="2,3">
+                  <TextBlock Text="{Binding Headline}" FontSize="12.5" />
+                  <TextBlock Text="{Binding Meta}" Classes="caption" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="2" Classes="panel" Padding="10">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+          <TextBlock Grid.Row="0" Classes="field-label" Text="名单预览" />
+          <Grid Grid.Row="1" ColumnDefinitions="32,76,*,40,80" Margin="2,0">
+            <TextBlock Grid.Column="0" Classes="caption" Text="序号" />
+            <TextBlock Grid.Column="1" Classes="caption" Text="学号" />
+            <TextBlock Grid.Column="2" Classes="caption" Text="姓名" />
+            <TextBlock Grid.Column="3" Classes="caption" Text="性别" />
+            <TextBlock Grid.Column="4" Classes="caption" Text="小组" />
+          </Grid>
+          <ListBox Grid.Row="2" ItemsSource="{Binding Entries}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:RosterEntryRow">
+                <Grid ColumnDefinitions="32,76,*,40,80" Margin="0,2">
+                  <TextBlock Grid.Column="0" Text="{Binding Index}" Classes="caption" />
+                  <TextBlock Grid.Column="1" Text="{Binding Number}" Classes="mono-label"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="12.5"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="3" Text="{Binding Gender}" Classes="caption" />
+                  <TextBlock Grid.Column="4" Text="{Binding Group}" Classes="caption" TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <TextBlock Grid.Column="0" Classes="helper" TextWrapping="Wrap" VerticalAlignment="Center"
+                 Text="{Binding ErrorText}" Foreground="{StaticResource SealBrush}" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Classes="ghost" Content="取消" Click="OnCancel" IsCancel="True" />
+        <Button Classes="primary" Content="使用这一版" Click="OnAccept" IsDefault="True" IsEnabled="{Binding CanAccept}" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

@@ -383,6 +383,37 @@ public sealed class SeatGridCloudWindow : Window
             _rosterTabContent.IsVisible = _selectedTabIndex == 0;
         if (_documentTabContent is not null)
             _documentTabContent.IsVisible = _selectedTabIndex == 1;
+
+        if (_selectedTabIndex == 1)
+        {
+            RefreshPendingDocument();
+            UpdateButtons();
+            if (_document is null && _cloud.IsAvailable && !_error.IsVisible)
+                ShowNotice(DescribeMissingDocumentMessage());
+        }
+    }
+
+    private void RefreshPendingDocument()
+    {
+        if (_document is null && _buildDocument is not null)
+            _document = _buildDocument();
+    }
+
+    private void FinishAfterRosterUpload(SeatGridRosterEntry entry)
+    {
+        if (_initialTab == SeatGridCloudTab.Documents)
+        {
+            _document = _buildDocument?.Invoke();
+            SelectTab(1);
+            if (_document is not null)
+            {
+                _error.IsVisible = false;
+                _retry.IsVisible = false;
+                ShowNotice($"已关联共享名单「{entry.Name}」v{entry.Version}，现在可以点「上传当前座位表…」了。");
+            }
+            return;
+        }
+        Close();
     }
 
     private Control BuildRosterTab() => BuildTab(
@@ -555,6 +586,23 @@ public sealed class SeatGridCloudWindow : Window
         => !string.IsNullOrEmpty(linkedRosterId)
            && string.Equals(deletedRosterId, linkedRosterId, StringComparison.Ordinal);
 
+    /// <summary>
+    /// 核对本地记忆的云端座位表身份是否仍存在于最新云端列表中（纯函数）。
+    /// 若远端已删除或修订号无效，自动清零，避免「上传当前座位表…」永久命中 NotFound / 冲突死锁。
+    /// </summary>
+    public static (string? ExistingId, int ExpectedRevision, bool ClearedStale) ReconcileExistingDocument(
+        string? existingId, int expectedRevision, IReadOnlyList<SeatGridCloudEntry> documents)
+    {
+        if (string.IsNullOrEmpty(existingId))
+            return (null, 0, false);
+
+        var matched = documents.FirstOrDefault(d => string.Equals(d.Id, existingId, StringComparison.Ordinal));
+        if (matched is null || expectedRevision <= 0)
+            return (null, 0, true);
+
+        return (existingId, expectedRevision, false);
+    }
+
     private void ShowError(string message)
     {
         _error.Text = message;
@@ -589,7 +637,7 @@ public sealed class SeatGridCloudWindow : Window
     private async Task RefreshAsync()
     {
         _lastOperation = RefreshAsync;
-        await RunAsync(async ct =>
+        var ok = await RunAsync(async ct =>
         {
             var rosters = await _cloud.ListRostersAsync(ct);
             var documents = await _cloud.ListDocumentsAsync(ct);
@@ -599,9 +647,25 @@ public sealed class SeatGridCloudWindow : Window
             _documentList.ItemsSource = documents.Select(Describe).ToList();
             _rosterEmpty.IsVisible = rosters.Count == 0;
             _documentEmpty.IsVisible = documents.Count == 0;
+
+            var prevId = _existingId;
+            var (reconciledId, reconciledRevision, clearedStale) =
+                ReconcileExistingDocument(_existingId, _expectedRevision, documents);
+            if (clearedStale)
+            {
+                _existingId = reconciledId;
+                _expectedRevision = reconciledRevision;
+                if (!string.IsNullOrEmpty(prevId))
+                    _onDocumentDeleted?.Invoke(prevId);
+            }
+
+            RefreshPendingDocument();
             UpdateButtons();
             return true;
         }, "正在读取云端列表…");
+
+        if (ok && !_closed && _selectedTabIndex == 1 && _document is null && _cloud.IsAvailable && !_error.IsVisible)
+            ShowNotice(DescribeMissingDocumentMessage());
     }
 
     private static string Describe(SeatGridRosterEntry e)
@@ -630,10 +694,11 @@ public sealed class SeatGridCloudWindow : Window
         _rosterUpload.IsEnabled = _students is not null && _students.Count > 0;
         _rosterPull.IsEnabled = roster is not null;
         _rosterDelete.IsEnabled = roster is not null;
-        _documentUpload.IsEnabled = _document is not null;
+        // 未关联共享名单时保持「上传当前座位表…」可点击，点击后弹出中文指引（而非灰按钮静默锁死）。
+        _documentUpload.IsEnabled = _cloud.IsAvailable;
         var hasExistingDoc = !string.IsNullOrEmpty(_existingId);
         _documentSaveAsNew.IsVisible = hasExistingDoc;
-        _documentSaveAsNew.IsEnabled = _document is not null && hasExistingDoc;
+        _documentSaveAsNew.IsEnabled = _cloud.IsAvailable && hasExistingDoc;
         _documentPull.IsEnabled = document is not null;
         _documentDelete.IsEnabled = document is not null;
     }
@@ -668,7 +733,7 @@ public sealed class SeatGridCloudWindow : Window
         _cloud.RememberRosterFields(fields);
         _onRosterSaved?.Invoke(entry);
         UpdateButtons();
-        Close();
+        FinishAfterRosterUpload(entry);
     }
 
     private async Task PullRosterAsync()
@@ -736,7 +801,17 @@ public sealed class SeatGridCloudWindow : Window
         var expectedRevision = saveAsNew ? 0 : _expectedRevision;
         var result = await RunAsync(
             ct => _cloud.UploadDocumentAsync(document, replacingId, expectedRevision, ct),
-            saveAsNew ? "正在另存座位表副本…" : "正在上传座位表…");
+            saveAsNew ? "正在另存座位表副本…" : "正在上传座位表…",
+            onError: ex =>
+            {
+                if (!saveAsNew && !string.IsNullOrEmpty(replacingId)
+                    && string.Equals(TryReadErrorCode(ex), "not_found", StringComparison.Ordinal))
+                {
+                    _existingId = null;
+                    _expectedRevision = 0;
+                    _onDocumentDeleted?.Invoke(replacingId);
+                }
+            });
         if (result is null) return;
 
         _existingId = result.Entry.Id;
@@ -804,7 +879,8 @@ public sealed class SeatGridCloudWindow : Window
             ? _documents[_documentList.SelectedIndex]
             : null;
 
-    private async Task<T?> RunAsync<T>(Func<CancellationToken, Task<T>> action, string busy)
+    private async Task<T?> RunAsync<T>(
+        Func<CancellationToken, Task<T>> action, string busy, Action<Exception>? onError = null)
     {
         _opsCts?.Cancel();
         var cts = new CancellationTokenSource();
@@ -830,6 +906,7 @@ public sealed class SeatGridCloudWindow : Window
         {
             if (!_closed)
             {
+                onError?.Invoke(ex);
                 _error.Text = ErrorText.Describe(ex, busy.TrimStart('正', '在').TrimEnd('…'));
                 _error.IsVisible = true;
                 _retry.IsVisible = true;
@@ -846,6 +923,13 @@ public sealed class SeatGridCloudWindow : Window
                 SetActionsEnabled(true);
             }
         }
+    }
+
+    private static string? TryReadErrorCode(Exception ex)
+    {
+        var prop = ex.GetType().GetProperty("ErrorCode",
+            System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance);
+        return prop?.PropertyType == typeof(string) ? prop.GetValue(ex) as string : null;
     }
 
     private void OnCloudStateChanged(object? sender, EventArgs e)

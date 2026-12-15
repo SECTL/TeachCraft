@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using SkiaSharp;
+using TeachCraft.IO;
 using TeachCraft.Shared;
 
 namespace TeachCraft.Core.Tools;
@@ -18,7 +19,11 @@ public static class ImageToolbox
 {
     public static readonly string[] InputExtensions = { ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".gif" };
 
-    public static string Convert(string input, string output, string targetFormat, int quality = 92)
+    /// <summary>报错时怎么称呼导入源。</summary>
+    private const string SourceDescription = "原始图片";
+
+    public static string Convert(string input, string output, string targetFormat, int quality = 92,
+        OutputTransactionOptions? transactionOptions = null)
     {
         var format = targetFormat.Trim().TrimStart('.').ToLowerInvariant() switch
         {
@@ -29,8 +34,11 @@ public static class ImageToolbox
         };
 
         using var bitmap = Load(input);
-        Encode(bitmap, output, format, quality);
-        return $"{Path.GetFileName(output)} · {bitmap.Width}×{bitmap.Height}";
+        return ToolOutputTransaction.WriteFile(output, new[] { input }, SourceDescription, staged =>
+        {
+            Encode(bitmap, staged, format, quality);
+            return $"{Path.GetFileName(output)} · {bitmap.Width}×{bitmap.Height}";
+        }, transactionOptions);
     }
 
     public static string Resize(
@@ -39,7 +47,8 @@ public static class ImageToolbox
         int? width,
         int? height,
         double? percent,
-        bool keepAspect)
+        bool keepAspect,
+        OutputTransactionOptions? transactionOptions = null)
     {
         using var source = Load(input);
         var (targetWidth, targetHeight) = CalculateSize(source.Width, source.Height, width, height, percent, keepAspect);
@@ -49,13 +58,19 @@ public static class ImageToolbox
             new SKSamplingOptions(SKCubicResampler.Mitchell))
             ?? throw new ToolboxException("缩放失败，请换一张图片试试。");
 
-        Encode(resized, output, FormatFromPath(output), 92);
-        return $"{source.Width}×{source.Height} → {targetWidth}×{targetHeight} · {Path.GetFileName(output)}";
+        return ToolOutputTransaction.WriteFile(output, new[] { input }, SourceDescription, staged =>
+        {
+            Encode(resized, staged, FormatFromPath(output), 92);
+            return $"{source.Width}×{source.Height} → {targetWidth}×{targetHeight} · {Path.GetFileName(output)}";
+        }, transactionOptions);
     }
 
-    public static string Compress(string input, string output, int quality, int? maxEdge, out long beforeBytes)
+    public static string Compress(string input, string output, int quality, int? maxEdge, out long beforeBytes,
+        OutputTransactionOptions? transactionOptions = null)
     {
-        beforeBytes = new FileInfo(input).Length;
+        // out 参数不能进 lambda，先落到局部变量里。
+        var before = new FileInfo(input).Length;
+        beforeBytes = before;
         using var source = Load(input);
 
         SKBitmap? scaled = null;
@@ -74,18 +89,22 @@ public static class ImageToolbox
             }
 
             var format = FormatFromPath(output);
-            Encode(bitmap, output, format, Math.Clamp(quality, 1, 100));
+            return ToolOutputTransaction.WriteFile(output, new[] { input }, SourceDescription, staged =>
+            {
+                Encode(bitmap, staged, format, Math.Clamp(quality, 1, 100));
+
+                // 暂存文件与发布后的成品逐字节相同，体积在这里量与发布后量等价。
+                var after = new FileInfo(staged).Length;
+                var note = format == SKEncodedImageFormat.Png
+                    ? " PNG 为无损格式，画质滑块主要影响体积上限；可先缩小尺寸。"
+                    : string.Empty;
+                return $"{(before / 1024.0):0.#} KB → {(after / 1024.0):0.#} KB · {Path.GetFileName(output)}{note}";
+            }, transactionOptions);
         }
         finally
         {
             scaled?.Dispose();
         }
-
-        var after = new FileInfo(output).Length;
-        var note = FormatFromPath(output) == SKEncodedImageFormat.Png
-            ? " PNG 为无损格式，画质滑块主要影响体积上限；可先缩小尺寸。"
-            : string.Empty;
-        return $"{(beforeBytes / 1024.0):0.#} KB → {(after / 1024.0):0.#} KB · {Path.GetFileName(output)}{note}";
     }
 
     public static string Watermark(
@@ -94,7 +113,8 @@ public static class ImageToolbox
         string text,
         WatermarkPosition position,
         double opacity,
-        double scale)
+        double scale,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (string.IsNullOrWhiteSpace(text))
             throw new ToolboxException("请先填写水印文字。");
@@ -147,8 +167,11 @@ public static class ImageToolbox
             canvas.DrawText(text, x, y, align, font, paint);
         }
 
-        Encode(bitmap, output, FormatFromPath(output), 94);
-        return $"{Path.GetFileName(output)} · {textWidth:0}×{textHeight:0} 水印已写入";
+        return ToolOutputTransaction.WriteFile(output, new[] { input }, SourceDescription, staged =>
+        {
+            Encode(bitmap, staged, FormatFromPath(output), 94);
+            return $"{Path.GetFileName(output)} · {textWidth:0}×{textHeight:0} 水印已写入";
+        }, transactionOptions);
     }
 
     private static (int Width, int Height) CalculateSize(
@@ -284,14 +307,12 @@ public static class ImageToolbox
         return target;
     }
 
-    private static void Encode(SKBitmap bitmap, string output, SKEncodedImageFormat format, int quality)
+    /// <summary>把位图编码进暂存文件。上级目录由事务层建好，这里只管写。</summary>
+    private static void Encode(SKBitmap bitmap, string stagedPath, SKEncodedImageFormat format, int quality)
     {
-        var directory = Path.GetDirectoryName(output);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
         // 直接编码进文件流。走 image.Encode(...) → SKData 会把整张编码结果再缓冲一份，
         // 高像素照片（4000 万像素以上）仅这份副本就上百 MB，峰值会白白抬高一大截。
-        using var stream = File.Create(output);
+        using var stream = File.Create(stagedPath);
         if (!bitmap.Encode(stream, format, Math.Clamp(quality, 1, 100)))
             throw new ToolboxException("编码失败，请检查输出格式。");
     }

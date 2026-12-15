@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Threading;
+using TeachCraft.Core.Security;
 using TeachCraft.Shared;
 
 namespace TeachCraft.App.Controls;
@@ -60,6 +61,10 @@ public partial class WindowLockOverlay : UserControl
         sealGroup.Children.Add(_sealScale);
         sealGroup.Children.Add(_sealTranslate);
         SealBadge.RenderTransform = sealGroup;
+
+        PrivacyDescriptionText.Text = SecurityPlatformText.PrivacyCardDescription();
+        PrivacyUnlockButton.Content = SecurityPlatformText.UnlockButtonLabel();
+        PrivacyEnterHintText.Text = SecurityPlatformText.EnterHintText();
 
         DetachedFromVisualTree += (_, _) => StopAllTimers();
     }
@@ -226,7 +231,9 @@ public partial class WindowLockOverlay : UserControl
         PillUnlockButton.IsEnabled = !authenticating;
         PillUnlockButton.Content = authenticating ? "验证中…" : "验证解锁";
         PrivacyUnlockButton.IsEnabled = !authenticating;
-        PrivacyUnlockButton.Content = authenticating ? "正在等待 Windows 验证…" : "使用 Windows Hello / PIN 解锁";
+        PrivacyUnlockButton.Content = authenticating
+            ? SecurityPlatformText.AuthenticatingButtonLabel()
+            : SecurityPlatformText.UnlockButtonLabel();
 
         if (!string.IsNullOrWhiteSpace(feedback))
         {
@@ -244,7 +251,7 @@ public partial class WindowLockOverlay : UserControl
     public void PlayBlockedEditFeedback(string? hint = null)
     {
         var message = string.IsNullOrWhiteSpace(hint)
-            ? "当前为只读保护，请先验证 Windows 身份后编辑"
+            ? $"当前为只读保护，请先验证 {SecurityPlatformText.IdentityLabel()}后编辑"
             : hint.Trim();
 
         ApplyFeedbackText(message, isAlert: true);
@@ -359,12 +366,12 @@ public partial class WindowLockOverlay : UserControl
     {
         var localTime = lockedAtUtc.ToLocalTime().ToString("HH:mm");
         var cleanTitle = string.IsNullOrWhiteSpace(windowTitle) ? "知微窗口" : windowTitle.Trim();
-        _baseSubtitle = $"{localTime} 起进入只读 · 验证 Windows 身份后恢复编辑";
+        _baseSubtitle = $"{localTime} 起进入只读 · 验证 {SecurityPlatformText.IdentityLabel()}后恢复编辑";
         PillSubtitleText.Text = _baseSubtitle;
         PillSubtitleText.Foreground = PillMutedBrush();
         PrivacyWindowLabel.Text = $"{cleanTitle} · 锁定于 {localTime}";
         SealDetailText.Text = string.IsNullOrWhiteSpace(lockReason)
-            ? "窗口内编辑已暂停，验证 Windows 身份后恢复"
+            ? $"窗口内编辑已暂停，验证 {SecurityPlatformText.IdentityLabel()}后恢复"
             : lockReason;
     }
 

@@ -468,6 +468,13 @@
                                 AutomationProperties.Name="导入名单" Margin="6,2,0,2" />
                         <Button Classes="ghost top" Content="共享名单" Click="OnPullSharedRoster"
                                 AutomationProperties.Name="共享名单" Margin="6,2,0,2" />
+                        <Button Classes="ghost top" Content="名单库" Click="OnPickLibraryRoster"
+                                AutomationProperties.Name="从名单库选择名单" Margin="6,2,0,2" />
+                        <Button Classes="ghost top" Content="存入名单库" Click="OnSaveRosterToLibrary"
+                                AutomationProperties.Name="存入名单库" Margin="6,2,0,2" />
+                        <Button Classes="ghost top" Content="升级名单" Click="OnUpgradeRoster"
+                                IsEnabled="{Binding Workspace.CanUpgradeRoster}"
+                                AutomationProperties.Name="升级名单" Margin="6,2,0,2" />
                         <Button Classes="ghost top" Content="扫描" Click="OnOpenScanTask"
                                 AutomationProperties.Name="扫描任务" Margin="6,2,0,2" />
                         <Border Width="1" Height="20" Background="{StaticResource LineBrush}" Margin="8,0,2,0"

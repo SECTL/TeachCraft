@@ -58,7 +58,7 @@ public sealed class ControlWiringTests : IDisposable
     }
 
     [Fact]
-    public void OpenControlPanel_DoesNotGoOnline_AndIsMutuallyExclusive()
+    public void OpenControlSettings_DoesNotGoOnline_AndClosesDrawers()
     {
         var handler = new ExplodingHandler();
         var appVersion = typeof(ControlCenterService).Assembly.GetName().Version!.ToString(3);
@@ -69,25 +69,23 @@ public sealed class ControlWiringTests : IDisposable
         Assert.False(vm.ControlCenter.ControlEnabled);
         Assert.Equal(0, handler.Requests);
 
-        vm.OpenAccountPanel();
-        Assert.True(vm.IsAccountPanelOpen);
+        vm.OpenSettings(SettingsSection.AccountSync);
+        Assert.True(vm.Settings.IsOpen);
+        Assert.Equal(SettingsSection.AccountSync, vm.Settings.CurrentSection);
 
-        vm.OpenControlPanel();
-        Assert.True(vm.IsControlPanelOpen);
-        Assert.False(vm.IsAccountPanelOpen);
-        Assert.False(vm.IsUpdatePanelOpen);
+        vm.OpenSettings(SettingsSection.ControlDevice);
+        Assert.True(vm.Settings.IsOpen);
+        Assert.Equal(SettingsSection.ControlDevice, vm.Settings.CurrentSection);
         Assert.False(vm.IsProjectPanelOpen);
         Assert.False(vm.IsToolPanelOpen);
-        Assert.True(vm.IsPanelOpen);
+        Assert.False(vm.IsPanelOpen);
         Assert.Equal(0, handler.Requests);
 
-        vm.OpenUpdatePanel();
-        Assert.False(vm.IsControlPanelOpen);
-        Assert.True(vm.IsUpdatePanelOpen);
+        vm.OpenSettings(SettingsSection.UpdateAbout);
+        Assert.Equal(SettingsSection.UpdateAbout, vm.Settings.CurrentSection);
 
-        vm.OpenControlPanel();
-        vm.ClosePanels();
-        Assert.False(vm.IsControlPanelOpen);
+        vm.CloseSettings();
+        Assert.False(vm.Settings.IsOpen);
         Assert.False(vm.IsPanelOpen);
     }
 
@@ -145,7 +143,7 @@ public sealed class ControlWiringTests : IDisposable
 
         var runtime = ControlWiring.Create(isWalkthrough: true, appVersion: appVersion, appDataRoot: _dir, handler: handler);
         var vm = new MainViewModel(controlRuntime: runtime);
-        vm.OpenControlPanel();
+        vm.OpenSettings(SettingsSection.ControlDevice);
 
         Assert.False(vm.Control.IsConfigured);
         Assert.False(vm.ControlCenter.ControlEnabled);

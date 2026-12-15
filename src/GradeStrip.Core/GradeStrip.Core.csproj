@@ -12,4 +12,9 @@
     <PackageReference Include="ExcelDataReader.DataSet" Version="3.9.0" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster\TeachCraft.Roster.csproj" />
+  </ItemGroup>
+
 </Project>

@@ -214,6 +214,51 @@ public partial class MainWindow : Window
         if (paths.Count > 0) await ViewModel.ImportReportsAsync(paths);
     }
 
+    /// <summary>把成绩表里的学生（按成绩条页的班级筛选）存入本机名单库；新建还是追加新版本由老师选。</summary>
+    private async void OnSaveRosterToLibrary(object? sender, RoutedEventArgs e)
+    {
+        var entries = ViewModel.BuildRosterLibraryEntries();
+        if (entries.Count == 0)
+        {
+            ViewModel.SetRosterStatus("成绩表里没有可存入名单库的学生", error: true);
+            return;
+        }
+
+        try
+        {
+            var saved = await TeachCraft.Roster.App.RosterWindows.SaveAsync(
+                this,
+                entries,
+                GradeStrip.Core.Roster.GradeStripRosterBridge.AppLabel,
+                ViewModel.RosterLibraryDefaultName,
+                ViewModel.RosterLibraryDefaultClassName);
+            if (saved is null) return;
+
+            ViewModel.ReportRosterSave(saved);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ReportRosterError(ex, "存入名单库");
+        }
+    }
+
+    /// <summary>选一份名单库里的名单与成绩表核对缺漏；只读，不改成绩表也不改名单库。</summary>
+    private async void OnCheckRosterFromLibrary(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var snapshot = await TeachCraft.Roster.App.RosterWindows.PickAsync(
+                this, title: "选一份名单与成绩表核对");
+            if (snapshot is null) return;
+
+            ViewModel.ReportRosterCheck(snapshot);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.ReportRosterError(ex, "与名单库核对");
+        }
+    }
+
     private async void OnExport(object? sender, RoutedEventArgs e)
     {
         var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions

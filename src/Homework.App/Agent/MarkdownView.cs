@@ -8,6 +8,8 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using TeachCraft.Shared;
 
 namespace Homework.App.Agent;
 
@@ -24,6 +26,12 @@ public sealed class MarkdownView : UserControl
     public static readonly StyledProperty<bool> CompactProperty =
         AvaloniaProperty.Register<MarkdownView, bool>(nameof(Compact));
 
+    public static readonly StyledProperty<bool> IsStreamingProperty =
+        AvaloniaProperty.Register<MarkdownView, bool>(nameof(IsStreaming));
+
+    private static readonly byte[] StreamTailAlphas = [215, 165, 115, 72, 42];
+    private static readonly Color CaretAccent = Color.Parse("#D97757");
+
     private static readonly IBrush InkBrush = new ImmutableSolidColorBrush(Color.Parse("#141413"));
     private static readonly IBrush InkSoftBrush = new ImmutableSolidColorBrush(Color.Parse("#57554E"));
     private static readonly IBrush MutedBrush = new ImmutableSolidColorBrush(Color.Parse("#858074"));
@@ -39,11 +47,15 @@ public sealed class MarkdownView : UserControl
     private static readonly IBrush AccentDeepBrush = new ImmutableSolidColorBrush(Color.Parse("#A34A36"));
 
     private readonly StackPanel _root;
+    private DispatcherTimer? _caretTimer;
+    private Run? _caretRun;
+    private int _pulseTick;
 
     static MarkdownView()
     {
-        MarkdownProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.Rebuild());
-        CompactProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.Rebuild());
+        MarkdownProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.OnContentOrModeChanged());
+        CompactProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.OnContentOrModeChanged());
+        IsStreamingProperty.Changed.AddClassHandler<MarkdownView>((view, _) => view.OnContentOrModeChanged());
     }
 
     public MarkdownView()
@@ -64,6 +76,70 @@ public sealed class MarkdownView : UserControl
         set => SetValue(CompactProperty, value);
     }
 
+    public bool IsStreaming
+    {
+        get => GetValue(IsStreamingProperty);
+        set => SetValue(IsStreamingProperty, value);
+    }
+
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        base.OnAttachedToVisualTree(e);
+        SyncCaretTimer();
+        if (IsStreaming)
+            Rebuild();
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        StopCaretTimer();
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    private void OnContentOrModeChanged()
+    {
+        Rebuild();
+        SyncCaretTimer();
+    }
+
+    private void SyncCaretTimer()
+    {
+        var animate = IsStreaming && !MotionPreference.ReduceMotion && VisualRoot is not null;
+        if (!animate)
+        {
+            StopCaretTimer();
+            return;
+        }
+
+        if (_caretTimer is null)
+        {
+            _caretTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(45) };
+            _caretTimer.Tick += (_, _) =>
+            {
+                if (!IsStreaming || MotionPreference.ReduceMotion || VisualRoot is null)
+                {
+                    StopCaretTimer();
+                    return;
+                }
+                _pulseTick++;
+                if (_caretRun is not null)
+                    _caretRun.Foreground = BuildCaretBrush(_pulseTick);
+            };
+        }
+
+        if (!_caretTimer.IsEnabled)
+            _caretTimer.Start();
+    }
+
+    private void StopCaretTimer() => _caretTimer?.Stop();
+
+    private static IBrush BuildCaretBrush(int tick)
+    {
+        var wave = 0.45 + 0.55 * (0.5 + 0.5 * Math.Sin(tick * 0.28));
+        var alpha = (byte)Math.Clamp((int)Math.Round(wave * 230), 70, 235);
+        return new ImmutableSolidColorBrush(Color.FromArgb(alpha, CaretAccent.R, CaretAccent.G, CaretAccent.B));
+    }
+
     private FontFamily ResolveMonoFont() =>
         Application.Current?.TryFindResource("MonoFont", ActualThemeVariant, out var res) == true && res is FontFamily ff
             ? ff
@@ -77,12 +153,101 @@ public sealed class MarkdownView : UserControl
     private void Rebuild()
     {
         _root.Children.Clear();
+        _caretRun = null;
         var compact = Compact;
         _root.Spacing = compact ? 5 : 7;
 
         var blocks = MarkdownParser.Parse(Markdown);
         foreach (var block in blocks)
             _root.Children.Add(BuildBlockControl(block, compact));
+
+        if (IsStreaming && !MotionPreference.ReduceMotion)
+            ApplyStreamingGradientTail();
+    }
+
+    private void ApplyStreamingGradientTail()
+    {
+        var target = FindLastSelectableTextBlock(_root);
+        if (target?.Inlines is not { Count: > 0 } inlines)
+        {
+            _caretRun = new Run("▍") { Foreground = BuildCaretBrush(_pulseTick), FontWeight = FontWeight.SemiBold };
+            _root.Children.Add(new TextBlock
+            {
+                Inlines = [_caretRun],
+                FontSize = Compact ? 11.2 : 12.6,
+            });
+            return;
+        }
+
+        var lastRun = inlines.OfType<Run>().LastOrDefault(r => !string.IsNullOrEmpty(r.Text));
+        if (lastRun is not null && lastRun.Text is { Length: > 0 } full)
+        {
+            var baseColor = ((lastRun.Foreground ?? target.Foreground) as ISolidColorBrush)?.Color
+                ?? Color.Parse("#141413");
+            const int charsPerBand = 3;
+            var tailLen = Math.Min(full.Length, StreamTailAlphas.Length * charsPerBand);
+            var solidLen = full.Length - tailLen;
+            var insertIdx = inlines.IndexOf(lastRun);
+            inlines.RemoveAt(insertIdx);
+
+            if (solidLen > 0)
+            {
+                inlines.Insert(insertIdx++, CloneRun(lastRun, full[..solidLen], lastRun.Foreground));
+            }
+
+            var cursor = solidLen;
+            for (var b = 0; b < StreamTailAlphas.Length && cursor < full.Length; b++)
+            {
+                var remaining = full.Length - cursor;
+                var bandsLeft = StreamTailAlphas.Length - b;
+                var take = Math.Max(1, (int)Math.Ceiling(remaining / (double)bandsLeft));
+                take = Math.Min(take, remaining);
+                var fg = new ImmutableSolidColorBrush(Color.FromArgb(StreamTailAlphas[b], baseColor.R, baseColor.G, baseColor.B));
+                inlines.Insert(insertIdx++, CloneRun(lastRun, full.Substring(cursor, take), fg));
+                cursor += take;
+            }
+        }
+
+        _caretRun = new Run(" ▍")
+        {
+            Foreground = BuildCaretBrush(_pulseTick),
+            FontWeight = FontWeight.SemiBold,
+        };
+        inlines.Add(_caretRun);
+    }
+
+    private static Run CloneRun(Run src, string text, IBrush? fg) => new(text)
+    {
+        Foreground = fg,
+        Background = src.Background,
+        FontWeight = src.FontWeight,
+        FontStyle = src.FontStyle,
+        FontFamily = src.FontFamily,
+        FontSize = src.FontSize,
+        TextDecorations = src.TextDecorations,
+    };
+
+    private static SelectableTextBlock? FindLastSelectableTextBlock(Control root)
+    {
+        if (root is SelectableTextBlock stb)
+            return stb;
+
+        switch (root)
+        {
+            case Panel panel:
+                for (var i = panel.Children.Count - 1; i >= 0; i--)
+                {
+                    if (FindLastSelectableTextBlock(panel.Children[i]) is { } found)
+                        return found;
+                }
+                break;
+            case Border { Child: { } child }:
+                return FindLastSelectableTextBlock(child);
+            case ScrollViewer { Content: Control svChild }:
+                return FindLastSelectableTextBlock(svChild);
+        }
+
+        return null;
     }
 
     private Control BuildBlockControl(MarkdownBlock block, bool compact)

@@ -1,5 +1,6 @@
 using ClosedXML.Excel;
 using MeetRoster.Core.Models;
+using TeachCraft.IO;
 using TeachCraft.Shared;
 
 namespace MeetRoster.Core.Export;
@@ -7,82 +8,88 @@ namespace MeetRoster.Core.Export;
 /// <summary>按班回写原始报名表，文件名遵循“**年级**班运动会报名表.xlsx”。</summary>
 public static class RegistrationWorkbookExporter
 {
+    /// <summary>
+    /// 按班回写的目标文件名。**计划侧与写入侧共用这一条公式**（审计 P2-1）：
+    /// 班级名里的非法文件名字符（如从 B2 读到的「三（1）班/2」）在这里被替换，
+    /// 「将覆盖 N 份」的计数与来源覆盖守卫才判的是真正要写的那条路径。
+    /// </summary>
+    public static string TargetFileName(string className) =>
+        SafeFileName(className + "运动会报名表") + ".xlsx";
+
+    /// <summary>按班回写的目标完整路径；与 <see cref="TargetFileName"/> 同源。</summary>
+    public static string TargetPath(string outputDirectory, string className) =>
+        Path.GetFullPath(Path.Combine(outputDirectory, TargetFileName(className)));
+
     public static string Export(MeetClass meetClass, string outputDirectory)
     {
         if (string.IsNullOrWhiteSpace(meetClass.SourcePath) || !File.Exists(meetClass.SourcePath))
             throw new InvalidOperationException($"{meetClass.Name} 没有原始报名表，无法按模板回写。");
 
-        Directory.CreateDirectory(outputDirectory);
-        var fileName = SafeFileName(meetClass.Name + "运动会报名表") + ".xlsx";
-        var target = Path.GetFullPath(Path.Combine(outputDirectory, fileName));
+        var target = TargetPath(outputDirectory, meetClass.Name);
         var source = Path.GetFullPath(meetClass.SourcePath);
         if (string.Equals(target, source, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("导出文件不能覆盖原始报名表，请选择其他目录。");
 
-        Write(meetClass, source, target);
+        // 成品先写进目标同目录的暂存区，完整成功后才原子替换目标：
+        // 失败时目标位置不留半本工作簿，也不会动已有的同名文件。
+        MeetAtomicExport.Write(target, [source], "原始报名表", staged => Write(meetClass, source, staged));
         return target;
     }
 
-    /// <summary>直接保存回原始报名表：先写临时文件，成功后备份为 .bak 再替换，避免写坏原件。
-    /// 备份与替换走文件重试（实时扫描会短暂锁定刚写完的文件）；失败时报告具体步骤。</summary>
+    /// <summary>直接保存回原始报名表：成品先写进同目录暂存区，成功后备份为 .bak 再原子替换，避免写坏原件。
+    /// 备份与替换走文件重试（实时扫描会短暂锁定刚写完的文件）；失败时报告具体步骤，原件一个字节都不会动。</summary>
     public static string Save(MeetClass meetClass)
+        => Save(meetClass, transactionOptions: null);
+
+    /// <summary>
+    /// 同 <see cref="Save(MeetClass)"/>，多一个事务选项入口（故障注入 / 指定事务日志目录用）。
+    /// 界面侧的 <c>Func&lt;MeetClass, string&gt;</c> 仍然绑定单参重载，调用点不变。
+    /// </summary>
+    public static string Save(MeetClass meetClass, OutputTransactionOptions? transactionOptions)
     {
         if (string.IsNullOrWhiteSpace(meetClass.SourcePath) || !File.Exists(meetClass.SourcePath))
             throw new InvalidOperationException($"{meetClass.Name} 没有原始报名表，无法保存。");
 
         var target = Path.GetFullPath(meetClass.SourcePath);
-        var temp = target + ".saving.xlsx";
+        OutputTransaction? transaction = null;
         var step = "生成临时文件";
         try
         {
-            Write(meetClass, target, temp);
+            // 替换走事务层的「备份旧目标 → 原子替换 → 删除备份」，并套一层重试外壳：
+            // 实时扫描短暂锁住文件时重试，锁不开放就整体回滚——不再降级成「直接覆盖写入」，
+            // 那正是会把原件写成半截的写法。
+            transaction = OutputTransaction.BeginFile(target, new OutputTransactionOptions
+            {
+                AllowOverwrite = true,
+                FileSystem = transactionOptions?.FileSystem ?? RetryingOutputFileSystem.Instance,
+                JournalDirectory = transactionOptions?.JournalDirectory,
+                TimeProvider = transactionOptions?.TimeProvider,
+            });
+
+            Write(meetClass, target, transaction.StagedPath);
             step = "备份原件（.bak）";
             FileRetry.Run(() => File.Copy(target, target + ".bak", overwrite: true));
             step = "替换原文件";
-            ReplaceFile(temp, target);
+            transaction.Commit();
         }
         catch (Exception ex)
         {
-            throw new InvalidOperationException(
-                $"{meetClass.Name} 在{step}时失败：{ErrorText.Describe(ex, step)}", ex);
+            // 发布其实已经完成、只是暂存区没清干净：原件已是完整的新文件，不能报成保存失败。
+            if (transaction?.Phase != OutputTransactionPhase.Committed)
+            {
+                var reason = ex is OutputTransactionException failure
+                    ? MeetAtomicExport.Translate(failure).Message
+                    : ErrorText.Describe(ex, step);
+                throw new InvalidOperationException($"{meetClass.Name} 在{step}时失败：{reason}", ex);
+            }
         }
         finally
         {
-            try
-            {
-                FileRetry.Run(() =>
-                {
-                    if (File.Exists(temp)) File.Delete(temp);
-                });
-            }
-            catch
-            {
-                // 清理失败不影响保存结果，残留的临时文件会被下次保存覆盖。
-            }
+            // 未提交的事务在这里回滚并清掉暂存区；已结束的什么也不做。
+            transaction?.Dispose();
         }
 
         return target;
-    }
-
-    /// <summary>
-    /// 用临时文件替换原文件。File.Move 覆盖需要目标的 DELETE 权限——Windows 索引 /
-    /// 实时扫描服务会以“允许写、不允许删”的方式短暂打开新文件，此时降级为直接
-    /// 覆盖写入（Copy 只需要写权限），仍失败再重试。
-    /// </summary>
-    private static void ReplaceFile(string temp, string target)
-    {
-        FileRetry.Run(() =>
-        {
-            try
-            {
-                File.Move(temp, target, overwrite: true);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                File.Copy(temp, target, overwrite: true);
-                try { File.Delete(temp); } catch (IOException) { }
-            }
-        });
     }
 
     private static void Write(MeetClass meetClass, string source, string target)

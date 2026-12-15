@@ -13,6 +13,7 @@ using TeachCraft.Core.Oobe;
 using TeachCraft.Core.Security;
 using TeachCraft.Core.Tools;
 using TeachCraft.Core.Updating;
+using TeachCraft.Roster;
 
 namespace TeachCraft.App.ViewModels;
 
@@ -57,6 +58,8 @@ private readonly List<ToolItemViewModel> _teachTools;
     /// </summary>
     public string VersionText { get; }
 
+    public string ShortVersionLabel { get; }
+
     public string VersionLine => $"{VersionText} · {ToolDescriptionCatalog.ToolIds.Count} TOOLS · {ToolDescriptionCatalog.AppKeys.Count} APPS";
 
     /// <summary>首次引导的遮罩状态。挂在 MainViewModel 上，因为 MainWindow 的绑定都解析到这里。</summary>
@@ -67,12 +70,19 @@ private readonly List<ToolItemViewModel> _teachTools;
     public ObservableCollection<ToolItemViewModel> VisibleTeachTools { get; } = new();
 
     /// <summary>
-    /// 案头常备卡：状态（展开与否）与检索文本。顺序固定为分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册，
+    /// 案头常备卡：状态（展开与否）与检索文本。顺序固定为分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式，
     /// 说明文案来自 ToolDescriptionCatalog，避免同一段话在 XAML 与视图模型里各写一份。
     /// 必须是实例字段：卡片带展开状态，做成 static 会让多个视图模型共享同一份，
     /// 测试里第二个实例一创建就继承上一次的展开状态。
     /// </summary>
     private readonly AppCardViewModel[] _appCards;
+
+    /// <summary>
+    /// 前两行卡片的归属。行内互斥展开只看同一行——第一行是高频考评与卷面（分晓 / 辑册 / 成卷），
+    /// 第二行是排课、班务与赛事（归位 / 时序 / 织序 / 竞名）。制式独占第三行，不参与前两行的互斥。
+    /// </summary>
+    private readonly AppCardViewModel[] _row1Cards;
+    private readonly AppCardViewModel[] _row2Cards;
 
     private int _visibleAppCardCount;
 
@@ -92,6 +102,8 @@ private readonly List<ToolItemViewModel> _teachTools;
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.HomeworkKey)!, "WorkFolio"),
         new(ToolDescriptionCatalog.PaperCraftKey, "成卷",
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.PaperCraftKey)!, "PaperCraft"),
+        new(ToolDescriptionCatalog.FormLedgerKey, "制式",
+            ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.FormLedgerKey)!, "FormLedger"),
     };
 
     public AppCardViewModel GradeStripCard => _appCards[0];
@@ -101,6 +113,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public AppCardViewModel MeetRosterCard => _appCards[4];
     public AppCardViewModel HomeworkCard => _appCards[5];
     public AppCardViewModel PaperCraftCard => _appCards[6];
+    public AppCardViewModel FormLedgerCard => _appCards[7];
 
     public bool IsGradeStripVisible { get; private set; } = true;
     public bool IsSeatGridVisible { get; private set; } = true;
@@ -109,6 +122,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool IsMeetRosterVisible { get; private set; } = true;
     public bool IsHomeworkVisible { get; private set; } = true;
     public bool IsPaperCraftVisible { get; private set; } = true;
+    public bool IsFormLedgerVisible { get; private set; } = true;
     public bool HasPinnedResults { get; private set; } = true;
 
     public MainViewModel()
@@ -134,7 +148,8 @@ private readonly List<ToolItemViewModel> _teachTools;
         IPendingChangelogStore? pendingChangelogStore = null,
         ControlRuntime? controlRuntime = null,
         WorkBuddyIntegrator? workBuddyIntegrator = null,
-        SecurityRuntime? securityRuntime = null)
+        SecurityRuntime? securityRuntime = null,
+        Func<IRosterLibraryStore>? rosterStoreFactory = null)
     {
         _identity = identity ?? BuildIdentity.Current(typeof(MainViewModel));
         _checkService = checkService;
@@ -153,6 +168,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         if (_identity.Rid is null && info.Rid is not null) _identity = _identity.WithRid(info.Rid);
 
         VersionText = $"V{_identity.Describe()}";
+        ShortVersionLabel = $"v{_identity.Version.Major}.{_identity.Version.Minor}";
 
         // 引导状态：默认走真实存储；测试与走查通过参数注入替身，
         // 否则每个用例都会去读写开发者本机的 %LOCALAPPDATA%。
@@ -178,6 +194,16 @@ private readonly List<ToolItemViewModel> _teachTools;
         Security = securityRuntime ?? SecurityRuntime.Disabled;
         SecurityPanel = new SecurityViewModel(Security);
 
+        // 设置中心：只负责「现在显示哪一栏」与本机数据摘要，不做业务。
+        // 名单库工厂可注入，测试与走查因此不去读开发者真实的 %LOCALAPPDATA%。
+        Settings = new SettingsViewModel(rosterStoreFactory);
+        Settings.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(SettingsViewModel.IsOpen)
+                or nameof(SettingsViewModel.CurrentSection))
+                NotifyViewLayoutChanged();
+        };
+
         // showOobe：null = 按状态自行判断（默认）；true = 强制打开；false = 强制不打开。
         // 判定本身是只读的——不管打开与否都算一遍，这样 --oobe-metrics 能如实反映「该不该弹」。
         var decision = OobePlanner.Decide(oobeStateStore?.Load() ?? OobeState.Empty);
@@ -194,6 +220,8 @@ private readonly List<ToolItemViewModel> _teachTools;
                          ?? UpdateChannelText.DefaultFor(_identity.Version);
 
         _appCards = CreateAppCards();
+        _row1Cards = [GradeStripCard, HomeworkCard, PaperCraftCard];
+        _row2Cards = [SeatGridCard, ClassBlockCard, GradeWeaveCard, MeetRosterCard];
         _visibleAppCardCount = _appCards.Length;
 
         _imageTools = new List<ToolItemViewModel>
@@ -258,21 +286,6 @@ private readonly List<ToolItemViewModel> _teachTools;
     [ObservableProperty] private bool _isToolPanelOpen;
     [ObservableProperty] private bool _isProjectPanelOpen;
 
-    /// <summary>更新面板是否展开。与工具／项目面板互斥，共用同一个抽屉。</summary>
-    [ObservableProperty] private bool _isUpdatePanelOpen;
-
-    /// <summary>账号面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
-    [ObservableProperty] private bool _isAccountPanelOpen;
-
-    /// <summary>集控面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
-    [ObservableProperty] private bool _isControlPanelOpen;
-
-    /// <summary>WorkBuddy 一键接入面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
-    [ObservableProperty] private bool _isWorkBuddyPanelOpen;
-
-    /// <summary>安全设置面板是否展开。与其余面板互斥，共用同一个抽屉。</summary>
-    [ObservableProperty] private bool _isSecurityPanelOpen;
-
     /// <summary>本进程唯一的云端装配结果。宿主窗口据此给各应用构造只读桥。</summary>
     public CloudRuntime Cloud { get; }
 
@@ -293,6 +306,9 @@ private readonly List<ToolItemViewModel> _teachTools;
 
     /// <summary>安全设置面板状态机。</summary>
     public SecurityViewModel SecurityPanel { get; }
+
+    /// <summary>设置中心状态机（当前分类、导航与本机数据摘要）。</summary>
+    public SettingsViewModel Settings { get; }
 
     /// <summary>更新面板里显示的当前构建身份（含预览序号与部署形态）。</summary>
     [ObservableProperty] private string _installDescription = "";
@@ -363,7 +379,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     [ObservableProperty] private IBrush _statusBrush = Moss;
 
     /// <summary>状态栏默认/复位文案。默认文案与复位文案必须是同一个常量，否则用完面板后旧口径会复活。</summary>
-    public const string DefaultStatusText = "本机处理 · 联网仅限更新、账号与云同步、集控、AI 批改";
+    public const string DefaultStatusText = "本机处理 · 联网仅限更新、账号与云同步、集控、AI 批改、Agent 模型连接";
 
     /// <summary>是否有可用新版本。与 StatusText 分开，提示条是独立的一块视觉。</summary>
     [ObservableProperty] private bool _isUpdateAvailable;
@@ -393,12 +409,16 @@ private readonly List<ToolItemViewModel> _teachTools;
     /// <summary>最近一次点「跳过这版」记下的版本号；从未跳过时为 null（审计 P3-35 的反馈话术用）。</summary>
     public string? LastSkippedVersion { get; private set; }
     [ObservableProperty] private bool _isAllActive = true;
+    [ObservableProperty] private bool _isAppsOnlyActive;
     [ObservableProperty] private bool _isImageActive;
     [ObservableProperty] private bool _isFileActive;
     [ObservableProperty] private bool _isTeachActive;
     [ObservableProperty] private bool _isProjectActive;
+    [ObservableProperty] private string _selectedToolCategory = "all";
+    [ObservableProperty] private bool _isPrivacyPopoverOpen;
 
-    public bool IsPanelOpen => IsToolPanelOpen || IsProjectPanelOpen || IsUpdatePanelOpen || IsAccountPanelOpen || IsControlPanelOpen || IsWorkBuddyPanelOpen || IsSecurityPanelOpen;
+    /// <summary>右侧抽屉现在只剩工具与项目详情；账号 / 集控 / 安全 / 更新 / WorkBuddy 都搬进了设置中心。</summary>
+    public bool IsPanelOpen => IsToolPanelOpen || IsProjectPanelOpen;
     public double PanelWidth { get; private set; } = 452;
     private double _windowWidth = 1200;
     public bool IsExamPaperLayoutPanelOpen => IsToolPanelOpen && SelectedTool?.Kind == ToolKind.ExamPaperLayout;
@@ -406,6 +426,8 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool IsStandardToolPanelOpen => !IsExamPaperLayoutPanelOpen && !IsCertificateBatchPanelOpen;
 
     public string AllCountLabel => (_imageTools.Count + _fileTools.Count + _teachTools.Count).ToString("00");
+    public string TotalWorkspaceCountLabel => (_imageTools.Count + _fileTools.Count + _teachTools.Count + _appCards.Length).ToString("00");
+    public string VisibleToolsTotalCountLabel => (VisibleImageTools.Count + VisibleFileTools.Count + VisibleTeachTools.Count).ToString("00");
     public string ImageCountLabel => VisibleImageTools.Count.ToString("00");
     public string FileCountLabel => VisibleFileTools.Count.ToString("00");
     public string TeachCountLabel => VisibleTeachTools.Count.ToString("00");
@@ -414,6 +436,10 @@ private readonly List<ToolItemViewModel> _teachTools;
     public int MatchCount => VisibleImageTools.Count + VisibleFileTools.Count + VisibleTeachTools.Count + _visibleAppCardCount;
 
     public string PinnedCountLabel => _visibleAppCardCount.ToString("00");
+    public string AppsMetaLabel => $"{PinnedCountLabel} APPS · 同进程窗口";
+
+    public bool HasSearchText => !string.IsNullOrWhiteSpace(SearchText);
+    public string SearchMatchBannerText => $"找到 {MatchCount} 项结果";
 
     public string SearchSummary =>
         string.IsNullOrWhiteSpace(SearchText)
@@ -424,9 +450,55 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool HasImageResults => VisibleImageTools.Count > 0;
     public bool HasFileResults => VisibleFileTools.Count > 0;
     public bool HasTeachResults => VisibleTeachTools.Count > 0;
+    public bool HasAnyToolResults => HasImageResults || HasFileResults || HasTeachResults;
+
+    public bool ShowPinnedSection => HasPinnedResults && (HasSearchText || IsAllActive || IsAppsOnlyActive);
+    public bool ShowRow1Apps => IsGradeStripVisible || IsHomeworkVisible || IsPaperCraftVisible;
+    public bool ShowRow3Apps => IsFormLedgerVisible;
+    public bool ShowRow2Apps => IsSeatGridVisible || IsClassBlockVisible || IsGradeWeaveVisible || IsMeetRosterVisible;
+    public bool ShowToolsSection => HasAnyToolResults && (HasSearchText || !IsAppsOnlyActive);
+    public bool ShowImageGroup => HasImageResults && (SelectedToolCategory is "all" or "image");
+    public bool ShowFileGroup => HasFileResults && (SelectedToolCategory is "all" or "file");
+    public bool ShowTeachGroup => HasTeachResults && (SelectedToolCategory is "all" or "teach");
+    public bool ShowToolGroupHeaders => SelectedToolCategory == "all";
+    public bool IsToolTabAll => SelectedToolCategory == "all";
+    public bool IsToolTabImage => SelectedToolCategory == "image";
+    public bool IsToolTabFile => SelectedToolCategory == "file";
+    public bool IsToolTabTeach => SelectedToolCategory == "teach";
+
+    /// <summary>
+    /// 主侧栏工作台入口的选中态。设置页打开时一律不高亮——
+    /// 否则老师会以为「工作台总览」还开着，而屏幕上其实是设置页。
+    /// 工作台本身的分类状态原样保留，退出设置页后高亮自然回来。
+    /// </summary>
+    public bool IsAllNavActive => IsAllActive && !Settings.IsOpen;
+    public bool IsAppsNavActive => IsAppsOnlyActive && !Settings.IsOpen;
+    public bool IsImageNavActive => IsImageActive && !Settings.IsOpen;
+    public bool IsFileNavActive => IsFileActive && !Settings.IsOpen;
+    public bool IsTeachNavActive => IsTeachActive && !Settings.IsOpen;
+
+    public string CurrentViewTitle =>
+        Settings.IsOpen ? "设置" :
+        HasSearchText ? "检索结果" :
+        IsAppsOnlyActive ? "案头常备" :
+        IsImageActive ? "图片处理" :
+        IsFileActive ? "格式工厂" :
+        IsTeachActive ? "教学工具" :
+        "工作台";
+
+    public string CurrentViewSubtitle =>
+        Settings.IsOpen ? "应用偏好、本机数据、同步与安全边界" :
+        HasSearchText ? "按名称、ID、格式与功能说明联合匹配" :
+        IsAppsOnlyActive ? $"{ToolDescriptionCatalog.AppKeys.Count} 件独立常备应用 · 同进程单实例秒开，专注课堂与教务全流程" :
+        IsImageActive ? "4 件本机图片工具 · SkiaSharp 解码，EXIF 自动摆正" :
+        IsFileActive ? "6 件 PDF 与文档转换工具 · 全部在本机读写，拒绝覆盖原文件" :
+        IsTeachActive ? "4 件高频教务工具 · 名单核对、按班拆表、试卷排版与批量奖状" :
+        $"见微知著 · {ToolDescriptionCatalog.AppKeys.Count} 件案头常备与 {ToolDescriptionCatalog.ToolIds.Count} 件即用小工具，全部本机处理";
 
     public void OpenTool(ToolItemViewModel tool)
     {
+        // 抽屉盖在主内容区上：开工具就退出设置页。
+        if (Settings.IsOpen) Settings.Close();
         SelectedTool = tool;
         UpdatePanelWidth(_windowWidth);
         if (!tool.IsCertificateBatch)
@@ -435,11 +507,6 @@ private readonly List<ToolItemViewModel> _teachTools;
             tool.ResultText = string.Empty;
         }
         IsProjectPanelOpen = false;
-        IsUpdatePanelOpen = false;
-        IsAccountPanelOpen = false;
-        IsControlPanelOpen = false;
-        IsWorkBuddyPanelOpen = false;
-        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         IsToolPanelOpen = true;
         OnPropertyChanged(nameof(IsExamPaperLayoutPanelOpen));
@@ -462,12 +529,9 @@ private readonly List<ToolItemViewModel> _teachTools;
 
     public void OpenProject()
     {
+        // 同上：项目详情抽屉与设置页不能同时出现。
+        if (Settings.IsOpen) Settings.Close();
         IsToolPanelOpen = false;
-        IsUpdatePanelOpen = false;
-        IsAccountPanelOpen = false;
-        IsControlPanelOpen = false;
-        IsWorkBuddyPanelOpen = false;
-        IsSecurityPanelOpen = false;
         IsProjectPanelOpen = true;
         IsProjectActive = true;
         SetStatus("正在查看 分晓 · GradeStrip");
@@ -478,11 +542,6 @@ private readonly List<ToolItemViewModel> _teachTools;
     {
         IsToolPanelOpen = false;
         IsProjectPanelOpen = false;
-        IsUpdatePanelOpen = false;
-        IsAccountPanelOpen = false;
-        IsControlPanelOpen = false;
-        IsWorkBuddyPanelOpen = false;
-        IsSecurityPanelOpen = false;
         IsProjectActive = false;
         SetStatus(DefaultStatusText);
         NotifyPanelChanged();
@@ -504,107 +563,62 @@ private readonly List<ToolItemViewModel> _teachTools;
     }
 
     /// <summary>
-    /// 打开更新页。只负责把当前已知信息摆出来，不自动联网——
-    /// 联网必须由用户在页面里点「检查更新」触发（A3 的默认决定）。
+    /// 打开设置中心的某一栏。只负责把当前已知信息摆出来，**不自动联网、不登录、不连接**——
+    /// 账号登录、云同步、集控连接与检查更新都要老师在页面里再点一次。
+    ///
+    /// 返回 true 表示分类真的换了（调用方据此决定要不要把内容区滚回顶部）。
     /// </summary>
-    public void OpenUpdatePanel()
+    public bool OpenSettings(SettingsSection section)
     {
         IsToolPanelOpen = false;
         IsProjectPanelOpen = false;
-        IsAccountPanelOpen = false;
-        IsControlPanelOpen = false;
-        IsWorkBuddyPanelOpen = false;
-        IsSecurityPanelOpen = false;
         IsProjectActive = false;
-        IsUpdatePanelOpen = true;
 
-        InstallDescription = DescribeInstall();
-        LastCheckedText = DescribeLastChecked();
+        var changed = Settings.Open(section);
 
-        // 只有真的从没查过才说「还没有检查过」。
-        // 否则同一张卡上会出现「还没有检查过」与「上次检查：今天 09:12」自相矛盾（P3-4）。
-        if (!IsUpdateAvailable && !IsUpdateBusy && LastCheckedText == "从未检查")
-            UpdateStateText = "还没有检查过";
+        switch (section)
+        {
+            case SettingsSection.LocalData:
+                // 只读名单库摘要：份数 / 最后更新时间 / 存储位置，不加载任何一份名单的条目。
+                Settings.RefreshLocalDataSummary();
+                break;
+            case SettingsSection.AccountSync:
+                Account.Refresh();
+                break;
+            case SettingsSection.ControlDevice:
+                ControlCenter.Refresh();
+                break;
+            case SettingsSection.Collaboration:
+                WorkBuddy.Refresh();
+                break;
+            case SettingsSection.SecurityPrivacy:
+                SecurityPanel.Refresh();
+                break;
+            case SettingsSection.UpdateAbout:
+                InstallDescription = DescribeInstall();
+                LastCheckedText = DescribeLastChecked();
 
-        SetStatus("正在查看 检查更新");
+                // 只有真的从没查过才说「还没有检查过」。
+                // 否则同一张卡上会出现「还没有检查过」与「上次检查：今天 09:12」自相矛盾（P3-4）。
+                if (!IsUpdateAvailable && !IsUpdateBusy && LastCheckedText == "从未检查")
+                    UpdateStateText = "还没有检查过";
+                break;
+        }
+
+        SetStatus($"正在查看 设置 · {Settings.CurrentInfo.Title}");
         NotifyPanelChanged();
+        return changed;
     }
 
     /// <summary>
-    /// 打开账号页。只摆出本机已知状态：不打开浏览器、不登录、不列共享名单。
-    /// 那三件事都要用户在页内再点一次。
+    /// 退出设置页，回到进入前的工作台位置。设置页的滚动与工作台的滚动互不干扰，
+    /// 这里只翻状态位；滚动位置由主窗口保存与还原。
     /// </summary>
-    public void OpenAccountPanel()
+    public void CloseSettings()
     {
-        Account.Refresh();
-        IsToolPanelOpen = false;
-        IsProjectPanelOpen = false;
-        IsUpdatePanelOpen = false;
-        IsControlPanelOpen = false;
-        IsWorkBuddyPanelOpen = false;
-        IsSecurityPanelOpen = false;
-        IsProjectActive = false;
-        IsAccountPanelOpen = true;
-
-        SetStatus("正在查看 账号与共享名单");
-        NotifyPanelChanged();
-    }
-
-    /// <summary>
-    /// 打开集控中心页。只摆出本机已知状态，不自动建立连接或触发网络请求。
-    /// </summary>
-    public void OpenControlPanel()
-    {
-        ControlCenter.Refresh();
-        IsToolPanelOpen = false;
-        IsProjectPanelOpen = false;
-        IsUpdatePanelOpen = false;
-        IsAccountPanelOpen = false;
-        IsWorkBuddyPanelOpen = false;
-        IsSecurityPanelOpen = false;
-        IsProjectActive = false;
-        IsControlPanelOpen = true;
-
-        SetStatus("正在查看 SECTL 集控中心");
-        NotifyPanelChanged();
-    }
-
-    /// <summary>
-    /// 打开 WorkBuddy 一键接入面板。只读探测安装与配置现状，不写磁盘、不唤起外部程序、不联网。
-    /// </summary>
-    public void OpenWorkBuddyPanel()
-    {
-        WorkBuddy.Refresh();
-        IsToolPanelOpen = false;
-        IsProjectPanelOpen = false;
-        IsUpdatePanelOpen = false;
-        IsAccountPanelOpen = false;
-        IsControlPanelOpen = false;
-        IsSecurityPanelOpen = false;
-        IsProjectActive = false;
-        IsWorkBuddyPanelOpen = true;
-
-        SetStatus("正在查看 WorkBuddy 一键接入");
-        NotifyPanelChanged();
-    }
-
-    /// <summary>
-    /// 打开安全设置面板。只读展示当前策略与本机状态，不主动触发系统身份验证弹窗。
-    /// </summary>
-    public void OpenSecurityPanel()
-    {
-        SecurityPanel.Refresh();
-        IsToolPanelOpen = false;
-        IsProjectPanelOpen = false;
-        IsUpdatePanelOpen = false;
-        IsAccountPanelOpen = false;
-        IsControlPanelOpen = false;
-        IsWorkBuddyPanelOpen = false;
-        IsProjectActive = false;
-        IsSecurityPanelOpen = true;
-
-        SetStatus("正在查看 安全设置");
-        NotifyPanelChanged();
+        if (!Settings.IsOpen) return;
+        Settings.Close();
+        SetStatus(DefaultStatusText);
     }
 
     /// <summary>当前这台机器装的是哪一支：版本 + 形态 + 架构。</summary>
@@ -917,6 +931,28 @@ private readonly List<ToolItemViewModel> _teachTools;
     }
 
     /// <summary>
+    /// 恢复被「跳过这版」静音的版本提示：清空本机状态文件里的跳过列表。
+    /// 纯本机文件操作，不联网；原来只能靠删 state.json 才能恢复，设置页给了一个正经入口。
+    /// </summary>
+    public bool RestoreSkippedUpdates()
+    {
+        var state = _stateStore.Load();
+        if (state.SkippedVersions.Count == 0 && LastSkippedVersion is null)
+        {
+            SetStatus("没有被跳过的版本。");
+            return false;
+        }
+
+        // 只清跳过列表：上次检查时间、源与通道原样带回去，
+        // 否则重启后老师选的镜像 / 预览通道会被静默换回默认。
+        _stateStore.Save(new UpdateState(
+            state.LastCheckUtc, Array.Empty<string>(), state.PreferredSource, state.PreferredChannel));
+        LastSkippedVersion = null;
+        SetStatus("已恢复版本提示；下次检查更新时会重新提示被跳过的版本。");
+        return true;
+    }
+
+    /// <summary>
     /// 下载并执行更新。返回给界面的一句话结果（成功时的指引或失败原因）。
     ///
     /// 分级：Windows 安装包可以真正装完并重启；其余形态只把下载好的文件位置
@@ -1077,10 +1113,81 @@ private readonly List<ToolItemViewModel> _teachTools;
     public void SetSection(string section)
     {
         IsAllActive = section == "all";
+        IsAppsOnlyActive = section == "apps";
         IsImageActive = section == "image";
         IsFileActive = section == "file";
         IsTeachActive = section == "teach";
         IsProjectActive = false;
+        SelectedToolCategory = section is "image" or "file" or "teach" ? section : "all";
+        NotifyViewLayoutChanged();
+    }
+
+    public void SetToolCategory(string category)
+    {
+        if (category is not ("all" or "image" or "file" or "teach"))
+            category = "all";
+
+        SelectedToolCategory = category;
+        if (!IsAllActive && !IsAppsOnlyActive)
+        {
+            IsAllActive = category == "all";
+            IsImageActive = category == "image";
+            IsFileActive = category == "file";
+            IsTeachActive = category == "teach";
+        }
+        NotifyViewLayoutChanged();
+    }
+
+    /// <summary>
+    /// 界面点击常备应用卡片时调用：同一行内只展开当前这张卡的行下详情面板，
+    /// 避免同一行叠出两张满宽说明。直接调用 AppCardViewModel.ToggleDescription 仍保持各自独立。
+    /// </summary>
+    public void ToggleAppCardInRow(AppCardViewModel card)
+    {
+        var willExpand = !card.IsDescriptionExpanded;
+        if (willExpand)
+        {
+            // 不属于前两行的卡（制式）自成一组：展开它不影响别的行。
+            var siblings = _row1Cards.Contains(card) ? _row1Cards
+                : _row2Cards.Contains(card) ? _row2Cards
+                : Array.Empty<AppCardViewModel>();
+            foreach (var sibling in siblings)
+            {
+                if (!ReferenceEquals(sibling, card) && sibling.IsDescriptionExpanded)
+                    sibling.IsDescriptionExpanded = false;
+            }
+        }
+
+        card.ToggleDescription();
+    }
+
+    private void NotifyViewLayoutChanged()
+    {
+        OnPropertyChanged(nameof(HasSearchText));
+        OnPropertyChanged(nameof(SearchMatchBannerText));
+        OnPropertyChanged(nameof(HasAnyToolResults));
+        OnPropertyChanged(nameof(ShowPinnedSection));
+        OnPropertyChanged(nameof(ShowRow1Apps));
+        OnPropertyChanged(nameof(ShowRow2Apps));
+        OnPropertyChanged(nameof(ShowRow3Apps));
+        OnPropertyChanged(nameof(ShowToolsSection));
+        OnPropertyChanged(nameof(ShowImageGroup));
+        OnPropertyChanged(nameof(ShowFileGroup));
+        OnPropertyChanged(nameof(ShowTeachGroup));
+        OnPropertyChanged(nameof(ShowToolGroupHeaders));
+        OnPropertyChanged(nameof(VisibleToolsTotalCountLabel));
+        OnPropertyChanged(nameof(IsToolTabAll));
+        OnPropertyChanged(nameof(IsToolTabImage));
+        OnPropertyChanged(nameof(IsToolTabFile));
+        OnPropertyChanged(nameof(IsToolTabTeach));
+        OnPropertyChanged(nameof(IsAllNavActive));
+        OnPropertyChanged(nameof(IsAppsNavActive));
+        OnPropertyChanged(nameof(IsImageNavActive));
+        OnPropertyChanged(nameof(IsFileNavActive));
+        OnPropertyChanged(nameof(IsTeachNavActive));
+        OnPropertyChanged(nameof(CurrentViewTitle));
+        OnPropertyChanged(nameof(CurrentViewSubtitle));
+        OnPropertyChanged(nameof(AppsMetaLabel));
     }
 
     public ToolItemViewModel? FindTool(string id) =>
@@ -1096,10 +1203,6 @@ private readonly List<ToolItemViewModel> _teachTools;
         OnPropertyChanged(nameof(IsStandardToolPanelOpen));
     }
     partial void OnIsProjectPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
-    partial void OnIsAccountPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
-    partial void OnIsControlPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
-    partial void OnIsWorkBuddyPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
-    partial void OnIsSecurityPanelOpenChanged(bool value) => OnPropertyChanged(nameof(IsPanelOpen));
 
     private void ApplyFilter()
     {
@@ -1121,6 +1224,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         ApplyCardFilter(query);
 
         OnPropertyChanged(nameof(AllCountLabel));
+        OnPropertyChanged(nameof(TotalWorkspaceCountLabel));
         OnPropertyChanged(nameof(ImageCountLabel));
         OnPropertyChanged(nameof(FileCountLabel));
         OnPropertyChanged(nameof(TeachCountLabel));
@@ -1129,6 +1233,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         OnPropertyChanged(nameof(HasImageResults));
         OnPropertyChanged(nameof(HasFileResults));
         OnPropertyChanged(nameof(HasTeachResults));
+        NotifyViewLayoutChanged();
     }
 
     private void ApplyCardFilter(string query)
@@ -1140,12 +1245,14 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsMeetRosterVisible = Matches(MeetRosterCard, query);
         IsHomeworkVisible = Matches(HomeworkCard, query);
         IsPaperCraftVisible = Matches(PaperCraftCard, query);
+        IsFormLedgerVisible = Matches(FormLedgerCard, query);
         HasPinnedResults = IsGradeStripVisible || IsSeatGridVisible || IsClassBlockVisible ||
-                           IsGradeWeaveVisible || IsMeetRosterVisible || IsHomeworkVisible || IsPaperCraftVisible;
+                           IsGradeWeaveVisible || IsMeetRosterVisible || IsHomeworkVisible || IsPaperCraftVisible ||
+                           IsFormLedgerVisible;
         _visibleAppCardCount = new[]
         {
             IsGradeStripVisible, IsSeatGridVisible, IsClassBlockVisible, IsGradeWeaveVisible, IsMeetRosterVisible,
-            IsHomeworkVisible, IsPaperCraftVisible,
+            IsHomeworkVisible, IsPaperCraftVisible, IsFormLedgerVisible,
         }.Count(visible => visible);
 
         OnPropertyChanged(nameof(IsGradeStripVisible));
@@ -1155,6 +1262,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         OnPropertyChanged(nameof(IsMeetRosterVisible));
         OnPropertyChanged(nameof(IsHomeworkVisible));
         OnPropertyChanged(nameof(IsPaperCraftVisible));
+        OnPropertyChanged(nameof(IsFormLedgerVisible));
         OnPropertyChanged(nameof(HasPinnedResults));
         OnPropertyChanged(nameof(PinnedCountLabel));
     }

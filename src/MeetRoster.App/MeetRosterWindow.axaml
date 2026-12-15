@@ -335,6 +335,18 @@
                             IsEnabled="{Binding !IsBusy}" Margin="6,2,0,2"
                             ToolTip.Tip="{Binding RosterStatusHint}"
                             AutomationProperties.Name="导入名单" />
+                    <Button Classes="ghost top" Content="名单库取用" Click="OnPickRosterFromLibrary"
+                            IsEnabled="{Binding !IsBusy}" Margin="6,2,0,2"
+                            ToolTip.Tip="从本机名单库取用一份名单（它的某个具体版本）；名单库里有更新版本时先问要不要升级"
+                            AutomationProperties.Name="从名单库取用名单" />
+                    <Button Classes="ghost top" Content="存入名单库" Click="OnSaveRosterToLibrary"
+                            IsEnabled="{Binding CanSaveToRosterLibrary}" Margin="6,2,0,2"
+                            ToolTip.Tip="把当前班级（未选中班级时为全部班级）的运动员存入本机名单库，供其它应用复用"
+                            AutomationProperties.Name="存入名单库" />
+                    <Button Classes="ghost top" Content="升级名单" Click="OnUpgradeRosterFromLibrary"
+                            IsVisible="{Binding HasNewerRosterLibraryRevision}" Margin="6,2,0,2"
+                            ToolTip.Tip="{Binding RosterLibraryHint}"
+                            AutomationProperties.Name="升级到名单库新版本" />
                     <Border Width="1" Height="20" Background="{StaticResource LineBrush}" Margin="8,0,2,0"
                             VerticalAlignment="Center" />
                     <Button Classes="primary top" Content="导出…" Click="OnExportHandBook"
@@ -1446,6 +1458,12 @@
                                Foreground="{StaticResource MutedBrush}"
                                TextWrapping="Wrap" TextAlignment="Center" MaxWidth="340"
                                HorizontalAlignment="Center" />
+                    <!-- 取消入口（审计 P2-9）：选错文件不必等完，也不必强关——
+                         强关正是上面那句「处理期间请勿关闭窗口」想避免的事。 -->
+                    <Button Classes="ghost" Content="取消" Click="OnCancelBusy"
+                            IsEnabled="{Binding !CancelRequested}"
+                            HorizontalAlignment="Center"
+                            AutomationProperties.Name="取消当前操作" />
                     <TextBlock Text="处理期间请勿关闭窗口" FontFamily="{StaticResource MonoFont}"
                                FontSize="9" LetterSpacing="0.8"
                                Foreground="{StaticResource LineStrongBrush}"

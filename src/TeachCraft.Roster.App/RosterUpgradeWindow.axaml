@@ -1,0 +1,52 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:TeachCraft.Roster.App"
+        x:Class="TeachCraft.Roster.App.RosterUpgradeWindow"
+        x:DataType="app:RosterUpgradeViewModel"
+        Title="确认升级名单"
+        Width="860" Height="620"
+        MinWidth="700" MinHeight="480"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20,16" RowSpacing="10">
+
+    <StackPanel Grid.Row="0" Spacing="4">
+      <TextBlock Text="确认升级名单" Classes="section-title" FontSize="18" />
+      <TextBlock Text="{Binding Headline}" Classes="subhead" />
+      <TextBlock Text="{Binding SummaryText}" Classes="caption" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <TextBlock Grid.Row="1" Classes="helper" TextWrapping="Wrap"
+               Text="疑似匹配默认不合并：勾选「确认是同一个人」才会保留原有的座位 / 页码等对应关系；不勾选就按「移除 + 新增」处理。" />
+
+    <Border Grid.Row="2" Classes="panel" Padding="10">
+      <ListBox ItemsSource="{Binding Rows}">
+        <ListBox.ItemTemplate>
+          <DataTemplate x:DataType="app:RosterChangeRow">
+            <StackPanel Spacing="3" Margin="2,5">
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="{Binding KindText}" Classes="label" />
+                <TextBlock Text="{Binding OldText}" Classes="caption" />
+                <TextBlock Text="→" Classes="caption" />
+                <TextBlock Text="{Binding NewText}" Classes="caption" />
+              </StackPanel>
+              <TextBlock Text="{Binding DetailText}" Classes="caption" TextWrapping="Wrap" />
+              <CheckBox IsVisible="{Binding CanConfirm}" IsChecked="{Binding IsConfirmed}" Content="确认是同一个人" />
+              <TextBlock IsVisible="{Binding CanConfirm}" Text="{Binding ConfirmText}" Classes="caption" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+    </Border>
+
+    <Grid Grid.Row="3" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <TextBlock Grid.Column="0" Classes="helper" TextWrapping="Wrap" VerticalAlignment="Center" Text="{Binding StatusText}" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Classes="ghost" Content="保持原样" Click="OnCancel" IsCancel="True" />
+        <Button Classes="primary" Content="确认升级" Click="OnAccept" IsDefault="True" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

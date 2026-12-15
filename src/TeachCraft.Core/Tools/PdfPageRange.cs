@@ -6,6 +6,8 @@ public sealed class ToolboxException : Exception
 {
     public ToolboxException(string message) : base(message) { }
 
+    public ToolboxException(string message, Exception? inner) : base(message, inner) { }
+
     public string UserFacingMessage => Message;
 }
 

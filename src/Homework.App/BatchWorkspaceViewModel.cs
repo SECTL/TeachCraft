@@ -16,6 +16,7 @@ using Homework.Core.Persistence;
 using Homework.Core.Recognition;
 using Homework.Core.Roster;
 using SkiaSharp;
+using TeachCraft.Roster;
 using TeachCraft.Shared;
 
 namespace Homework.App;
@@ -35,6 +36,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     private readonly HomeworkUndoStack _undo = new();
     private readonly IFillInEngine _fillInEngine;
+    private readonly IRosterLibraryStore? _library;
+    private bool _canUpgradeRoster;
+    private string _rosterUpgradeHint = string.Empty;
     private List<PageItemViewModel> _allPages = [];
     private List<StudentRowViewModel> _allStudents = [];
     private PageThumbnailCache? _cache;
@@ -128,11 +132,21 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     /// </summary>
     private readonly SemaphoreSlim _liveUpdateGate = new(1, 1);
 
-    public BatchWorkspaceViewModel(HomeworkBatch batch, IFillInEngine? fillInEngine = null)
+    /// <summary>
+    /// <paramref name="library"/> 为 null 时完全不碰名单库（走查与测试就是这样）；
+    /// 传了才登记「辑册引用了哪份名单的哪一版」，并允许界面提示有新版可升级。
+    /// </summary>
+    public BatchWorkspaceViewModel(
+        HomeworkBatch batch,
+        IFillInEngine? fillInEngine = null,
+        IRosterLibraryStore? library = null)
     {
         Batch = batch;
         _fillInEngine = fillInEngine ?? new SkiaFillInEngine();
+        _library = library;
         Refresh();
+        ReportLink();
+        RefreshRosterLinkState();
     }
 
     public HomeworkBatch Batch { get; }
@@ -1498,6 +1512,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
         var gradedPages = Batch.Pages.Count(p => p.Grading is { Count: > 0 });
+        var previousLink = Batch.RosterLink;
         try
         {
             Batch.LoadRoster(result.Classes, result.Students);
@@ -1507,6 +1522,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             SetStatus(ErrorText.Describe(ex, "导入名单"));
             return;
         }
+
+        // 文件 / 共享名单导入的名单不再对应名单库里的任何一版：引用必须解除。
+        ClearLinkReference(previousLink);
+        NotifyLinkChanged();
+        RefreshRosterLinkState();
 
         // 学生 Id 全部换新，旧快照无法 Restore——清空撤销栈，不记假撤销。
         _undo.Clear();
@@ -1526,6 +1546,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
         var gradedPages = Batch.Pages.Count(p => p.Grading is { Count: > 0 });
+        var previousLink = Batch.RosterLink;
         try
         {
             Batch.LoadRoster(result.Classes, result.Students);
@@ -1536,6 +1557,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        // 粘贴导入的名单同样不再对应名单库里的任何一版：引用必须解除。
+        ClearLinkReference(previousLink);
+        NotifyLinkChanged();
+        RefreshRosterLinkState();
+
         _undo.Clear();
         _manualCoalescePageId = null;
         LastGradingSummary = null;
@@ -1543,6 +1569,237 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RaiseUndoRedo();
         SetStatus(PasteSummary(result.Students.Count, result.Classes.Count, result.Errors)
                   + " " + RosterReloadNotice(gradedPages));
+    }
+
+    // ----------------------------- 名单库 -----------------------------
+
+    /// <summary>本批次接的名单库；没接（走查 / 测试）时为 null，界面与视图模型都不碰名单库文件。</summary>
+    public IRosterLibraryStore? Library => _library;
+
+    /// <summary>当前名单引用的名单库版本；null 表示名单不是从名单库来的。</summary>
+    public RosterLink? RosterLink => Batch.RosterLink;
+
+    public bool HasRosterLink => Batch.RosterLink is not null;
+
+    public string RosterLinkSummary => Batch.RosterLink is null
+        ? string.Empty
+        : $"名单库「{Batch.RosterLink.RosterName}」第 {Batch.RosterLink.Revision} 版";
+
+    /// <summary>名单库里确实有比当前引用更新的版本，可以升级。</summary>
+    public bool CanUpgradeRoster => _canUpgradeRoster;
+
+    public string RosterUpgradeHint => _rosterUpgradeHint;
+
+    public bool HasRosterUpgradeHint => _rosterUpgradeHint.Length > 0;
+
+    /// <summary>
+    /// 套用名单库里的某个版本：名单整体换掉（与导入名单同一条路，清空匹配与撤销栈），
+    /// 并记下引用的是哪一版。名单库里的版本是空的时不改动任何东西——绝不悄悄把现有名单清空。
+    /// </summary>
+    public void ApplyLibraryRoster(RosterSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return;
+        }
+
+        if (snapshot.Entries.Count == 0)
+        {
+            SetStatus("名单库里这份名单是空的，没有套用。");
+            return;
+        }
+
+        RosterImportResult result;
+        try
+        {
+            result = HomeworkRosterLibrary.ToRosterImportResult(snapshot);
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "从名单库选择名单"));
+            return;
+        }
+
+        var previousLink = Batch.RosterLink;
+        var gradedPages = Batch.Pages.Count(p => p.Grading is { Count: > 0 });
+        try
+        {
+            Batch.LoadRoster(result.Classes, result.Students);
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "从名单库选择名单"));
+            return;
+        }
+
+        SetLink(snapshot.ToLink(), previousLink);
+
+        // 学生 Id 全部换新，旧快照无法 Restore——清空撤销栈，不记假撤销。
+        _undo.Clear();
+        _manualCoalescePageId = null;
+        LastGradingSummary = null;
+        Refresh();
+        RaiseUndoRedo();
+
+        var warnings = HomeworkRosterLibrary.DroppedFieldsWarning(snapshot.Entries) is { } dropped
+            ? new[] { dropped }
+            : Array.Empty<string>();
+        SetStatus($"已套用{RosterLinkSummary}。"
+                  + RosterSummary(result.Students.Count, result.Classes.Count, warnings, 0)
+                  + " " + RosterReloadNotice(gradedPages));
+    }
+
+    /// <summary>
+    /// 把当前名单存入名单库之后调用：名单本身不变，只把引用改到刚存下的那一版。
+    /// </summary>
+    public void LinkLibraryRoster(RosterSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return;
+        }
+
+        if (Batch.Students.Count == 0)
+        {
+            SetStatus("当前没有名单，没有可存入名单库的内容。");
+            return;
+        }
+
+        SetLink(snapshot.ToLink());
+        Refresh(); // 触发 ContentChanged：2 秒自动保存把引用写进本机归档。
+        SetStatus($"已存入名单库：「{snapshot.Name}」第 {snapshot.Revision} 版。");
+    }
+
+    /// <summary>
+    /// 套用老师确认过的升级方案：延续的学生保留原有身份（页匹配还在），移除的连同页匹配一起删掉，新增的补进来。
+    /// 方案不完整（没覆盖到每一位学生）时整份拒绝，当前名单保持原样。
+    /// </summary>
+    public void ApplyRosterUpgrade(RosterSnapshot target, RosterUpgradePlan plan)
+    {
+        ArgumentNullException.ThrowIfNull(target);
+        ArgumentNullException.ThrowIfNull(plan);
+
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能修改。");
+            return;
+        }
+
+        if (Batch.RosterLink is not { } link || !link.IsSameRoster(target.RosterId))
+        {
+            SetStatus("当前名单不是从名单库的这份名单来的，没有升级。");
+            return;
+        }
+
+        int unmatched;
+        try
+        {
+            unmatched = Batch.ApplyRosterUpgrade(target, plan);
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "升级名单"));
+            return;
+        }
+
+        // 被移除的学生已不存在，旧快照里的学生 Id Restore 必然拒绝——清空撤销栈，不记假撤销。
+        _undo.Clear();
+        _manualCoalescePageId = null;
+        LastGradingSummary = null;
+        SetLink(target.ToLink());
+        Refresh();
+        RaiseUndoRedo();
+
+        var tail = unmatched > 0
+            ? $" 有 {unmatched} 页因学生被移除而失去匹配，请重新匹配。"
+            : string.Empty;
+        SetStatus($"已升级到第 {target.Revision} 版：{plan.Describe()}。{tail}".TrimEnd());
+    }
+
+    /// <summary>
+    /// 重新看一眼名单库：有没有更新的版本、这份名单还在不在。只读，不写任何文件。
+    /// </summary>
+    public void RefreshRosterLinkState()
+    {
+        var hint = string.Empty;
+        var canUpgrade = false;
+
+        if (_library is not null && Batch.RosterLink is { } link)
+        {
+            try
+            {
+                if (_library.IsMissing(link))
+                {
+                    hint = "名单库里已经没有这份名单；当前名单不受影响，只是不能再升级。";
+                }
+                else if (_library.HasNewerRevision(link))
+                {
+                    canUpgrade = true;
+                    hint = "名单库里有更新的版本，可以升级。";
+                }
+            }
+            catch (Exception)
+            {
+                // 读名单库失败不影响当前名单：不给提示，也不假装能升级。
+                hint = string.Empty;
+                canUpgrade = false;
+            }
+        }
+
+        if (!string.Equals(_rosterUpgradeHint, hint, StringComparison.Ordinal))
+        {
+            _rosterUpgradeHint = hint;
+            OnPropertyChanged(nameof(RosterUpgradeHint));
+            OnPropertyChanged(nameof(HasRosterUpgradeHint));
+        }
+
+        if (_canUpgradeRoster != canUpgrade)
+        {
+            _canUpgradeRoster = canUpgrade;
+            OnPropertyChanged(nameof(CanUpgradeRoster));
+        }
+    }
+
+    private void SetLink(RosterLink? link, RosterLink? previous = null)
+    {
+        previous ??= Batch.RosterLink;
+        Batch.SetRosterLink(link);
+
+        if (_library is not null)
+        {
+            if (previous is not null && (link is null || !previous.IsSameRoster(link.RosterId)))
+                _library.ClearReference(HomeworkRosterLibrary.AppKey, previous.RosterId);
+            if (link is not null)
+                _library.ReportReference(link, HomeworkRosterLibrary.AppKey);
+        }
+
+        NotifyLinkChanged();
+        RefreshRosterLinkState();
+    }
+
+    private void ReportLink()
+    {
+        if (_library is not null && Batch.RosterLink is { } link)
+            _library.ReportReference(link, HomeworkRosterLibrary.AppKey);
+    }
+
+    private void ClearLinkReference(RosterLink? previous)
+    {
+        if (_library is not null && previous is not null)
+            _library.ClearReference(HomeworkRosterLibrary.AppKey, previous.RosterId);
+    }
+
+    private void NotifyLinkChanged()
+    {
+        OnPropertyChanged(nameof(RosterLink));
+        OnPropertyChanged(nameof(HasRosterLink));
+        OnPropertyChanged(nameof(RosterLinkSummary));
     }
 
     // ----------------------------- 导入页 -----------------------------
@@ -3957,6 +4214,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             SetStatus("已自动同步本机最新归档变更。");
         }
+
+        // 外部归档可能换了名单库引用：重新登记并刷新升级提示（只读名单库，不写任何文件）。
+        ReportLink();
+        NotifyLinkChanged();
+        RefreshRosterLinkState();
     }
 
     private void ApplyExternalSignalTelemetry(ExternalBatchSyncSignal signal)

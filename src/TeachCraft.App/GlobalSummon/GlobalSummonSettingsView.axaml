@@ -1,0 +1,88 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TeachCraft.App.GlobalSummon"
+             x:DataType="vm:GlobalSummonSettingsViewModel"
+             x:Class="TeachCraft.App.GlobalSummon.GlobalSummonSettingsView">
+    <UserControl.Styles>
+        <Style Selector="TextBlock.status">
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+        <Style Selector="TextBlock.status.error">
+            <Setter Property="Foreground" Value="{StaticResource SealBrush}" />
+        </Style>
+    </UserControl.Styles>
+
+    <Border Classes="card" Padding="20,18" CornerRadius="10">
+        <StackPanel Spacing="14">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Text="快捷键全局唤起" Classes="settings-row-title" />
+                    <TextBlock Text="{Binding PlatformNote}" Classes="settings-row-desc" />
+                </StackPanel>
+
+                <Border Grid.Column="1" VerticalAlignment="Center"
+                        Background="{StaticResource PaperDeepBrush}"
+                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                        CornerRadius="5" Padding="9,4">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                 Fill="{StaticResource MossBrush}"
+                                 IsVisible="{Binding IsEnabled}" />
+                        <Ellipse Width="6" Height="6" VerticalAlignment="Center"
+                                 Fill="{StaticResource MutedBrush}"
+                                 IsVisible="{Binding !IsEnabled}" />
+                        <TextBlock Text="已启用" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                   Foreground="{StaticResource MossBrush}" VerticalAlignment="Center"
+                                   IsVisible="{Binding IsEnabled}" />
+                        <TextBlock Text="默认关闭" FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                   Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                   IsVisible="{Binding !IsEnabled}" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+
+            <Border Height="1" Background="{StaticResource LineBrush}" />
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="组合键" Classes="settings-kv-key" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                    <TextBox Grid.Column="0" Text="{Binding GestureText, Mode=TwoWay}"
+                             IsEnabled="{Binding CanEdit}"
+                             FontFamily="{StaticResource MonoFont}"
+                             FontSize="12.5" Height="36" MinHeight="36"
+                             Padding="11,0"
+                             VerticalContentAlignment="Center"
+                             AutomationProperties.Name="全局唤起组合键" />
+                    <Button Grid.Column="1" Classes="ghost" Content="用建议组合键"
+                            FontSize="12" Height="36" Padding="13,6"
+                            VerticalContentAlignment="Center"
+                            Click="OnSuggestedClick"
+                            AutomationProperties.Name="填入建议组合键" />
+                </Grid>
+                <TextBlock Text="建议值只是起点，可以改成任何带修饰键的组合（Ctrl / Shift / Alt / Win）。"
+                           Classes="settings-row-desc" />
+            </StackPanel>
+
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="14">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Classes="primary" Content="启用" FontSize="12" Padding="15,7"
+                            Click="OnEnableClick" IsEnabled="{Binding CanEdit}"
+                            AutomationProperties.Name="启用全局唤起" />
+                    <Button Classes="ghost" Content="关闭" FontSize="12" Padding="15,7"
+                            Click="OnDisableClick"
+                            AutomationProperties.Name="关闭全局唤起" />
+                </StackPanel>
+
+                <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="12"
+                           TextWrapping="Wrap" VerticalAlignment="Center"
+                           IsVisible="{Binding ShowSeparateStatusText}"
+                           Classes="status" Classes.error="{Binding StatusIsError}" />
+            </Grid>
+
+            <Border Height="1" Background="{StaticResource LineBrush}" />
+
+            <TextBlock Text="只在知微运行时生效：应用完全退出后不保留后台进程，也不新增开机启动、托盘常驻或隐藏服务。"
+                       FontSize="11.5" LineHeight="18" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap" />
+        </StackPanel>
+    </Border>
+</UserControl>

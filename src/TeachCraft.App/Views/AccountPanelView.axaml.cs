@@ -11,6 +11,24 @@ namespace TeachCraft.App.Views;
 /// </summary>
 public partial class AccountPanelView : UserControl
 {
+    private bool _isEmbeddedInSettings;
+
+    /// <summary>
+    /// 嵌进设置中心时收起抽屉时代的外壳（眉头关闭钮与大标题）：
+    /// 设置页自己提供普通页面标题与「返回工作台」，这里再放一套就成营销式大标题了。
+    /// 独立账号窗口仍保留外壳（默认 false），所以两处共用同一份业务逻辑、只差外观。
+    /// </summary>
+    public bool IsEmbeddedInSettings
+    {
+        get => _isEmbeddedInSettings;
+        set
+        {
+            _isEmbeddedInSettings = value;
+            DrawerChrome.IsVisible = !value;
+            DrawerTitle.IsVisible = !value;
+        }
+    }
+
     public event EventHandler? CloseRequested;
     public event EventHandler? SignInRequested;
     public event EventHandler? SignOutRequested;

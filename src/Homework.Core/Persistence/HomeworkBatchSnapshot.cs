@@ -1,6 +1,7 @@
 using Homework.Core.Grading;
 using Homework.Core.Models;
 using Homework.Core.Recognition;
+using TeachCraft.Roster;
 
 namespace Homework.Core.Persistence;
 
@@ -43,7 +44,20 @@ public sealed record HomeworkBatchSnapshot(
     DateTimeOffset UpdatedAt,
     IReadOnlyList<HomeworkClass> Classes,
     IReadOnlyList<HomeworkStudent> Students,
-    IReadOnlyList<HomeworkPageSnapshot> Pages)
+    IReadOnlyList<HomeworkPageSnapshot> Pages,
+    /// <summary>
+    /// 归档版本号：每次落盘在**读到的磁盘版本**上加一。存储层只接受「磁盘版本 + 1」的写入，
+    /// 别的进程（或本进程里另一份内存副本）在中间写过就拒绝——盲写会把对方刚写进去的
+    /// AI 匹配 / 批改结果或老师的手工改动整份盖掉（审计 P1-1）。
+    /// 旧格式归档没有这个字段，读出来是 0，第一次写入写成 1。
+    /// </summary>
+    long Revision = 0,
+    /// <summary>
+    /// 本批次名单引用的名单库版本；null 表示名单不是从名单库来的。
+    /// 只记「哪一份、哪一版」：名单库之后怎么改，这份名单都不会跟着变。
+    /// 旧格式归档没有这个字段，读出来是 null；坏掉的引用由 <see cref="HomeworkBatch.Restore"/> 丢掉，不拒绝整份归档。
+    /// </summary>
+    RosterLink? RosterLink = null)
 {
     public const int CurrentFormatVersion = 1;
 }

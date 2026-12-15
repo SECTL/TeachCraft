@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -13,8 +14,12 @@ using Avalonia.Media.Imaging;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using TeachCraft.App.Cloud;
+using TeachCraft.App.CommandPalette;
+using TeachCraft.App.CommandPalette.Core;
 using TeachCraft.App.ControlCenter;
 using TeachCraft.App.Controls;
+using TeachCraft.App.GlobalSummon;
+using TeachCraft.App.Output;
 using TeachCraft.App.Security;
 using TeachCraft.App.ViewModels;
 using TeachCraft.App.Views;
@@ -147,6 +152,69 @@ public partial class App : Application
             var window = new MainWindow { DataContext = viewModel };
             desktop.MainWindow = window;
 
+            // 应用级窗口协调器：内嵌面板与全局唤起框共用同一批真实入口与同一份最近使用记录。
+            ICommandPaletteUsageStore paletteUsageStore = isWalkthrough
+                ? new InMemoryCommandPaletteUsageStore()
+                : new CommandPaletteUsageFileStore();
+            var coordinator = new AppWindowCoordinator(window, viewModel, paletteUsageStore);
+            window.AttachCommandPaletteCoordinator(coordinator);
+
+            // 全局唤起：默认关闭，热键只在知微进程还活着时存在；
+            // 走查通道一律不注册系统热键、不写本机设置。
+            IGlobalSummonSettingsStore summonSettingsStore = isWalkthrough
+                ? new InMemoryGlobalSummonSettingsStore()
+                : new FileGlobalSummonSettingsStore();
+            var summonController = new GlobalSummonController(
+                GlobalShortcutServiceFactory.Create(isWalkthrough),
+                summonSettingsStore,
+                new MainWindowGlobalSummonGuardSource(window, viewModel, securityRuntime.Service),
+                GlobalSummonFocusTrackerFactory.Create());
+            var summonViewModel = new GlobalSummonViewModel(
+                new CommandPaletteIndex(CommandPaletteProviders.CreateDefault(), coordinator),
+                coordinator,
+                paletteUsageStore);
+            var summonWindow = new GlobalSummonWindow(summonViewModel);
+
+            summonViewModel.Closed += (_, e) => summonController.NotifyClosed(e.CommandTookFocus);
+            summonController.ShortcutPressed += (_, _) =>
+                Dispatcher.UIThread.Post(() => summonController.RequestSummon());
+            summonController.SummonRequested += (_, request) =>
+                Dispatcher.UIThread.Post(() => summonWindow.ShowForSummon(request));
+
+            // 守卫变化（进入只读锁定 / 打开引导 / 弹出隐私浮层）时，已经开着的悬浮框必须立刻让位。
+            void OnSummonGuardChanged(object? sender, PropertyChangedEventArgs e)
+            {
+                if (e.PropertyName is not (nameof(OobeViewModel.IsOpen)
+                    or nameof(SecurityViewModel.IsLocked)
+                    or nameof(MainViewModel.IsPrivacyPopoverOpen)))
+                    return;
+                if (!summonViewModel.IsOpen) return;
+                Dispatcher.UIThread.Post(() => summonViewModel.Close(commandTookFocus: false));
+            }
+
+            viewModel.Oobe.PropertyChanged += OnSummonGuardChanged;
+            viewModel.SecurityPanel.PropertyChanged += OnSummonGuardChanged;
+            viewModel.PropertyChanged += OnSummonGuardChanged;
+            if (securityRuntime.Service is { } summonLockService)
+            {
+                summonLockService.StateChanged += (_, _) => Dispatcher.UIThread.Post(() =>
+                {
+                    if (summonViewModel.IsOpen) summonViewModel.Close(commandTookFocus: false);
+                });
+            }
+
+            window.AttachGlobalSummon(summonController);
+            desktop.ShutdownRequested += (_, _) =>
+            {
+                summonController.Dispose();
+                if (summonWindow.IsVisible) summonWindow.Hide();
+            };
+
+            // 按设置恢复。注册失败时把原因摆到状态栏：绝不静默降级成「已启用」。
+            var summonRestored = summonController.RestoreFromSettings();
+            if (summonController.Settings.Enabled && !summonRestored.Succeeded)
+                viewModel.SetStatus(summonRestored.Message, true);
+
             if (!isWalkthrough && securityRuntime.Service is { } lockService)
             {
                 var lockCoordinator = new WorkspaceLockCoordinator(desktop, lockService);
@@ -194,6 +262,10 @@ public partial class App : Application
                 try { new UpdateDownloader(SharedHandlers.Default).CleanupStaleParts(); }
                 catch (Exception) { /* 清理失败不该拦住启动 */ }
 
+                // 上次被强杀 / 断电留下的输出暂存区：能证明安全的自动清掉，判断不了的只报告。
+                // 纯本机文件操作，不联网；走查通道不碰开发者真实的本机状态。
+                StartupOutputRecovery.Run(viewModel);
+
                 // 上一次绿色版自替换的结果。失败时用户刚经历「程序关了又开回来还是旧的」，
                 // 不说清楚他会以为更新没生效，反复点。
                 var portableOutcome = ReportLastPortableReplace(viewModel);
@@ -217,7 +289,8 @@ public partial class App : Application
                 }
             }
 
-            if (!CaptureGradeStripIfRequested(desktop) && !CaptureSeatGridIfRequested(desktop) &&
+            if (!CaptureGlobalSummonIfRequested(desktop, summonWindow, summonViewModel, summonController) &&
+                !CaptureGradeStripIfRequested(desktop) && !CaptureSeatGridIfRequested(desktop) &&
                 !CaptureClassBlockIfRequested(desktop) && !CaptureGradeWeaveIfRequested(desktop) &&
                 !CaptureGradeWeaveTimetableIfRequested(desktop) &&
                 !CaptureGradeWeaveAssignmentIfRequested(desktop) &&
@@ -226,12 +299,18 @@ public partial class App : Application
                 !CaptureGradeWeaveExportIfRequested(desktop) &&
                 !CaptureMeetRosterIfRequested(desktop) &&
                 !CaptureSeatGridCloudIfRequested(desktop) &&
+                !CaptureFormLedgerIfRequested(desktop) &&
+                !CaptureRosterLibraryIfRequested(desktop) &&
+                !CaptureAgentIfRequested(desktop) &&
+                !CaptureAgentOpenIfRequested(desktop, window) &&
+                !CaptureAgentSettingsIfRequested(desktop) &&
                 !CaptureHomeworkRosterIfRequested(desktop) &&
                 !CaptureChangelogIfRequested(desktop) &&
                 !RunSliderBenchIfRequested(desktop) &&
                 !RunPerfBenchIfRequested(desktop) &&
                 !ShowGradeWeaveDemoIfRequested(desktop) &&
-                !ShowSeatGridDemoIfRequested(desktop))
+                !ShowSeatGridDemoIfRequested(desktop) &&
+                !CaptureSettingsIfRequested(desktop, window))
                 CaptureIfRequested(desktop, window);
         }
 
@@ -279,6 +358,666 @@ public partial class App : Application
         });
 
         return true;
+    }
+
+    /// <summary>
+    /// 设计走查：打开「制式」并按可选的模板与合成名单渲染，输出截图与状态串。
+    /// 走查一律注入内存工作区——一次截图也不能写进开发者本机的 %LOCALAPPDATA%。
+    /// </summary>
+    private static bool CaptureFormLedgerIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--formledger-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var widthIndex = Array.IndexOf(args, "--width");
+        var width = widthIndex >= 0 && widthIndex + 1 < args.Length
+            && double.TryParse(args[widthIndex + 1], out var parsedWidth)
+            ? parsedWidth : 1440;
+        var heightIndex = Array.IndexOf(args, "--height");
+        var height = heightIndex >= 0 && heightIndex + 1 < args.Length
+            && double.TryParse(args[heightIndex + 1], out var parsedHeight)
+            ? parsedHeight : 920;
+        var templateIndex = Array.IndexOf(args, "--formledger-template");
+        var templateId = templateIndex >= 0 && templateIndex + 1 < args.Length ? args[templateIndex + 1] : null;
+        var withDemoRoster = args.Contains("--formledger-demo");
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+                var viewModel = new FormLedger.App.FormLedgerViewModel(
+                    new FormLedger.Core.Persistence.InMemoryFormWorkspaceStore());
+                var window = new FormLedger.App.FormLedgerWindow(viewModel) { Width = width, Height = height };
+                window.Show();
+                await Task.Delay(300);
+
+                if (withDemoRoster)
+                {
+                    // 合成班级与姓名（FormLedgerDemo），不含任何真实学生信息。
+                    viewModel.ApplyRoster(new FormLedger.Core.Roster.FormRosterImportResult(
+                        FormLedger.App.FormLedgerDemo.CreateRoster(), Array.Empty<string>()));
+                }
+
+                if (FormLedger.Core.Templates.FormTemplateCatalog.Find(templateId) is { } template)
+                    viewModel.SelectedTemplate = template;
+
+                // --formledger-span <n>：指定展开列数，用来给「宽表按列拆页」取证。
+                var spanIndex = Array.IndexOf(args, "--formledger-span");
+                if (spanIndex >= 0 && spanIndex + 1 < args.Length
+                    && int.TryParse(args[spanIndex + 1], out var spanCount))
+                    viewModel.SpanCount = spanCount;
+
+                // 预览由窗口的防抖定时器出图：等它跑完再截，不自己抢着渲染。
+                await Task.Delay(900);
+                window.UpdateLayout();
+                window.CaptureTo(target);
+                File.WriteAllText(target + ".state.txt", window.DescribeState());
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+
+        return true;
+    }
+
+    /// <summary>
+    /// 设计走查：打开本机班级名单库并截图。
+    /// 一律注入内存名单库与合成名单，绝不读写开发者本机的 %LOCALAPPDATA%\TeachCraft\Rosters。
+    /// </summary>
+    private static bool CaptureRosterLibraryIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--roster-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var widthIndex = Array.IndexOf(args, "--width");
+        var width = widthIndex >= 0 && widthIndex + 1 < args.Length
+            && double.TryParse(args[widthIndex + 1], out var parsedWidth)
+            ? parsedWidth : 1180;
+        var heightIndex = Array.IndexOf(args, "--height");
+        var height = heightIndex >= 0 && heightIndex + 1 < args.Length
+            && double.TryParse(args[heightIndex + 1], out var parsedHeight)
+            ? parsedHeight : 760;
+        var withDemo = args.Contains("--roster-demo");
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+                var store = TeachCraft.Roster.RosterLibrary.UseInMemory();
+                if (withDemo)
+                {
+                    // 合成班级与姓名（八年级1班 40 人），不含任何真实学生信息。
+                    var entries = new List<TeachCraft.Roster.RosterEntry>();
+                    for (var number = 1; number <= 40; number++)
+                    {
+                        entries.Add(new TeachCraft.Roster.RosterEntry(
+                            $"示例学生{number:00}",
+                            number.ToString("D4"),
+                            number % 2 == 0 ? "女" : "男"));
+                    }
+
+                    var created = store.Create("八年级1班", "八年级1班", entries, "走查注入");
+                    if (created.Ok && created.Snapshot is not null)
+                    {
+                        // 第二版只改一个名字：给版本历史与差异确认取证。
+                        var renamed = entries.ToArray();
+                        renamed[0] = renamed[0] with { Name = "苏晚晴" };
+                        store.Update(created.Snapshot.RosterId, 1, "八年级1班", "八年级1班", renamed, "改了一个名字");
+                    }
+                }
+
+                var window = new TeachCraft.Roster.App.RosterLibraryWindow(store) { Width = width, Height = height };
+                window.Show();
+                await Task.Delay(400);
+
+                if (withDemo && window.DataContext is TeachCraft.Roster.App.RosterLibraryViewModel viewModel)
+                {
+                    viewModel.CompareSelectedWithPrevious();
+                }
+
+                window.UpdateLayout();
+                window.CaptureTo(target);
+                File.WriteAllText(target + ".state.txt", window.DescribeState());
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+
+        return true;
+    }
+
+    /// <summary>
+    /// 设计走查：打开主界面「知微 Agent」本机工作台并截图。
+    /// 一律注入内存工作区与合成会话 / 记忆 / 任务，绝不写开发者本机的 %LOCALAPPDATA%。
+    /// </summary>
+    private static bool CaptureAgentIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--agent-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var widthIndex = Array.IndexOf(args, "--width");
+        var width = widthIndex >= 0 && widthIndex + 1 < args.Length
+            && double.TryParse(args[widthIndex + 1], out var parsedWidth)
+            ? parsedWidth : 1320;
+        var heightIndex = Array.IndexOf(args, "--height");
+        var height = heightIndex >= 0 && heightIndex + 1 < args.Length
+            && double.TryParse(args[heightIndex + 1], out var parsedHeight)
+            ? parsedHeight : 880;
+        var withDemo = args.Contains("--agent-demo");
+        var withWorkflow = args.Contains("--agent-workflow");
+        var withInvalidWorkflow = args.Contains("--agent-workflow-invalid");
+        var openedApps = new List<string>();
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+                var store = new TeachCraft.Core.Agent.InMemoryAgentWorkspaceStore();
+                TeachCraft.Core.Agent.InMemoryAgentModelSettingsStore? demoModelStore = null;
+                TeachCraft.Core.Agent.InMemoryAgentSecretStore? demoSecretStore = null;
+                TeachCraft.Core.Agent.InMemoryAgentModelHubStore? demoHubStore = null;
+                TeachCraft.Core.Agent.InMemoryAgentProfileSecretStore? demoProfileSecrets = null;
+                TeachCraft.Core.Agent.IAgentModelClient? demoClient = null;
+                var withStreamDemo = args.Contains("--agent-stream-demo");
+                var streamGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                if (args.Contains("--agent-hub-demo") || args.Contains("--agent-flyout") || withStreamDemo)
+                {
+                    (demoModelStore, demoSecretStore, demoHubStore, demoProfileSecrets) = BuildDemoModelHubStores();
+                    demoClient = withStreamDemo
+                        ? new DemoStreamingAgentClient(streamGate)
+                        : new StubAgentModelClient();
+                }
+
+                var viewModel = new TeachCraft.App.Agent.AgentViewModel(
+                    store,
+                    openApp: key =>
+                    {
+                        openedApps.Add(key);
+                        return null;
+                    },
+                    modelSettingsStore: demoModelStore,
+                    secretStore: demoSecretStore,
+                    modelClient: demoClient,
+                    modelHubStore: demoHubStore,
+                    profileSecretStore: demoProfileSecrets);
+                var window = new TeachCraft.App.Agent.AgentWindow(viewModel) { Width = width, Height = height };
+                window.Show();
+                await Task.Delay(300);
+
+                if (withDemo)
+                {
+                    // 合成内容：只用于走查与测试，不含任何真实师生信息。
+                    viewModel.NewMemoryText = "周三下午不排公开课";
+                    viewModel.NewMemoryTagsText = "安排, 课表";
+                    viewModel.NewMemoryPinned = true;
+                    viewModel.AddMemory();
+
+                    viewModel.NewMemoryText = "成绩条导出前先核对考试名称";
+                    viewModel.NewMemoryTagsText = "分晓";
+                    viewModel.AddMemory();
+
+                    viewModel.NewTaskText = "整理八年级月考成绩";
+                    viewModel.AddTask();
+                    viewModel.NewTaskText = "打印下周座位表";
+                    viewModel.AddTask();
+
+                    // 先铺好记忆与任务，再重开一轮会话，让问候语里的数字与画面一致。
+                    viewModel.ClearActiveSession();
+
+                    viewModel.Input = "/记住 期末前把作业归档按班级分开 #辑册";
+                    viewModel.Send();
+                    viewModel.Input = "/总结";
+                    viewModel.Send();
+                }
+
+                // 流程走查：一条已运行（带运行状态与撤销入口），一条校验不过（预览如实标红、不会执行）。
+                if (withWorkflow || withInvalidWorkflow)
+                {
+                    viewModel.Input = "/流程 新建 备课收尾：记住 期末归档要求 → 新建任务 打印座位表 → 打开 归位 → 完成 座位表";
+                    viewModel.Send();
+                    viewModel.Input = "/流程 新建 周一晨会：新建任务 打印本周课表 → 打开 时序";
+                    viewModel.Send();
+
+                    if (withWorkflow)
+                    {
+                        viewModel.Input = "/流程 运行 备课收尾";
+                        viewModel.Send();
+                    }
+                    else
+                    {
+                        viewModel.Input = "/流程 新建 缺一步：记住 归档要求 → 打开 归位 → 完成 不存在的任务";
+                        viewModel.Send();
+                        viewModel.Input = "/流程 运行 缺一步";
+                        viewModel.Send();
+                    }
+
+                    var rowToExpand = withInvalidWorkflow
+                        ? viewModel.Workflows.FirstOrDefault(row => row.Name == "缺一步")
+                        : viewModel.Workflows.FirstOrDefault();
+                    if (rowToExpand is not null) viewModel.ToggleWorkflowPreview(rowToExpand);
+                }
+
+                if (args.Contains("--agent-composer"))
+                    viewModel.ToggleMemoryComposer();
+                if (args.Contains("--agent-rename"))
+                    viewModel.BeginRenameSession();
+
+                var memorySearchIndex = Array.IndexOf(args, "--agent-memory-search");
+                if (memorySearchIndex >= 0 && memorySearchIndex + 1 < args.Length)
+                    viewModel.MemorySearch = args[memorySearchIndex + 1];
+
+                var tabIndex = Array.IndexOf(args, "--agent-tab");
+                if (tabIndex >= 0 && tabIndex + 1 < args.Length)
+                {
+                    var tab = args[tabIndex + 1].ToLowerInvariant() switch
+                    {
+                        "tasks" => TeachCraft.App.Agent.AgentInspectorTab.Tasks,
+                        "workflows" => TeachCraft.App.Agent.AgentInspectorTab.Workflows,
+                        _ => TeachCraft.App.Agent.AgentInspectorTab.Memories,
+                    };
+                    viewModel.SelectInspectorTab(tab);
+                }
+
+                if (args.Contains("--agent-no-sidebar"))
+                    viewModel.IsSidebarOpen = false;
+                if (args.Contains("--agent-no-inspector"))
+                    viewModel.IsInspectorOpen = false;
+
+                if (args.Contains("--agent-flyout"))
+                {
+                    await Task.Delay(300);
+                    var hoverFlyout = args.Contains("--agent-flyout-hover");
+                    window.OpenModelSwitcherFlyoutForAudit(hoverFirstModel: hoverFlyout);
+                    await Task.Delay(400);
+                    window.CaptureFlyoutTo(target + ".flyout.png");
+                }
+
+                if (withStreamDemo)
+                {
+                    // 1) 建一个归档历史会话，演示左栏会话切换/归档/已归档恢复抽屉；
+                    viewModel.Input = "/记住 上学期物理实验器材清点表";
+                    viewModel.Send();
+                    var archivedTarget = viewModel.Sessions[0];
+                    viewModel.ArchiveSession(archivedTarget);
+
+                    // 2) 第一条带多步工具调用的完成消息（展开一条工具入参/回执，展示工具详细显示）；
+                    viewModel.Input = "帮我记住周三下午教研会，并建两项准备任务";
+                    await viewModel.SendAsync();
+                    if (viewModel.Turns.LastOrDefault() is { HasThinkingSteps: true } finishedTurn)
+                    {
+                        finishedTurn.IsThinkingExpanded = true;
+                        var firstTool = finishedTurn.ThinkingSteps.FirstOrDefault(s => s.IsTool);
+                        firstTool?.ToggleDetails();
+                    }
+                    await Task.Delay(350);
+
+                    // 3) 发起第二条正在流式渐变输出的对话，截下流式正文渐现尾迹与呼吸状态点。
+                    viewModel.Input = "再整理一下接下来的教务准备节奏";
+                    var pending = viewModel.SendAsync();
+                    await Task.Delay(550);
+                    window.UpdateLayout();
+                    window.ScrollConversationToEndForAudit();
+                    await Task.Delay(150);
+                    window.UpdateLayout();
+                    window.CaptureTo(target);
+                    File.WriteAllText(
+                        target + ".state.txt",
+                        $"{window.DescribeState()}; isBusy={viewModel.IsBusy}; archived={viewModel.ArchivedCount}; opened=[{string.Join(",", openedApps)}]");
+                    streamGate.TrySetResult();
+                    await pending;
+                    window.Close();
+                    return;
+                }
+
+                await Task.Delay(700);
+                window.UpdateLayout();
+                window.CaptureTo(target);
+                File.WriteAllText(
+                    target + ".state.txt",
+                    $"{window.DescribeState()}; opened=[{string.Join(",", openedApps)}]");
+                if (args.Contains("--agent-interact"))
+                    File.WriteAllText(target + ".interact.txt", window.RunInteractionProbe());
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+
+        return true;
+    }
+
+    private static (
+        TeachCraft.Core.Agent.InMemoryAgentModelSettingsStore ModelSettings,
+        TeachCraft.Core.Agent.InMemoryAgentSecretStore SecretStore,
+        TeachCraft.Core.Agent.InMemoryAgentModelHubStore HubStore,
+        TeachCraft.Core.Agent.InMemoryAgentProfileSecretStore ProfileSecrets)
+        BuildDemoModelHubStores()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var deepSeek = new TeachCraft.Core.Agent.AgentProviderProfile(
+            Id: Guid.NewGuid(),
+            Name: "DeepSeek",
+            PresetKey: "deepseek",
+            BaseUrl: "https://api.deepseek.invalid/v1",
+            Models:
+            [
+                new TeachCraft.Core.Agent.AgentConfiguredModel("deepseek-chat", Note: "主力对话模型", ReasoningEffort: "medium", ContextLengthTokens: 256_000),
+                new TeachCraft.Core.Agent.AgentConfiguredModel("deepseek-reasoner", Note: "复杂排课推理", ReasoningEffort: "high", ContextLengthTokens: 512_000),
+                new TeachCraft.Core.Agent.AgentConfiguredModel("deepseek-coder", Note: "子代理轻量并行", ReasoningEffort: "low", ContextLengthTokens: 128_000),
+            ],
+            ActiveModel: "deepseek-chat",
+            SubagentModel: "deepseek-coder",
+            TimeoutSeconds: 60,
+            UpdatedAt: now).Normalized();
+
+        var openAi = new TeachCraft.Core.Agent.AgentProviderProfile(
+            Id: Guid.NewGuid(),
+            Name: "OpenAI 兼容网关",
+            PresetKey: "openai",
+            BaseUrl: "https://gateway.teachcraft.invalid/v1",
+            Models:
+            [
+                new TeachCraft.Core.Agent.AgentConfiguredModel("gpt-4o", Note: "通用主力"),
+                new TeachCraft.Core.Agent.AgentConfiguredModel("gpt-4o-mini", Note: "子代理低延迟"),
+            ],
+            ActiveModel: "gpt-4o",
+            SubagentModel: "gpt-4o-mini",
+            TimeoutSeconds: 60,
+            UpdatedAt: now).Normalized();
+
+        var ollama = new TeachCraft.Core.Agent.AgentProviderProfile(
+            Id: Guid.NewGuid(),
+            Name: "Ollama 本机模型",
+            PresetKey: "ollama",
+            BaseUrl: "http://127.0.0.1:11434/v1",
+            Models:
+            [
+                new TeachCraft.Core.Agent.AgentConfiguredModel("qwen2.5:14b", Note: "本机主力"),
+                new TeachCraft.Core.Agent.AgentConfiguredModel("qwen2.5:7b", Note: "本机子代理"),
+            ],
+            ActiveModel: "qwen2.5:14b",
+            SubagentModel: string.Empty,
+            TimeoutSeconds: 90,
+            UpdatedAt: now).Normalized();
+
+        var hub = new TeachCraft.Core.Agent.AgentModelHubConfig(
+            TeachCraft.Core.Agent.AgentModelHubConfig.CurrentSchemaVersion,
+            Enabled: true,
+            SendContext: true,
+            ActiveProfileId: deepSeek.Id,
+            Profiles: [deepSeek, openAi, ollama],
+            SubagentConcurrencyLimit: 4,
+            ContextTurnLimit: 12,
+            Temperature: 0.35,
+            SystemPromptAppendix: "面向中国中小学教师日常教务场景，先给出步骤结论再说明依据。");
+
+        var secrets = new TeachCraft.Core.Agent.InMemoryAgentProfileSecretStore();
+        secrets.Save(deepSeek.Id, "demo-ds-key-01");
+        secrets.Save(openAi.Id, "demo-oa-key-02");
+
+        return (
+            new TeachCraft.Core.Agent.InMemoryAgentModelSettingsStore(hub.ToLegacySettings()),
+            new TeachCraft.Core.Agent.InMemoryAgentSecretStore("demo-ds-key-01"),
+            new TeachCraft.Core.Agent.InMemoryAgentModelHubStore(hub),
+            secrets);
+    }
+
+    /// <summary>
+    /// 设计走查：从主窗口走一次真实入口 `EnsureAgentWindowOpen`，证明磁贴接线可用。
+    /// 注入内存工作区，不写开发者本机。
+    /// </summary>
+    private static bool CaptureAgentOpenIfRequested(
+        IClassicDesktopStyleApplicationLifetime desktop,
+        MainWindow window)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--agent-open-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await Task.Delay(700);
+
+                var viewModel = new TeachCraft.App.Agent.AgentViewModel(
+                    new TeachCraft.Core.Agent.InMemoryAgentWorkspaceStore());
+                var agentWindow = window.EnsureAgentWindowOpen(viewModel);
+                agentWindow.Width = 1320;
+                agentWindow.Height = 880;
+
+                await Task.Delay(700);
+                agentWindow.UpdateLayout();
+                agentWindow.CaptureTo(target);
+                File.WriteAllText(target + ".state.txt", agentWindow.DescribeState());
+                agentWindow.Close();
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+
+        return true;
+    }
+
+    /// <summary>
+    /// 设计走查：打开「知微 Agent」设置对话框并截图。
+    /// 一律注入内存工作区、内存模型设置、内存密钥与假模型客户端——不碰开发者本机的
+    /// %LOCALAPPDATA%，也不发起任何网络请求。状态行只写布尔值与超时数字，绝不包含密钥本身。
+    /// </summary>
+    private static bool CaptureAgentSettingsIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--agent-settings-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var workflowsPage = args.Contains("--agent-settings-workflows");
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await Task.Delay(400);
+
+                // 合成配置与合成密钥：只用于走查与截图，不含任何真实密钥。
+                TeachCraft.App.Agent.AgentViewModel viewModel;
+                if (args.Contains("--agent-settings-demo"))
+                {
+                    var (modelStore, secretStore, hubStore, profileSecrets) = BuildDemoModelHubStores();
+                    viewModel = new TeachCraft.App.Agent.AgentViewModel(
+                        new TeachCraft.Core.Agent.InMemoryAgentWorkspaceStore(),
+                        null,
+                        null,
+                        modelStore,
+                        secretStore,
+                        new StubAgentModelClient(),
+                        hubStore,
+                        profileSecrets);
+                }
+                else
+                {
+                    var modelSettings = new TeachCraft.Core.Agent.InMemoryAgentModelSettingsStore(
+                        new TeachCraft.Core.Agent.AgentModelSettings(
+                            Enabled: true,
+                            BaseUrl: "https://demo.teachcraft.invalid/v1",
+                            Model: "demo-model",
+                            SendContext: true,
+                            TimeoutSeconds: TeachCraft.Core.Agent.AgentModelSettings.DefaultTimeoutSeconds));
+                    viewModel = new TeachCraft.App.Agent.AgentViewModel(
+                        new TeachCraft.Core.Agent.InMemoryAgentWorkspaceStore(),
+                        null,
+                        null,
+                        modelSettings,
+                        new TeachCraft.Core.Agent.InMemoryAgentSecretStore("demo-key-ab12"),
+                        new StubAgentModelClient());
+                }
+
+                var agentWindow = new TeachCraft.App.Agent.AgentWindow(viewModel) { Width = 1320, Height = 880 };
+                agentWindow.Show();
+                await Task.Delay(500);
+
+                if (workflowsPage)
+                {
+                    viewModel.Input = "/流程 新建 备课收尾：记住 期末归档要求 → 新建任务 打印座位表 → 打开 归位 → 完成 座位表";
+                    viewModel.Send();
+                    viewModel.EditWorkflow(viewModel.Workflows[0]);
+                }
+
+                var dialog = new TeachCraft.App.Agent.AgentSettingsWindow(
+                    viewModel,
+                    workflowsPage
+                        ? TeachCraft.App.Agent.AgentSettingsPage.Workflows
+                        : TeachCraft.App.Agent.AgentSettingsPage.Model);
+                _ = dialog.ShowDialog(agentWindow);
+                await Task.Delay(700);
+                if (args.Contains("--agent-settings-scroll"))
+                {
+                    dialog.ScrollModelDetailToEndForAudit();
+                    await Task.Delay(250);
+                }
+                dialog.UpdateLayout();
+                dialog.CaptureTo(target);
+                File.WriteAllText(
+                    target + ".state.txt",
+                    $"{agentWindow.DescribeState()} | {dialog.DescribeState()}");
+                dialog.Close();
+                agentWindow.Close();
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+
+        return true;
+    }
+
+    /// <summary>走查用假模型客户端：不构造任何请求、不联网，固定回一句可读答复（不含密钥）。</summary>
+    private sealed class StubAgentModelClient : TeachCraft.Core.Agent.IAgentModelClient
+    {
+        public Task<TeachCraft.Core.Agent.AgentChatResult> CompleteAsync(
+            TeachCraft.Core.Agent.AgentChatRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(TeachCraft.Core.Agent.AgentChatResult.Ok("连接正常"));
+    }
+
+    /// <summary>走查用合成流式+工具调用客户端：不联网，演示工具卡片细节与流式渐变尾迹。</summary>
+    private sealed class DemoStreamingAgentClient(TaskCompletionSource streamGate)
+        : TeachCraft.Core.Agent.IAgentModelClient
+    {
+        private int _step;
+
+        public Task<TeachCraft.Core.Agent.AgentChatResult> CompleteAsync(
+            TeachCraft.Core.Agent.AgentChatRequest request,
+            CancellationToken cancellationToken = default)
+            => StreamCompleteAsync(request, null, cancellationToken);
+
+        public async Task<TeachCraft.Core.Agent.AgentChatResult> StreamCompleteAsync(
+            TeachCraft.Core.Agent.AgentChatRequest request,
+            Action<TeachCraft.Core.Agent.AgentStreamDelta>? onDelta = null,
+            CancellationToken cancellationToken = default)
+        {
+            var step = Interlocked.Increment(ref _step);
+            if (step == 1)
+            {
+                onDelta?.Invoke(new TeachCraft.Core.Agent.AgentStreamDelta(ReasoningDelta: "正在整理老师提到的周三教研会要求并拆解待办任务…"));
+                return TeachCraft.Core.Agent.AgentChatResult.Ok(
+                    null,
+                    [
+                        new TeachCraft.Core.Agent.AgentToolCall("demo_mem_1", "remember", """{"content":"周三下午教研会带上实验分组表","tags":["教研"],"pinned":true}"""),
+                        new TeachCraft.Core.Agent.AgentToolCall("demo_task_1", "add_task", """{"titles":["准备教研发言提纲","清点物理实验分组名单"]}"""),
+                    ],
+                    "正在整理老师提到的周三教研会要求并拆解待办任务…");
+            }
+
+            if (step == 2)
+            {
+                const string reply = "已为你整理好 **周三下午教研会**（常驻记忆）与 2 项待办建议，请点击下方卡片确认写入：";
+                onDelta?.Invoke(new TeachCraft.Core.Agent.AgentStreamDelta(TextDelta: reply));
+                return TeachCraft.Core.Agent.AgentChatResult.Ok(reply);
+            }
+
+            if (step == 3)
+            {
+                onDelta?.Invoke(new TeachCraft.Core.Agent.AgentStreamDelta(ReasoningDelta: "先读取当前工作台记忆与任务状态…"));
+                return TeachCraft.Core.Agent.AgentChatResult.Ok(
+                    null,
+                    [new TeachCraft.Core.Agent.AgentToolCall("demo_overview_1", "get_workspace_overview", """{"recentTurnLimit":6}""")],
+                    "先读取当前工作台记忆与任务状态…");
+            }
+
+            var chunks = new[]
+            {
+                "### 教务准备节奏建议\n\n结合目前的常驻记忆与待办进度，建议按以下顺序推进：\n\n",
+                "- **周三教研会**：提前导出 `实验分组表` 与发言提纲；\n",
+                "- **课间器材复核**：核对物理分组仪器清单，避免",
+            };
+            foreach (var c in chunks)
+            {
+                onDelta?.Invoke(new TeachCraft.Core.Agent.AgentStreamDelta(TextDelta: c));
+                await Task.Delay(35, cancellationToken);
+            }
+
+            await streamGate.Task.WaitAsync(cancellationToken);
+            return TeachCraft.Core.Agent.AgentChatResult.Ok(string.Concat(chunks) + "开会前临时补表。");
+        }
     }
 
     /// <summary>设计走查：打开「织序」窗口并截图。</summary>
@@ -1950,9 +2689,236 @@ public partial class App : Application
         _ => InstallKind.Unknown,
     };
 
+    /// <summary>
+    /// 全局唤起框走查：打开悬浮框并可预填查询，输出截图与状态串。
+    /// 覆盖空查询、本地结果、无匹配与「询问知微 Agent」行四种状态。
+    /// 走查通道不注册系统热键、不写本机设置与最近使用记录。
+    /// </summary>
+    private static bool CaptureGlobalSummonIfRequested(
+        IClassicDesktopStyleApplicationLifetime desktop,
+        GlobalSummonWindow window,
+        GlobalSummonViewModel viewModel,
+        GlobalSummonController controller)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+
+        var settingsIndex = Array.IndexOf(args, "--global-summon-settings-shot");
+        if (settingsIndex >= 0 && settingsIndex + 1 < args.Length)
+        {
+            var settingsTarget = Path.GetFullPath(args[settingsIndex + 1]);
+
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var settingsExitCode = 0;
+                GlobalSummonSettingsWindow? settingsWindow = null;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(settingsTarget)!);
+
+                    var settingsViewModel = new GlobalSummonSettingsViewModel(controller);
+                    settingsWindow = new GlobalSummonSettingsWindow(settingsViewModel);
+                    settingsWindow.Show();
+                    await Task.Delay(400);
+                    settingsWindow.UpdateLayout();
+                    CaptureWindowTo(settingsWindow, settingsTarget);
+                    File.WriteAllText(
+                        settingsTarget + ".state.txt",
+                        $"enabled={settingsViewModel.IsEnabled}; gesture={settingsViewModel.GestureText}; " +
+                        $"status={settingsViewModel.StatusText}; platform_supported={settingsViewModel.IsPlatformSupported}");
+                }
+                catch (Exception ex)
+                {
+                    settingsExitCode = 1;
+                    File.WriteAllText(settingsTarget + ".error.txt", ex.ToString());
+                }
+                finally
+                {
+                    settingsWindow?.Close();
+                    desktop.Shutdown(settingsExitCode);
+                }
+            });
+
+            return true;
+        }
+
+        var index = Array.IndexOf(args, "--global-summon-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var queryIndex = Array.IndexOf(args, "--global-summon-query");
+        var query = queryIndex >= 0 && queryIndex + 1 < args.Length ? args[queryIndex + 1] : null;
+        var selectAsk = args.Contains("--global-summon-select-ask");
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+                window.ShowForSummon(new GlobalSummonRequestedEventArgs(null, 0, false, 0, 0));
+                if (!string.IsNullOrEmpty(query)) viewModel.Query = query;
+
+                if (selectAsk)
+                {
+                    for (var i = viewModel.Rows.Count - 1; i >= 0; i--)
+                    {
+                        if (!viewModel.Rows[i].IsAskAgent) continue;
+                        viewModel.SelectRow(i);
+                        break;
+                    }
+                }
+
+                await Task.Delay(450);
+                window.UpdateLayout();
+                window.CaptureTo(target);
+                File.WriteAllText(target + ".state.txt", window.DescribeState());
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally { desktop.Shutdown(exitCode); }
+        });
+
+        return true;
+    }
+
+    /// <summary>
+    /// 设置中心走查：打开指定分类并截图。
+    /// <c>--settings-shot &lt;png&gt; [--settings-section &lt;key&gt;] [--settings-all] [--width N] [--height N]</c>
+    ///
+    /// 一律注入内存名单库，绝不读写开发者本机的 %LOCALAPPDATA%\TeachCraft\Rosters；
+    /// 打开账号 / 集控 / 更新 / WorkBuddy 分类本身也不联网、不登录。
+    /// </summary>
+    private static bool CaptureSettingsIfRequested(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--settings-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var sectionIndex = Array.IndexOf(args, "--settings-section");
+        var sectionKey = sectionIndex >= 0 && sectionIndex + 1 < args.Length ? args[sectionIndex + 1] : "general";
+        var all = args.Contains("--settings-all");
+
+        var widthIndex = Array.IndexOf(args, "--width");
+        var width = widthIndex >= 0 && widthIndex + 1 < args.Length
+                    && double.TryParse(args[widthIndex + 1], out var parsedWidth)
+            ? parsedWidth : 0;
+        var heightIndex = Array.IndexOf(args, "--height");
+        var height = heightIndex >= 0 && heightIndex + 1 < args.Length
+                     && double.TryParse(args[heightIndex + 1], out var parsedHeight)
+            ? parsedHeight : 0;
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                TeachCraft.Roster.RosterLibrary.UseInMemory();
+
+                await Task.Delay(900);
+                if (width > 0) window.Width = width;
+                if (height > 0) window.Height = height;
+                await Task.Delay(400);
+
+                var keys = all
+                    ? SettingsSectionCatalog.All.Select(info => info.Key).ToArray()
+                    : new[] { sectionKey };
+
+                foreach (var key in keys)
+                {
+                    if (!SettingsSectionCatalog.TryFromKey(key, out var section))
+                        throw new InvalidOperationException($"未知的设置分类：{key}");
+
+                    await window.OpenSettingsAsync(section);
+                    await Task.Delay(500);
+                    window.UpdateLayout();
+
+                    var path = all
+                        ? Path.Combine(
+                            Path.GetDirectoryName(target)!,
+                            Path.GetFileNameWithoutExtension(target) + "-" + key + Path.GetExtension(target))
+                        : target;
+
+                    CaptureWindowTo(window, path);
+                    File.WriteAllText(
+                        path + ".state.txt",
+                        $"section={key}; title={SettingsSectionCatalog.For(section).Title}; " +
+                        $"open={window.DataContextAsMainViewModel?.Settings.IsOpen}; " +
+                        $"compact={window.SettingsView.IsCompactLayout}; window={window.Bounds.Size}");
+                }
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally { desktop.Shutdown(exitCode); }
+        });
+
+        return true;
+    }
+
     private static void CaptureIfRequested(IClassicDesktopStyleApplicationLifetime desktop, MainWindow window)
     {
         var args = desktop.Args ?? Array.Empty<string>();
+
+        // 全局命令面板走查：打开面板并可预填查询，输出截图与状态串。
+        // 走查通道一律注入内存使用记录（MainWindow 按命令行判定），不写本机 %LOCALAPPDATA%。
+        var paletteShotIndex = Array.IndexOf(args, "--palette-shot");
+        if (paletteShotIndex >= 0 && paletteShotIndex + 1 < args.Length)
+        {
+            var paletteTarget = Path.GetFullPath(args[paletteShotIndex + 1]);
+            var paletteQueryIndex = Array.IndexOf(args, "--palette-query");
+            var paletteQuery = paletteQueryIndex >= 0 && paletteQueryIndex + 1 < args.Length
+                ? args[paletteQueryIndex + 1]
+                : null;
+            var paletteWidthIndex = Array.IndexOf(args, "--width");
+            var paletteWidth = paletteWidthIndex >= 0 && paletteWidthIndex + 1 < args.Length
+                && double.TryParse(args[paletteWidthIndex + 1], out var parsedPaletteWidth)
+                ? parsedPaletteWidth
+                : 0;
+            var paletteHeightIndex = Array.IndexOf(args, "--height");
+            var paletteHeight = paletteHeightIndex >= 0 && paletteHeightIndex + 1 < args.Length
+                && double.TryParse(args[paletteHeightIndex + 1], out var parsedPaletteHeight)
+                ? parsedPaletteHeight
+                : 0;
+            var paletteKeys = args.Contains("--palette-keys");
+            var paletteFocus = args.Contains("--palette-focus");
+            var paletteClosed = args.Contains("--palette-closed");
+
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(paletteTarget)!);
+                    if (paletteWidth > 0) window.Width = paletteWidth;
+                    if (paletteHeight > 0) window.Height = paletteHeight;
+                    await Task.Delay(900);
+                    // --palette-closed：只截启动态，证明遮罩在没按 Ctrl+K 时是藏着的。
+                    if (!paletteClosed) await window.ShowPaletteForShotAsync(paletteQuery);
+                    window.UpdateLayout();
+                    CaptureWindowTo(window, paletteTarget);
+                    File.WriteAllText(paletteTarget + ".state.txt", window.DescribePaletteState());
+                    if (paletteKeys) await window.RecordPaletteKeysAsync(paletteTarget + ".keys.txt");
+                    if (paletteFocus) await window.RecordPaletteFocusRestoreAsync(paletteTarget + ".focus.txt");
+                    if (args.Contains("--palette-dump-querybox"))
+                        File.WriteAllText(paletteTarget + ".querybox.txt", window.DumpQueryBoxTree());
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(paletteTarget + ".error.txt", ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
 
         // 安全设置抽屉走查：只用内存配置，不碰真实 %LOCALAPPDATA% 也不弹窗。
         var securityShotIndex = Array.IndexOf(args, "--security-shot");
@@ -1982,8 +2948,7 @@ public partial class App : Application
                         obscureContent: false,
                         availability: SystemAuthAvailability.WindowsHelloReady,
                         feedback: "Windows Hello 验证已就绪（演示状态）。");
-                    if (window.FindControl<SecurityPanelView>("SecurityPanel") is { } panel)
-                        panel.DataContext = demoVm;
+                    window.SettingsView.SecurityPanel.DataContext = demoVm;
                     await Task.Delay(600);
                     window.UpdateLayout();
                     CaptureWindowTo(window, securityTarget);
@@ -4226,12 +5191,20 @@ public partial class App : Application
             try
             {
                 await Task.Delay(900);
+                // 走查要能缩到比窗口最小尺寸更小（1366×768 @125% 的工作区只有约 590 DIP 高）：
+                // 先放开最小尺寸，否则给定的高度会被 MinHeight 顶回去，量出来的永远是同一个值。
                 if (widthIndex >= 0 && widthIndex + 1 < args.Length &&
                     double.TryParse(args[widthIndex + 1], out var w) && w > 0)
+                {
+                    window.MinWidth = Math.Min(window.MinWidth, w);
                     window.Width = w;
+                }
                 if (heightIndex >= 0 && heightIndex + 1 < args.Length &&
                     double.TryParse(args[heightIndex + 1], out var h) && h > 0)
+                {
+                    window.MinHeight = Math.Min(window.MinHeight, h);
                     window.Height = h;
+                }
                 if (widthIndex >= 0 || heightIndex >= 0) await Task.Delay(400);
 
                 var respectDecision = metrics is not null && shot is null && !args.Contains("--oobe");

@@ -28,5 +28,7 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>用于在「知微 · TeachCraft」解除只读保护模式时核验本机身份。</string>
 </dict>
 </plist>

@@ -32,8 +32,12 @@ public static class SecurityWiring
             initialSettings: service.Settings);
     }
 
-    private static ISystemUserAuthenticator CreatePlatformAuthenticator() =>
-        OperatingSystem.IsWindows()
-            ? new WindowsSystemUserAuthenticator()
-            : new UnavailableSystemUserAuthenticator();
+    private static ISystemUserAuthenticator CreatePlatformAuthenticator()
+    {
+        if (OperatingSystem.IsWindows())
+            return new WindowsSystemUserAuthenticator();
+        if (OperatingSystem.IsMacOS())
+            return new MacSystemUserAuthenticator();
+        return new UnavailableSystemUserAuthenticator();
+    }
 }

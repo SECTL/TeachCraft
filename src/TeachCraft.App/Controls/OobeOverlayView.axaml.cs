@@ -248,7 +248,39 @@ public partial class OobeOverlayView : UserControl
                 vm.Skip();
                 e.Handled = true;
                 break;
+            case Key.Down:
+                if (ScrollCard(viewer => viewer.LineDown())) e.Handled = true;
+                break;
+            case Key.Up:
+                if (ScrollCard(viewer => viewer.LineUp())) e.Handled = true;
+                break;
+            case Key.PageDown:
+                if (ScrollCard(viewer => viewer.PageDown())) e.Handled = true;
+                break;
+            case Key.PageUp:
+                if (ScrollCard(viewer => viewer.PageUp())) e.Handled = true;
+                break;
+            case Key.Home:
+                if (ScrollCard(viewer => viewer.ScrollToHome())) e.Handled = true;
+                break;
+            case Key.End:
+                if (ScrollCard(viewer => viewer.ScrollToEnd())) e.Handled = true;
+                break;
         }
+    }
+
+    /// <summary>
+    /// 内容放得下时不抢键位（上下键仍按默认方式移动焦点）；只有真的需要滚动才接管。
+    /// CardScroll 是 XAML 里 x:Name 生成的字段。
+    /// </summary>
+    private bool ScrollCard(Action<ScrollViewer> scroll)
+    {
+        var viewer = CardScroll;
+        if (viewer is null) return false;
+        if (viewer.Extent.Height <= viewer.Viewport.Height + 0.5) return false;
+
+        scroll(viewer);
+        return true;
     }
 
     /// <summary>
@@ -258,6 +290,14 @@ public partial class OobeOverlayView : UserControl
     private void OnOverlayPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if ((e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is not null) return;
+
+        // 卡片内部有滚动条：吞掉按下事件会让滚动条的拖动与点轨失效。
+        if ((e.Source as Visual)?.FindAncestorOfType<ScrollViewer>(includeSelf: true) is not null)
+        {
+            Focus();
+            return;
+        }
+
         e.Handled = true;
         Focus();
     }

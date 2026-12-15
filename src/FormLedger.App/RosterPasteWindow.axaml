@@ -1,0 +1,30 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:FormLedger.App"
+        x:Class="FormLedger.App.RosterPasteWindow"
+        Title="粘贴名单"
+        Width="540" Height="430"
+        MinWidth="420" MinHeight="320"
+        CanResize="True"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+    <Grid RowDefinitions="Auto,*,Auto" Margin="22,18" RowSpacing="10">
+        <StackPanel Grid.Row="0" Spacing="4">
+            <TextBlock Text="粘贴名单" Classes="section-title" FontSize="18" />
+            <TextBlock Text="每行一位学生，可直接从 Excel 复制姓名列。支持「姓名」「学号 姓名」「学号,姓名,性别」「学号,姓名,性别,小组」；首行是表头会自动识别。"
+                       Classes="helper" TextWrapping="Wrap" />
+        </StackPanel>
+
+        <TextBox Grid.Row="1" x:Name="PasteBox" Classes="field"
+                 AcceptsReturn="True" TextWrapping="NoWrap"
+                 VerticalAlignment="Stretch"
+                 PlaceholderText="01 苏晚晴&#10;02 陈屿&#10;03 许砚"
+                 AutomationProperties.Name="名单文本" />
+
+        <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+            <Button Classes="ghost" Content="取消" Click="OnCancel" IsCancel="True" />
+            <Button Classes="primary" Content="导入" Click="OnConfirm" IsDefault="True" />
+        </StackPanel>
+    </Grid>
+</Window>

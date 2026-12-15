@@ -114,7 +114,8 @@ public sealed class WeaveConflictReportExporter
             ws.PageSetup.PageOrientation = XLPageOrientation.Landscape;
             ws.PageSetup.PaperSize = XLPaperSize.A4Paper;
 
-            workbook.SaveAs(path);
+            // 先写暂存区再发布：写失败或中途断电都不会留下半截报告，也不会动原有文件。
+            WeaveOutput.Write(path, [project.SourceFile], "导入的课表文件", staged => workbook.SaveAs(staged));
         }
         catch (GradeWeaveException)
         {

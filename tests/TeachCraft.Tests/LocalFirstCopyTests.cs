@@ -7,7 +7,8 @@ namespace TeachCraft.Tests;
 /// 联网口径的守护测试。
 ///
 /// 2026-11-16 起，「不联网 / 不上传」的绝对承诺被废除：接入集控必然联网。
-/// 现在的契约是「两处联网，都由用户明确开启」——检查更新与集控。
+/// 联网处数随功能扩展（AI 批改、Agent 模型连接），现在的契约是
+/// 「五处联网，都由用户明确开启」——更新、账号与云同步、集控、AI 批改、Agent 模型连接。
 /// 这条测试的存在意义是：以后有人随手写一句「无需联网」或「从不上传」，
 /// 会立刻被打红；同时保证「集控默认关闭」这条不被悄悄改掉。
 /// </summary>
@@ -68,23 +69,24 @@ public sealed class LocalFirstCopyTests
     }
 
     [Fact]
-    public void App_StatesBothNetworkSurfaces()
+    public void App_StatesAllNetworkSurfaces()
     {
         var corpus = RepoRoot.ReadAll(Path.Combine("src", "TeachCraft.App"), ".axaml", ".cs")
             .Select(f => f.Text)
             .ToList();
 
-        // 现在是四处：更新、账号与云同步、集控、AI 批改。四处都要在界面文案里点名。
-        Assert.Contains(corpus, text => text.Contains("联网仅限更新、账号与云同步、集控、AI 批改", StringComparison.Ordinal));
+        // 现在是五处：更新、账号与云同步、集控、AI 批改、Agent 模型连接。五处都要在界面文案里点名。
+        Assert.Contains(corpus, text => text.Contains("联网仅限更新、账号与云同步、集控、AI 批改、Agent 模型连接", StringComparison.Ordinal));
         Assert.Contains(corpus, text => text.Contains("账号与云同步", StringComparison.Ordinal));
         Assert.Contains(corpus, text => text.Contains("AI 批改", StringComparison.Ordinal));
 
-        // 这两句必须真的 shipped 在主窗口上，不能只躺在某个 ViewModel 常量里——
+        // 这几句必须真的 shipped 在主窗口上，不能只躺在某个 ViewModel 常量里——
         // 否则「界面说清楚了」就是一句空话。
         var mainWindow = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Views", "MainWindow.axaml"));
-        Assert.Contains("联网仅限更新、账号与云同步、集控、AI 批改", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("联网仅限更新、账号与云同步、集控、AI 批改、Agent 模型连接", mainWindow, StringComparison.Ordinal);
         Assert.Contains("账号与云同步", mainWindow, StringComparison.Ordinal);
         Assert.Contains("AI 批改", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("Agent 模型连接", mainWindow, StringComparison.Ordinal);
         Assert.Contains("云存档", mainWindow, StringComparison.Ordinal);
     }
 
@@ -182,7 +184,7 @@ public sealed class LocalFirstCopyTests
         var mem01 = RepoRoot.Read(Path.Combine(".memory", "01-项目概览.md"));
         Assert.DoesNotContain("全程不联网", mem01);
 
-        // 但必须说明联网发生在哪两处。
+        // 但必须说明联网发生在哪些功能里（现在是五处）。
         Assert.Contains("检查更新", mem01);
         Assert.Contains("集控", mem01);
     }
@@ -382,5 +384,14 @@ public sealed class LocalFirstCopyTests
 
         Assert.True(offenders.Count == 0,
             "填涂识别路径不得引入云同步调用：" + string.Join("；", offenders));
+    }
+
+    [Fact]
+    public void AgentWindow_ConnectionBadgeMustFollowRuntimeState_NotHardcodedLocalOnly()
+    {
+        var agentWindowXaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Agent", "AgentWindow.axaml"));
+
+        Assert.DoesNotContain("Text=\"LOCAL ONLY\"", agentWindowXaml, StringComparison.Ordinal);
+        Assert.Contains("ConnectionBadgeText", agentWindowXaml, StringComparison.Ordinal);
     }
 }

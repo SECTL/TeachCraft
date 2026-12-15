@@ -112,8 +112,13 @@ public sealed class HomeworkRosterBridge : IHomeworkRosterBridge, IDisposable
             return;
         if (desktop.MainWindow is not { } main) return;
 
+        if (main is MainWindow mainWindow)
+        {
+            // 深链统一走设置中心：唤回主窗口并打开「账号与同步」分类。
+            _ = mainWindow.OpenSettingsAsync(SettingsSection.AccountSync);
+            return;
+        }
         main.Activate();
-        (main as MainWindow)?.DataContextAsMainViewModel?.OpenAccountPanel();
     }
 
     /// <summary>摘要只说缺了哪些可选字段；必填的姓名 / 学号始终存在。</summary>

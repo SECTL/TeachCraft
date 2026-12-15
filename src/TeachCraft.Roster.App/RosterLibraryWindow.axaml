@@ -1,0 +1,133 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:TeachCraft.Roster.App"
+        x:Class="TeachCraft.Roster.App.RosterLibraryWindow"
+        x:DataType="app:RosterLibraryViewModel"
+        Title="名单库"
+        Width="1180" Height="760"
+        MinWidth="940" MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+
+  <Grid RowDefinitions="Auto,*,Auto" Margin="20,16" RowSpacing="10">
+
+    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <StackPanel Grid.Column="0" Spacing="4">
+        <TextBlock Text="名单库" Classes="section-title" FontSize="20" />
+        <TextBlock Classes="helper" TextWrapping="Wrap"
+                   Text="名单只存在本机。每次修改生成新版本；已经引用旧版本的工程不会跟着变，只有你确认升级才会更新。" />
+      </StackPanel>
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+        <Button Classes="ghost" Content="从文件新建" Click="OnCreateFromFile" />
+        <Button Classes="ghost" Content="粘贴新建" Click="OnCreateFromText" />
+        <Button Classes="ghost" Content="刷新" Click="OnRefresh" />
+      </StackPanel>
+    </Grid>
+
+    <Grid Grid.Row="1" ColumnDefinitions="280,1*,1.5*" ColumnSpacing="12">
+
+      <Border Grid.Column="0" Classes="panel" Padding="10">
+        <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+          <TextBox Grid.Row="0" Classes="search" Text="{Binding SearchText}" PlaceholderText="搜索名单名称或班级" />
+          <TextBlock Grid.Row="1" Classes="caption" Text="{Binding StatusText}" TextWrapping="Wrap" />
+          <ListBox Grid.Row="2" ItemsSource="{Binding Rosters}" SelectedItem="{Binding SelectedRoster}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:RosterListItem">
+                <StackPanel Spacing="2" Margin="2,4">
+                  <TextBlock Text="{Binding Headline}" FontSize="13" />
+                  <TextBlock Text="{Binding Meta}" Classes="caption" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+          <ItemsControl Grid.Row="3" ItemsSource="{Binding DamagedMessages}">
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="x:String">
+                <TextBlock Classes="helper" TextWrapping="Wrap" Foreground="{StaticResource SealBrush}" Text="{Binding}" />
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="1" Classes="panel" Padding="10">
+        <Grid RowDefinitions="Auto,Auto,*,Auto,*" RowSpacing="8">
+          <TextBlock Grid.Row="0" Classes="field-label" Text="版本历史" />
+          <ListBox Grid.Row="1" MaxHeight="150" ItemsSource="{Binding Revisions}" SelectedItem="{Binding SelectedRevision}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:RosterRevisionItem">
+                <StackPanel Spacing="2" Margin="2,3">
+                  <TextBlock Text="{Binding Headline}" FontSize="12.5" />
+                  <TextBlock Text="{Binding Meta}" Classes="caption" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+
+          <TextBlock Grid.Row="2" Classes="caption" Text="{Binding DiffTitle}" TextWrapping="Wrap" VerticalAlignment="Top" />
+
+          <TextBlock Grid.Row="3" Classes="field-label" Text="差异确认（新增 / 移除 / 疑似匹配）" />
+          <ListBox Grid.Row="4" ItemsSource="{Binding DiffRows}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:RosterChangeRow">
+                <StackPanel Spacing="2" Margin="2,4">
+                  <StackPanel Orientation="Horizontal" Spacing="8">
+                    <TextBlock Text="{Binding KindText}" Classes="label" />
+                    <TextBlock Text="{Binding OldText}" Classes="caption" />
+                    <TextBlock Text="→" Classes="caption" />
+                    <TextBlock Text="{Binding NewText}" Classes="caption" />
+                  </StackPanel>
+                  <TextBlock Text="{Binding DetailText}" Classes="caption" TextWrapping="Wrap" />
+                  <CheckBox IsVisible="{Binding CanConfirm}" IsChecked="{Binding IsConfirmed}" Content="确认是同一个人" />
+                </StackPanel>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="2" Classes="panel" Padding="10">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="8">
+          <TextBlock Grid.Row="0" Classes="field-label" Text="名单预览" />
+          <Grid Grid.Row="1" ColumnDefinitions="32,76,*,40,80" Margin="2,0">
+            <TextBlock Grid.Column="0" Classes="caption" Text="序号" />
+            <TextBlock Grid.Column="1" Classes="caption" Text="学号" />
+            <TextBlock Grid.Column="2" Classes="caption" Text="姓名" />
+            <TextBlock Grid.Column="3" Classes="caption" Text="性别" />
+            <TextBlock Grid.Column="4" Classes="caption" Text="小组" />
+          </Grid>
+          <ListBox Grid.Row="2" ItemsSource="{Binding Entries}">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="app:RosterEntryRow">
+                <Grid ColumnDefinitions="32,76,*,40,80" Margin="0,2">
+                  <TextBlock Grid.Column="0" Text="{Binding Index}" Classes="caption" />
+                  <TextBlock Grid.Column="1" Text="{Binding Number}" Classes="mono-label"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding Name}" FontSize="12.5"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="3" Text="{Binding Gender}" Classes="caption" />
+                  <TextBlock Grid.Column="4" Text="{Binding Group}" Classes="caption"
+                             TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+      <TextBlock Grid.Column="0" Classes="helper" TextWrapping="Wrap" VerticalAlignment="Center"
+                 Text="{Binding ErrorText}" Foreground="{StaticResource SealBrush}" />
+      <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+        <Button Classes="ghost" Content="与上一版比较" Click="OnCompareWithPrevious" />
+        <Button Classes="ghost" Content="用文件更新" Click="OnUpdateFromFile" />
+        <Button Classes="ghost" Content="用粘贴更新" Click="OnUpdateFromText" />
+        <Button Classes="ghost" Content="放弃更新" Click="OnDiscardUpdate" IsVisible="{Binding HasPendingUpdate}" />
+        <Button Classes="primary" Content="确认写入新版本" Click="OnCommitUpdate" IsVisible="{Binding HasPendingUpdate}" />
+        <Button Classes="ghost" Content="删除这份名单" Click="OnDelete" />
+        <Button Classes="ghost" Content="关闭" Click="OnClose" IsCancel="True" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

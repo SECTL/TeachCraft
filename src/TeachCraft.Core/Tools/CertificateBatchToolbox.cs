@@ -1,3 +1,5 @@
+using TeachCraft.IO;
+
 namespace TeachCraft.Core.Tools;
 
 public static class CertificateBatchToolbox
@@ -11,7 +13,7 @@ public static class CertificateBatchToolbox
         };
 
     public static string Generate(CertificateBatchRequest request, IProgress<int>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, OutputTransactionOptions? transactionOptions = null)
     {
         var templateRole = ClassifyInput(request.TemplatePath);
         var rosterRole = ClassifyInput(request.RosterPath);
@@ -28,6 +30,6 @@ public static class CertificateBatchToolbox
         var records = CertificateRosterReader.Read(request);
         return CertificateRenderer.RenderPdf(new CertificateRenderRequest(
             request.TemplatePath, request.RosterPath, records, request.Placement.Clamp(), request.OutputPath),
-            progress, cancellationToken);
+            progress, cancellationToken, transactionOptions);
     }
 }

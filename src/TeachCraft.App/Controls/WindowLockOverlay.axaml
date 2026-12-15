@@ -73,7 +73,7 @@
                         Margin="4,0,0,0"
                         VerticalAlignment="Center"
                         Click="OnUnlockClick"
-                        AutomationProperties.Name="验证 Windows 身份解锁" />
+                        AutomationProperties.Name="验证系统身份解锁" />
             </StackPanel>
         </Border>
 
@@ -122,7 +122,8 @@
                         </StackPanel>
                     </StackPanel>
 
-                    <TextBlock Text="长时间无操作后，已自动暂停窗口内的所有编辑与导出操作，并遮蔽当前画面。请使用 Windows Hello、PIN 或系统密码验证身份后继续。"
+                    <TextBlock x:Name="PrivacyDescriptionText"
+                               Text="长时间无操作后，已自动暂停窗口内的所有编辑与导出操作，并遮蔽当前画面。请使用系统登录验证身份后继续。"
                                FontSize="12" LineHeight="20"
                                Foreground="{StaticResource InkSoftBrush}"
                                TextWrapping="Wrap"
@@ -144,16 +145,17 @@
 
                     <Button x:Name="PrivacyUnlockButton"
                             Classes="primary"
-                            Content="使用 Windows Hello / PIN 解锁"
+                            Content="验证系统身份解锁"
                             HorizontalAlignment="Stretch"
                             HorizontalContentAlignment="Center"
                             Padding="16,10"
                             FontSize="12.5"
                             Margin="0,18,0,0"
                             Click="OnUnlockClick"
-                            AutomationProperties.Name="使用 Windows Hello 或 PIN 解锁" />
+                            AutomationProperties.Name="验证系统身份解锁" />
 
-                    <TextBlock Text="也可直接按 Enter 键快速唤起 Windows 验证"
+                    <TextBlock x:Name="PrivacyEnterHintText"
+                               Text="也可直接按 Enter 键快速唤起系统验证"
                                FontSize="10.5"
                                HorizontalAlignment="Center"
                                Foreground="{StaticResource MutedBrush}"
@@ -203,7 +205,7 @@
                                HorizontalAlignment="Center"
                                Foreground="{StaticResource InkBrush}" />
                     <TextBlock x:Name="SealDetailText"
-                               Text="窗口内编辑已暂停，验证 Windows 身份后恢复"
+                               Text="窗口内编辑已暂停，验证系统身份后恢复"
                                FontSize="11.5"
                                HorizontalAlignment="Center"
                                Foreground="{StaticResource MutedBrush}" />

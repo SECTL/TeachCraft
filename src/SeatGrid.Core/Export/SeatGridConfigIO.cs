@@ -7,6 +7,7 @@ using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using SeatGrid.Core.Models;
 using SeatGrid.Core.Seating;
+using TeachCraft.IO;
 
 namespace SeatGrid.Core.Export;
 
@@ -46,7 +47,8 @@ public static class SeatGridConfigIO
         SeatChartSettings settings,
         IReadOnlyList<Student> students,
         IReadOnlyDictionary<SeatPosition, Student> assignments,
-        ArrangeConstraints? constraints = null)
+        ArrangeConstraints? constraints = null,
+        OutputTransactionOptions? transactionOptions = null)
     {
         // 配置的语义是「日常座位的存档」。`LayoutOverride` 只有考场模式会设，而考场快照的布局
         // 超出日常 4 列上限，写进来只是一份导不回去的文件：界面已经在考场模式下禁用了这个入口，
@@ -61,10 +63,7 @@ public static class SeatGridConfigIO
         if (constraints is { IsEmpty: false })
             WriteConstraintSheet(workbook, constraints, students);
 
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-        workbook.SaveAs(path);
+        AtomicExport.Write(path, null, staged => workbook.SaveAs(staged), transactionOptions);
     }
 
     /// <summary>

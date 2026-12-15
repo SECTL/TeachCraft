@@ -171,6 +171,14 @@
                             IsVisible="{Binding !HasData}" IsEnabled="{Binding !IsBusy}" />
                     <Button Classes="ghost" Content="考试管理" Click="OnOpenExamManager" IsVisible="{Binding HasData}"
                             AutomationProperties.Name="考试管理，管理已导入的多场考试" />
+                    <Button Classes="ghost" Content="存入名单库" Click="OnSaveRosterToLibrary" IsVisible="{Binding HasData}"
+                            IsEnabled="{Binding CanSaveRosterToLibrary}"
+                            ToolTip.Tip="把成绩表里的学生（按成绩条页的班级筛选）存入本机名单库，供其它应用复用"
+                            AutomationProperties.Name="存入名单库" />
+                    <Button Classes="ghost" Content="与名单库核对" Click="OnCheckRosterFromLibrary" IsVisible="{Binding HasData}"
+                            IsEnabled="{Binding !IsBusy}"
+                            ToolTip.Tip="选一份名单库里的名单，与成绩表核对缺漏；只读，不改任何数据"
+                            AutomationProperties.Name="与名单库核对" />
                     <Button Classes="primary" Content="导出成绩条"
                             IsEnabled="{Binding CanExport}" Click="OnExport" />
                 </StackPanel>

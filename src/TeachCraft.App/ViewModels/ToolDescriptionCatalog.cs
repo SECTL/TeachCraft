@@ -17,6 +17,7 @@ public static class ToolDescriptionCatalog
     public const string MeetRosterKey = "meetroster";
     public const string HomeworkKey = "homework";
     public const string PaperCraftKey = "papercraft";
+    public const string FormLedgerKey = "formledger";
 
     public static IReadOnlyList<string> ToolIds { get; } = new[]
     {
@@ -36,7 +37,7 @@ public static class ToolDescriptionCatalog
         "certificate-batch",
     };
 
-    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷。</summary>
+    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式。</summary>
     public static IReadOnlyList<string> AppKeys { get; } = new[]
     {
         GradeStripKey,
@@ -46,6 +47,7 @@ public static class ToolDescriptionCatalog
         MeetRosterKey,
         HomeworkKey,
         PaperCraftKey,
+        FormLedgerKey,
     };
 
     private static readonly Dictionary<string, ToolDescription> Tools = new(StringComparer.Ordinal)
@@ -346,6 +348,20 @@ public static class ToolDescriptionCatalog
                 "一键打开学科网组卷网，老师自行登录选题下载；也可开启下载目录监听自动接管新下载试卷。",
                 "自动剥离页眉水印与随题答案解析，支持 A4 单双栏、B4 横版双栏、A3 三栏、16K 与左侧装订密封线、总分表。",
                 "支持生成配套 A4 答题卡（含精确判卡框）并一键写入「辑册 · 布置作业」，形成出卷到 AI 批改闭环。",
+            }),
+
+        [FormLedgerKey] = new ToolDescription(
+            "制式",
+            "花名册、作业登记、值日表这些每学期都要从空白工作簿重画一遍的表，选一张模板、套上班级名单，几分钟得到一张能直接打印、也能继续用 Excel 改的成品。",
+            new[] { "20 张模板", "名单多表复用", "表头可调", "xlsx 与 PDF" },
+            "内置模板 + 班级名单（.xlsx / .xls / .csv，带不带表头都认；也可以粘贴录入）",
+            ".xlsx（继续用 Excel 维护）与 A4 PDF（多页重复表头）",
+            "本机 ClosedXML 读写、SkiaSharp 排版，本机处理",
+            new[]
+            {
+                "20 张模板：花名册、作业登记、成绩登记、课堂表现、出勤登记、阅读记录、值日与轮值、请假与家校联系。",
+                "一份名单供所有模板共用；日期列按起始日期自动铺开，可设间隔与跳过周末。",
+                "宽表打印按列拆页，每组重复序号与姓名列；成品导出后由你自己在 Excel 里维护。",
             }),
     };
 

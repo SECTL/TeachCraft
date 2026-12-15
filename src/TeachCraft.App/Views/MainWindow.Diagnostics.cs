@@ -49,6 +49,9 @@ public partial class MainWindow
             ToolDescriptionCatalog.ClassBlockKey => ViewModel.ClassBlockCard,
             ToolDescriptionCatalog.GradeWeaveKey => ViewModel.GradeWeaveCard,
             ToolDescriptionCatalog.MeetRosterKey => ViewModel.MeetRosterCard,
+            ToolDescriptionCatalog.HomeworkKey => ViewModel.HomeworkCard,
+            ToolDescriptionCatalog.PaperCraftKey => ViewModel.PaperCraftCard,
+            ToolDescriptionCatalog.FormLedgerKey => ViewModel.FormLedgerCard,
             _ => null,
         };
 
@@ -111,9 +114,12 @@ public partial class MainWindow
         foreach (var border in this.GetVisualDescendants().OfType<Border>())
         {
             if (border.Tag is not AppCardViewModel card || !border.Classes.Contains("app-card")) continue;
-            var reveal = border.GetVisualDescendants().OfType<ExpandReveal>().FirstOrDefault();
+            var reveal = this.GetVisualDescendants().OfType<ExpandReveal>()
+                .FirstOrDefault(r => ReferenceEquals(r.Tag, card))
+                ?? border.GetVisualDescendants().OfType<ExpandReveal>().FirstOrDefault();
             var position = border.TranslatePoint(new Point(0, 0), this) ?? default;
-            var tagline = border.GetVisualDescendants().OfType<ToolDescriptionView>().FirstOrDefault()
+            var descHost = (Visual?)reveal ?? border;
+            var tagline = descHost.GetVisualDescendants().OfType<ToolDescriptionView>().FirstOrDefault()
                 ?.DataContext is ToolDescription bound ? bound.Tagline : "（未绑定）";
 
             lines.Add(
@@ -653,7 +659,10 @@ public partial class MainWindow
         foreach (var border in this.GetVisualDescendants().OfType<Border>())
         {
             if (border.Tag is not AppCardViewModel card || !border.Classes.Contains("app-card")) continue;
-            var shown = border.GetVisualDescendants().OfType<ToolDescriptionView>()
+            var reveal = this.GetVisualDescendants().OfType<ExpandReveal>()
+                .FirstOrDefault(r => ReferenceEquals(r.Tag, card));
+            var descHost = (Visual?)reveal ?? border;
+            var shown = descHost.GetVisualDescendants().OfType<ToolDescriptionView>()
                 .FirstOrDefault()?.DataContext as ToolDescription;
             var ok = shown is not null && ReferenceEquals(shown, card.Detail) &&
                      ReferenceEquals(shown, ToolDescriptionCatalog.ForApp(card.Key));
@@ -699,21 +708,38 @@ public partial class MainWindow
 
 
         // 卡片里的 StackPanel 才是真正的内容；用它的自然高度判断有没有被裁。
-        var content = overlay.GetVisualDescendants().OfType<StackPanel>()
-            .FirstOrDefault(sp => sp.TemplatedParent is Border b && b.Classes.Contains("oobe-card"))
-            ?? overlay.GetVisualDescendants().OfType<StackPanel>().FirstOrDefault();
+        var content = overlay.FindControl<StackPanel>("CardContent")
+                      ?? overlay.GetVisualDescendants().OfType<StackPanel>().FirstOrDefault();
+        var cardScroll = overlay.FindControl<ScrollViewer>("CardScroll");
 
         lines.Add($"scrollviewer_count={scrolls}");
         lines.Add($"card_width={(card?.Bounds.Width ?? 0):F1}");
         lines.Add($"overlay_height={overlay.Bounds.Height:F1}");
 
+        // 卡片相对遮罩的位置：卡片比遮罩高时会被居中裁掉上下两端，
+        // 而 content / available 那组数只反映「内容有没有超出卡片自己」，照不出来。
+        if (card is not null)
+        {
+            var origin = card.TranslatePoint(new Point(0, 0), overlay) ?? default;
+            var top = origin.Y;
+            var bottom = origin.Y + card.Bounds.Height;
+            var hidden = Math.Max(0, -top) + Math.Max(0, bottom - overlay.Bounds.Height);
+            lines.Add($"card_top={top:F1} card_bottom={bottom:F1} hidden={(hidden > 0.5 ? "yes" : "no")} hidden_dip={hidden:F1}");
+        }
+
         if (content is not null && card is not null)
         {
             var needed = content.DesiredSize.Height;
             var available = card.Bounds.Height - card.Padding.Top - card.Padding.Bottom;
-            // 内容自然高度超过卡片可用高度即视为被裁。
-            var clipped = needed > available + 0.5;
-            lines.Add($"content={needed:F1} available={available:F1} clipped={(clipped ? "yes" : "no")}");
+            var overflows = needed > available + 0.5;
+            var canScroll = cardScroll is not null
+                            && cardScroll.Extent.Height > cardScroll.Viewport.Height + 0.5;
+
+            // 「放不下」与「被裁」是两回事：放不下但能在卡片里滚动，内容仍然读得到；
+            // 被裁才是内容画到卡片外面或读不全——那才是缺陷。
+            var clipped = overflows && cardScroll is null;
+            lines.Add($"content={needed:F1} available={available:F1} overflows={(overflows ? "yes" : "no")} " +
+                      $"scrolls={(canScroll ? "yes" : "no")} clipped={(clipped ? "yes" : "no")}");
         }
         else
         {
@@ -898,6 +924,157 @@ public partial class MainWindow
         File.WriteAllLines(path, lines);
     }
 
+    // ----------------------------- 命令面板走查 -----------------------------
+
+    /// <summary>走查：打开命令面板并可预填查询（只改内存，不写使用记录）。</summary>
+    public async Task ShowPaletteForShotAsync(string? query = null)
+    {
+        var palette = EnsureCommandPalette();
+        if (palette is null) return;
+
+        palette.Open(FocusManager?.GetFocusedElement());
+        if (!string.IsNullOrEmpty(query)) palette.Query = query;
+
+        // 先让遮罩挂进可视树并起一次渲染，再等 140ms 的淡入彻底跑完——否则截到的是半透明的中间帧。
+        UpdateLayout();
+        await Task.Delay(450);
+        UpdateLayout();
+    }
+
+    /// <summary>走查：回读面板状态与版式数值（溢出、遮挡、焦点）。</summary>
+    public string DescribePaletteState()
+    {
+        var palette = _commandPalette;
+        var overlay = this.GetVisualDescendants().OfType<Controls.CommandPaletteOverlay>().FirstOrDefault();
+        // 面板还没装配（没按过 Ctrl+K）也要如实报遮罩可见性：启动时遮罩必须藏着。
+        if (palette is null)
+            return $"palette=missing; overlay_visible={(overlay?.IsVisible ?? false)}; " +
+                   $"window={Bounds.Width:0},{Bounds.Height:0}";
+
+        var card = overlay?.GetVisualDescendants().OfType<Border>()
+            .FirstOrDefault(b => b.Classes.Contains("palette-card"));
+        // 必须按名字取结果区：查询框模板里也有一个横向 ScrollViewer，拿到它会把「是否在滚动」判错。
+        var scroll = overlay?.FindControl<ScrollViewer>("ResultsScroll");
+        var queryBox = overlay?.FindControl<TextBox>("QueryBox");
+
+        var origin = card is null || overlay is null ? default : card.TranslatePoint(new Point(0, 0), this) ?? default;
+        var hidden = card is null
+            ? 0
+            : Math.Max(0, -origin.X)
+              + Math.Max(0, origin.X + card.Bounds.Width - Bounds.Width)
+              + Math.Max(0, -origin.Y)
+              + Math.Max(0, origin.Y + card.Bounds.Height - Bounds.Height);
+
+        return $"open={palette.IsOpen}; query={palette.Query}; rows={palette.Rows.Count}; " +
+               $"querybox={(queryBox is null ? 0 : queryBox.Bounds.Width):0}x{(queryBox is null ? 0 : queryBox.Bounds.Height):0} " +
+               $"h={(queryBox?.Height ?? -1):0} minh={(queryBox?.MinHeight ?? -1):0} pad={(queryBox?.Padding.Top ?? -1):0}; " +
+               $"overlay_visible={(overlay?.IsVisible ?? false)}; overlay_bounds={(overlay is null ? 0 : overlay.Bounds.Width):0}x{(overlay is null ? 0 : overlay.Bounds.Height):0}; " +
+               $"card_opacity={(card?.Opacity ?? -1):0.00}; card_pos={origin.X:0},{origin.Y:0}; " +
+               $"selected={palette.SelectedIndex}; hint={(palette.HintText.Length == 0 ? "(空)" : palette.HintText)}; " +
+               $"items={palette.Index.Items.Count}; providers={string.Join('|', palette.Index.ProviderIds)}; " +
+               $"duplicates={palette.Index.Duplicates.Count}; rejections={palette.Index.Rejections.Count}; " +
+               $"title_collisions={palette.Index.TitleCollisions.Count}; " +
+               $"focus_in_overlay={IsFocusInsidePalette()}; " +
+               $"card={(card is null ? 0 : card.Bounds.Width):0}x{(card is null ? 0 : card.Bounds.Height):0}; " +
+               $"scroll_extent={(scroll?.Extent.Height ?? 0):0}/viewport={(scroll?.Viewport.Height ?? 0):0}; " +
+               $"scrolls={(scroll is not null && scroll.Extent.Height > scroll.Viewport.Height + 0.5 ? "yes" : "no")}; " +
+               $"hidden_dip={(hidden > 0.5 ? hidden : 0):0.#}; window={Bounds.Width:0},{Bounds.Height:0}";
+    }
+
+    private bool IsFocusInsidePalette()
+    {
+        var focused = FocusManager?.GetFocusedElement();
+        var overlay = this.GetVisualDescendants().OfType<Controls.CommandPaletteOverlay>().FirstOrDefault();
+        return focused is Visual v && overlay is not null &&
+               (ReferenceEquals(v, overlay) || v.GetVisualAncestors().OfType<Controls.CommandPaletteOverlay>().Any());
+    }
+
+    /// <summary>走查：用真实路由事件回读键位，证明 ↑ / ↓ / Enter / Esc 真的走通。</summary>
+    public async Task RecordPaletteKeysAsync(string path)
+    {
+        var lines = new List<string>();
+        var palette = EnsureCommandPalette();
+        var overlay = this.GetVisualDescendants().OfType<Controls.CommandPaletteOverlay>().FirstOrDefault();
+        if (palette is null || overlay is null)
+        {
+            File.WriteAllText(path, "palette=missing");
+            return;
+        }
+
+        void Press(Key key, KeyModifiers modifiers = KeyModifiers.None)
+        {
+            var args = new KeyEventArgs
+            {
+                RoutedEvent = InputElement.KeyDownEvent,
+                Key = key,
+                KeyModifiers = modifiers,
+            };
+            overlay.RaiseEvent(args);
+        }
+
+        palette.Open(FocusManager?.GetFocusedElement());
+        await Task.Delay(120);
+        var total = palette.Rows.Count;
+        var first = palette.SelectedIndex;
+        lines.Add($"opened rows={total} selected={first}（期望 selected=0）");
+
+        Press(Key.Down);
+        lines.Add($"down_selected={palette.SelectedIndex}（期望 {(total > 1 ? 1 : 0)}）");
+
+        Press(Key.Up);
+        lines.Add($"up_selected={palette.SelectedIndex}（期望 0）");
+
+        Press(Key.Up);
+        lines.Add($"up_wraps_to_last={palette.SelectedIndex}（期望 {Math.Max(0, total - 1)}）");
+
+        Press(Key.Escape);
+        await Task.Delay(80);
+        lines.Add($"escape_closed={!palette.IsOpen}（期望 True）");
+
+        // Ctrl+K 由窗口层处理（面板自己只负责关闭），所以这一下打在窗口上。
+        RaiseEvent(new KeyEventArgs
+        {
+            RoutedEvent = InputElement.KeyDownEvent,
+            Key = Key.K,
+            KeyModifiers = KeyModifiers.Control,
+        });
+        await Task.Delay(80);
+        lines.Add($"ctrl_k_reopened={palette.IsOpen}（期望 True）");
+
+        File.WriteAllLines(path, lines);
+    }
+
+    /// <summary>走查：打开前焦点在搜索框，关闭后焦点必须回到搜索框。</summary>
+    public async Task RecordPaletteFocusRestoreAsync(string path)
+    {
+        var lines = new List<string>();
+        var palette = EnsureCommandPalette();
+        if (palette is null)
+        {
+            File.WriteAllText(path, "palette=missing");
+            return;
+        }
+
+        // 上一段走查可能把面板留在打开态：先关掉，再测「搜索框 → 面板 → 搜索框」这条往返。
+        if (palette.IsOpen) palette.Close();
+        await Task.Delay(120);
+
+        SearchBox.Focus();
+        await Task.Delay(60);
+        lines.Add($"before_open_search_focused={SearchBox.IsFocused}（期望 True）");
+
+        palette.Open(FocusManager?.GetFocusedElement());
+        // 面板抢焦点是 Post 到输入优先级的：机器繁忙（并行构建）时 150ms 可能不够，放到 400ms。
+        await Task.Delay(400);
+        lines.Add($"while_open_focus_in_overlay={IsFocusInsidePalette()}（期望 True）");
+
+        palette.Close();
+        await Task.Delay(180);
+        lines.Add($"after_close_search_focused={SearchBox.IsFocused}（期望 True）");
+
+        File.WriteAllLines(path, lines);
+    }
+
     private bool IsFocusInsideOobe()
     {
         var focused = FocusManager?.GetFocusedElement();
@@ -910,5 +1087,36 @@ public partial class MainWindow
             $"overlayFocusable={overlay?.Focusable} overlayVisible={overlay?.IsVisible} " +
             $"overlayFocused={overlay?.IsFocused}\n");
         return inside;
+    }
+
+    /// <summary>走查：把查询框的可视树逐层打出来（查文字被裁 / 位置不对时用）。</summary>
+    public string DumpQueryBoxTree()
+    {
+        var overlay = this.GetVisualDescendants().OfType<Controls.CommandPaletteOverlay>().FirstOrDefault();
+        var queryBox = overlay?.FindControl<TextBox>("QueryBox");
+        if (queryBox is null) return "querybox=missing";
+
+        var lines = new List<string>
+        {
+            $"TextBox bounds={queryBox.Bounds.Width:0.#}x{queryBox.Bounds.Height:0.#} h={queryBox.Height:0.#} " +
+            $"pad={queryBox.Padding.Left:0.#},{queryBox.Padding.Top:0.#},{queryBox.Padding.Right:0.#},{queryBox.Padding.Bottom:0.#} " +
+            $"vca={queryBox.VerticalContentAlignment} font={queryBox.FontSize:0.#}",
+        };
+
+        foreach (var child in queryBox.GetVisualDescendants().Take(24))
+        {
+            var origin = child.TranslatePoint(new Point(0, 0), queryBox) ?? default;
+            var brush = (child as Border)?.Background is ISolidColorBrush solid
+                ? solid.Color.ToString()
+                : "-";
+            var border = (child as Border)?.BorderThickness.ToString() ?? "-";
+            var alignment = (child as Control)?.VerticalAlignment.ToString() ?? "-";
+            lines.Add(
+                $"  {child.GetType().Name}#{child.Name} x={origin.X:0.#} y={origin.Y:0.#} " +
+                $"w={child.Bounds.Width:0.#} h={child.Bounds.Height:0.#} " +
+                $"va={alignment} border={border} brush={brush}");
+        }
+
+        return string.Join(Environment.NewLine, lines);
     }
 }

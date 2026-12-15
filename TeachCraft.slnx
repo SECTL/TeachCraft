@@ -2,7 +2,9 @@
   <Folder Name="/src/">
     <Project Path="src/ClassBlock.App/ClassBlock.App.csproj" />
     <Project Path="src/ClassBlock.Core/ClassBlock.Core.csproj" />
-    <Project Path="src/GradeStrip.App/GradeStrip.App.csproj" />
+    <Project Path="src/FormLedger.App/FormLedger.App.csproj" />
+  <Project Path="src/FormLedger.Core/FormLedger.Core.csproj" />
+  <Project Path="src/GradeStrip.App/GradeStrip.App.csproj" />
     <Project Path="src/GradeStrip.Core/GradeStrip.Core.csproj" />
     <Project Path="src/GradeWeave.App/GradeWeave.App.csproj" />
     <Project Path="src/GradeWeave.Core/GradeWeave.Core.csproj" />
@@ -16,11 +18,15 @@
     <Project Path="src/SeatGrid.Core/SeatGrid.Core.csproj" />
     <Project Path="src/TeachCraft.App/TeachCraft.App.csproj" />
     <Project Path="src/TeachCraft.Core/TeachCraft.Core.csproj" />
+    <Project Path="src/TeachCraft.IO/TeachCraft.IO.csproj" />
     <Project Path="src/TeachCraft.Mcp/TeachCraft.Mcp.csproj" />
+    <Project Path="src/TeachCraft.Roster/TeachCraft.Roster.csproj" />
+    <Project Path="src/TeachCraft.Roster.App/TeachCraft.Roster.App.csproj" />
   </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/GradeStrip.Tests/GradeStrip.Tests.csproj" />
     <Project Path="tests/GradeWeave.Tests/GradeWeave.Tests.csproj" />
+    <Project Path="tests/TeachCraft.IO.Tests/TeachCraft.IO.Tests.csproj" />
     <Project Path="tests/TeachCraft.Tests/TeachCraft.Tests.csproj" />
   </Folder>
 </Solution>

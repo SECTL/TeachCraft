@@ -6,6 +6,7 @@ using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.IO;
 using SkiaSharp;
+using TeachCraft.IO;
 
 namespace Homework.Core.Export;
 
@@ -22,7 +23,12 @@ public sealed record HomeworkExportResult(
 
 /// <summary>
 /// 导出执行器：把 <see cref="HomeworkExportPlanner"/> 算出的条目真正写到磁盘。
-/// 只读导入来源，绝不改动 / 重命名 / 删除任何源文件；取消时只回收本次新建的文件。
+/// 只读导入来源，绝不改动 / 重命名 / 删除任何源文件。
+/// <para>
+/// 整份归档是一次输出事务：所有条目与索引工作簿都先写进输出文件夹同级的暂存区，
+/// 全部成功才一次性发布。中途失败、取消或进程被杀都不会留下「只有部分班级」的目录，
+/// 也不会把已有文件换成半截成品——被覆盖的旧文件会按发布日志逆序恢复（审计 P2-3）。
+/// </para>
 /// </summary>
 public static class HomeworkExporter
 {
@@ -32,7 +38,7 @@ public static class HomeworkExporter
         HomeworkExportPlan plan,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
-        => ExecuteCore(batch, options, plan, writeOverride: null, progress, cancellationToken);
+        => ExecuteCore(batch, options, plan, writeOverride: null, transactionOptions: null, progress, cancellationToken);
 
     internal static HomeworkExportResult ExecuteWithOverrideForTest(
         HomeworkBatch batch,
@@ -41,13 +47,27 @@ public static class HomeworkExporter
         Action<HomeworkExportEntry, string> writeOverride,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
-        => ExecuteCore(batch, options, plan, writeOverride, progress, cancellationToken);
+        => ExecuteCore(batch, options, plan, writeOverride, transactionOptions: null, progress, cancellationToken);
+
+    /// <summary>
+    /// 故障注入用：把事务层的文件系统 / 日志目录换成测试给的实现，其余与 <see cref="Execute"/> 完全一致。
+    /// </summary>
+    internal static HomeworkExportResult ExecuteForTest(
+        HomeworkBatch batch,
+        HomeworkExportOptions options,
+        HomeworkExportPlan plan,
+        Action<HomeworkExportEntry, string>? writeOverride = null,
+        OutputTransactionOptions? transactionOptions = null,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default)
+        => ExecuteCore(batch, options, plan, writeOverride, transactionOptions, progress, cancellationToken);
 
     private static HomeworkExportResult ExecuteCore(
         HomeworkBatch batch,
         HomeworkExportOptions options,
         HomeworkExportPlan plan,
         Action<HomeworkExportEntry, string>? writeOverride,
+        OutputTransactionOptions? transactionOptions,
         IProgress<int>? progress,
         CancellationToken cancellationToken)
     {
@@ -59,146 +79,186 @@ public static class HomeworkExporter
         if (plan.Conflicts.Count > 0)
         {
             var sample = string.Join(Environment.NewLine, plan.Conflicts.Take(3));
-            throw new HomeworkException($"{sample}{Environment.NewLine}请先处理冲突后再导出。");
+            throw new HomeworkException(
+                $"{sample}{Environment.NewLine}请先处理冲突后再导出"
+                + "（目标文件也可能是更早版本未完成的导出留下的，可以删除后重试）。");
         }
 
+        if (string.IsNullOrWhiteSpace(options.OutputDirectory))
+            throw new HomeworkException("还没有选择导出文件夹，无法导出。");
+
         var warnings = new List<string>(plan.Warnings);
-        var created = new List<string>();
         var sources = batch.Pages.Select(p => p.SourcePath).ToList();
         var hasIndex = options.Mode == HomeworkExportMode.ArchiveWithIndex;
         var total = plan.Entries.Count + (hasIndex ? 1 : 0);
         var completed = 0;
         var written = 0;
 
+        // 没有任何条目（例如全部页都没有批改结果的「批改层」）：不创建空文件夹，直接如实报 0。
+        if (total == 0)
+        {
+            progress?.Report(100);
+            return new HomeworkExportResult(0, 0, null, warnings);
+        }
+
+        // 先把整份计划过一遍守卫：任何一条不过就一条都不写，连输出文件夹都不创建。
+        var outputDirectory = OutputPathGuard.Normalize(options.OutputDirectory);
+        var relatives = new List<string>(plan.Entries.Count);
+        foreach (var entry in plan.Entries)
+            relatives.Add(EnsureWritable(entry.TargetPath, sources, options.OverwriteExisting, outputDirectory, "目标"));
+
+        string? indexRelative = null;
+        if (hasIndex)
+        {
+            if (string.IsNullOrWhiteSpace(plan.IndexPath))
+                throw new HomeworkException("索引文件路径为空，无法写出索引工作簿。");
+
+            indexRelative = EnsureWritable(plan.IndexPath!, sources, options.OverwriteExisting, outputDirectory, "索引文件");
+        }
+
+        OutputTransaction transaction;
         try
         {
-            Directory.CreateDirectory(options.OutputDirectory);
-
-            // 同一份源 PDF 常被连续抽出多页：逐条重新打开会把整份文档解析上百次。
-            // 只缓存最近一份，导出是单线程顺序写，单槽就够，也不会长期占用文件句柄。
-            using var pdfSources = new PdfSourceCache();
-            foreach (var entry in plan.Entries)
+            transaction = OutputTransaction.BeginDirectory(options.OutputDirectory, new OutputTransactionOptions
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                WriteEntry(entry, batch, options, sources, created, writeOverride, pdfSources);
-                written++;
-                completed++;
-                if (total > 0) progress?.Report(completed * 100 / total);
-            }
-
-            string? indexPath = null;
-            if (hasIndex)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                if (string.IsNullOrWhiteSpace(plan.IndexPath))
-                    throw new HomeworkException("索引文件路径为空，无法写出索引工作簿。");
-
-                var indexTarget = plan.IndexPath!;
-                if (HomeworkPathGuard.IsBlockedTarget(indexTarget, sources))
-                    throw new HomeworkException($"索引文件「{indexTarget}」是导入来源，禁止覆盖。");
-
-                var indexExisted = File.Exists(indexTarget);
-                if (indexExisted && !options.OverwriteExisting)
-                    throw new HomeworkException($"索引文件「{indexTarget}」已存在，未开启覆盖时不能写出。");
-
-                var indexDir = Path.GetDirectoryName(indexTarget);
-                if (!string.IsNullOrEmpty(indexDir)) Directory.CreateDirectory(indexDir);
-                WriteAtomically(indexTarget, options.OverwriteExisting,
-                    temp => HomeworkIndexWorkbook.Write(temp, batch, plan));
-                if (!indexExisted) created.Add(indexTarget);
-                written++;
-                indexPath = indexTarget;
-                completed++;
-                if (total > 0) progress?.Report(completed * 100 / total);
-            }
-
-            progress?.Report(100);
-
-            var students = plan.Entries
-                .Where(e => e.StudentId.HasValue)
-                .Select(e => e.StudentId!.Value)
-                .Distinct()
-                .Count();
-
-            return new HomeworkExportResult(written, students, indexPath, warnings);
+                AllowOverwrite = options.OverwriteExisting,
+                // 事务层自己的来源保护：会解析符号链接，比 HomeworkPathGuard 的字符串比对更严；
+                // 整体替换时还会拒绝「导入源位于输出文件夹之内」。
+                ProtectedSources = sources,
+                ProtectedSourceDescription = "导入来源",
+                FileSystem = transactionOptions?.FileSystem,
+                JournalDirectory = transactionOptions?.JournalDirectory,
+                TimeProvider = transactionOptions?.TimeProvider,
+            });
         }
-        catch (OperationCanceledException)
+        catch (OutputTransactionException ex)
         {
-            // 只回收本次新建的文件；已存在的目标即使被覆盖也不删。
-            foreach (var file in created)
-            {
-                try
-                {
-                    if (File.Exists(file)) File.Delete(file);
-                }
-                catch (Exception)
-                {
-                    warnings.Add("取消后未能删除临时文件，请手动清理。");
-                }
-            }
-            throw;
+            throw Translate(ex);
         }
+
+        string? indexPath = null;
+        using (transaction)
+        {
+            try
+            {
+                // 同一份源 PDF 常被连续抽出多页：逐条重新打开会把整份文档解析上百次。
+                // 只缓存最近一份，导出是单线程顺序写，单槽就够，也不会长期占用文件句柄。
+                using var pdfSources = new PdfSourceCache();
+                for (var i = 0; i < plan.Entries.Count; i++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var entry = plan.Entries[i];
+                    WriteEntry(entry, batch, transaction.GetStagedPath(relatives[i]), writeOverride, pdfSources);
+                    written++;
+                    completed++;
+                    if (total > 0) progress?.Report(completed * 100 / total);
+                }
+
+                if (hasIndex)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    HomeworkIndexWorkbook.Write(transaction.GetStagedPath(indexRelative), batch, plan);
+                    written++;
+                    indexPath = plan.IndexPath;
+                    completed++;
+                    if (total > 0) progress?.Report(completed * 100 / total);
+                }
+
+                // 取消与中途失败（磁盘满、某个源 PDF 损坏、权限不足）都在这里整体回滚：
+                // 本次新建的文件一个不留，被覆盖的旧文件原样放回去（审计 P2-3）。
+                transaction.Commit(cancellationToken);
+            }
+            catch (OutputTransactionException ex)
+            {
+                // 发布其实已经完成、只是暂存区没清干净：成品是对的，不能报成导出失败，遗留物交给启动恢复。
+                if (transaction.Phase != OutputTransactionPhase.Committed) throw Translate(ex);
+            }
+        }
+
+        progress?.Report(100);
+
+        var students = plan.Entries
+            .Where(e => e.StudentId.HasValue)
+            .Select(e => e.StudentId!.Value)
+            .Distinct()
+            .Count();
+
+        return new HomeworkExportResult(written, students, indexPath, warnings);
     }
 
+    /// <summary>
+    /// 单条目标的落盘前守卫：导入来源永远封锁；未开启覆盖时目标已存在就拒绝；
+    /// 目标必须位于输出文件夹之内（整份归档是一次文件夹事务，越界的目标无处可放）。
+    /// 返回目标相对输出文件夹的路径。
+    /// </summary>
+    private static string EnsureWritable(
+        string target,
+        IReadOnlyList<string> sources,
+        bool overwriteExisting,
+        string outputDirectory,
+        string label)
+    {
+        if (HomeworkPathGuard.IsBlockedTarget(target, sources))
+            throw new HomeworkException($"{label}「{target}」是导入来源，禁止覆盖。");
+
+        if (!overwriteExisting && File.Exists(target))
+            throw new HomeworkException($"{label}「{target}」已存在，未开启覆盖时不能写出。");
+
+        if (!OutputPathGuard.IsInside(target, outputDirectory))
+            throw new HomeworkException(
+                $"{label}「{target}」不在导出文件夹「{outputDirectory}」内，无法整体归档。");
+
+        return Path.GetRelativePath(outputDirectory, OutputPathGuard.Normalize(target));
+    }
+
+    private static HomeworkException Translate(OutputTransactionException ex) => ex switch
+    {
+        _ when ex.RollbackErrors.Count > 0 => new HomeworkException(
+            $"导出没有完成，且有文件没能恢复原样，请检查「{ex.StagingPath}」后再试。", ex),
+        _ => new HomeworkException(ex.Message, ex),
+    };
+
+    /// <summary>把一条条目写进暂存区。<paramref name="stagedPath"/> 由事务层给出，写完即由事务层统一发布。</summary>
     private static void WriteEntry(
         HomeworkExportEntry entry,
         HomeworkBatch batch,
-        HomeworkExportOptions options,
-        IReadOnlyList<string> sources,
-        List<string> created,
+        string stagedPath,
         Action<HomeworkExportEntry, string>? writeOverride,
         PdfSourceCache pdfSources)
     {
-        var target = entry.TargetPath;
-
-        if (HomeworkPathGuard.IsBlockedTarget(target, sources))
-            throw new HomeworkException($"目标「{target}」是导入来源，禁止覆盖。");
-
-        var existed = File.Exists(target);
-        if (existed && !options.OverwriteExisting)
-            throw new HomeworkException($"目标「{target}」已存在，未开启覆盖时不能写出。");
-
-        var dir = Path.GetDirectoryName(target);
-        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-
-        WriteAtomically(target, options.OverwriteExisting, temp =>
+        if (writeOverride is not null)
         {
-            if (writeOverride is not null)
-            {
-                writeOverride(entry, temp);
-                return;
-            }
+            writeOverride(entry, stagedPath);
+            return;
+        }
 
-            switch (entry.Kind)
-            {
-                case HomeworkExportEntryKind.ImageCopy:
-                case HomeworkExportEntryKind.FolderCopy:
-                    // 图片字节原样复制，绝不重新编码。
-                    File.Copy(entry.SourcePath, temp, overwrite: true);
-                    break;
+        switch (entry.Kind)
+        {
+            case HomeworkExportEntryKind.ImageCopy:
+            case HomeworkExportEntryKind.FolderCopy:
+                // 图片字节原样复制，绝不重新编码。
+                File.Copy(entry.SourcePath, stagedPath, overwrite: true);
+                break;
 
-                case HomeworkExportEntryKind.PdfPageExtract:
-                    ExtractPdfPage(pdfSources, entry.SourcePath, entry.SourcePageNumber, temp);
-                    break;
+            case HomeworkExportEntryKind.PdfPageExtract:
+                ExtractPdfPage(pdfSources, entry.SourcePath, entry.SourcePageNumber, stagedPath);
+                break;
 
-                case HomeworkExportEntryKind.MergedPdf:
-                    WriteMergedPdf(entry, batch, temp, pdfSources);
-                    break;
+            case HomeworkExportEntryKind.MergedPdf:
+                WriteMergedPdf(entry, batch, stagedPath, pdfSources);
+                break;
 
-                case HomeworkExportEntryKind.GradedPage:
-                    WriteGradedPage(entry, batch, temp, pdfSources);
-                    break;
+            case HomeworkExportEntryKind.GradedPage:
+                WriteGradedPage(entry, batch, stagedPath, pdfSources);
+                break;
 
-                case HomeworkExportEntryKind.MarksOverlay:
-                    WriteMarksOverlay(entry, batch, temp);
-                    break;
+            case HomeworkExportEntryKind.MarksOverlay:
+                WriteMarksOverlay(entry, batch, stagedPath);
+                break;
 
-                default:
-                    throw new HomeworkException($"未知的导出类型：{entry.Kind}。");
-            }
-        });
-
-        if (!existed) created.Add(target);
+            default:
+                throw new HomeworkException($"未知的导出类型：{entry.Kind}。");
+        }
     }
 
     /// <summary>
@@ -306,32 +366,6 @@ public static class HomeworkExporter
             _document?.Dispose();
             _document = null;
             _path = null;
-        }
-    }
-
-    private static void WriteAtomically(string target, bool overwriteExisting, Action<string> writeTemp)
-    {
-        var dir = Path.GetDirectoryName(target);
-        var stem = Path.GetFileNameWithoutExtension(target);
-        var ext = Path.GetExtension(target);
-        var temp = string.IsNullOrEmpty(dir)
-            ? $"{stem}.tmp-{Guid.NewGuid():N}{ext}"
-            : Path.Combine(dir, $"{stem}.tmp-{Guid.NewGuid():N}{ext}");
-        try
-        {
-            writeTemp(temp);
-            File.Move(temp, target, overwriteExisting);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(temp)) File.Delete(temp);
-            }
-            catch
-            {
-                // 临时文件清理失败不掩盖原始异常。
-            }
         }
     }
 

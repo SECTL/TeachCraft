@@ -1,0 +1,203 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:TeachCraft.App.GlobalSummon"
+        x:Class="TeachCraft.App.GlobalSummon.GlobalSummonWindow"
+        x:DataType="vm:GlobalSummonViewModel"
+        Title="知微 · 全局唤起"
+        Width="720"
+        MinWidth="700"
+        MaxWidth="760"
+        SizeToContent="Height"
+        CanResize="False"
+        WindowDecorations="None"
+        ShowInTaskbar="False"
+        Topmost="True"
+        WindowStartupLocation="Manual"
+        Background="Transparent"
+        Focusable="True"
+        KeyboardNavigation.TabNavigation="Cycle">
+
+    <Window.Styles>
+        <Style Selector="Border.summon-row">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="10,0" />
+            <Setter Property="Height" Value="36" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.summon-row:pointerover">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+        </Style>
+        <Style Selector="Border.summon-row.selected">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+        </Style>
+        <Style Selector="Border.summon-row.selected TextBlock.summon-title">
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+        </Style>
+        <Style Selector="Border.summon-row.disabled TextBlock.summon-title">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="TextBlock.summon-group">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="9.5" />
+            <Setter Property="LetterSpacing" Value="1.4" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Margin" Value="10,10,0,4" />
+        </Style>
+        <Style Selector="TextBlock.summon-title">
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.summon-subtitle">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.summon-disabled">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{StaticResource SealBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="MaxWidth" Value="180" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+            <Setter Property="MaxLines" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.summon-key">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="8.5" />
+            <Setter Property="LetterSpacing" Value="0.6" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <Border x:Name="SummonCard"
+            Background="{StaticResource CardBrush}"
+            BorderBrush="{StaticResource LineStrongBrush}"
+            BorderThickness="1"
+            CornerRadius="10"
+            BoxShadow="0 18 48 0 #26141413">
+        <Grid RowDefinitions="Auto,Auto,Auto,Auto">
+
+            <!-- 查询框：只有一个主输入框；品牌标用知微现有的纸墨字体与强调点 -->
+            <Border Grid.Row="0" Padding="14,11" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,0,1">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                IsHitTestVisible="False">
+                        <Ellipse Width="6" Height="6" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                        <TextBlock Text="知微" FontFamily="{StaticResource SerifFont}" FontSize="14"
+                                   FontWeight="Medium" LetterSpacing="2"
+                                   Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBox x:Name="QueryBox" Grid.Column="1"
+                             Text="{Binding Query, Mode=TwoWay}"
+                             IsEnabled="{Binding !IsBlocked}"
+                             PlaceholderText="搜索应用、工具、设置或动作…"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Padding="8,0,10,0"
+                             FontSize="14"
+                             Height="38"
+                             MinHeight="38"
+                             VerticalContentAlignment="Center"
+                             AutomationProperties.Name="全局唤起查询" />
+                    <Border Grid.Column="2" VerticalAlignment="Center"
+                            BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                            CornerRadius="4" Background="{StaticResource PaperBrush}" Padding="5,2"
+                            IsHitTestVisible="False">
+                        <TextBlock Text="ESC" Classes="summon-key" />
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- 守卫拦下：只显示原因，一条命令都不执行 -->
+            <Border Grid.Row="1" IsVisible="{Binding IsBlocked}" Padding="16,14"
+                    Background="{StaticResource HighlightBrush}"
+                    BorderBrush="{StaticResource HighlightLineBrush}" BorderThickness="0,0,0,1">
+                <TextBlock Text="{Binding BlockedReason}" FontSize="12.5"
+                           Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap" />
+            </Border>
+
+            <!-- 结果 -->
+            <ScrollViewer x:Name="ResultsScroll" Grid.Row="2" MaxHeight="460"
+                          IsVisible="{Binding !IsBlocked}"
+                          VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="6,4,6,6">
+                    <ItemsControl ItemsSource="{Binding Rows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="vm:GlobalSummonRowViewModel">
+                                <StackPanel>
+                                    <TextBlock Text="{Binding GroupTitle}" Classes="summon-group"
+                                               IsVisible="{Binding ShowGroupHeader}" />
+                                    <Border Classes="summon-row"
+                                            Classes.selected="{Binding IsSelected}"
+                                            Classes.disabled="{Binding IsDisabled}"
+                                            Tag="{Binding}"
+                                            PointerPressed="OnRowPressed"
+                                            AutomationProperties.Name="{Binding AccessibleName}">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
+                                            <Border Grid.Column="0" Width="18" Height="18" CornerRadius="4"
+                                                    Background="{StaticResource PaperDeepBrush}"
+                                                    IsVisible="{Binding HasGlyph}"
+                                                    VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Glyph}" FontSize="10"
+                                                           Foreground="{StaticResource MutedBrush}"
+                                                           HorizontalAlignment="Center"
+                                                           VerticalAlignment="Center" />
+                                            </Border>
+                                            <Grid Grid.Column="1" ColumnDefinitions="Auto,*" ColumnSpacing="8"
+                                                  VerticalAlignment="Center">
+                                                <TextBlock Grid.Column="0" Text="{Binding Title}"
+                                                           Classes="summon-title" MaxWidth="320" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Subtitle}"
+                                                           Classes="summon-subtitle" />
+                                            </Grid>
+                                            <TextBlock Grid.Column="2" Text="{Binding DisabledReason}"
+                                                       Classes="summon-disabled"
+                                                       IsVisible="{Binding IsDisabled}" />
+                                        </Grid>
+                                    </Border>
+                                </StackPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- 本地一条都没命中：如实说明，并且不替老师把问题发出去 -->
+                    <StackPanel IsVisible="{Binding !HasLocalResults}" Margin="0,18,0,12" Spacing="6"
+                                HorizontalAlignment="Center">
+                        <TextBlock Text="没有匹配的本机命令" FontSize="13"
+                                   Foreground="{StaticResource InkSoftBrush}"
+                                   HorizontalAlignment="Center" />
+                        <TextBlock Text="需要帮忙时，用 ↑↓ 选中「询问知微 Agent」再回车；直接回车不会发送。"
+                                   FontSize="11.5" Foreground="{StaticResource MutedBrush}"
+                                   HorizontalAlignment="Center" TextWrapping="Wrap" MaxWidth="460" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 底栏：键位提示 + 结果数 + 禁用 / 失败原因 -->
+            <Border Grid.Row="3" Padding="14,8" Background="{StaticResource PaperBrush}"
+                    BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0"
+                    CornerRadius="0,0,9,9">
+                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                        <TextBlock Text="↑↓ 选择" Classes="summon-key" />
+                        <TextBlock Text="PGUP/PGDN 翻页" Classes="summon-key" />
+                        <TextBlock Text="ENTER 执行" Classes="summon-key" />
+                        <TextBlock Text="ESC 关闭" Classes="summon-key" />
+                    </StackPanel>
+                    <TextBlock Grid.Column="1" Text="{Binding HintText}" FontSize="11"
+                               Foreground="{StaticResource SealBrush}"
+                               TextTrimming="CharacterEllipsis" MaxLines="1"
+                               VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Text="{Binding ResultSummary}" Classes="summon-key"
+                               VerticalAlignment="Center" />
+                </Grid>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

@@ -1,0 +1,28 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="TeachCraft.Roster.App.RosterTextWindow"
+        Title="粘贴名单"
+        Width="560" Height="440"
+        MinWidth="420" MinHeight="320"
+        CanResize="True"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+  <Grid RowDefinitions="Auto,*,Auto" Margin="22,18" RowSpacing="10">
+    <StackPanel Grid.Row="0" Spacing="4">
+      <TextBlock x:Name="TitleBlock" Text="粘贴名单" Classes="section-title" FontSize="18" />
+      <TextBlock x:Name="HintBlock" Classes="helper" TextWrapping="Wrap" />
+    </StackPanel>
+
+    <TextBox Grid.Row="1" x:Name="PasteBox" Classes="field"
+             AcceptsReturn="True" TextWrapping="NoWrap"
+             VerticalAlignment="Stretch"
+             PlaceholderText="0007 陈屿&#10;0012 苏晚晴 女"
+             AutomationProperties.Name="名单文本" />
+
+    <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Spacing="8">
+      <Button Classes="ghost" Content="取消" Click="OnCancel" IsCancel="True" />
+      <Button Classes="primary" Content="确定" Click="OnConfirm" IsDefault="True" />
+    </StackPanel>
+  </Grid>
+</Window>

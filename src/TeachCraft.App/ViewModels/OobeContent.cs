@@ -75,7 +75,7 @@ public static class OobeContent
                 new[]
                 {
                     "小工具覆盖图片处理、PDF 互转与拆合、名单核对和 Excel 按班拆表。",
-                    "6 件常备应用：分晓、归位、时序、织序、竞名、辑册。",
+                    $"{ToolDescriptionCatalog.AppKeys.Count} 件常备应用：{string.Join("、", AppNames())}。",
                     "右上角的搜索框可以按名称或格式搜索，也可以直接点开任意一张卡。",
                 }),
 
@@ -90,9 +90,9 @@ public static class OobeContent
                 new[]
                 {
                     "处理结果不会覆盖导入的原文件。",
-                    "联网只有四处：点「检查更新」读取版本号；在「账号与云同步」里主动登录 SECTL 后，由你选择字段并手动上传或拉取共享名单与座位表（云存档也在这里：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，不联网）；主动开启「启用 SECTL 集控」后保持一条长连接接收大屏指令；使用 AI 批改时，模型只收裁剪后的题目区域，使用 AI 匹配时，只发送老师框选的姓名/学号区域，整页都不会被上传，也不新增第五处联网。",
+                    "联网只有五处：点「检查更新」读取版本号；在「账号与云同步」里主动登录 SECTL 后，由你选择字段并手动上传或拉取共享名单与座位表（云存档也在这里：当前服务不支持云端存试卷，改为导出到你选择的本机文件夹，不联网）；主动开启「启用 SECTL 集控」后保持一条长连接接收大屏指令；使用 AI 批改时，模型只收裁剪后的题目区域，使用 AI 匹配时，只发送老师框选的姓名/学号区域，整页都不会被上传；⑤「Agent 模型连接」——在 Agent 设置里显式开启「启用模型连接」并保存接口地址、模型与密钥后，本地命令之外的输入会连同近期历史消息发给你配置的模型服务；默认关闭，不开启就不建立连接。可选勾选「连同常驻记忆与未完成任务一起发送」，默认不勾。",
                     "共享名单默认只含姓名、性别、学号；身高、视力、成绩、备注、原小组由你逐项勾选，默认不包含。",
-                    "四处都默认关闭，关闭时不发送任何信息。",
+                    "五处都默认关闭，关闭时不发送任何信息。",
                 }),
 
             new OobeStep(
@@ -100,7 +100,7 @@ public static class OobeContent
                 3,
                 "STEP 03 / 04",
                 "盒子里有什么",
-                $"六件常备应用各管一件事，{ToolDescriptionCatalog.ToolIds.Count} 件小工具补上零碎活。",
+                $"{ChineseCount(ToolDescriptionCatalog.AppKeys.Count)}件常备应用各管一件事，{ToolDescriptionCatalog.ToolIds.Count} 件小工具补上零碎活。",
                 string.Empty,
                 BuildCapabilityBullets()),
 
@@ -127,8 +127,20 @@ public static class OobeContent
 
     /// <summary>
     /// 第 3 页的条目全部从目录取。目录里加一件工具或常备应用，这里自动跟上，
-    /// 不需要改引导——若条目多到一屏放不下，界面按 OobeOverflow 规则折叠。
+    /// 不需要改引导——若条目多到一屏放不下，卡片内部滚动（上下键 / PageUp / PageDown 也可滚），内容不会画到卡片外面去。
     /// </summary>
+    private static IReadOnlyList<string> AppNames() => ToolDescriptionCatalog.AppKeys
+        .Select(key => ToolDescriptionCatalog.ForApp(key)?.Name ?? key)
+        .ToList();
+
+    /// <summary>导语里的数量沿用中文数字写法；超过十件就退回阿拉伯数字，不硬凑。</summary>
+    private static string ChineseCount(int count) => count switch
+    {
+        1 => "一", 2 => "两", 3 => "三", 4 => "四", 5 => "五",
+        6 => "六", 7 => "七", 8 => "八", 9 => "九", 10 => "十",
+        _ => count.ToString(),
+    };
+
     private static IReadOnlyList<string> BuildCapabilityBullets()
     {
         var bullets = new List<string>();

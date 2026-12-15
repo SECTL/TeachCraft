@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MeetRoster.Core\MeetRoster.Core.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster.App\TeachCraft.Roster.App.csproj" />
   </ItemGroup>
 
   <ItemGroup>

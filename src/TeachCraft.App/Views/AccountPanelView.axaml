@@ -6,8 +6,8 @@
              x:Class="TeachCraft.App.Views.AccountPanelView">
     <StackPanel Spacing="0">
 
-        <!-- 面板眉头：与工具／更新面板同构 -->
-        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,18">
+        <!-- 面板眉头：仅在独立弹窗窗口显示，嵌进设置中心时收起 -->
+        <Grid x:Name="DrawerChrome" ColumnDefinitions="*,Auto" Margin="0,0,0,18">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                 <Border Width="18" Height="1" Background="{StaticResource AccentBrush}" VerticalAlignment="Center"
                         Opacity="0.8" />
@@ -25,66 +25,77 @@
             </Button>
         </Grid>
 
-        <TextBlock FontFamily="{StaticResource SerifFont}" FontSize="32" LetterSpacing="1"
-                   Foreground="{StaticResource InkBrush}">
+        <TextBlock x:Name="DrawerTitle" FontFamily="{StaticResource SerifFont}" FontSize="30" LetterSpacing="1"
+                   Foreground="{StaticResource InkBrush}" Margin="0,0,0,10">
             <Run Text="账号与共享名单" />
         </TextBlock>
-        <TextBlock Text="{Binding StatusText}" FontSize="10.5" LineHeight="18" TextWrapping="Wrap"
-                   Foreground="{StaticResource AccentDeepBrush}" Margin="0,5,0,6" />
-        <TextBlock Text="{Binding SettingsSaveWarning}" FontSize="10" LineHeight="16" TextWrapping="Wrap"
-                   Foreground="{StaticResource AccentDeepBrush}" IsVisible="{Binding HasSettingsSaveWarning}"
-                   Margin="0,0,0,8" />
+
+        <!-- 状态摘要横条 -->
+        <Border Classes="settings-banner" Margin="0,0,0,16">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                <Panel Grid.Column="0" VerticalAlignment="Center">
+                    <Ellipse Width="6" Height="6" Fill="{StaticResource MossBrush}"
+                             IsVisible="{Binding IsSignedIn}" />
+                    <Ellipse Width="6" Height="6" Fill="{StaticResource AccentBrush}"
+                             IsVisible="{Binding !IsSignedIn}" />
+                </Panel>
+                <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="12" LineHeight="18"
+                           TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+            </Grid>
+        </Border>
+
+        <Border Classes="settings-banner warn" IsVisible="{Binding HasSettingsSaveWarning}" Margin="0,0,0,16">
+            <TextBlock Text="{Binding SettingsSaveWarning}" FontSize="12" LineHeight="18"
+                       TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
+        </Border>
 
         <!-- 01 账号 -->
-        <StackPanel Orientation="Horizontal" Spacing="9" Margin="0,0,0,10">
-            <TextBlock Text="01" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                       Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="账号" FontSize="11.5" Foreground="{StaticResource InkBrush}"
-                       VerticalAlignment="Center" />
-        </StackPanel>
-        <Border Classes="card" Padding="16,14" Margin="0,0,0,20">
-            <StackPanel Spacing="12">
-                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto">
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="状态" FontSize="10.5"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,0,14,0" />
-                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding StatusText}" FontSize="10.5"
-                               TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="账号" FontSize="10.5"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,9,14,0" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding AccountText}" FontSize="10.5"
-                               TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" Margin="0,9,0,0" />
-                </Grid>
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="01" Classes="settings-sec-num" />
+                <TextBlock Text="账号" Classes="settings-sec-title" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="SECTL ACCOUNT" Classes="eyebrow" VerticalAlignment="Center" />
+        </Grid>
+        <Border Classes="card" Padding="18,16" CornerRadius="10" Margin="0,0,0,18">
+            <StackPanel Spacing="13">
+                <Border Classes="settings-tile">
+                    <Grid ColumnDefinitions="56,*" RowDefinitions="Auto,Auto" ColumnSpacing="14" RowSpacing="8">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="状态" Classes="settings-kv-key" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding StatusText}" Classes="settings-kv-val" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="账号" Classes="settings-kv-key" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding AccountText}" Classes="settings-kv-val" />
+                    </Grid>
+                </Border>
 
                 <StackPanel Orientation="Horizontal" Spacing="10">
-                    <Button Content="登录 SECTL 账号…" Classes="primary" Click="OnSignIn"
-                            IsEnabled="{Binding IsConfigured}"
+                    <Button Content="登录 SECTL 账号…" Classes="primary" FontSize="12" Padding="15,8"
+                            Click="OnSignIn" IsEnabled="{Binding IsConfigured}"
                             AutomationProperties.Name="登录 SECTL 账号" />
-                    <Button Content="退出登录" Classes="ghost" Click="OnSignOut"
-                            IsEnabled="{Binding IsSignedIn}"
+                    <Button Content="退出登录" Classes="ghost" FontSize="12" Padding="15,8"
+                            Click="OnSignOut" IsEnabled="{Binding IsSignedIn}"
                             AutomationProperties.Name="退出登录" />
                 </StackPanel>
 
                 <Border IsVisible="{Binding ShowConsentPrompt}"
-                        Background="{StaticResource AccentWashBrush}"
-                        BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
-                        CornerRadius="4" Padding="12,10">
-                    <StackPanel Spacing="8">
+                        Classes="notice" CornerRadius="8" Padding="14,12">
+                    <StackPanel Spacing="10">
                         <TextBlock Text="{x:Static cloud:CloudErrorText.ConsentRequiredDetailed}"
-                                   FontSize="10.5" LineHeight="17" TextWrapping="Wrap"
+                                   FontSize="12" LineHeight="19" TextWrapping="Wrap"
                                    Foreground="{StaticResource InkBrush}" />
-                        <Button Content="查看并同意字段说明" Classes="primary" Click="OnJumpToConsent"
-                                HorizontalAlignment="Left"
+                        <Button Content="查看并同意字段说明" Classes="primary" FontSize="12" Padding="13,7"
+                                Click="OnJumpToConsent" HorizontalAlignment="Left"
                                 AutomationProperties.Name="查看并同意字段说明" />
                     </StackPanel>
                 </Border>
 
                 <Border Height="1" Background="{StaticResource LineBrush}" />
 
-                <Grid ColumnDefinitions="*,Auto">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                     <StackPanel Grid.Column="0" VerticalAlignment="Center" Spacing="3">
-                        <TextBlock Text="开启云同步" FontSize="11.5" Foreground="{StaticResource InkBrush}" />
+                        <TextBlock Text="开启云同步" Classes="settings-row-title" />
                         <TextBlock Text="只在你手动上传或拉取时联网，关闭后不建立连接。"
-                                   FontSize="9.5" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                                   Classes="settings-row-desc" />
                     </StackPanel>
                     <ToggleSwitch Grid.Column="1" IsChecked="{Binding CloudEnabled}"
                                   IsEnabled="{Binding IsSignedIn}"
@@ -96,42 +107,40 @@
         </Border>
 
         <!-- 02 共享名单库 -->
-        <Grid ColumnDefinitions="*,Auto" Margin="0,8,0,10">
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                <TextBlock Text="02" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                           Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-                <TextBlock Text="共享名单库" FontSize="11.5" Foreground="{StaticResource InkBrush}"
-                           VerticalAlignment="Center" />
+                <TextBlock Text="02" Classes="settings-sec-num" />
+                <TextBlock Text="共享名单库" Classes="settings-sec-title" />
             </StackPanel>
-            <Button Grid.Column="1" Content="刷新" Classes="link" FontSize="10.5" Click="OnRefreshRosters"
-                    IsEnabled="{Binding CanAccessCloud}" VerticalAlignment="Center"
-                    AutomationProperties.Name="刷新共享名单" />
+            <Button Grid.Column="1" Content="刷新" Classes="ghost" FontSize="11.5" Padding="10,4"
+                    Click="OnRefreshRosters" IsEnabled="{Binding CanAccessCloud}"
+                    VerticalAlignment="Center" AutomationProperties.Name="刷新共享名单" />
         </Grid>
-        <Border Classes="card" Padding="16,14" Margin="0,0,0,20">
-            <StackPanel Spacing="9">
+        <Border Classes="card" Padding="18,16" CornerRadius="10" Margin="0,0,0,18">
+            <StackPanel Spacing="11">
                 <ItemsControl ItemsSource="{Binding Rosters}" IsVisible="{Binding HasRosters}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate DataType="vm:SharedRosterRow">
-                            <Border Classes="chart-card" Padding="12,10" Margin="0,0,0,8">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <Border Classes="settings-tile" Padding="14,12" Margin="0,0,0,8">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
                                     <StackPanel Grid.Column="0" Spacing="3">
-                                        <TextBlock Text="{Binding Name}" FontSize="11.5"
+                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium"
                                                    Foreground="{StaticResource InkBrush}" />
-                                        <TextBlock Text="{Binding FieldsText}" FontSize="9.5"
+                                        <TextBlock Text="{Binding FieldsText}" FontSize="11.5"
                                                    TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
                                         <TextBlock Text="{Binding UpdatedText}" FontFamily="{StaticResource MonoFont}"
-                                                   FontSize="9" Foreground="{StaticResource MutedBrush}" />
+                                                   FontSize="10.5" Foreground="{StaticResource MutedBrush}" />
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
+                                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" HorizontalAlignment="Right">
                                         <TextBlock Text="{Binding Version, StringFormat=v{0}}"
-                                                   FontFamily="{StaticResource MonoFont}" FontSize="9"
-                                                   Foreground="{StaticResource AccentDeepBrush}" />
+                                                   FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                                   Foreground="{StaticResource AccentDeepBrush}" HorizontalAlignment="Right" />
                                         <TextBlock Text="{Binding StudentCount, StringFormat={}{0} 人}"
-                                                   FontFamily="{StaticResource MonoFont}" FontSize="9"
-                                                   Foreground="{StaticResource MutedBrush}" />
-                                        <Button Content="删除" Classes="link" FontSize="10" Click="OnDeleteRoster"
-                                                Tag="{Binding Id}"
-                                                 IsEnabled="{Binding $parent[UserControl].((vm:AccountViewModel)DataContext).CanAccessCloud}"
+                                                   FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                                   Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right" />
+                                        <Button Content="删除" Classes="link" FontSize="11.5" Click="OnDeleteRoster"
+                                                Tag="{Binding Id}" HorizontalAlignment="Right"
+                                                IsEnabled="{Binding $parent[UserControl].((vm:AccountViewModel)DataContext).CanAccessCloud}"
                                                 AutomationProperties.Name="删除这份共享名单" />
                                     </StackPanel>
                                 </Grid>
@@ -140,87 +149,86 @@
                     </ItemsControl.ItemTemplate>
                 </ItemsControl>
 
-                <TextBlock Text="还没有共享名单。到「归位」把当前名单保存到共享库。"
-                           FontSize="10.5" LineHeight="18" TextWrapping="Wrap"
-                           Foreground="{StaticResource MutedBrush}"
-                           IsVisible="{Binding !HasRosters}" />
-                <TextBlock Text="在归位或辑册中拉取；分晓等其他应用后续接入。"
-                           FontSize="9.5" LineHeight="17" TextWrapping="Wrap"
-                           Foreground="{StaticResource MutedBrush}" />
+                <Border Classes="settings-tile" IsVisible="{Binding !HasRosters}">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="还没有共享名单" FontSize="12.5" FontWeight="Medium"
+                                   Foreground="{StaticResource InkSoftBrush}" />
+                        <TextBlock Text="到「归位」把当前名单保存到共享库后，即可在这里查看与管理版本。"
+                                   Classes="settings-row-desc" />
+                    </StackPanel>
+                </Border>
+
+                <TextBlock Text="支持在归位与辑册中拉取共享名单；分晓等其他应用后续接入。"
+                           Classes="settings-row-desc" />
             </StackPanel>
         </Border>
 
         <!-- 03 隐私：字段说明单点维护在 CloudConsentText，这里只引用 -->
-        <StackPanel Orientation="Horizontal" Spacing="9" Margin="0,8,0,10">
-            <TextBlock Text="03" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                       Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="隐私" FontSize="11.5" Foreground="{StaticResource InkBrush}"
-                       VerticalAlignment="Center" />
-        </StackPanel>
-        <Border Classes="card" Padding="16,13">
-            <StackPanel Spacing="9">
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="03" Classes="settings-sec-num" />
+                <TextBlock Text="隐私与字段同意" Classes="settings-sec-title" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="CONSENT" Classes="eyebrow" VerticalAlignment="Center" />
+        </Grid>
+        <Border Classes="card" Padding="18,16" CornerRadius="10">
+            <StackPanel Spacing="11">
                 <TextBlock Text="共享名单只包含你勾选的字段，上传与拉取都由你手动触发。"
-                           FontSize="10.5" LineHeight="17" TextWrapping="Wrap"
-                           Foreground="{StaticResource MutedBrush}" />
+                           Classes="settings-row-desc" />
 
-                <Expander x:Name="ConsentExpander" Header="查看共享名单包含哪些字段" FontSize="11"
+                <Expander x:Name="ConsentExpander" Classes="paper-expander"
+                          Header="查看共享名单包含哪些字段" FontSize="12.5"
                           AutomationProperties.Name="查看共享名单包含哪些字段">
-                    <StackPanel Spacing="7" Margin="0,10,0,2">
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                            <TextBlock Grid.Column="0" Text="必填" Classes="mono-label" FontSize="9.5"
-                                       VerticalAlignment="Top" />
+                    <StackPanel Spacing="8" Margin="0,2,0,0">
+                        <Grid ColumnDefinitions="44,*" ColumnSpacing="12">
+                            <TextBlock Grid.Column="0" Text="必填" Classes="mono-label" FontSize="10.5"
+                                       VerticalAlignment="Top" Margin="0,2,0,0" />
                             <TextBlock Grid.Column="1" Text="{x:Static cloud:CloudConsentText.RequiredFields}"
-                                       FontSize="10.5" LineHeight="17" TextWrapping="Wrap"
+                                       FontSize="12" LineHeight="19" TextWrapping="Wrap"
                                        Foreground="{StaticResource InkSoftBrush}" />
                         </Grid>
-                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
-                            <TextBlock Grid.Column="0" Text="可选" Classes="mono-label" FontSize="9.5"
-                                       VerticalAlignment="Top" />
-                            <TextBlock Grid.Column="1" FontSize="10.5" LineHeight="17" TextWrapping="Wrap"
+                        <Grid ColumnDefinitions="44,*" ColumnSpacing="12">
+                            <TextBlock Grid.Column="0" Text="可选" Classes="mono-label" FontSize="10.5"
+                                       VerticalAlignment="Top" Margin="0,2,0,0" />
+                            <TextBlock Grid.Column="1" FontSize="12" LineHeight="19" TextWrapping="Wrap"
                                        Foreground="{StaticResource InkSoftBrush}">
                                 <Run Text="{x:Static cloud:CloudConsentText.OptionalFields}" />
                                 <Run Text="（默认全部关闭，由你逐项勾选）" Foreground="{StaticResource MutedBrush}" />
                             </TextBlock>
                         </Grid>
-                        <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,3,0,1" />
+                        <Border Height="1" Background="{StaticResource LineBrush}" Margin="0,4" />
                         <TextBlock Text="{x:Static cloud:CloudConsentText.UncheckedFieldsNotWritten}"
-                                   TextWrapping="Wrap" FontSize="10" LineHeight="16"
+                                   TextWrapping="Wrap" FontSize="11.5" LineHeight="18"
                                    Foreground="{StaticResource MutedBrush}" />
                         <TextBlock Text="{x:Static cloud:CloudConsentText.NoRawFiles}"
-                                   TextWrapping="Wrap" FontSize="10" LineHeight="16"
+                                   TextWrapping="Wrap" FontSize="11.5" LineHeight="18"
                                    Foreground="{StaticResource MutedBrush}" />
                         <TextBlock Text="{x:Static cloud:CloudConsentText.NoAutoUpload}"
-                                   TextWrapping="Wrap" FontSize="10" LineHeight="16"
+                                   TextWrapping="Wrap" FontSize="11.5" LineHeight="18"
                                    Foreground="{StaticResource MutedBrush}" />
                         <TextBlock Text="{x:Static cloud:CloudConsentText.UserDecides}"
-                                   TextWrapping="Wrap" FontSize="10" LineHeight="16"
+                                   TextWrapping="Wrap" FontSize="11.5" LineHeight="18"
                                    Foreground="{StaticResource MutedBrush}" />
                         <TextBlock Text="{x:Static cloud:CloudConsentText.CheckSchoolPolicy}"
-                                   TextWrapping="Wrap" FontSize="10" LineHeight="16"
+                                   TextWrapping="Wrap" FontSize="11.5" LineHeight="18"
                                    Foreground="{StaticResource MutedBrush}" />
                     </StackPanel>
                 </Expander>
 
-                <Border IsVisible="{Binding !ConsentAccepted}"
-                        Background="{StaticResource WashBrush}"
-                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                        CornerRadius="6" Padding="10,8">
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10" VerticalAlignment="Center">
+                <Border IsVisible="{Binding !ConsentAccepted}" Classes="settings-tile">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" VerticalAlignment="Center">
                         <TextBlock Grid.Column="0" Text="请先阅读并同意字段说明，再登录。"
-                                   FontSize="10" LineHeight="16" TextWrapping="Wrap"
+                                   FontSize="12" LineHeight="18" TextWrapping="Wrap"
                                    Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
                         <Button Grid.Column="1" Content="我已了解，同意上述字段说明" Classes="primary"
                                 Click="OnAcceptConsent" IsEnabled="{Binding IsConfigured}"
-                                Padding="11,6" FontSize="11" VerticalAlignment="Center"
+                                Padding="13,7" FontSize="12" VerticalAlignment="Center"
                                 AutomationProperties.Name="同意共享名单字段说明" />
                     </Grid>
                 </Border>
 
-                <Border IsVisible="{Binding ConsentAccepted}"
-                        Background="{StaticResource WashBrush}"
-                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                        CornerRadius="6" Padding="10,8">
-                    <TextBlock Text="✓ 已记录你的同意。" FontSize="10.5"
+                <Border IsVisible="{Binding ConsentAccepted}" Classes="settings-tile">
+                    <TextBlock Text="✓ 已记录你的字段同意。" FontSize="12" FontWeight="Medium"
                                Foreground="{StaticResource MossBrush}" />
                 </Border>
             </StackPanel>

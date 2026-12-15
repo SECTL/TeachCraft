@@ -32,6 +32,8 @@ using Homework.Core.Recognition;
 using Homework.Core.Roster;
 using Homework.Core.Scanning;
 using TeachCraft.Core.Integrations;
+using TeachCraft.Roster;
+using TeachCraft.Roster.App;
 using TeachCraft.Shared;
 
 namespace Homework.App;
@@ -71,6 +73,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private readonly FileProbe _probe = new();
     private readonly HomeworkViewModel _viewModel;
     private readonly IHomeworkRosterBridge _rosterBridge;
+    private readonly IRosterLibraryStore? _library;
     private readonly bool _isWalkthrough;
     private readonly IHomeworkGradingSettingsStore _gradingSettingsStore;
     private readonly IGradingTemplateStore _gradingTemplateStore;
@@ -121,7 +124,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
         IGradingTemplateStore? gradingTemplateStore = null,
         IGradingEngine? gradingEngine = null,
         IHomeworkBatchStore? batchStore = null,
-        WorkBuddyIntegrator? workBuddyIntegrator = null)
+        WorkBuddyIntegrator? workBuddyIntegrator = null,
+        IRosterLibraryStore? library = null)
     {
         InitializeComponent();
         _viewModel = viewModel;
@@ -131,6 +135,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
         viewModel.AttachStore(_batchStore);
         _rosterBridge = bridge ?? NullHomeworkRosterBridge.Instance;
         _isWalkthrough = isWalkthrough;
+        // 走查注入 null：绝不读也不写真实名单库；正常启动用本机名单库（只有老师点按钮才会读写）。
+        _library = library ?? (isWalkthrough ? null : RosterLibrary.Current);
+        viewModel.AttachLibrary(_library);
+        if (_library is not null) _library.Changed += OnLibraryChanged;
+        Closed += (_, _) =>
+        {
+            if (_library is not null) _library.Changed -= OnLibraryChanged;
+        };
         _gradingSettingsStore = gradingSettingsStore
             ?? (isWalkthrough ? new NoopHomeworkGradingSettingsStore() : new FileHomeworkGradingSettingsStore());
         _gradingTemplateStore = gradingTemplateStore
@@ -146,6 +158,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
         ViewModel.PropertyChanged += OnShellPropertyChanged;
+        viewModel.ExternalConflictDetected += OnExternalConflictDetected;
         HookLiveWorkspace();
         if (!isWalkthrough && _batchStore is FileHomeworkBatchStore)
             viewModel.StartExternalSyncWatcher();
@@ -162,6 +175,47 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private HomeworkViewModel ViewModel => (HomeworkViewModel)DataContext!;
 
     private BatchWorkspaceViewModel? Workspace => ViewModel.Workspace;
+
+    /// <summary>
+    /// 名单库对话框要用的存储：窗口接了名单库就用它接的那一个（走查 / 测试传内存库），
+    /// 没接才用本机名单库。辑册自己从不主动读写名单库文件，只有老师点了按钮才会。
+    /// </summary>
+    private IRosterLibraryStore LibraryStore => _library ?? RosterLibrary.Current;
+
+    /// <summary>名单库在本进程里变了（新建 / 更新 / 删除）：回到界面线程重新看一眼有没有新版。</summary>
+    private void OnLibraryChanged(object? sender, RosterLibraryChangedEventArgs e) =>
+        Dispatcher.UIThread.Post(() => Workspace?.RefreshRosterLinkState());
+
+    private bool _conflictDialogOpen;
+
+    /// <summary>
+    /// 本窗口有未保存的修改、磁盘上却出现了别的程序写入的新版本（审计 P1-1）。
+    /// 旧实现在这里静默整份替换，老师刚改的那一页无提示消失；现在必须由老师选一边。
+    /// </summary>
+    private async void OnExternalConflictDetected(object? sender, ExternalBatchConflictEventArgs e)
+    {
+        if (_isWalkthrough || _closingHandled || _conflictDialogOpen) return;
+        _conflictDialogOpen = true;
+        try
+        {
+            var loadExternal = await ConfirmDialog.ShowAsync(
+                this,
+                "这个批次刚被其他程序修改",
+                $"「{e.BatchTitle}」在本机归档里有了新版本（WorkBuddy / AI 批改写入），"
+                + "而这个窗口里还有没保存的修改，所以没有自动载入。\n"
+                + "载入外部版本会放弃本窗口未保存的修改；保留本窗口的修改会覆盖外部写入。",
+                "载入外部版本",
+                "保留我的修改",
+                danger: true);
+            ViewModel.ResolveExternalConflict(
+                e.BatchId,
+                loadExternal ? ExternalConflictResolution.LoadExternal : ExternalConflictResolution.KeepLocal);
+        }
+        finally
+        {
+            _conflictDialogOpen = false;
+        }
+    }
 
     /// <summary>重读本机批改设置与模板列表并推给当前批次；走查与正常启动共用同一入口。</summary>
     public void ReloadGradingOptions()
@@ -1927,6 +1981,133 @@ public partial class HomeworkWindow : Window, IScanImportSink
         ws.ApplyRoster(result);
     }
 
+    // ----------------------------- 本机名单库 -----------------------------
+
+    private async void OnPickLibraryRoster(object? sender, RoutedEventArgs e) => await PickLibraryRosterAsync();
+
+    /// <summary>
+    /// 从本机名单库选一个版本整份替换当前名单：走与导入名单同一条路（先确认会丢什么，再清空匹配）。
+    /// 只读名单库；取消则批次原样不动。
+    /// </summary>
+    private async Task PickLibraryRosterAsync()
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy || _isWalkthrough) return;
+
+        try
+        {
+            var snapshot = await RosterWindows.PickAsync(this, LibraryStore, "从名单库选择名单");
+            if (snapshot is null) return;
+            if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
+
+            if (!await ConfirmRosterReplaceAsync(ws, "用名单库里的名单替换当前名单？")) return;
+            if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
+
+            ws.ApplyLibraryRoster(snapshot);
+        }
+        catch (Exception ex)
+        {
+            ws.SetStatus(ErrorText.Describe(ex, "从名单库选择名单"));
+        }
+    }
+
+    private async void OnSaveRosterToLibrary(object? sender, RoutedEventArgs e) => await SaveRosterToLibraryAsync();
+
+    /// <summary>
+    /// 把当前名单存入本机名单库（新建或追加新版本），并把引用改到刚存下的那一版。
+    /// 名单库里的旧版本与引用它的工程都不会变。
+    /// </summary>
+    private async Task SaveRosterToLibraryAsync()
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy || _isWalkthrough) return;
+
+        if (ws.Batch.Students.Count == 0)
+        {
+            ws.SetStatus("当前没有名单，没有可存入名单库的内容。");
+            return;
+        }
+
+        try
+        {
+            var entries = HomeworkRosterLibrary.ToEntries(ws.Batch.Classes, ws.Batch.Students);
+            var snapshot = await RosterWindows.SaveAsync(
+                this,
+                entries,
+                HomeworkRosterLibrary.AppLabel,
+                ws.Batch.Name,
+                HomeworkRosterLibrary.DefaultClassName(ws.Batch.Classes),
+                LibraryStore);
+            if (snapshot is null) return;
+            if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
+
+            ws.LinkLibraryRoster(snapshot);
+        }
+        catch (Exception ex)
+        {
+            ws.SetStatus(ErrorText.Describe(ex, "存入名单库"));
+        }
+    }
+
+    private async void OnUpgradeRoster(object? sender, RoutedEventArgs e) => await UpgradeRosterAsync();
+
+    /// <summary>
+    /// 名单库里有比当前引用更新的版本时，打开升级确认页；老师确认后才改动当前批次。
+    /// 延续的学生保留页匹配，没确认的疑似匹配按「移除 + 新增」处理。
+    /// </summary>
+    private async Task UpgradeRosterAsync()
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy || _isWalkthrough) return;
+
+        if (ws.Batch.RosterLink is not { } link)
+        {
+            ws.SetStatus("当前名单不是从名单库来的，没有可升级的版本。");
+            return;
+        }
+
+        try
+        {
+            var store = LibraryStore;
+            if (store.IsMissing(link))
+            {
+                ws.RefreshRosterLinkState();
+                ws.SetStatus("名单库里已经没有这份名单，当前名单保持不变。");
+                return;
+            }
+
+            if (!store.HasNewerRevision(link))
+            {
+                ws.RefreshRosterLinkState();
+                ws.SetStatus("名单库里没有比当前更新的版本。");
+                return;
+            }
+
+            var latest = store.GetLatest(link.RosterId);
+            if (!latest.Ok || latest.Snapshot is null)
+            {
+                ws.SetStatus(latest.Error ?? "读取名单库失败。");
+                return;
+            }
+
+            // 「当前版本」用批次里的实际名单拼出来：差异是按索引套用的，顺序必须一致。
+            var current = HomeworkRosterLibrary.ToCurrentSnapshot(link, ws.Batch.Classes, ws.Batch.Students);
+            var decision = await RosterWindows.ConfirmUpgradeAsync(this, current, latest.Snapshot);
+            if (decision is null)
+            {
+                ws.SetStatus("已取消升级，当前名单保持不变。");
+                return;
+            }
+
+            if (!ReferenceEquals(Workspace, ws) || ws.Batch.State != HomeworkBatchState.Editing) return;
+            ws.ApplyRosterUpgrade(decision.Target, decision.Plan);
+        }
+        catch (Exception ex)
+        {
+            ws.SetStatus(ErrorText.Describe(ex, "升级名单"));
+        }
+    }
+
     // ----------------------------- 提交 / 放弃 -----------------------------
 
     private async void OnCommit(object? sender, RoutedEventArgs e) => await CommitAsync();
@@ -2294,12 +2475,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 signal = signal with { BatchId = ws.Batch.Id };
                 ws.ApplyExternalProgressSignal(signal);
                 ws.SetStatus(summaryText);
-                ViewModel.SaveBatchSnapshotImmediate(ws.Batch, signal);
+                // 落盘结果要如实回给 MCP：磁盘上被别的进程写过时这里会失败（审计 P1-1），
+                // 合并本身已经进撤销栈、不会丢，但「saved」不能照旧写 true。
+                var saved = ViewModel.SaveBatchSnapshotImmediate(ws.Batch, signal);
                 WriteSignalBestEffort(signal);
 
                 var data = new JsonObject
                 {
-                    ["saved"] = true,
+                    ["saved"] = saved,
                     ["appliedInLiveWindow"] = true,
                     ["recordedInUndoStack"] = recordedInUndo,
                     ["batchId"] = ws.Batch.Id.ToString(),
@@ -2370,12 +2553,12 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 signal = signal with { BatchId = ws.Batch.Id };
                 ws.ApplyExternalProgressSignal(signal);
                 ws.SetStatus(summaryText);
-                ViewModel.SaveBatchSnapshotImmediate(ws.Batch, signal);
+                var saved = ViewModel.SaveBatchSnapshotImmediate(ws.Batch, signal);
                 WriteSignalBestEffort(signal);
 
                 var data = new JsonObject
                 {
-                    ["saved"] = true,
+                    ["saved"] = saved,
                     ["appliedInLiveWindow"] = true,
                     ["recordedInUndoStack"] = recordedInUndo,
                     ["batchId"] = ws.Batch.Id.ToString(),

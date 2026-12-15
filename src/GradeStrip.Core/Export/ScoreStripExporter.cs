@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using ClosedXML.Excel;
 using GradeStrip.Core.Layout;
 using GradeStrip.Core.Model;
+using TeachCraft.IO;
 
 namespace GradeStrip.Core.Export;
 
@@ -50,6 +51,9 @@ public sealed class ScoreStripExporter
     private const int SwatchRow = 3;
     private const int FirstStripRow = 5;
 
+    /// <summary>报错时怎么称呼导入源（与 App 层状态栏话术一致）。</summary>
+    private const string ImportedSourceDescription = "已导入的成绩总表或分析报表";
+
     /// <summary>
     /// 把 <paramref name="data"/> 导出为成绩条工作簿。
     /// <para>
@@ -58,12 +62,18 @@ public sealed class ScoreStripExporter
     /// 这是 AGENTS 第八.8「输出保护必须在 Core 层拒绝」的兜底：App 层守卫是第一道，
     /// 任何新入口（脚本、将来的批量导出）绕过界面时仍会被这里拦住。
     /// </para>
+    /// <para>
+    /// 输出走本机输出事务：工作簿先写进目标同目录的暂存区，后处理也做完才原子替换目标。
+    /// 导出中途失败不会留下半截 xlsx，也不会破坏目标位置原有的文件。
+    /// <paramref name="transactionOptions"/> 仅供测试与故障演练注入文件系统 / 事务日志目录。
+    /// </para>
     /// </summary>
     public static StripExportResult Export(
         ExamData data,
         string outputPath,
         StripExportOptions? options = null,
-        IReadOnlyCollection<string>? importedSources = null)
+        IReadOnlyCollection<string>? importedSources = null,
+        OutputTransactionOptions? transactionOptions = null)
     {
         options ??= new StripExportOptions();
         if (data.Students.Count == 0)
@@ -82,41 +92,49 @@ public sealed class ScoreStripExporter
         var groups = StripGrouping.Split(data.Students, options.FirstGroupSize, options.GroupSize);
         var sheets = new List<StripSheetInfo>();
 
-        using (var workbook = new XLWorkbook())
-        {
-            for (var g = 0; g < groups.Count; g++)
+        return AtomicExport.Write(
+            outputPath,
+            importedSources,
+            ImportedSourceDescription,
+            stagedPath =>
             {
-                var group = groups[g];
-                var isFirst = g == 0;
-                var ws = workbook.Worksheets.Add(SafeSheetName(group[0].No, group[^1].No));
-
-                var row = 1;
-                if (isFirst && options.IncludeTitle)
-                    row = RenderHeader(ws, data, options, subjectCount);
-
-                for (var i = 0; i < group.Count; i++)
+                using (var workbook = new XLWorkbook())
                 {
-                    RenderStrip(ws, row, group[i], data.Subjects, options);
-                    row += 3;
-                    if (i < group.Count - 1)
+                    for (var g = 0; g < groups.Count; g++)
                     {
-                        ws.Row(row).Height = options.SpacerRowHeight;
-                        row++;
+                        var group = groups[g];
+                        var isFirst = g == 0;
+                        var ws = workbook.Worksheets.Add(SafeSheetName(group[0].No, group[^1].No));
+
+                        var row = 1;
+                        if (isFirst && options.IncludeTitle)
+                            row = RenderHeader(ws, data, options, subjectCount);
+
+                        for (var i = 0; i < group.Count; i++)
+                        {
+                            RenderStrip(ws, row, group[i], data.Subjects, options);
+                            row += 3;
+                            if (i < group.Count - 1)
+                            {
+                                ws.Row(row).Height = options.SpacerRowHeight;
+                                row++;
+                            }
+                        }
+
+                        var lastRow = row - 1;
+                        ConfigurePage(ws, lastRow, subjectCount, options, freezeRows: isFirst && options.IncludeTitle ? 4 : 0);
+
+                        sheets.Add(new StripSheetInfo(ws.Name, group[0].No, group[^1].No, group.Count));
                     }
+
+                    workbook.SaveAs(stagedPath);
                 }
 
-                var lastRow = row - 1;
-                ConfigurePage(ws, lastRow, subjectCount, options, freezeRows: isFirst && options.IncludeTitle ? 4 : 0);
-
-                sheets.Add(new StripSheetInfo(ws.Name, group[0].No, group[^1].No, group.Count));
-            }
-
-            workbook.SaveAs(outputPath);
-        }
-
-        // SaveAs 后先释放整本工作簿，再让 OpenXML 后处理打开同一文件，避免两份工作簿同时驻留
-        WorkbookPostProcessor.Apply(outputPath, 4 + subjectCount);
-        return new StripExportResult { Sheets = sheets, StudentCount = data.Students.Count };
+                // SaveAs 后先释放整本工作簿，再让 OpenXML 后处理打开同一文件，避免两份工作簿同时驻留
+                WorkbookPostProcessor.Apply(stagedPath, 4 + subjectCount);
+                return new StripExportResult { Sheets = sheets, StudentCount = data.Students.Count };
+            },
+            transactionOptions);
     }
 
     private static string SafeSheetName(int firstNo, int lastNo)

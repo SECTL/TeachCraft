@@ -240,30 +240,25 @@ public sealed class SecurityLockTests : IDisposable
     }
 
     [Fact]
-    public void OpenSecurityPanel_IsMutuallyExclusiveWithOtherPanels()
+    public void OpenSecuritySettings_SwitchesSectionAndClosesDrawers()
     {
         var vm = new MainViewModel();
 
-        vm.OpenControlPanel();
-        Assert.True(vm.IsControlPanelOpen);
+        vm.OpenSettings(SettingsSection.ControlDevice);
+        Assert.Equal(SettingsSection.ControlDevice, vm.Settings.CurrentSection);
 
-        vm.OpenSecurityPanel();
-        Assert.True(vm.IsSecurityPanelOpen);
-        Assert.False(vm.IsControlPanelOpen);
-        Assert.False(vm.IsAccountPanelOpen);
-        Assert.False(vm.IsUpdatePanelOpen);
+        vm.OpenSettings(SettingsSection.SecurityPrivacy);
+        Assert.True(vm.Settings.IsOpen);
+        Assert.Equal(SettingsSection.SecurityPrivacy, vm.Settings.CurrentSection);
         Assert.False(vm.IsProjectPanelOpen);
-        Assert.False(vm.IsWorkBuddyPanelOpen);
         Assert.False(vm.IsToolPanelOpen);
-        Assert.True(vm.IsPanelOpen);
+        Assert.False(vm.IsPanelOpen);
 
-        vm.OpenWorkBuddyPanel();
-        Assert.False(vm.IsSecurityPanelOpen);
-        Assert.True(vm.IsWorkBuddyPanelOpen);
+        vm.OpenSettings(SettingsSection.Collaboration);
+        Assert.Equal(SettingsSection.Collaboration, vm.Settings.CurrentSection);
 
-        vm.OpenSecurityPanel();
-        vm.ClosePanels();
-        Assert.False(vm.IsSecurityPanelOpen);
+        vm.CloseSettings();
+        Assert.False(vm.Settings.IsOpen);
         Assert.False(vm.IsPanelOpen);
     }
 
@@ -378,5 +373,130 @@ public sealed class SecurityLockTests : IDisposable
             Assert.NotEqual(SystemAuthAvailability.UnsupportedPlatform, availability);
         else
             Assert.Equal(SystemAuthAvailability.UnsupportedPlatform, availability);
+    }
+
+    [Fact]
+    public async Task MacAuthenticator_ProbesAndVerifiesGracefullyOffMac()
+    {
+        var auth = new MacSystemUserAuthenticator();
+        var availability = await auth.CheckAvailabilityAsync();
+
+        if (!OperatingSystem.IsMacOS())
+        {
+            Assert.Equal(SystemAuthAvailability.UnsupportedPlatform, availability);
+            var result = await auth.VerifyCurrentUserAsync(0, "测试");
+            Assert.Equal(SystemAuthOutcomeKind.Unavailable, result.Kind);
+        }
+    }
+
+    [Fact]
+    public void MacAuthenticator_BlockAbiLayoutAndErrorMappingMatchAppleSpec()
+    {
+        // 64 位 macOS (osx-arm64 / osx-x64) 下的 Clang Block ABI 偏移与尺寸契约。
+        if (IntPtr.Size == 8)
+        {
+            Assert.Equal(40, MacSystemUserAuthenticator.BlockLiteralSize);
+            Assert.Equal(32, MacSystemUserAuthenticator.BlockCallIdOffset);
+            Assert.Equal(24, MacSystemUserAuthenticator.BlockDescriptorSize);
+            Assert.Equal(16, MacSystemUserAuthenticator.BlockSignatureOffset);
+        }
+
+        Assert.Equal(
+            SystemAuthAvailability.SystemPasscodeNotSet,
+            MacSystemUserAuthenticator.MapAvailabilityFailureCode(MacSystemUserAuthenticator.ErrorPasscodeNotSet));
+        Assert.Equal(
+            SystemAuthAvailability.MacPasswordFallbackOnly,
+            MacSystemUserAuthenticator.MapAvailabilityFailureCode(MacSystemUserAuthenticator.ErrorBiometryLockout));
+
+        Assert.Equal(
+            SystemAuthOutcomeKind.Cancelled,
+            MacSystemUserAuthenticator.MapAuthErrorCode(MacSystemUserAuthenticator.ErrorUserCancel).Kind);
+        Assert.Equal(
+            SystemAuthOutcomeKind.Cancelled,
+            MacSystemUserAuthenticator.MapAuthErrorCode(MacSystemUserAuthenticator.ErrorAppCancel).Kind);
+        Assert.Equal(
+            SystemAuthOutcomeKind.Cancelled,
+            MacSystemUserAuthenticator.MapAuthErrorCode(MacSystemUserAuthenticator.ErrorSystemCancel).Kind);
+        Assert.Equal(
+            SystemAuthOutcomeKind.Failed,
+            MacSystemUserAuthenticator.MapAuthErrorCode(MacSystemUserAuthenticator.ErrorAuthenticationFailed).Kind);
+        Assert.Equal(
+            SystemAuthOutcomeKind.Unavailable,
+            MacSystemUserAuthenticator.MapAuthErrorCode(MacSystemUserAuthenticator.ErrorPasscodeNotSet).Kind);
+        Assert.Equal(
+            SystemAuthOutcomeKind.Unavailable,
+            MacSystemUserAuthenticator.MapAuthErrorCode(MacSystemUserAuthenticator.ErrorNotInteractive).Kind);
+        Assert.Equal(
+            SystemAuthOutcomeKind.Failed,
+            MacSystemUserAuthenticator.MapAuthErrorCode(-9999).Kind);
+
+        Assert.Contains("触控 ID", MacSystemUserAuthenticator.FormatBiometryMethodLabel(MacSystemUserAuthenticator.BiometryTypeTouchId));
+        Assert.Contains("面容 ID", MacSystemUserAuthenticator.FormatBiometryMethodLabel(MacSystemUserAuthenticator.BiometryTypeFaceId));
+        Assert.Contains("macOS 登录密码", MacSystemUserAuthenticator.FormatBiometryMethodLabel(MacSystemUserAuthenticator.BiometryTypeNone));
+    }
+
+    [Fact]
+    public async Task SecurityViewModel_SupportsMacBiometryPasswordFallbackAndPasscodeNotSet()
+    {
+        // 1. macOS 触控 ID 就绪：允许启用并允许直接立即锁定。
+        var bioStore = new MemorySecuritySettingsStore();
+        var bioAuth = new FakeSystemUserAuthenticator
+        {
+            Availability = SystemAuthAvailability.MacBiometryReady,
+            OnVerifyAsync = (_, _, _) => Task.FromResult(SystemAuthResult.Verified("macOS 身份验证已通过。", "触控 ID / macOS 登录")),
+        };
+        var bioRuntime = new SecurityRuntime(true, new WorkspaceLockService(bioStore, bioAuth), bioStore, bioAuth, SecuritySettings.Default);
+        var bioVm = new SecurityViewModel(bioRuntime);
+        await bioVm.RefreshAvailabilityAsync();
+        Assert.True(bioVm.CanToggleAutoLock);
+        Assert.True(bioVm.CanLockNow);
+        Assert.Contains("触控 ID", bioVm.AvailabilityText, StringComparison.Ordinal);
+        Assert.True(bioVm.LockNow());
+        Assert.True(bioRuntime.Service!.IsLocked);
+
+        // 2. macOS 仅支持密码回退：未测试验证前阻止立即锁定，测试通过后放行。
+        var pwdStore = new MemorySecuritySettingsStore();
+        var pwdAuth = new FakeSystemUserAuthenticator
+        {
+            Availability = SystemAuthAvailability.MacPasswordFallbackOnly,
+            OnVerifyAsync = (_, _, _) => Task.FromResult(SystemAuthResult.Verified("macOS 身份验证已通过。", "macOS 登录密码")),
+        };
+        var pwdRuntime = new SecurityRuntime(true, new WorkspaceLockService(pwdStore, pwdAuth), pwdStore, pwdAuth, SecuritySettings.Default);
+        var pwdVm = new SecurityViewModel(pwdRuntime);
+        await pwdVm.RefreshAvailabilityAsync();
+        Assert.True(pwdVm.CanToggleAutoLock);
+        Assert.False(pwdVm.LockNow());
+        Assert.Contains("测试 macOS 验证", pwdVm.FeedbackMessage, StringComparison.Ordinal);
+
+        var tested = await pwdVm.TestAuthenticationAsync(0);
+        Assert.True(tested.IsVerified);
+        Assert.True(pwdVm.LockNow());
+        Assert.True(pwdRuntime.Service!.IsLocked);
+
+        // 3. 系统账户未设密码：禁止开启与锁定，避免锁死。
+        var noPwdStore = new MemorySecuritySettingsStore();
+        var noPwdAuth = new FakeSystemUserAuthenticator
+        {
+            Availability = SystemAuthAvailability.SystemPasscodeNotSet,
+        };
+        var noPwdRuntime = new SecurityRuntime(true, new WorkspaceLockService(noPwdStore, noPwdAuth), noPwdStore, noPwdAuth, SecuritySettings.Default);
+        var noPwdVm = new SecurityViewModel(noPwdRuntime);
+        await noPwdVm.RefreshAvailabilityAsync();
+        Assert.False(noPwdVm.CanToggleAutoLock);
+        Assert.False(noPwdVm.CanTestAuth);
+        Assert.False(noPwdVm.CanLockNow);
+        Assert.False(noPwdVm.LockNow());
+    }
+
+    [Fact]
+    public void SecurityPlatformText_AndMacInfoPlist_CoverMacOsCorrectly()
+    {
+        Assert.Contains("Windows Hello", SecurityPlatformText.UnlockButtonLabel(isWindows: true, isMacOs: false));
+        Assert.Contains("触控 ID", SecurityPlatformText.UnlockButtonLabel(isWindows: false, isMacOs: true));
+        Assert.Contains("macOS", SecurityPlatformText.TestAuthButtonText(isWindows: false, isMacOs: true));
+        Assert.Contains("LocalAuthentication", SecurityPlatformText.PrivacyBoundaryNote(isWindows: false, isMacOs: true));
+
+        var plist = RepoRoot.Read(Path.Combine("bundle", "macos", "Info.plist"));
+        Assert.Contains("NSFaceIDUsageDescription", plist, StringComparison.Ordinal);
     }
 }

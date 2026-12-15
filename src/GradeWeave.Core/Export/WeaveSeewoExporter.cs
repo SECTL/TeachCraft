@@ -68,28 +68,20 @@ public static class WeaveSeewoExporter
             throw new GradeWeaveException("导出路径与导入的课表文件相同，请另选保存位置，避免覆盖源文件。");
 
         var rows = BuildRows(project, warnings);
-        var fullPath = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(fullPath);
-        if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
 
         try
         {
-            // 先写临时文件再替换：写到一半失败时不会留下一个半截的 xlsx。
-            var temp = fullPath + ".tmp";
-            if (useBundled)
-                WriteBundledTemplate(temp);
-            else
-                File.Copy(templatePath!, temp, overwrite: true);
+            // 整份成品先写进同目录暂存区，填完才一次性发布：写到一半失败不会留下半截的 xlsx，也不会动原有文件。
+            // （旧实现用「目标 + .tmp」这个固定名当暂存区：不唯一、不登记，崩溃后没人收拾，旧目标也没有备份。）
+            WeaveOutput.Write(path, [project.SourceFile, templatePath], "导入的课表文件或希沃模板", staged =>
+            {
+                if (useBundled)
+                    WriteBundledTemplate(staged);
+                else
+                    File.Copy(templatePath!, staged, overwrite: true);
 
-            try
-            {
-                FillWorkbook(temp, rows);
-                File.Move(temp, fullPath, overwrite: true);
-            }
-            finally
-            {
-                if (File.Exists(temp)) File.Delete(temp);
-            }
+                FillWorkbook(staged, rows);
+            });
         }
         catch (GradeWeaveException)
         {

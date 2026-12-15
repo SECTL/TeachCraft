@@ -53,6 +53,9 @@ public static class UnsavedWindowGuard
         GradeStrip.App.ViewModels.MainViewModel strip => strip.HasUnsavedContent,
         // 时序导出的课表只存在于内存里，关掉就没了——有总表就值得问一句（审计 P2-26）。
         ClassBlock.App.ClassBlockViewModel block => block.HasMaster,
+        // 制式每次改动都立刻写工作区，正常情况下没有「未保存」这回事；
+        // 只有写盘失败（磁盘满、无权限）时数据才只在内存里，那才值得问一句。
+        FormLedger.App.FormLedgerViewModel ledger => ledger.HasSaveError,
         _ => false,
     };
 }

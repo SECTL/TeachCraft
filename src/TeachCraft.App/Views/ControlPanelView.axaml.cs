@@ -5,6 +5,20 @@ namespace TeachCraft.App.Views;
 
 public partial class ControlPanelView : UserControl
 {
+    private bool _isEmbeddedInSettings;
+
+    /// <summary>嵌进设置中心时收起抽屉外壳（眉头关闭钮与大标题）；见 AccountPanelView 的说明。</summary>
+    public bool IsEmbeddedInSettings
+    {
+        get => _isEmbeddedInSettings;
+        set
+        {
+            _isEmbeddedInSettings = value;
+            DrawerChrome.IsVisible = !value;
+            DrawerTitle.IsVisible = !value;
+        }
+    }
+
     public event EventHandler? CloseRequested;
     public event EventHandler? SaveConfigRequested;
     public event EventHandler? EnrollPairCodeRequested;

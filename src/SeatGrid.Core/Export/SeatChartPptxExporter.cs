@@ -7,6 +7,7 @@ using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Presentation;
 using SeatGrid.Core.Models;
 using SeatGrid.Core.Rendering;
+using TeachCraft.IO;
 using A = DocumentFormat.OpenXml.Drawing;
 
 namespace SeatGrid.Core.Export;
@@ -25,12 +26,18 @@ public static class SeatChartPptxExporter
     private const long SlideHeight = 6858000;
     private const long Margin = 457200;      // 0.5 英寸
 
-    public static void Export(SeatChartDocument document, string path)
-    {
-        var target = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(target);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+    /// <summary>
+    /// 导出单页 PPTX。文件先写进目标同目录的暂存区，整份幻灯片建完才原子替换目标：
+    /// 中途失败不会留下一个 PowerPoint 打不开的半截文件，也不会破坏原有文件。
+    /// </summary>
+    public static void Export(
+        SeatChartDocument document,
+        string path,
+        OutputTransactionOptions? transactionOptions = null) =>
+        AtomicExport.Write(path, null, staged => Write(document, staged), transactionOptions);
 
+    private static void Write(SeatChartDocument document, string target)
+    {
         using var presentation = PresentationDocument.Create(target, PresentationDocumentType.Presentation);
 
         var presentationPart = presentation.AddPresentationPart();

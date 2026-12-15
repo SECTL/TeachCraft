@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using ExcelDataReader;
+using TeachCraft.IO;
 using TeachCraft.Shared;
 
 namespace TeachCraft.Core.Tools;
@@ -23,12 +24,13 @@ public static class ExcelClassSplitter
 {
     private static readonly string[] ClassHeaders = { "班级", "班别", "行政班", "class" };
 
-    public static string Split(string input, string outputDirectory)
+    public static string Split(string input, string outputDirectory,
+        OutputTransactionOptions? transactionOptions = null)
     {
         // 一次读完就够：早先先 Inspect 再 SplitSelected，同一份工作簿被完整读了两遍。
         if (!File.Exists(input)) throw new ToolboxException("找不到 Excel 文件，请重新选择。");
         var (table, preview) = PickBest(ReadTables(input));
-        return WriteClasses(table, outputDirectory, preview);
+        return WriteClasses(table, input, outputDirectory, preview, transactionOptions);
     }
 
     public static ExcelClassSplitPreview Inspect(string input)
@@ -62,25 +64,28 @@ public static class ExcelClassSplitter
         return FindCandidates(ReadTables(input)).Select(candidate => ToCandidate(candidate)).ToArray();
     }
 
-    public static string Split(string input, string outputDirectory, ExcelClassSplitPreview preview)
+    public static string Split(string input, string outputDirectory, ExcelClassSplitPreview preview,
+        OutputTransactionOptions? transactionOptions = null)
     {
         var selected = GetCandidates(input).FirstOrDefault(candidate =>
             candidate.SheetName == preview.SheetName && candidate.HeaderRow == preview.HeaderRow
             && candidate.ClassColumn == preview.ClassColumn);
         if (selected is null) throw new ToolboxException("所选班级列已失效，请重新选择工作簿。");
-        return WriteClasses(selected.Table, outputDirectory,
-            ToPreview(selected.Table, selected.HeaderRow, selected.ClassColumn));
+        return WriteClasses(selected.Table, input, outputDirectory,
+            ToPreview(selected.Table, selected.HeaderRow, selected.ClassColumn), transactionOptions);
     }
 
-    private static string WriteClasses(DataTable table, string outputDirectory, ExcelClassSplitPreview preview)
+    private static string WriteClasses(DataTable table, string input, string outputDirectory,
+        ExcelClassSplitPreview preview, OutputTransactionOptions? transactionOptions)
     {
-        Directory.CreateDirectory(outputDirectory);
-        var targets = preview.ClassNames
-            .Select(className => Path.Combine(outputDirectory, SanitizeFileName(className) + ".xlsx"))
+        var fileNames = preview.ClassNames
+            .Select(className => SanitizeFileName(className) + ".xlsx")
             .ToArray();
-        if (targets.Distinct(StringComparer.OrdinalIgnoreCase).Count() != targets.Length)
+        if (fileNames.Distinct(StringComparer.OrdinalIgnoreCase).Count() != fileNames.Length)
             throw new ToolboxException("不同班级会生成相同的文件名，请先整理班级名称后再拆分。");
-        var existing = targets.FirstOrDefault(File.Exists);
+        var existing = fileNames
+            .Select(fileName => Path.Combine(outputDirectory, fileName))
+            .FirstOrDefault(File.Exists);
         if (existing is not null)
             throw new ToolboxException($"输出文件夹中已有「{Path.GetFileName(existing)}」，为避免覆盖请换一个文件夹。");
 
@@ -90,21 +95,25 @@ public static class ExcelClassSplitter
         for (var row = 0; row < table.Rows.Count; row++)
             rowClasses[row] = NormalizeClassName(Cell(table, row, preview.ClassColumn));
 
-        var written = 0;
-        for (var index = 0; index < preview.ClassNames.Count; index++)
+        // 全部分班工作簿在一个事务里写完才发布：第 5 个班失败时，前 4 个班不会留在文件夹里。
+        // 输出文件夹是老师选的、里面可能还有别的文件，所以只合并本次写出的工作簿；
+        // 已存在的同名文件一律不覆盖（上面的预检之外，提交时还会再查一次）。
+        return ToolOutputTransaction.WriteDirectory(outputDirectory, new[] { input }, "原始工作簿",
+            allowOverwrite: false, transaction =>
         {
-            var className = preview.ClassNames[index];
-            using var classBook = new XLWorkbook();
-            var sheet = classBook.AddWorksheet(preview.SheetName);
-            CopyRows(table, sheet, preview, className, rowClasses);
-            var target = targets[index];
-            var temp = Path.Combine(outputDirectory, $".{Guid.NewGuid():N}.tmp.xlsx");
-            classBook.SaveAs(temp);
-            File.Move(temp, target);
-            written++;
-        }
+            var written = 0;
+            for (var index = 0; index < preview.ClassNames.Count; index++)
+            {
+                var className = preview.ClassNames[index];
+                using var classBook = new XLWorkbook();
+                var sheet = classBook.AddWorksheet(preview.SheetName);
+                CopyRows(table, sheet, preview, className, rowClasses);
+                classBook.SaveAs(transaction.GetStagedPath(fileNames[index]));
+                written++;
+            }
 
-        return $"已按班级拆出 {written} 份 Excel 文件。";
+            return $"已按班级拆出 {written} 份 Excel 文件。";
+        }, transactionOptions);
     }
 
     private static List<(DataTable Table, int HeaderRow, int Column, int Score)> FindCandidates(IReadOnlyList<DataTable> tables)

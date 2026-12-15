@@ -16,6 +16,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\Homework.Core\Homework.Core.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster.App\TeachCraft.Roster.App.csproj" />
   </ItemGroup>
 
   <ItemGroup>

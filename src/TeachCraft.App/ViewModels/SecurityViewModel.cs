@@ -73,19 +73,29 @@ public sealed partial class SecurityViewModel : ObservableObject, IDisposable
 
     public bool HasFeedbackMessage => !string.IsNullOrWhiteSpace(FeedbackMessage);
     public bool HasSettingsSaveWarning => !string.IsNullOrWhiteSpace(SettingsSaveWarning);
-    public bool IsPlatformSupported => OperatingSystem.IsWindows() || Availability != SystemAuthAvailability.UnsupportedPlatform;
+
+    private static bool IsUnavailable(SystemAuthAvailability availability) =>
+        availability is SystemAuthAvailability.UnsupportedPlatform or SystemAuthAvailability.SystemPasscodeNotSet;
+
+    public bool IsPlatformSupported =>
+        OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() || !IsUnavailable(Availability);
 
     public bool CanToggleAutoLock =>
-        IsConfigured && !IsBusy && !IsLocked && Availability != SystemAuthAvailability.UnsupportedPlatform;
+        IsConfigured && !IsBusy && !IsLocked && !IsUnavailable(Availability);
 
     public bool CanEditSettings =>
         IsConfigured && !IsBusy && !IsLocked;
 
     public bool CanTestAuth =>
-        IsConfigured && !IsBusy && Availability != SystemAuthAvailability.UnsupportedPlatform;
+        IsConfigured && !IsBusy && !IsUnavailable(Availability);
 
     public bool CanLockNow =>
-        IsConfigured && !IsBusy && !IsLocked && Availability != SystemAuthAvailability.UnsupportedPlatform;
+        IsConfigured && !IsBusy && !IsLocked && !IsUnavailable(Availability);
+
+    public string AutoLockToggleHint => SecurityPlatformText.AutoLockToggleHint();
+    public string AuthSectionTitle => SecurityPlatformText.AuthSectionTitle();
+    public string TestAuthButtonText => SecurityPlatformText.TestAuthButtonText();
+    public string PrivacyBoundaryNote => SecurityPlatformText.PrivacyBoundaryNote();
 
     public bool HasSidebarBadge => IsConfigured && AutoLockEnabled;
     public string SidebarBadgeText => $"{IdleTimeoutMinutes}m";
@@ -233,7 +243,7 @@ public sealed partial class SecurityViewModel : ObservableObject, IDisposable
         if (!IsConfigured || _runtime.Service is null)
             return SystemAuthResult.Unavailable(UnavailableSystemUserAuthenticator.UnsupportedMessage);
         if (IsBusy)
-            return SystemAuthResult.Cancelled("正在等待 Windows 验证完成…");
+            return SystemAuthResult.Cancelled(SecurityPlatformText.AuthenticatingButtonLabel());
 
         IsBusy = true;
         FeedbackMessage = string.Empty;
@@ -271,15 +281,27 @@ public sealed partial class SecurityViewModel : ObservableObject, IDisposable
             return false;
         }
 
-        if (Availability != SystemAuthAvailability.WindowsHelloReady
-            && !AutoLockEnabled
-            && !_hasVerifiedThisSession)
+        if (Availability == SystemAuthAvailability.SystemPasscodeNotSet)
         {
-            FeedbackMessage = "当前未检测到 Windows Hello / PIN，请先点击「测试 Windows 验证」确认账户密码可正常解锁，再执行立即锁定。";
+            FeedbackMessage = FormatAvailability(SystemAuthAvailability.SystemPasscodeNotSet);
             return false;
         }
 
-        var locked = _runtime.Service.LockNow("已手动切入只读保护模式，验证 Windows 身份后恢复编辑");
+        var isBiometryOrPinReady = Availability is
+            SystemAuthAvailability.WindowsHelloReady or
+            SystemAuthAvailability.MacBiometryReady;
+
+        if (!isBiometryOrPinReady
+            && !AutoLockEnabled
+            && !_hasVerifiedThisSession)
+        {
+            FeedbackMessage = Availability == SystemAuthAvailability.MacPasswordFallbackOnly
+                ? "当前未检测到触控 ID，请先点击「测试 macOS 验证」确认登录密码可正常解锁，再执行立即锁定。"
+                : "当前未检测到 Windows Hello / PIN，请先点击「测试 Windows 验证」确认账户密码可正常解锁，再执行立即锁定。";
+            return false;
+        }
+
+        var locked = _runtime.Service.LockNow($"已手动切入只读保护模式，验证 {SecurityPlatformText.IdentityLabel()}后恢复编辑");
         if (locked)
             FeedbackMessage = "所有知微窗口已进入只读保护。";
         return locked;
@@ -360,7 +382,13 @@ public sealed partial class SecurityViewModel : ObservableObject, IDisposable
 
         if (Availability == SystemAuthAvailability.UnsupportedPlatform)
         {
-            StatusLabel = "当前平台非 Windows · 暂不支持 Windows 登录验证锁定";
+            StatusLabel = "当前平台暂不支持原生系统登录验证锁定（目前支持 Windows 与 macOS）";
+            return;
+        }
+
+        if (Availability == SystemAuthAvailability.SystemPasscodeNotSet)
+        {
+            StatusLabel = "当前系统账户未设置登录密码 · 请先在系统设置中设置密码后再开启";
             return;
         }
 
@@ -374,6 +402,9 @@ public sealed partial class SecurityViewModel : ObservableObject, IDisposable
         SystemAuthAvailability.WindowsHelloReady => "Windows Hello / PIN 已就绪（支持人脸、指纹、PIN 与账户密码）",
         SystemAuthAvailability.WindowsCredentialFallbackOnly => "当前未启用 Windows Hello，验证时将自动呼出 Windows 账户密码框",
         SystemAuthAvailability.DisabledByPolicy => "策略限制部分生物识别，将回退至 Windows 账户密码验证",
+        SystemAuthAvailability.MacBiometryReady => "触控 ID / 生物识别已就绪（支持触控 ID、Apple Watch 与 macOS 登录密码）",
+        SystemAuthAvailability.MacPasswordFallbackOnly => "当前 Mac 未启用触控 ID，验证时将自动呼出 macOS 账户登录密码框",
+        SystemAuthAvailability.SystemPasscodeNotSet => "当前系统账户未设置登录密码，请先在系统设置中设置密码后再开启自动锁定",
         _ => UnavailableSystemUserAuthenticator.UnsupportedMessage,
     };
 

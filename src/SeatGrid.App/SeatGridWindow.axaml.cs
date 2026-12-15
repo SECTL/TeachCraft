@@ -21,6 +21,8 @@ using SeatGrid.Core.Export;
 using SeatGrid.Core.Models;
 using SeatGrid.Core.Rendering;
 using SeatGrid.Core.Roster;
+using TeachCraft.Roster;
+using TeachCraft.Roster.App;
 using TeachCraft.Shared;
 
 namespace SeatGrid.App;
@@ -96,6 +98,12 @@ public partial class SeatGridWindow : Window
             _lastDocumentId = id;
             _lastDocumentRevision = revision;
         }
+        viewModel.AutoSyncDocumentSaved += OnAutoSyncDocumentSaved;
+        Closed += (_, _) => viewModel.AutoSyncDocumentSaved -= OnAutoSyncDocumentSaved;
+
+        // 名单库只订阅本进程事件（不轮询、不联网）；关窗时断开，名单与座位都不受影响。
+        viewModel.AttachRosterLibrary(RosterLibrary.Current);
+        Closed += (_, _) => viewModel.DetachRosterLibrary();
 
         // 座位是 Button，Avalonia 的 Button 会把 PointerPressed / PointerReleased 标记为已处理，
         // XAML 里默认挂的指针处理器收不到这两个事件，拖拽会永远停在按下状态。
@@ -366,6 +374,101 @@ public partial class SeatGridWindow : Window
         SeatGridConfigIO.TryImport(path) is { } restored
             ? (restored, null)
             : (null, RosterImporter.Import(path));
+
+    // ----------------------------- 本机名单库 -----------------------------
+
+    /// <summary>从名单库选一份名单：替换学生名单，并明确是否保留现有座位映射。</summary>
+    private async void OnPickRosterFromLibrary(object? sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.IsIdle) return;
+
+        try
+        {
+            var snapshot = await RosterWindows.PickAsync(this, RosterLibrary.Current, "从名单库选择名单");
+            if (snapshot is null) return;
+
+            var keepSeats = await ConfirmDialog.ShowAsync(
+                this,
+                "替换学生名单",
+                $"将套用名单库「{snapshot.Name}」第 {snapshot.Revision} 版（{snapshot.EntryCount} 人）。\n\n"
+                + "保留现有座位映射：按学号优先、唯一姓名辅助把座位与约束搬到同一个人身上；无法确认的人按新增处理。\n"
+                + "清空座位与约束：名单整体替换，座位与约束全部清空。",
+                "保留现有座位映射",
+                "清空座位与约束");
+
+            ViewModel.ApplyLibraryRoster(snapshot, keepSeats);
+        }
+        catch (Exception ex)
+        {
+            Report(ex, "从名单库选择名单失败");
+        }
+    }
+
+    /// <summary>把当前名单存入名单库（新建一份，或给已有名单追加一个新版本）。</summary>
+    private async void OnSaveRosterToLibrary(object? sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.IsIdle) return;
+        if (ViewModel.StudentCount == 0)
+        {
+            ViewModel.SetStatus("当前没有名单，没有可存入名单库的内容。", true);
+            return;
+        }
+
+        try
+        {
+            var snapshot = await RosterWindows.SaveAsync(
+                this,
+                ViewModel.CurrentRosterEntries(),
+                SeatGridRosterLibrary.AppLabel,
+                ViewModel.Title,
+                ViewModel.Title,
+                RosterLibrary.Current);
+
+            if (snapshot is null) return;
+            ViewModel.LinkRosterLibrary(snapshot);
+        }
+        catch (Exception ex)
+        {
+            Report(ex, "存入名单库失败");
+        }
+    }
+
+    /// <summary>升级到名单库里的新版本：必须先过差异确认，取消则座位表一个字都不改。</summary>
+    private async void OnUpgradeRosterLibrary(object? sender, RoutedEventArgs e)
+    {
+        if (!ViewModel.IsIdle) return;
+        if (ViewModel.RosterLibraryLink is not { } link) return;
+
+        try
+        {
+            var store = RosterLibrary.Current;
+            if (store.IsMissing(link))
+            {
+                ViewModel.RefreshRosterLibraryState();
+                ViewModel.SetStatus("名单库里已经没有这份名单，当前名单保持不变。", true);
+                return;
+            }
+
+            var latest = store.GetLatest(link.RosterId);
+            if (!latest.Ok || latest.Snapshot is null)
+            {
+                ViewModel.SetStatus(latest.Error ?? "读取名单库失败。", true);
+                return;
+            }
+
+            var current = ViewModel.CurrentRosterSnapshot();
+            if (current is null) return;
+
+            var decision = await RosterWindows.ConfirmUpgradeAsync(this, current, latest.Snapshot);
+            if (decision is null) return;
+
+            ViewModel.ApplyLibraryRosterUpgrade(decision.Target, decision.Plan);
+        }
+        catch (Exception ex)
+        {
+            Report(ex, "升级名单失败");
+        }
+    }
 
     // ----------------------------- 排座 / 座位操作 -----------------------------
 
@@ -2005,8 +2108,9 @@ public partial class SeatGridWindow : Window
         try
         {
             // 未关联名单时允许打开「座位表」页签拉取云端座位表；考场态已在上面提前拦下。
+            var documentName = SeatGridViewModel.ResolveCloudDocumentName(ViewModel.Title, ViewModel.LinkedRosterName);
             var document = ViewModel.HasLinkedRoster
-                ? ViewModel.BuildCloudDocument(ViewModel.Title)
+                ? ViewModel.BuildCloudDocument(documentName)
                 : null;
             var allFields = new SeatGridRosterFields(true, true, true, true, true);
             var students = ViewModel.StudentCount > 0
@@ -2040,7 +2144,8 @@ public partial class SeatGridWindow : Window
         if (ViewModel.IsExamMode || !ViewModel.HasLinkedRoster) return null;
         try
         {
-            return ViewModel.BuildCloudDocument(ViewModel.Title);
+            var documentName = SeatGridViewModel.ResolveCloudDocumentName(ViewModel.Title, ViewModel.LinkedRosterName);
+            return ViewModel.BuildCloudDocument(documentName);
         }
         catch (SeatGridException)
         {
@@ -2048,11 +2153,18 @@ public partial class SeatGridWindow : Window
         }
     }
 
+    private void OnAutoSyncDocumentSaved(string documentId, int revision)
+    {
+        _lastDocumentId = documentId;
+        _lastDocumentRevision = revision;
+    }
+
     private void OnRosterUploaded(SeatGridRosterEntry entry)
     {
-        // 上传当前名单后立即建立共享关联（不清空排座）；若切换了关联名单 ID 则清掉旧文档身份防误覆盖。
-        if (!string.IsNullOrEmpty(ViewModel.LinkedRosterId)
-            && !string.Equals(ViewModel.LinkedRosterId, entry.RosterId, StringComparison.Ordinal))
+        // 初次建立名单关联或切换到另一份共享名单时，清掉旧座位表文档身份，
+        // 避免拿上一份班级的文档 ID 去覆写别的班或撞 NotFound 死锁。
+        if (string.IsNullOrEmpty(ViewModel.LinkedRosterId)
+            || !string.Equals(ViewModel.LinkedRosterId, entry.RosterId, StringComparison.Ordinal))
         {
             ClearLastDocument();
         }
@@ -2085,6 +2197,7 @@ public partial class SeatGridWindow : Window
     {
         _lastDocumentId = null;
         _lastDocumentRevision = 0;
+        _cloud?.RememberDocument(null, 0);
     }
 
     private void OnOpenCloudAccount(object? sender, RoutedEventArgs e) => _cloud?.OpenAccountSettings(this);

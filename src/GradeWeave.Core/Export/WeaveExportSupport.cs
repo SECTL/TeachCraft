@@ -15,8 +15,8 @@ internal static class WeaveExportSupport
         if (!string.IsNullOrWhiteSpace(project.SourceFile) && SamePath(project.SourceFile, path))
             throw new GradeWeaveException("导出路径与导入的原始文件相同，请另选保存位置，避免覆盖源文件。");
 
-        var directory = Path.GetDirectoryName(Path.GetFullPath(path));
-        if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+        // 不在这里建目标目录：四条导出都走 WeaveOutput 的输出事务，
+        // 上级目录由事务创建，失败回滚时会把本次新建的空目录一并删掉。
     }
 
     public static bool SamePath(string first, string second)

@@ -18,6 +18,11 @@
     <PackageReference Include="System.Security.Cryptography.Xml" Version="10.0.14" />
   </ItemGroup>
 
+  <!-- 成品输出（Excel / 希沃 / PNG / PDF / 冲突报告）走本机输出事务：先写同目录暂存区，完整成功后再一次性发布。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
+  </ItemGroup>
+
   <!-- 希沃全校课表导入模板：希沃官方下发的空表，随程序内置，
        导出「希沃全校课表」时直接拿它当底板（批注、表头、合并与样式原样保留）。 -->
   <ItemGroup>

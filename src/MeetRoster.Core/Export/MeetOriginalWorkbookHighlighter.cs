@@ -1,5 +1,6 @@
 using ClosedXML.Excel;
 using MeetRoster.Core.Models;
+using TeachCraft.IO;
 
 namespace MeetRoster.Core.Export;
 
@@ -17,7 +18,10 @@ public static class MeetOriginalWorkbookHighlighter
     private static readonly XLColor Stroke = XLColor.FromHtml("#D9A58E");
 
     /// <summary>导出一份带高亮的副本；返回目标路径。</summary>
-    public static string Export(MeetProject project, MeetExportOptions options, string path)
+    public static string Export(
+        MeetProject project, MeetExportOptions options, string path,
+        CancellationToken cancellationToken = default,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (project.Classes.Count == 0)
             throw new InvalidOperationException("还没有导入任何班级，无法导出。");
@@ -38,39 +42,55 @@ public static class MeetOriginalWorkbookHighlighter
 
         var className = options.IsAllClasses ? null : NormalizeClassName(options.ClassName);
 
-        using var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-        using var workbook = new XLWorkbook(stream);
+        // 先登记事务再读原表：副本先写进目标同目录的暂存区，涂色完成并保存成功后才原子替换目标；
+        // 失败或取消时整体回滚，目标位置不会留下半本工作簿，原表自始至终只读。
+        MeetAtomicExport.Write(
+            target,
+            MeetAtomicExport.ProjectSources(project),
+            "导入的原文件或原始报名表",
+            staged =>
+            {
+                cancellationToken.ThrowIfCancellationRequested();
 
-        var painted = 0;
-        var rosterSheet = FindSheet(workbook, "代表队名单");
-        if (rosterSheet is not null)
-            painted += HighlightRoster(rosterSheet, className);
+                using var stream = new FileStream(source, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+                using var workbook = new XLWorkbook(stream);
 
-        var groupingSheet = FindSheet(workbook, "项目分组表");
-        if (groupingSheet is not null)
-            painted += HighlightGrouping(groupingSheet, className);
+                var painted = 0;
+                var rosterSheet = FindSheet(workbook, "代表队名单");
+                if (rosterSheet is not null)
+                    painted += HighlightRoster(rosterSheet, className);
 
-        if (painted == 0 && className is not null)
-            throw new InvalidOperationException(
-                $"原表里没有找到「{options.ClassName}」的条目，无法高亮。请确认班级名与秩序册一致。");
+                cancellationToken.ThrowIfCancellationRequested();
 
-        // 插一张「高亮说明」放在最前，让收到文件的人知道底色是什么意思。
-        var note = workbook.Worksheets.Add("高亮说明", 1);
-        note.Cell(1, 1).Value = string.IsNullOrEmpty(className)
-            ? $"{project.Title} · 原表（未指定班级，未着色）"
-            : $"{project.Title} · 已高亮 {className}";
-        note.Cell(1, 1).Style.Font.SetBold().Font.SetFontSize(13);
-        note.Cell(3, 1).Value = "底色 #FBE4D7 的单元格 = 该班条目。";
-        note.Cell(4, 1).Value = "其余内容、列宽、合并单元格、下拉校验与原表一致，未做改动。";
-        note.Cell(5, 1).Value = "本文件由「竞名」在本机生成，原文件未被修改。";
-        note.Cell(5, 1).Style.Font.SetFontColor(XLColor.FromHtml("#6F6A5E"));
-        note.Column(1).Width = 68;
-        note.Column(1).Style.Alignment.SetWrapText(true);
+                var groupingSheet = FindSheet(workbook, "项目分组表");
+                if (groupingSheet is not null)
+                    painted += HighlightGrouping(groupingSheet, className);
 
-        var directory = Path.GetDirectoryName(target);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+                if (painted == 0 && className is not null)
+                    throw new InvalidOperationException(
+                        $"原表里没有找到「{options.ClassName}」的条目，无法高亮。请确认班级名与秩序册一致。");
 
-        workbook.SaveAs(target);
+                // 插一张「高亮说明」放在最前，让收到文件的人知道底色是什么意思。
+                var note = workbook.Worksheets.Add("高亮说明", 1);
+                note.Cell(1, 1).Value = string.IsNullOrEmpty(className)
+                    ? $"{project.Title} · 原表（未指定班级，未着色）"
+                    : $"{project.Title} · 已高亮 {className}";
+                note.Cell(1, 1).Style.Font.SetBold().Font.SetFontSize(13);
+                note.Cell(3, 1).Value = "底色 #FBE4D7 的单元格 = 该班条目。";
+                note.Cell(4, 1).Value = "其余内容、列宽、合并单元格、下拉校验与原表一致，未做改动。";
+                note.Cell(5, 1).Value = "本文件由「竞名」在本机生成，原文件未被修改。";
+                note.Cell(5, 1).Style.Font.SetFontColor(XLColor.FromHtml("#6F6A5E"));
+                note.Column(1).Width = 68;
+                note.Column(1).Style.Alignment.SetWrapText(true);
+
+                // 落盘前最后一道：取消后一个字节都不写。
+                cancellationToken.ThrowIfCancellationRequested();
+
+                workbook.SaveAs(staged);
+            },
+            transactionOptions,
+            cancellationToken);
+
         return target;
     }
 

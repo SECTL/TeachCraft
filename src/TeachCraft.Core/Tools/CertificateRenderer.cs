@@ -1,4 +1,5 @@
 using SkiaSharp;
+using TeachCraft.IO;
 
 namespace TeachCraft.Core.Tools;
 
@@ -85,7 +86,7 @@ public static class CertificateRenderer
     }
 
     public static string RenderPdf(CertificateRenderRequest request, IProgress<int>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, OutputTransactionOptions? transactionOptions = null)
     {
         if (request.Records.Count == 0) throw new ToolboxException("名单中没有可生成的奖状记录。");
         if (!File.Exists(request.TemplatePath)) throw new ToolboxException("找不到奖状底图，请重新选择。");
@@ -98,36 +99,30 @@ public static class CertificateRenderer
         using var template = ImageToolbox.Load(request.TemplatePath);
         var metrics = CertificatePageGeometry.Measure(new SKSize(template.Width, template.Height));
         using var templateImage = SKImage.FromBitmap(template);
-        var directory = Path.GetDirectoryName(Path.GetFullPath(request.OutputPath));
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-        var temporary = Path.Combine(directory ?? Path.GetTempPath(), $".{Guid.NewGuid():N}.certificate.tmp.pdf");
-        var ownsTemporary = false;
-        try
-        {
-            using (var stream = new FileStream(temporary, FileMode.CreateNew))
+
+        // 整本奖状先写进目标同目录的暂存区，全部页面画完才发布；
+        // 已存在的同名文件一律不覆盖（提交时再查一次，取消 / 失败时它一个字节都不会动）。
+        return ToolOutputTransaction.WriteFile(request.OutputPath,
+            new[] { request.TemplatePath, request.RosterPath }, "奖状底图或名单工作簿", staged =>
             {
-                ownsTemporary = true;
-                using var document = SKDocument.CreatePdf(stream);
-                for (var index = 0; index < request.Records.Count; index++)
+                using (var stream = new FileStream(staged, FileMode.Create))
                 {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    using var canvas = document.BeginPage(metrics.PageWidth, metrics.PageHeight);
-                    canvas.Clear(SKColors.White);
-                    DrawCertificate(canvas, templateImage, metrics, request.Records[index], placement);
-                    document.EndPage();
-                    progress?.Report((index + 1) * 100 / request.Records.Count);
+                    using var document = SKDocument.CreatePdf(stream);
+                    for (var index = 0; index < request.Records.Count; index++)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        using var canvas = document.BeginPage(metrics.PageWidth, metrics.PageHeight);
+                        canvas.Clear(SKColors.White);
+                        DrawCertificate(canvas, templateImage, metrics, request.Records[index], placement);
+                        document.EndPage();
+                        progress?.Report((index + 1) * 100 / request.Records.Count);
+                    }
+                    document.Close();
                 }
-                document.Close();
-            }
-            cancellationToken.ThrowIfCancellationRequested();
-            File.Move(temporary, request.OutputPath, overwrite: false);
-            ownsTemporary = false;
-            return $"已生成 {request.Records.Count} 张奖状 · {Path.GetFileName(request.OutputPath)}";
-        }
-        finally
-        {
-            if (ownsTemporary) File.Delete(temporary);
-        }
+
+                cancellationToken.ThrowIfCancellationRequested();
+                return $"已生成 {request.Records.Count} 张奖状 · {Path.GetFileName(request.OutputPath)}";
+            }, transactionOptions, allowOverwrite: false, cancellationToken);
     }
 
     internal static void DrawCertificate(SKCanvas canvas, SKImage template, CertificatePageMetrics metrics,

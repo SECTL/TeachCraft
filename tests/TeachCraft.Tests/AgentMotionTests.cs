@@ -1,0 +1,197 @@
+using System.Xml.Linq;
+using Avalonia;
+using Avalonia.Controls;
+using TeachCraft.App.Agent;
+
+namespace TeachCraft.Tests;
+
+/// <summary>
+/// 「知微 Agent」动画物理与视觉收缩契约回归测试：
+/// 覆盖临界阻尼弹簧无过冲、半途打断速度连续性、抽屉/折叠宿主失焦隐藏与 XAML allow-motion 守卫。
+/// </summary>
+public sealed class AgentMotionTests
+{
+    private static readonly XNamespace AvaloniaNs = "https://github.com/avaloniaui";
+
+    [Fact]
+    public void AgentSpring1D_CriticallyDamped_ApproachesMonotonicallyWithoutOvershoot()
+    {
+        var spring = new AgentSpring1D(0) { Target = 1.0 };
+        var prev = spring.Value;
+        var settled = false;
+
+        for (var i = 0; i < 120; i++)
+        {
+            settled = spring.Step(1.0 / 60.0, responseSeconds: 0.20);
+            Assert.InRange(spring.Value, 0.0, 1.0);
+            Assert.True(spring.Value >= prev - 1e-12, $"step {i}: value regressed {spring.Value} < {prev}");
+            prev = spring.Value;
+            if (settled) break;
+        }
+
+        Assert.True(settled);
+        Assert.Equal(1.0, spring.Value);
+        Assert.Equal(0.0, spring.Velocity);
+    }
+
+    [Fact]
+    public void AgentSpring1D_MidFlightReversal_BlendsVelocityWithoutDiscontinuity()
+    {
+        var spring = new AgentSpring1D(0) { Target = 1.0 };
+        for (var i = 0; i < 4; i++)
+            spring.Step(1.0 / 60.0, responseSeconds: 0.20);
+
+        var valueBeforeReverse = spring.Value;
+        var velocityBeforeReverse = spring.Velocity;
+        Assert.True(valueBeforeReverse is > 0.05 and < 0.95);
+        Assert.True(velocityBeforeReverse > 0);
+
+        // 运动中途反转为收起：速度应保持连续（不瞬移归零或负跳），位置平滑减速后折返。
+        spring.Target = 0.0;
+        spring.Step(1.0 / 120.0, responseSeconds: 0.20);
+        Assert.True(Math.Abs(spring.Value - valueBeforeReverse) < 0.06);
+        Assert.True(spring.Velocity < velocityBeforeReverse);
+
+        var settled = false;
+        for (var i = 0; i < 180; i++)
+        {
+            settled = spring.Step(1.0 / 60.0, responseSeconds: 0.20);
+            if (settled) break;
+        }
+
+        Assert.True(settled);
+        Assert.Equal(0.0, spring.Value);
+        Assert.Equal(0.0, spring.Velocity);
+    }
+
+    [Fact]
+    public void AgentSpring1D_CoarseDeltaTime_RemainsStableAndBounded()
+    {
+        var spring = new AgentSpring1D(1.0) { Target = 0.0 };
+
+        for (var i = 0; i < 20; i++)
+        {
+            spring.Step(0.08, responseSeconds: 0.16);
+            Assert.InRange(spring.Value, 0.0, 1.0);
+        }
+
+        Assert.True(spring.IsSettled());
+    }
+
+    [Fact]
+    public void AgentSidebarReveal_SyncsExpandedVisibilityAndWidthProgress()
+    {
+        var reveal = new AgentSidebarReveal
+        {
+            TargetWidth = 252,
+            Edge = AgentRevealEdge.Left,
+            IsExpanded = false,
+        };
+
+        Assert.Equal(0.0, reveal.Progress);
+        Assert.False(reveal.IsVisible);
+        Assert.False(reveal.IsHitTestVisible);
+        Assert.False(reveal.IsRevealRunning);
+
+        reveal.IsExpanded = true;
+        Assert.Equal(1.0, reveal.Progress);
+        Assert.True(reveal.IsVisible);
+        Assert.True(reveal.IsHitTestVisible);
+
+        reveal.IsExpanded = false;
+        Assert.Equal(0.0, reveal.Progress);
+        Assert.False(reveal.IsVisible);
+        Assert.False(reveal.IsHitTestVisible);
+    }
+
+    [Fact]
+    public void AgentSectionReveal_SyncsExpandedVisibilityAndHeightProgress()
+    {
+        var child = new Border { Width = 200, Height = 64 };
+        var reveal = new AgentSectionReveal
+        {
+            IsExpanded = false,
+            SlideOffset = 6,
+            Child = child,
+        };
+
+        Assert.Equal(0.0, reveal.Progress);
+        Assert.False(reveal.IsVisible);
+
+        reveal.Measure(new Size(300, 400));
+        Assert.Equal(0.0, reveal.DesiredSize.Height);
+
+        reveal.IsExpanded = true;
+        reveal.Measure(new Size(300, 400));
+        Assert.Equal(1.0, reveal.Progress);
+        Assert.True(reveal.IsVisible);
+        Assert.True(reveal.DesiredSize.Height >= 63.9);
+
+        reveal.IsExpanded = false;
+        reveal.Measure(new Size(300, 400));
+        Assert.Equal(0.0, reveal.Progress);
+        Assert.False(reveal.IsVisible);
+        Assert.Equal(0.0, reveal.DesiredSize.Height);
+    }
+
+    [Fact]
+    public void AgentEntranceMotion_NullAndDetachedTargets_SnapCleanlyWithoutThrowing()
+    {
+        AgentEntranceMotion.RunDirectionalReveal(null, 1);
+        AgentEntranceMotion.RunPopIn(null);
+
+        var host = new Border { Opacity = 0.25 };
+        AgentEntranceMotion.RunDirectionalReveal(host, -1, distance: 12);
+        Assert.Equal(1.0, host.Opacity);
+
+        AgentEntranceMotion.RunPopIn(host, startOffsetX: -10, startScale: 0.96);
+        Assert.Equal(1.0, host.Opacity);
+    }
+
+    [Fact]
+    public void AgentWindowAndSettings_UseAllowMotionSelectorsAndRevealContainers()
+    {
+        var root = FindRepoRoot();
+        var windowXaml = XDocument.Load(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentWindow.axaml"));
+        var settingsXaml = XDocument.Load(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentSettingsWindow.axaml"));
+
+        var windowText = File.ReadAllText(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentWindow.axaml"));
+        var settingsText = File.ReadAllText(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentSettingsWindow.axaml"));
+
+        Assert.Contains("<agent:AgentSidebarReveal", windowText, StringComparison.Ordinal);
+        Assert.Contains("Edge=\"Left\"", windowText, StringComparison.Ordinal);
+        Assert.Contains("Edge=\"Right\"", windowText, StringComparison.Ordinal);
+        Assert.Contains("<agent:AgentSectionReveal", windowText, StringComparison.Ordinal);
+
+        AssertTransitionStylesGuardedByAllowMotion(windowXaml, "AgentWindow.axaml");
+        AssertTransitionStylesGuardedByAllowMotion(settingsXaml, "AgentSettingsWindow.axaml");
+        Assert.Contains("WorkflowEditorGrid", settingsText, StringComparison.Ordinal);
+    }
+
+    private static void AssertTransitionStylesGuardedByAllowMotion(XDocument doc, string fileLabel)
+    {
+        foreach (var setter in doc.Descendants(AvaloniaNs + "Setter"))
+        {
+            if (setter.Attribute("Property")?.Value != "Transitions")
+                continue;
+
+            var style = setter.Ancestors(AvaloniaNs + "Style").FirstOrDefault();
+            var selector = style?.Attribute("Selector")?.Value ?? string.Empty;
+            Assert.True(
+                selector.Contains("Window.allow-motion", StringComparison.Ordinal),
+                $"{fileLabel} 中的 Transitions 样式未受 Window.allow-motion 门控：{selector}");
+        }
+    }
+
+    private static string FindRepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null)
+        {
+            if (File.Exists(Path.Combine(dir.FullName, "TeachCraft.slnx")))
+                return dir.FullName;
+            dir = dir.Parent;
+        }
+        throw new DirectoryNotFoundException("找不到仓库根目录 TeachCraft.slnx。");
+    }
+}

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using SeatGrid.Core.Models;
 using SeatGrid.Core.Seating;
+using TeachCraft.Roster;
 
 namespace SeatGrid.App;
 
@@ -21,6 +22,9 @@ namespace SeatGrid.App;
 /// </summary>
 public sealed class SeatStateSnapshot
 {
+    /// <summary>名单库引用也进快照：撤销「升级 / 套用名单」后，工程仍指向当时那一版。</summary>
+    public RosterLink? RosterLibraryLink { get; init; }
+
     public required SeatChartLayout Layout { get; init; }
     public required SeatChartCanvas Canvas { get; init; }
     public required IReadOnlyList<Student> Students { get; init; }

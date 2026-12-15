@@ -219,7 +219,7 @@ public sealed class WorkBuddyIntegratorTests : IDisposable
     }
 
     [Fact]
-    public void MainViewModel_OpenWorkBuddyPanel_IsMutuallyExclusive_AndPerformsNoWritesOrLaunches()
+    public void MainViewModel_OpenWorkBuddySettings_PerformsNoWritesOrLaunches()
     {
         var configDir = Path.Combine(_root, "wb-vm");
         var launcher = new NoopWorkBuddyLauncher();
@@ -231,32 +231,28 @@ public sealed class WorkBuddyIntegratorTests : IDisposable
 
         var vm = new MainViewModel(showOobe: false, workBuddyIntegrator: integrator);
 
-        Assert.False(vm.IsWorkBuddyPanelOpen);
+        Assert.False(vm.Settings.IsOpen);
         Assert.False(Directory.Exists(configDir));
         Assert.Equal(0, launcher.LaunchCalls);
 
-        vm.OpenWorkBuddyPanel();
+        vm.OpenSettings(SettingsSection.Collaboration);
 
-        Assert.True(vm.IsWorkBuddyPanelOpen);
-        Assert.True(vm.IsPanelOpen);
+        Assert.True(vm.Settings.IsOpen);
+        Assert.Equal(SettingsSection.Collaboration, vm.Settings.CurrentSection);
+        Assert.False(vm.IsPanelOpen);
         Assert.False(vm.IsToolPanelOpen);
         Assert.False(vm.IsProjectPanelOpen);
-        Assert.False(vm.IsUpdatePanelOpen);
-        Assert.False(vm.IsAccountPanelOpen);
-        Assert.False(vm.IsControlPanelOpen);
         Assert.False(Directory.Exists(configDir));
         Assert.Equal(0, launcher.LaunchCalls);
 
-        vm.OpenControlPanel();
-        Assert.False(vm.IsWorkBuddyPanelOpen);
-        Assert.True(vm.IsControlPanelOpen);
+        vm.OpenSettings(SettingsSection.ControlDevice);
+        Assert.Equal(SettingsSection.ControlDevice, vm.Settings.CurrentSection);
 
-        vm.OpenWorkBuddyPanel();
-        Assert.True(vm.IsWorkBuddyPanelOpen);
-        Assert.False(vm.IsControlPanelOpen);
+        vm.OpenSettings(SettingsSection.Collaboration);
+        Assert.Equal(SettingsSection.Collaboration, vm.Settings.CurrentSection);
 
-        vm.ClosePanels();
-        Assert.False(vm.IsWorkBuddyPanelOpen);
+        vm.CloseSettings();
+        Assert.False(vm.Settings.IsOpen);
         Assert.False(vm.IsPanelOpen);
     }
 

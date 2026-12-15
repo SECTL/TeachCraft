@@ -20,7 +20,11 @@ using Avalonia.VisualTree;
 using Homework.App.Cloud;
 using Homework.Core.Persistence;
 using TeachCraft.App.Cloud;
+using TeachCraft.App.CommandPalette;
+using TeachCraft.App.CommandPalette.Commands;
+using TeachCraft.App.CommandPalette.Core;
 using TeachCraft.App.Controls;
+using TeachCraft.App.GlobalSummon;
 using TeachCraft.Core.Control;
 using TeachCraft.Core.Updating;
 using SeatGrid.App;
@@ -43,10 +47,20 @@ public partial class MainWindow : Window
     private MeetRoster.App.MeetRosterWindow? _meetRosterWindow;
     private Homework.App.HomeworkWindow? _homeworkWindow;
     private PaperCraft.App.PaperCraftWindow? _paperCraftWindow;
+    private FormLedger.App.FormLedgerWindow? _formLedgerWindow;
     private GradeStrip.App.Views.MainWindow? _gradeStripWindow;
+    private TeachCraft.App.Agent.AgentWindow? _agentWindow;
+    private TeachCraft.Roster.App.RosterLibraryWindow? _rosterLibraryWindow;
     private bool _runDialogOpen;   // 输出对话框 / 任务运行期间的重入守卫
     private OobeViewModel? _oobeHooked; // 引导关闭焦点归还的订阅目标（随 DataContext 换绑）
     private ControlCenterService? _controlServiceHooked;
+    private CommandPaletteViewModel? _commandPalette;      // 全局命令面板（DataContext 就绪后按需装配）
+    private MainWindowCommandPaletteHost? _commandPaletteHost;
+    private ICommandPaletteUsageStore? _commandPaletteUsageStore;
+    private IAppWindowCoordinator? _commandPaletteCoordinator; // 应用级窗口协调器（App 层注入，两层入口共用）
+    private GlobalSummonController? _globalSummonController;    // 全局唤起控制器（App 层注入）
+    private GlobalSummonSettingsViewModel? _globalSummonSettings; // 设置中心「常规与唤起」的内容
+    private Vector _workbenchOffset;                            // 进设置页前工作台的滚动位置
     public MainWindow()
     {
         InitializeComponent();
@@ -58,53 +72,72 @@ public partial class MainWindow : Window
         CertificatePanel.CloseRequested += OnClosePanel;
         CertificatePanel.OpenOutputRequested += OnOpenCertificateOutput;
 
-        AccountPanel.SignInRequested += (_, _) => _ = ViewModel.Account.BeginSignInAsync(this);
-        AccountPanel.SignOutRequested += (_, _) => _ = ViewModel.Account.SignOutAsync();
-        AccountPanel.RefreshRostersRequested += (_, _) => _ = ViewModel.Account.RefreshRostersAsync();
-        AccountPanel.DeleteRosterRequested += (_, id) => _ = ViewModel.Account.DeleteRosterAsync(id);
-        AccountPanel.ConsentAcceptedRequested += (_, _) => ViewModel.Account.AcceptConsent();
-        AccountPanel.JumpToConsentRequested += (_, _) => AccountPanel.RevealConsent();
+        // 设置中心：五个面板原样嵌在设置页里，动作仍由主窗口接线——不复制任何业务逻辑。
+        var accountPanel = SettingsPage.AccountPanel;
+        accountPanel.SignInRequested += (_, _) => _ = ViewModel.Account.BeginSignInAsync(this);
+        accountPanel.SignOutRequested += (_, _) => _ = ViewModel.Account.SignOutAsync();
+        accountPanel.RefreshRostersRequested += (_, _) => _ = ViewModel.Account.RefreshRostersAsync();
+        accountPanel.DeleteRosterRequested += (_, id) => _ = ViewModel.Account.DeleteRosterAsync(id);
+        accountPanel.ConsentAcceptedRequested += (_, _) => ViewModel.Account.AcceptConsent();
+        accountPanel.JumpToConsentRequested += (_, _) => accountPanel.RevealConsent();
 
-        ControlPanel.SaveConfigRequested += (_, _) => ViewModel.ControlCenter.SaveHostAndDeviceName();
-        ControlPanel.EnrollPairCodeRequested += (_, _) => _ = ViewModel.ControlCenter.EnrollWithPairCodeAsync();
-        ControlPanel.UnenrollRequested += (_, _) => _ = ViewModel.ControlCenter.UnenrollAsync();
-        ControlPanel.LoadAccountSitesRequested += (_, _) => _ = ViewModel.ControlCenter.LoadAccountSitesAsync();
-        ControlPanel.EnrollWithAccountRequested += (_, _) => _ = ViewModel.ControlCenter.EnrollWithAccountAsync();
-        ControlPanel.RefreshTreeRequested += (_, _) => _ = ViewModel.ControlCenter.RefreshDeviceTreeAsync();
-        ControlPanel.AssignClassRequested += (_, _) => _ = ViewModel.ControlCenter.AssignSelectedClassAsync();
-        ControlPanel.OccupyClassRequested += (_, _) => _ = ViewModel.ControlCenter.OccupySelectedClassAsync();
-        ControlPanel.ReleaseClassRequested += (_, _) => _ = ViewModel.ControlCenter.ReleaseClassAsync();
-        ControlPanel.PreviewSeatsRequested += (_, _) => _ = ViewModel.ControlCenter.PreviewDeviceSeatsSummaryAsync();
+        var controlPanel = SettingsPage.ControlPanel;
+        controlPanel.SaveConfigRequested += (_, _) => ViewModel.ControlCenter.SaveHostAndDeviceName();
+        controlPanel.EnrollPairCodeRequested += (_, _) => _ = ViewModel.ControlCenter.EnrollWithPairCodeAsync();
+        controlPanel.UnenrollRequested += (_, _) => _ = ViewModel.ControlCenter.UnenrollAsync();
+        controlPanel.LoadAccountSitesRequested += (_, _) => _ = ViewModel.ControlCenter.LoadAccountSitesAsync();
+        controlPanel.EnrollWithAccountRequested += (_, _) => _ = ViewModel.ControlCenter.EnrollWithAccountAsync();
+        controlPanel.RefreshTreeRequested += (_, _) => _ = ViewModel.ControlCenter.RefreshDeviceTreeAsync();
+        controlPanel.AssignClassRequested += (_, _) => _ = ViewModel.ControlCenter.AssignSelectedClassAsync();
+        controlPanel.OccupyClassRequested += (_, _) => _ = ViewModel.ControlCenter.OccupySelectedClassAsync();
+        controlPanel.ReleaseClassRequested += (_, _) => _ = ViewModel.ControlCenter.ReleaseClassAsync();
+        controlPanel.PreviewSeatsRequested += (_, _) => _ = ViewModel.ControlCenter.PreviewDeviceSeatsSummaryAsync();
 
-        WorkBuddyPanel.InstallAndLaunchRequested += OnWorkBuddyInstallAndLaunch;
-        WorkBuddyPanel.InstallOnlyRequested += OnWorkBuddyInstallOnly;
-        WorkBuddyPanel.LaunchOnlyRequested += OnWorkBuddyLaunchOnly;
-        WorkBuddyPanel.OpenConfigFolderRequested += OnWorkBuddyOpenConfigFolder;
-        WorkBuddyPanel.RemoveRequested += OnWorkBuddyRemove;
-        WorkBuddyPanel.CopySnippetRequested += OnWorkBuddyCopySnippet;
-        WorkBuddyPanel.OpenHomeworkRequested += (_, _) => OnLaunchHomework(this, new RoutedEventArgs());
-        WorkBuddyPanel.DismissLiveActivityRequested += (_, _) => ViewModel.WorkBuddy.DismissLiveActivity();
+        var workBuddyPanel = SettingsPage.WorkBuddyPanel;
+        workBuddyPanel.InstallAndLaunchRequested += OnWorkBuddyInstallAndLaunch;
+        workBuddyPanel.InstallOnlyRequested += OnWorkBuddyInstallOnly;
+        workBuddyPanel.LaunchOnlyRequested += OnWorkBuddyLaunchOnly;
+        workBuddyPanel.OpenConfigFolderRequested += OnWorkBuddyOpenConfigFolder;
+        workBuddyPanel.RemoveRequested += OnWorkBuddyRemove;
+        workBuddyPanel.CopySnippetRequested += OnWorkBuddyCopySnippet;
+        workBuddyPanel.OpenHomeworkRequested += (_, _) => OnLaunchHomework(this, new RoutedEventArgs());
+        workBuddyPanel.DismissLiveActivityRequested += (_, _) => ViewModel.WorkBuddy.DismissLiveActivity();
 
-        SecurityPanel.ToggleAutoLockRequested += async (_, desired) =>
+        var securityPanel = SettingsPage.SecurityPanel;
+        securityPanel.ToggleAutoLockRequested += async (_, desired) =>
         {
             var hwnd = TryGetPlatformHandle()?.Handle ?? 0;
             await ViewModel.SecurityPanel.SetAutoLockEnabledAsync(desired, hwnd);
         };
-        SecurityPanel.TestAuthRequested += async (_, _) =>
+        securityPanel.TestAuthRequested += async (_, _) =>
         {
             var hwnd = TryGetPlatformHandle()?.Handle ?? 0;
             await ViewModel.SecurityPanel.TestAuthenticationAsync(hwnd);
         };
-        SecurityPanel.LockNowRequested += (_, _) =>
+        securityPanel.LockNowRequested += (_, _) =>
         {
-            if (ViewModel.SecurityPanel.LockNow() && ViewModel.IsSecurityPanelOpen)
-            {
-                StopPanelAnimation();
-                ViewModel.ClosePanels();
-                PanelHost.IsVisible = false;
-                Backdrop.IsVisible = false;
-            }
+            // 锁定成功后抽屉必须让位；设置页留着无妨——只读覆层会盖住全部输入。
+            if (!ViewModel.SecurityPanel.LockNow() || !ViewModel.IsPanelOpen) return;
+            StopPanelAnimation();
+            ViewModel.ClosePanels();
+            PanelHost.IsVisible = false;
+            Backdrop.IsVisible = false;
         };
+
+        var updatePanel = SettingsPage.UpdatePanel;
+        updatePanel.CheckRequested += OnPanelCheckUpdate;
+        updatePanel.InstallRequested += OnPanelInstallUpdate;
+        updatePanel.DismissRequested += OnPanelDismissUpdate;
+
+        SettingsPage.CloseRequested += (_, _) => CloseSettings();
+        SettingsPage.OpenOobeRequested += (_, _) => OnOpenOobeClick(this, new RoutedEventArgs());
+        SettingsPage.ShowPrivacyRequested += (_, _) => ShowPrivacyPopover();
+        SettingsPage.ManageRostersRequested += (_, _) => OpenRosterLibrary();
+        SettingsPage.ShowChangelogRequested += (_, _) => ShowChangelog();
+        SettingsPage.RestoreSkippedUpdatesRequested += (_, _) => ViewModel.RestoreSkippedUpdates();
+
+        // App 层还没注入全局唤起控制器：如实显示「当前不可用」，不摆一个点了没反应的开关。
+        SettingsPage.AttachGlobalSummon(null);
 
         // 仓库里其余 16 个窗口都在 Opened 时把自己钳进工作区，唯独主窗口一直没做：
         // 1366×768 @125% 下工作区只有约 590 DIP 高，而窗口固定 840，底栏会落在屏幕外。
@@ -134,6 +167,8 @@ public partial class MainWindow : Window
                 _controlServiceHooked = controlService;
                 new TeachCraftControlDispatcher(controlService, new TeachCraft.App.ControlCenter.TeachCraftAppControlHost(this)).RegisterAll();
             }
+
+            ResetCommandPalette();
         };
     }
 
@@ -169,6 +204,9 @@ public partial class MainWindow : Window
 
     /// <summary>走查用：把当前 DataContext 暴露成 ViewModel，供 --preview-update-badge 使用。</summary>
     internal MainViewModel? DataContextAsMainViewModel => DataContext as MainViewModel;
+
+    /// <summary>走查与测试用：设置中心页面本体（读布局状态、给安全面板塞演示状态）。</summary>
+    internal SettingsPageView SettingsView => SettingsPage;
 
     /// <summary>
     /// 用户点「跳过这版」：收起提示条、把该版本记进跳过列表，并在状态栏说清后果
@@ -220,16 +258,60 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>侧栏底部「设置」：在主内容区打开设置中心（不开抽屉、不开第二个窗口）。</summary>
+    private void OnSettingsClick(object? sender, RoutedEventArgs e) =>
+        _ = OpenSettingsAsync(ViewModel.Settings.CurrentSection);
+
     /// <summary>
-    /// 侧栏底部「检查更新」：打开更新页，不直接联网。
-    /// 联网这件事放到页面里由用户再点一次——它是本应用唯一的出站动作，
-    /// 值得先让用户看清「我装的是哪一支、上次什么时候查的」。
+    /// 打开设置中心的某一栏。子窗口深链（「去账号设置」等）与命令面板都走这一条。
+    /// 只摆出本机已知状态：不联网、不登录、不连接。
     /// </summary>
-    private async void OnCheckUpdateClick(object? sender, RoutedEventArgs e)
+    internal async Task OpenSettingsAsync(SettingsSection section)
     {
-        var wasOpen = ViewModel.IsPanelOpen;
-        ViewModel.OpenUpdatePanel();
-        await ShowPanelAsync(wasOpen);
+        // 只读锁定期间不响应：设置页不能成为绕过锁定的入口。
+        if (ViewModel.SecurityPanel.IsLocked) return;
+
+        if (!IsVisible) Show();
+        if (WindowState == WindowState.Minimized)
+            WindowState = WindowState.Normal;
+
+        // 抽屉盖在主内容区上：进设置页之前先收起来。
+        if (ViewModel.IsPanelOpen)
+        {
+            StopPanelAnimation();
+            ViewModel.ClosePanels();
+            PanelHost.IsVisible = false;
+            Backdrop.IsVisible = false;
+        }
+
+        ViewModel.IsPrivacyPopoverOpen = false;
+
+        // 第一次进设置页时记住工作台位置，离开时原样还原。
+        if (!ViewModel.Settings.IsOpen) _workbenchOffset = MainScroll.Offset;
+
+        var changed = ViewModel.OpenSettings(section);
+        if (changed) SettingsPage.ContentOffset = new Vector(0, 0);
+
+        // 安全页补一次可用性探测：只读本机能力，不弹系统验证框。
+        if (section == SettingsSection.SecurityPrivacy)
+            _ = ViewModel.SecurityPanel.RefreshAvailabilityAsync();
+
+        // 常规页把控制器的真实状态同步过来（注册成功与否、是否被占用、平台支不支持）。
+        if (section == SettingsSection.General)
+            _globalSummonSettings?.Refresh();
+
+        Activate();
+        await Task.CompletedTask;
+    }
+
+    /// <summary>退出设置页，回到进入前的工作台位置。</summary>
+    internal void CloseSettings()
+    {
+        if (!ViewModel.Settings.IsOpen) return;
+        ViewModel.CloseSettings();
+
+        var offset = _workbenchOffset;
+        Dispatcher.UIThread.Post(() => MainScroll.Offset = offset, DispatcherPriority.Loaded);
     }
 
     /// <summary>更新页里的「检查更新」：真正联网的那一下。</summary>
@@ -306,49 +388,14 @@ public partial class MainWindow : Window
                 OnLaunchSeatGrid(this, new RoutedEventArgs());
                 break;
             case TeachCraft.App.ViewModels.OobeActionKind.OpenUpdatePanel:
-                // 只打开面板，不触发联网检查（AGENTS.md 八.3 与 UpdateWiringTests 都守着这条）。
-                _ = ShowPanelAsync(ViewModel.IsPanelOpen);
-                ViewModel.OpenUpdatePanel();
+                // 只打开设置页的更新栏，不触发联网检查（AGENTS.md 八.3 与 UpdateWiringTests 都守着这条）。
+                _ = OpenSettingsAsync(SettingsSection.UpdateAbout);
                 break;
             case TeachCraft.App.ViewModels.OobeActionKind.OpenAccountPanel:
-                // 同样只打开面板：不弹浏览器、不登录、不列共享名单。
-                _ = ShowPanelAsync(ViewModel.IsPanelOpen);
-                ViewModel.OpenAccountPanel();
+                // 同样只打开设置页的账号栏：不弹浏览器、不登录、不列共享名单。
+                _ = OpenSettingsAsync(SettingsSection.AccountSync);
                 break;
         }
-    }
-
-    /// <summary>侧栏底部「账号」：打开账号页，不登录、不联网。</summary>
-    private async void OnAccountClick(object? sender, RoutedEventArgs e)
-    {
-        var wasOpen = ViewModel.IsPanelOpen;
-        ViewModel.OpenAccountPanel();
-        await ShowPanelAsync(wasOpen);
-    }
-
-    /// <summary>侧栏底部「集控」：打开集控页，不自动连接或发送网络请求。</summary>
-    private async void OnControlClick(object? sender, RoutedEventArgs e)
-    {
-        var wasOpen = ViewModel.IsPanelOpen;
-        ViewModel.OpenControlPanel();
-        await ShowPanelAsync(wasOpen);
-    }
-
-    /// <summary>侧栏底部「WorkBuddy」：打开 WorkBuddy 一键接入页（纯本机操作，不修改磁盘、不唤起客户端）。</summary>
-    private async void OnWorkBuddyClick(object? sender, RoutedEventArgs e)
-    {
-        var wasOpen = ViewModel.IsPanelOpen;
-        ViewModel.OpenWorkBuddyPanel();
-        await ShowPanelAsync(wasOpen);
-    }
-
-    /// <summary>侧栏底部「安全」：打开安全设置页，不触发认证弹窗。</summary>
-    private async void OnSecurityClick(object? sender, RoutedEventArgs e)
-    {
-        var wasOpen = ViewModel.IsPanelOpen;
-        ViewModel.OpenSecurityPanel();
-        await ShowPanelAsync(wasOpen);
-        _ = ViewModel.SecurityPanel.RefreshAvailabilityAsync();
     }
 
     private void OnWorkBuddyInstallAndLaunch(object? sender, EventArgs e)
@@ -414,7 +461,14 @@ public partial class MainWindow : Window
     private void OnDismissWorkBuddyActivity(object? sender, RoutedEventArgs e) =>
         ViewModel.WorkBuddy.DismissLiveActivity();
 
-    /// <summary>侧栏底部「首次引导」：从第一页重新看一遍。</summary>
+    /// <summary>
+    /// 工作台活动条上的「活动详情」：实时活动条留在工作台，详情去设置中心的「协同与扩展」。
+    /// 只打开设置页，不写磁盘、不唤起外部程序、不联网。
+    /// </summary>
+    private void OnWorkBuddyActivityDetailClick(object? sender, RoutedEventArgs e) =>
+        _ = OpenSettingsAsync(SettingsSection.Collaboration);
+
+    /// <summary>设置中心「常规与唤起」里的「重新观看首次引导」：从第一页重新看一遍。</summary>
     private void OnOpenOobeClick(object? sender, RoutedEventArgs e)
     {
         ViewModel.Oobe.OpenAt(1);
@@ -426,7 +480,38 @@ public partial class MainWindow : Window
     {
         ViewModel.DismissUpdate();
         ViewModel.UpdateStateText =
-            "已跳过这个版本，之后不再提示；要恢复提示请删除 %LOCALAPPDATA%\\TeachCraft\\Update\\state.json。";
+            "已跳过这个版本，之后不再提示；可在「设置 · 更新与关于」里点「恢复已跳过的版本提示」。";
+    }
+
+    /// <summary>
+    /// 设置中心「更新与关于」里的「查看更新记录」：读随程序走的内置 CHANGELOG，
+    /// 纯本机资源，不发任何请求。
+    /// </summary>
+    private void ShowChangelog()
+    {
+        try
+        {
+            var releases = ChangelogParser.ParseDocument(EmbeddedChangelogProvider.ReadOrNull());
+            var shown = releases.Take(5).ToArray();
+            var latest = shown.FirstOrDefault();
+            var current = BuildIdentity.Current(typeof(MainViewModel)).Version;
+
+            var document = new UpdateChangelogDocument(
+                current,
+                latest?.Version ?? current,
+                "更新记录",
+                shown.Length == 0
+                    ? "当前版本没有附带更新说明。"
+                    : $"最近 {shown.Length} 个版本的更新说明",
+                shown,
+                IsFallbackSummary: shown.Length == 0);
+
+            new UpdateChangelogWindow(document).Show(this);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "查看更新记录"), true);
+        }
     }
 
     /// <summary>把窗口渲染成 PNG，供设计走查使用（--shot 参数触发）。</summary>
@@ -440,30 +525,20 @@ public partial class MainWindow : Window
         bitmap.Save(stream, new PngBitmapEncoderOptions());
     }
 
-    /// <summary>设计走查：打开某个抽屉后截图。</summary>
+    /// <summary>设计走查：打开某个设置分类或抽屉后截图。</summary>
     public async Task ShowForShotAsync(string target)
     {
+        // 设置分类走设置中心（主内容区），不再开右侧抽屉。
+        if (SettingsSectionCatalog.TryFromKey(target, out var section))
+        {
+            await OpenSettingsAsync(section);
+            return;
+        }
+
         var wasOpen = ViewModel.IsPanelOpen;
         if (target == "project")
         {
             ViewModel.OpenProject();
-        }
-        else if (target == "update")
-        {
-            // 走查更新页：沿用 --panel update，不新增参数。
-            ViewModel.OpenUpdatePanel();
-        }
-        else if (target == "account")
-        {
-            ViewModel.OpenAccountPanel();
-        }
-        else if (target == "workbuddy")
-        {
-            ViewModel.OpenWorkBuddyPanel();
-        }
-        else if (target == "security")
-        {
-            ViewModel.OpenSecurityPanel();
         }
         else
         {
@@ -480,6 +555,7 @@ public partial class MainWindow : Window
 
     private Task ShowPanelAsync(bool wasOpen)
     {
+        ViewModel.IsPrivacyPopoverOpen = false;
         ViewModel.UpdatePanelWidth(Bounds.Width);
         _panelWidth = ViewModel.PanelWidth;
         PanelHost.Width = _panelWidth;
@@ -651,32 +727,102 @@ public partial class MainWindow : Window
 
     // ----------------------------- 导航 -----------------------------
 
+    /// <summary>点主侧栏的工作台入口：先退出设置页，再回到对应工作台页面。</summary>
+    private void LeaveSettings()
+    {
+        if (ViewModel.Settings.IsOpen) ViewModel.CloseSettings();
+    }
+
     private void OnNavAll(object? sender, RoutedEventArgs e)
     {
+        LeaveSettings();
+        ViewModel.IsPrivacyPopoverOpen = false;
         ViewModel.SetSection("all");
+        MainScroll.Offset = new Vector(0, 0);
+    }
+
+    private void OnNavApps(object? sender, RoutedEventArgs e)
+    {
+        LeaveSettings();
+        ViewModel.IsPrivacyPopoverOpen = false;
+        ViewModel.SetSection("apps");
         MainScroll.Offset = new Vector(0, 0);
     }
 
     private void OnNavImage(object? sender, RoutedEventArgs e)
     {
+        LeaveSettings();
+        ViewModel.IsPrivacyPopoverOpen = false;
         ViewModel.SetSection("image");
-        ImageSectionHead.BringIntoView();
+        MainScroll.Offset = new Vector(0, 0);
     }
 
     private void OnNavFile(object? sender, RoutedEventArgs e)
     {
+        LeaveSettings();
+        ViewModel.IsPrivacyPopoverOpen = false;
         ViewModel.SetSection("file");
-        FileSectionHead.BringIntoView();
+        MainScroll.Offset = new Vector(0, 0);
     }
 
     private void OnNavTeach(object? sender, RoutedEventArgs e)
     {
+        LeaveSettings();
+        ViewModel.IsPrivacyPopoverOpen = false;
         ViewModel.SetSection("teach");
-        TeachSectionHead.BringIntoView();
+        MainScroll.Offset = new Vector(0, 0);
+    }
+
+    private void OnToolTabAll(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("all");
+    private void OnToolTabImage(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("image");
+    private void OnToolTabFile(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("file");
+    private void OnToolTabTeach(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("teach");
+
+    private void OnClearSearchClick(object? sender, RoutedEventArgs e)
+    {
+        ViewModel.SearchText = string.Empty;
+        SearchBox.Focus();
+    }
+
+    /// <summary>打开「本机优先 · 五处可选联网」浮层。入口在设置中心与命令面板里。</summary>
+    private void ShowPrivacyPopover()
+    {
+        // 两个浮层互斥：点开隐私说明时把命令面板收起来。
+        if (_commandPalette is { IsOpen: true } palette) palette.Close();
+        ViewModel.IsPrivacyPopoverOpen = true;
+        ViewModel.SetStatus("正在查看 本机优先与联网说明");
+    }
+
+    private void OnClosePrivacyPopover(object? sender, RoutedEventArgs e) =>
+        ViewModel.IsPrivacyPopoverOpen = false;
+
+    private void OnPrivacyBackdropPressed(object? sender, PointerPressedEventArgs e) =>
+        ViewModel.IsPrivacyPopoverOpen = false;
+
+    private async void OnQuickLockClick(object? sender, RoutedEventArgs e)
+    {
+        ViewModel.IsPrivacyPopoverOpen = false;
+        await ViewModel.SecurityPanel.RefreshAvailabilityAsync();
+        if (ViewModel.SecurityPanel.LockNow())
+        {
+            if (ViewModel.IsPanelOpen)
+            {
+                StopPanelAnimation();
+                ViewModel.ClosePanels();
+                PanelHost.IsVisible = false;
+                Backdrop.IsVisible = false;
+            }
+            ViewModel.SetStatus("已进入多窗口只读锁定");
+            return;
+        }
+
+        // 未满足直接锁定条件时（例如需先测试系统验证或受限模式），打开设置中心的安全栏给出明确指引。
+        await OpenSettingsAsync(SettingsSection.SecurityPrivacy);
     }
 
     private async void OnNavProject(object? sender, RoutedEventArgs e)
     {
+        LeaveSettings();
         MainScroll.Offset = new Vector(0, 0);
         var wasOpen = ViewModel.IsPanelOpen;
         ViewModel.OpenProject();
@@ -685,6 +831,7 @@ public partial class MainWindow : Window
 
     private async void OnOpenProject(object? sender, RoutedEventArgs e)
     {
+        LeaveSettings();
         var wasOpen = ViewModel.IsPanelOpen;
         ViewModel.OpenProject();
         await ShowPanelAsync(wasOpen);
@@ -704,6 +851,7 @@ public partial class MainWindow : Window
     /// <summary>打开某件工具的抽屉（工具卡的「打开」与「打开工具面板」共用）。</summary>
     private async Task OpenToolAsync(ToolItemViewModel tool)
     {
+        LeaveSettings();
         var wasOpen = ViewModel.IsPanelOpen;
         ViewModel.OpenTool(tool);
         await ShowPanelAsync(wasOpen);
@@ -719,13 +867,26 @@ public partial class MainWindow : Window
 
         if ((sender as Control)?.Tag is AppCardViewModel card)
         {
-            card.ToggleDescription();
+            ViewModel.ToggleAppCardInRow(card);
             ViewModel.SetStatus(card.IsDescriptionExpanded
                 ? "已展开 " + card.Name + " 的说明"
                 : "已收起 " + card.Name + " 的说明");
+            if (card.IsDescriptionExpanded) BringAppCardIntoView(card);
         }
 
         e.Handled = true;
+    }
+
+    private void OnToggleAppDescriptionClick(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if ((sender as Control)?.Tag is not AppCardViewModel card) return;
+
+        ViewModel.ToggleAppCardInRow(card);
+        ViewModel.SetStatus(card.IsDescriptionExpanded
+            ? "已展开 " + card.Name + " 的说明"
+            : "已收起 " + card.Name + " 的说明");
+        if (card.IsDescriptionExpanded) BringAppCardIntoView(card);
     }
 
     private void OnAppCardKeyDown(object? sender, KeyEventArgs e)
@@ -734,7 +895,8 @@ public partial class MainWindow : Window
         if (e.Key is not (Key.Enter or Key.Space)) return;
         if ((sender as Control)?.Tag is not AppCardViewModel card) return;
 
-        card.ToggleDescription();
+        ViewModel.ToggleAppCardInRow(card);
+        if (card.IsDescriptionExpanded) BringAppCardIntoView(card);
         e.Handled = true;
     }
 
@@ -839,9 +1001,13 @@ public partial class MainWindow : Window
 
     private void BringAppCardIntoView(AppCardViewModel card)
     {
-        var border = this.GetVisualDescendants().OfType<Border>()
+        Control? target = card.IsDescriptionExpanded
+            ? this.GetVisualDescendants().OfType<ExpandReveal>()
+                .FirstOrDefault(reveal => ReferenceEquals(reveal.Tag, card))
+            : null;
+        target ??= this.GetVisualDescendants().OfType<Border>()
             .FirstOrDefault(view => ReferenceEquals(view.Tag, card) && view.Classes.Contains("app-card"));
-        RevealScrollTo(border);
+        RevealScrollTo(target);
     }
 
 
@@ -1453,20 +1619,32 @@ public partial class MainWindow : Window
 
     // ----------------------------- 织序 · GradeWeave -----------------------------
 
+    internal GradeWeave.App.GradeWeaveWindow EnsureGradeWeaveWindowOpen()
+    {
+        if (_gradeWeaveWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var created = new GradeWeave.App.GradeWeaveWindow();
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_gradeWeaveWindow, created)) _gradeWeaveWindow = null;
+        };
+        _gradeWeaveWindow = created;
+        created.Show();
+        ViewModel.SetStatus("已打开 织序 · GradeWeave");
+        return created;
+    }
+
     private void OnLaunchGradeWeave(object? sender, RoutedEventArgs e)
     {
         try
         {
-            if (_gradeWeaveWindow is { IsVisible: true })
-            {
-                _gradeWeaveWindow.Activate();
-                return;
-            }
-
-            _gradeWeaveWindow = new GradeWeave.App.GradeWeaveWindow();
-            _gradeWeaveWindow.Closed += (_, _) => _gradeWeaveWindow = null;
-            _gradeWeaveWindow.Show();
-            ViewModel.SetStatus("已打开 织序 · GradeWeave");
+            EnsureGradeWeaveWindowOpen();
         }
         catch (Exception ex)
         {
@@ -1476,20 +1654,32 @@ public partial class MainWindow : Window
 
     // ----------------------------- 竞名 · MeetRoster -----------------------------
 
+    internal MeetRoster.App.MeetRosterWindow EnsureMeetRosterWindowOpen()
+    {
+        if (_meetRosterWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var created = new MeetRoster.App.MeetRosterWindow();
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_meetRosterWindow, created)) _meetRosterWindow = null;
+        };
+        _meetRosterWindow = created;
+        created.Show();
+        ViewModel.SetStatus("已打开 竞名 · MeetRoster");
+        return created;
+    }
+
     private void OnLaunchMeetRoster(object? sender, RoutedEventArgs e)
     {
         try
         {
-            if (_meetRosterWindow is { IsVisible: true })
-            {
-                _meetRosterWindow.Activate();
-                return;
-            }
-
-            _meetRosterWindow = new MeetRoster.App.MeetRosterWindow();
-            _meetRosterWindow.Closed += (_, _) => _meetRosterWindow = null;
-            _meetRosterWindow.Show();
-            ViewModel.SetStatus("已打开 竞名 · MeetRoster");
+            EnsureMeetRosterWindowOpen();
         }
         catch (Exception ex)
         {
@@ -1593,7 +1783,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private PaperCraft.App.PaperCraftWindow EnsurePaperCraftWindowOpen(bool bringToFront)
+    internal PaperCraft.App.PaperCraftWindow EnsurePaperCraftWindowOpen(bool bringToFront)
     {
         if (_paperCraftWindow is { IsVisible: true })
         {
@@ -1608,13 +1798,8 @@ public partial class MainWindow : Window
             openHomeworkRequested: _ => EnsureHomeworkWindowOpen(bringToFront: true),
             openWorkBuddyRequested: () =>
             {
-                if (!IsVisible) Show();
-                if (WindowState == WindowState.Minimized)
-                    WindowState = WindowState.Normal;
-                var wasOpen = ViewModel.IsPanelOpen;
-                ViewModel.OpenWorkBuddyPanel();
-                _ = ShowPanelAsync(wasOpen);
-                Activate();
+                // 成卷里的深链：唤回主窗口并打开设置中心的「协同与扩展」分类。
+                _ = OpenSettingsAsync(SettingsSection.Collaboration);
             });
         _paperCraftWindow.Closed += (_, _) => _paperCraftWindow = null;
         _paperCraftWindow.Show();
@@ -1636,33 +1821,424 @@ public partial class MainWindow : Window
         }
     }
 
+    // ----------------------------- 制式 · FormLedger -----------------------------
+
+    internal FormLedger.App.FormLedgerWindow EnsureFormLedgerWindowOpen()
+    {
+        if (_formLedgerWindow is { IsVisible: true } existing)
+        {
+            existing.Activate();
+            return existing;
+        }
+
+        var created = new FormLedger.App.FormLedgerWindow(new FormLedger.App.FormLedgerViewModel());
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_formLedgerWindow, created)) _formLedgerWindow = null;
+        };
+        _formLedgerWindow = created;
+        created.Show();
+        created.Activate();
+        ViewModel.SetStatus("已打开 制式 · FormLedger");
+        return created;
+    }
+
+    private void OnLaunchFormLedger(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            EnsureFormLedgerWindowOpen();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "打开制式"), true);
+        }
+    }
+
+    // ----------------------------- 知微 Agent（主界面本机工作台） -----------------------------
+
+    internal TeachCraft.App.Agent.AgentWindow EnsureAgentWindowOpen(TeachCraft.App.Agent.AgentViewModel? viewModel = null)
+    {
+        if (_agentWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var created = new TeachCraft.App.Agent.AgentWindow(
+            viewModel ?? new TeachCraft.App.Agent.AgentViewModel(openApp: OpenAppByKey));
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_agentWindow, created)) _agentWindow = null;
+        };
+        _agentWindow = created;
+        created.Show();
+        created.Activate();
+        ViewModel.SetStatus("已打开 知微 Agent · 本机工作台");
+        return created;
+    }
+
+    /// <summary>
+    /// Agent 的「打开应用」出口。返回 null 表示成功，否则返回一句可读中文。
+    /// 全部经既有单实例窗口入口，不启动外部 exe。
+    /// </summary>
+    private string? OpenAppByKey(string key)
+    {
+        try
+        {
+            switch (key)
+            {
+                case "gradestrip":
+                    EnsureGradeStripWindowOpen();
+                    return null;
+                case "seatgrid":
+                    EnsureSeatGridWindowOpen();
+                    return null;
+                case "classblock":
+                    EnsureClassBlockWindowOpen();
+                    return null;
+                case "gradeweave":
+                    EnsureGradeWeaveWindowOpen();
+                    return null;
+                case "meetroster":
+                    EnsureMeetRosterWindowOpen();
+                    return null;
+                case "homework":
+                    EnsureHomeworkWindowOpen();
+                    return null;
+                case "papercraft":
+                    EnsurePaperCraftWindowOpen(bringToFront: true);
+                    return null;
+                case "formledger":
+                    EnsureFormLedgerWindowOpen();
+                    return null;
+                case "rosters":
+                    // Agent 只负责打开名单库窗口：名单内容不读进会话、不发给模型。
+                    EnsureRosterLibraryWindowOpen();
+                    return null;
+                default:
+                    return "这个应用不在本机目录里。";
+            }
+        }
+        catch (Exception ex)
+        {
+            return ErrorText.Describe(ex, "打开应用");
+        }
+    }
+
+    private void OnAgentClick(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            EnsureAgentWindowOpen();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "打开 Agent"), true);
+        }
+    }
+
+    // ----------------------------- 本机班级名单库 -----------------------------
+
+    /// <summary>
+    /// 名单库窗口的单实例入口。名单库只读写自己的文件夹（<c>%LOCALAPPDATA%\TeachCraft\Rosters</c>），
+    /// 不扫描任何应用的数据，也不联网；这里只负责开窗与复用。
+    /// </summary>
+    internal TeachCraft.Roster.App.RosterLibraryWindow EnsureRosterLibraryWindowOpen()
+    {
+        if (_rosterLibraryWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var created = TeachCraft.Roster.App.RosterWindows.CreateLibraryWindow();
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_rosterLibraryWindow, created)) _rosterLibraryWindow = null;
+        };
+        _rosterLibraryWindow = created;
+        created.Show();
+        created.Activate();
+        ViewModel.SetStatus("已打开 本机班级名单库");
+        return created;
+    }
+
+    /// <summary>设置中心「本机数据」里的「管理名单」：打开现有名单库窗口，不重写名单管理功能。</summary>
+    private void OpenRosterLibrary()
+    {
+        try
+        {
+            EnsureRosterLibraryWindowOpen();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "打开名单库"), true);
+        }
+    }
+
     // ----------------------------- 分晓 -----------------------------
+
+    internal GradeStrip.App.Views.MainWindow EnsureGradeStripWindowOpen()
+    {
+        // 单实例复用：分晓一次导入可能持有数千名学生的数据与报表视图模型，
+        // 重复打开窗口等于把这份内存翻倍。
+        if (_gradeStripWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var created = new GradeStrip.App.Views.MainWindow
+        {
+            DataContext = new GradeStrip.App.ViewModels.MainViewModel(),
+        };
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_gradeStripWindow, created)) _gradeStripWindow = null;
+        };
+        _gradeStripWindow = created;
+        created.Show();
+        ViewModel.SetStatus("已打开 分晓 · GradeStrip");
+        return created;
+    }
 
     private void OnLaunchGradeStrip(object? sender, RoutedEventArgs e)
     {
         try
         {
-            // 单实例复用：分晓一次导入可能持有数千名学生的数据与报表视图模型，
-            // 重复打开窗口等于把这份内存翻倍。
-            if (_gradeStripWindow is { IsVisible: true })
-            {
-                _gradeStripWindow.Activate();
-                return;
-            }
-
-            _gradeStripWindow = new GradeStrip.App.Views.MainWindow
-            {
-                DataContext = new GradeStrip.App.ViewModels.MainViewModel(),
-            };
-            _gradeStripWindow.Closed += (_, _) => _gradeStripWindow = null;
-            _gradeStripWindow.Show();
-            ViewModel.SetStatus("已打开 分晓 · GradeStrip");
+            EnsureGradeStripWindowOpen();
         }
         catch (Exception ex)
         {
             ViewModel.SetStatus(ErrorText.Describe(ex, "打开分晓"), true);
         }
     }
+
+    // ----------------------------- 全局命令面板 -----------------------------
+
+    /// <summary>走查通道（命令行带 <c>--</c> 参数）：最近使用记录一律进内存，不写本机目录。</summary>
+    internal static bool IsWalkthroughLaunch =>
+        Environment.GetCommandLineArgs().Any(a => a.StartsWith("--", StringComparison.Ordinal));
+
+    /// <summary>当前面板（未装配时为 null）。</summary>
+    internal CommandPaletteViewModel? CommandPalette => _commandPalette;
+
+    /// <summary>
+    /// App 层在创建主窗口之后注入应用级窗口协调器。
+    /// 没注入时（单窗口走查等）由主窗口自己建一个，行为不变。
+    /// </summary>
+    internal void AttachCommandPaletteCoordinator(IAppWindowCoordinator coordinator)
+    {
+        _commandPaletteCoordinator = coordinator;
+        // 已经装配过的面板要跟着换宿主：否则它会继续用旧协调器里的使用记录。
+        ResetCommandPalette();
+    }
+
+    /// <summary>输出对话框 / 任务运行期间的重入守卫（全局唤起框也认这一条）。</summary>
+    internal bool IsRunDialogOpen => _runDialogOpen;
+
+    /// <summary>
+    /// App 层注入全局唤起控制器。设置中心「常规与唤起」里的开关与组合键靠它接线；
+    /// 注入之前设置页如实显示「当前不可用」，不摆一个点了没反应的开关。
+    /// </summary>
+    internal void AttachGlobalSummon(GlobalSummonController controller)
+    {
+        _globalSummonController = controller;
+        _globalSummonSettings = new GlobalSummonSettingsViewModel(controller);
+        SettingsPage.AttachGlobalSummon(_globalSummonSettings);
+    }
+
+    /// <summary>
+    /// 按需装配命令面板。索引与使用记录都只落在本机：
+    /// 走查通道注入内存记录，避免一次截图写进开发者的 %LOCALAPPDATA%。
+    /// </summary>
+    private CommandPaletteViewModel? EnsureCommandPalette()
+    {
+        if (_commandPalette is not null) return _commandPalette;
+        if (DataContextAsMainViewModel is not { } vm) return null;
+
+        // 两层入口共用同一份最近使用记录：内嵌面板与全局唤起框各读各的会互相覆盖。
+        _commandPaletteUsageStore = _commandPaletteCoordinator?.UsageStore
+            ?? (IsWalkthroughLaunch
+                ? new InMemoryCommandPaletteUsageStore()
+                : new CommandPaletteUsageFileStore());
+
+        var coordinator = _commandPaletteCoordinator
+                          ?? new AppWindowCoordinator(this, vm, _commandPaletteUsageStore);
+        _commandPaletteHost = new MainWindowCommandPaletteHost(coordinator);
+
+        var palette = new CommandPaletteViewModel(
+            new CommandPaletteIndex(CommandPaletteProviders.CreateDefault(), _commandPaletteHost),
+            _commandPaletteHost,
+            _commandPaletteUsageStore);
+
+        // 引导遮罩、只读锁定与输出对话框期间都不开面板：它们各自已经接管了键盘与焦点。
+        palette.CanOpen = () => !vm.Oobe.IsOpen && !vm.SecurityPanel.IsLocked && !_runDialogOpen;
+        palette.Closed += OnCommandPaletteClosed;
+
+        _commandPalette = palette;
+        CommandPaletteOverlay.DataContext = palette;
+
+        vm.Oobe.PropertyChanged += OnCommandPaletteGuardChanged;
+        vm.SecurityPanel.PropertyChanged += OnCommandPaletteGuardChanged;
+
+        return palette;
+    }
+
+    /// <summary>DataContext 换了就把面板连同订阅一起拆掉，下一次按键重新装配。</summary>
+    private void ResetCommandPalette()
+    {
+        if (_commandPalette is not null)
+        {
+            _commandPalette.Closed -= OnCommandPaletteClosed;
+            if (DataContextAsMainViewModel is { } previous)
+            {
+                previous.Oobe.PropertyChanged -= OnCommandPaletteGuardChanged;
+                previous.SecurityPanel.PropertyChanged -= OnCommandPaletteGuardChanged;
+            }
+        }
+
+        _commandPalette = null;
+        _commandPaletteHost = null;
+        _commandPaletteUsageStore = null;
+        CommandPaletteOverlay.DataContext = null;
+    }
+
+    /// <summary>引导遮罩打开或进入只读锁定：面板必须立刻让位，且不把焦点抢回来。</summary>
+    private void OnCommandPaletteGuardChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(OobeViewModel.IsOpen) or nameof(SecurityViewModel.IsLocked))) return;
+        if (_commandPalette is not { IsOpen: true } palette) return;
+        if (palette.CanOpen is { } guard && !guard()) palette.Close(returnFocus: false);
+    }
+
+    /// <summary>面板关闭后把焦点还给打开它的控件；原控件不在了就退到搜索框。</summary>
+    private void OnCommandPaletteClosed(object? sender, CommandPaletteClosedEventArgs e)
+    {
+        var origin = e.FocusOrigin as Control;
+        var fallback = SearchBox;
+
+        var decision = CommandPaletteFocusPolicy.Decide(
+            e.ReturnFocus,
+            origin is not null,
+            origin is not null && origin.IsVisible && origin.IsEffectivelyEnabled && origin.IsAttachedToVisualTree(),
+            fallback.IsVisible && fallback.IsEffectivelyEnabled && fallback.IsAttachedToVisualTree());
+
+        if (decision == CommandPaletteFocusReturn.None) return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (decision == CommandPaletteFocusReturn.Origin) origin!.Focus();
+            else fallback.Focus();
+        }, DispatcherPriority.Input);
+    }
+
+    /// <summary>Ctrl+K：打开居中命令面板（已打开则关闭）。</summary>
+    private bool ToggleCommandPalette()
+    {
+        var palette = EnsureCommandPalette();
+        if (palette is null) return false;
+
+        if (palette.IsOpen)
+        {
+            palette.Close();
+            return true;
+        }
+
+        // 隐私浮层与面板互斥：两个浮层叠在一起，老师分不清自己点的是哪一个。
+        ViewModel.IsPrivacyPopoverOpen = false;
+        return palette.Open(FocusManager?.GetFocusedElement());
+    }
+
+    /// <summary>命令面板宿主用：按工具 ID 打开工具抽屉。</summary>
+    internal Task OpenToolByIdAsync(string toolId)
+    {
+        var tool = ViewModel.FindTool(toolId);
+        return tool is null ? Task.CompletedTask : OpenToolAsync(tool);
+    }
+
+    /// <summary>
+    /// 命令面板宿主用：直达设置中心的某一栏（与点击入口走同一批方法，不另写一套）。
+    /// 只摆出本机已知状态——打开账号 / 集控 / 更新 / WorkBuddy 都不联网。
+    /// </summary>
+    internal Task OpenSidebarPanelAsync(string panelKey)
+    {
+        if (SettingsSectionCatalog.TryFromKey(panelKey, out var section))
+            return OpenSettingsAsync(section);
+
+        // 抽屉现在只剩项目详情这一种。
+        if (panelKey != "project") return Task.CompletedTask;
+
+        LeaveSettings();
+        var wasOpen = ViewModel.IsPanelOpen;
+        ViewModel.OpenProject();
+        return ShowPanelAsync(wasOpen);
+    }
+
+    internal void ShowPrivacyPopoverFromPalette()
+    {
+        ShowPrivacyPopover();
+    }
+
+    internal void OpenOobeFromPalette()
+    {
+        ViewModel.Oobe.OpenAt(1);
+        ViewModel.SetStatus("正在查看 首次引导");
+    }
+
+    internal void ShowAllAppsFromPalette()
+    {
+        LeaveSettings();
+        ViewModel.IsPrivacyPopoverOpen = false;
+        ViewModel.SetSection("apps");
+        MainScroll.Offset = new Vector(0, 0);
+        ViewModel.SetStatus("正在查看 案头常备");
+    }
+
+    /// <summary>命令面板宿主用：与顶栏「锁定」按钮同一条路径。</summary>
+    internal async Task LockAllWindowsAsync()
+    {
+        await ViewModel.SecurityPanel.RefreshAvailabilityAsync();
+        if (ViewModel.SecurityPanel.LockNow())
+        {
+            if (ViewModel.IsPanelOpen)
+            {
+                StopPanelAnimation();
+                ViewModel.ClosePanels();
+                PanelHost.IsVisible = false;
+                Backdrop.IsVisible = false;
+            }
+            ViewModel.SetStatus("已进入多窗口只读锁定");
+            return;
+        }
+
+        // 未满足直接锁定条件时，打开设置中心的安全栏给出明确指引。
+        await OpenSettingsAsync(SettingsSection.SecurityPrivacy);
+    }
+
+    /// <summary>命令面板宿主用：已打开的应用窗口（没有则 null）。</summary>
+    internal object? GetOpenAppWindow(string appKey) => appKey switch
+    {
+        ToolDescriptionCatalog.GradeStripKey => _gradeStripWindow is { IsVisible: true } ? _gradeStripWindow : null,
+        ToolDescriptionCatalog.SeatGridKey => ActiveSeatGridWindow,
+        ToolDescriptionCatalog.ClassBlockKey => ActiveClassBlockWindow,
+        ToolDescriptionCatalog.GradeWeaveKey => ActiveGradeWeaveWindow,
+        ToolDescriptionCatalog.MeetRosterKey => _meetRosterWindow is { IsVisible: true } ? _meetRosterWindow : null,
+        ToolDescriptionCatalog.HomeworkKey => _homeworkWindow is { IsVisible: true } ? _homeworkWindow : null,
+        ToolDescriptionCatalog.PaperCraftKey => _paperCraftWindow is { IsVisible: true } ? _paperCraftWindow : null,
+        ToolDescriptionCatalog.FormLedgerKey => _formLedgerWindow is { IsVisible: true } ? _formLedgerWindow : null,
+        CommandPaletteKeys.AgentApp => _agentWindow is { IsVisible: true } ? _agentWindow : null,
+        CommandPaletteKeys.RosterLibraryApp =>
+            _rosterLibraryWindow is { IsVisible: true } ? _rosterLibraryWindow : null,
+        _ => null,
+    };
 
     // ----------------------------- 键盘 / 拖放 -----------------------------
 
@@ -1675,7 +2251,8 @@ public partial class MainWindow : Window
 
         // 搜索框回车 = 打开第一个命中工具，而不是把按键吞掉什么也不做。
         var first = ViewModel.VisibleImageTools.FirstOrDefault()
-                    ?? ViewModel.VisibleFileTools.FirstOrDefault();
+                    ?? ViewModel.VisibleFileTools.FirstOrDefault()
+                    ?? ViewModel.VisibleTeachTools.FirstOrDefault();
         if (first is not null)
         {
             var wasOpen = ViewModel.IsPanelOpen;
@@ -1697,16 +2274,25 @@ public partial class MainWindow : Window
         var control = (e.KeyModifiers & KeyModifiers.Control) != 0 || (e.KeyModifiers & KeyModifiers.Meta) != 0;
         if (control && e.Key == Key.K)
         {
-            SearchBox.Focus();
-            SearchBox.SelectAll();
+            // Ctrl+K 打开的是居中命令面板（搜索框仍在原处照常过滤工具卡片）。
+            ToggleCommandPalette();
             e.Handled = true;
             return;
         }
 
         if (e.Key == Key.Escape)
         {
-            if (ViewModel.IsPanelOpen) await HidePanelAsync();
-            else if (SearchBox.IsFocused) SearchBox.Text = string.Empty;
+            // 面板开着时 Esc 先关面板：它是最上层的浮层，不能让 Esc 顺带把底下的抽屉也关了。
+            if (_commandPalette is { IsOpen: true } palette)
+            {
+                palette.Close();
+                e.Handled = true;
+                return;
+            }
+
+            if (ViewModel.IsPrivacyPopoverOpen) ViewModel.IsPrivacyPopoverOpen = false;
+            else if (ViewModel.IsPanelOpen) await HidePanelAsync();
+            else if (SearchBox.IsFocused || !string.IsNullOrEmpty(ViewModel.SearchText)) SearchBox.Text = string.Empty;
             e.Handled = true;
         }
     }

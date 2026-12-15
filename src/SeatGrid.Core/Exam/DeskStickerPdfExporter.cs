@@ -4,6 +4,8 @@ using System.IO;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using SeatGrid.Core.Export;
+using TeachCraft.IO;
 
 namespace SeatGrid.Core.Exam;
 
@@ -14,14 +16,15 @@ namespace SeatGrid.Core.Exam;
 public static class DeskStickerPdfExporter
 {
     public static string Export(
-        DeskStickerDocument document, DeskStickerOptions options, string path)
+        DeskStickerDocument document,
+        DeskStickerOptions options,
+        string path,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (document.Stickers.Count == 0)
             throw new SeatGridException("还没有考生，无法导出桌贴。");
 
         var target = Path.GetFullPath(path);
-        var directory = Path.GetDirectoryName(target);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
 
         QuestPDF.Settings.License = LicenseType.Community;
 
@@ -30,20 +33,22 @@ public static class DeskStickerPdfExporter
         for (var page = 0; page < pageCount; page++)
             images.Add(DeskStickerRenderer.Render(document, options, page));
 
-        Document.Create(container =>
-        {
-            foreach (var image in images)
+        AtomicExport.Write(target, null, staged =>
+            Document.Create(container =>
             {
-                var png = image;
-                container.Page(page =>
+                foreach (var image in images)
                 {
-                    page.Size(PageSizes.A4);
-                    page.Margin(9, Unit.Millimetre);
-                    page.PageColor(Colors.White);
-                    page.Content().Image(png).FitArea();
-                });
-            }
-        }).GeneratePdf(target);
+                    var png = image;
+                    container.Page(page =>
+                    {
+                        page.Size(PageSizes.A4);
+                        page.Margin(9, Unit.Millimetre);
+                        page.PageColor(Colors.White);
+                        page.Content().Image(png).FitArea();
+                    });
+                }
+            }).GeneratePdf(staged),
+            transactionOptions);
 
         return target;
     }

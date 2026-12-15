@@ -147,7 +147,7 @@ public sealed class WorkspaceLockService
             _state = WorkspaceLockState.Locked;
             _lockedAtUtc = _timeProvider.GetUtcNow();
             _lockReason = string.IsNullOrWhiteSpace(reason)
-                ? "已进入只读保护模式，验证 Windows 身份后即可恢复编辑"
+                ? $"已进入只读保护模式，验证 {SecurityPlatformText.IdentityLabel()}后即可恢复编辑"
                 : reason.Trim();
             _lastUnlockFeedback = null;
             args = new WorkspaceLockChangedEventArgs(
@@ -176,7 +176,7 @@ public sealed class WorkspaceLockService
                 return SystemAuthResult.Verified("当前未处于锁定状态。");
 
             if (_state == WorkspaceLockState.Authenticating)
-                return SystemAuthResult.Cancelled("正在等待 Windows 验证完成…");
+                return SystemAuthResult.Cancelled(SecurityPlatformText.AuthenticatingButtonLabel());
 
             _state = WorkspaceLockState.Authenticating;
             _lastUnlockFeedback = null;
@@ -197,12 +197,12 @@ public sealed class WorkspaceLockService
         {
             outcome = await _authenticator.VerifyCurrentUserAsync(
                 ownerWindowHandle,
-                "知微当前处于只读保护模式，请验证 Windows 身份后恢复编辑。",
+                $"知微当前处于只读保护模式，请验证 {SecurityPlatformText.IdentityLabel()}后恢复编辑。",
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            outcome = SystemAuthResult.Cancelled("已取消 Windows 身份验证。");
+            outcome = SystemAuthResult.Cancelled($"已取消 {SecurityPlatformText.IdentityLabel()}验证。");
         }
         catch (Exception ex)
         {
@@ -264,12 +264,12 @@ public sealed class WorkspaceLockService
             {
                 auth = await _authenticator.VerifyCurrentUserAsync(
                     ownerWindowHandle,
-                    "开启“无操作自动只读锁定”前，请先验证一次 Windows 身份以确保本机可正常解锁。",
+                    $"开启“无操作自动只读锁定”前，请先验证一次 {SecurityPlatformText.IdentityLabel()}以确保本机可正常解锁。",
                     cancellationToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
-                auth = SystemAuthResult.Cancelled("已取消 Windows 身份验证。");
+                auth = SystemAuthResult.Cancelled($"已取消 {SecurityPlatformText.IdentityLabel()}验证。");
             }
             catch (Exception ex)
             {
@@ -362,12 +362,12 @@ public sealed class WorkspaceLockService
         {
             return await _authenticator.VerifyCurrentUserAsync(
                 ownerWindowHandle,
-                "测试知微安全验证：请使用 Windows Hello、PIN 或账户密码确认身份。",
+                $"测试知微安全验证：请使用{SecurityPlatformText.AuthMethodsSummary()}确认身份。",
                 cancellationToken).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            return SystemAuthResult.Cancelled("已取消 Windows 身份验证。");
+            return SystemAuthResult.Cancelled($"已取消 {SecurityPlatformText.IdentityLabel()}验证。");
         }
         catch (Exception ex)
         {

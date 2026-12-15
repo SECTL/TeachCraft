@@ -363,6 +363,14 @@
                             AutomationProperties.Name="重做" />
                     <Button Classes="primary top" Content="导入名单" Click="OnImportRoster"
                             IsEnabled="{Binding IsIdle}" AutomationProperties.Name="导入名单" />
+                    <Button Classes="ghost top" Content="从名单库选…" Click="OnPickRosterFromLibrary"
+                            IsEnabled="{Binding IsIdle}" AutomationProperties.Name="从名单库选择名单" />
+                    <Button Classes="ghost top" Content="存入名单库…" Click="OnSaveRosterToLibrary"
+                            IsEnabled="{Binding IsIdle}" AutomationProperties.Name="存入名单库" />
+                    <Button Classes="ghost top" Content="升级名单…" Click="OnUpgradeRosterLibrary"
+                            IsEnabled="{Binding CanUpgradeRosterLibrary}"
+                            ToolTip.Tip="{Binding RosterLibraryHint}"
+                            AutomationProperties.Name="升级到名单库新版本" />
                     <TextBlock Text="排座方式" Classes="field-label" VerticalAlignment="Center" />
                     <ComboBox Classes="field" Width="104" ItemsSource="{Binding ArrangeModes}"
                               SelectedIndex="{Binding ArrangeModeIndex, Mode=TwoWay}"
@@ -413,8 +421,17 @@
                                    ToolTip.Tip="{Binding ImportSource}" />
                     </Grid>
 
-                    <TextBlock Grid.Row="1" Text="{Binding RosterStats}" FontFamily="{StaticResource MonoFont}"
-                               FontSize="9.5" LetterSpacing="0.5" Foreground="{StaticResource MutedBrush}" />
+                    <StackPanel Grid.Row="1" Spacing="2">
+                        <TextBlock Text="{Binding RosterStats}" FontFamily="{StaticResource MonoFont}"
+                                   FontSize="9.5" LetterSpacing="0.5" Foreground="{StaticResource MutedBrush}" />
+                        <!-- 名单库引用与「有新版本可用」提示：只在引用了名单库时出现。 -->
+                        <TextBlock Text="{Binding RosterLibrarySummary}" FontSize="9.5"
+                                   Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"
+                                   IsVisible="{Binding HasRosterLibraryLink}" />
+                        <TextBlock Text="{Binding RosterLibraryHint}" FontSize="9.5" TextWrapping="Wrap"
+                                   Foreground="{StaticResource AccentDeepBrush}"
+                                   IsVisible="{Binding HasRosterLibraryHint}" />
+                    </StackPanel>
 
                     <TextBox Grid.Row="2" Classes="search" Text="{Binding SearchText, Mode=TwoWay}"
                              PlaceholderText="搜索姓名 / 学号 / 小组"
@@ -1372,4 +1389,3 @@
         </Border>
     </Grid>
 </Window>
-

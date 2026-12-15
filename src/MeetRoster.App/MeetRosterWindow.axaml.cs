@@ -30,6 +30,13 @@ public partial class MeetRosterWindow : Window
 
     private bool _closeConfirmed;
 
+    /// <summary>
+    /// 关窗确认框是否已经弹出。连按两下标题栏 X 时 <see cref="OnClosing"/> 会再进来一次，
+    /// 没有这道闸就会叠出两个一模一样的确认框（审计 P2-8）：
+    /// 第一框选「继续编辑」、第二框选「放弃」时，老师已经分不清哪个决定生效。
+    /// </summary>
+    private bool _confirmingClose;
+
     public MeetRosterWindow() : this(new MeetRosterViewModel())
     {
     }
@@ -38,6 +45,11 @@ public partial class MeetRosterWindow : Window
     {
         InitializeComponent();
         DataContext = viewModel;
+
+        // 名单库只订阅本进程事件（不轮询、不联网）；关窗时断开，工程与名单都不受影响。
+        viewModel.AttachRosterLibrary(TeachCraft.Roster.RosterLibrary.Current);
+        Closed += (_, _) => viewModel.DetachRosterLibrary();
+
         Opened += (_, _) =>
         {
             WindowFit.Clamp(this);
@@ -96,38 +108,51 @@ public partial class MeetRosterWindow : Window
         if (!_closeConfirmed && ViewModel.IsDirty)
         {
             e.Cancel = true;
-            Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
+            // 已经在问了：第二次 X 什么都不做，只继续把窗拦下（审计 P2-8）。
+            if (!_confirmingClose)
             {
-                // 秩序册工程没有逐班原文件，「保存 / 另存为」都是灰的——
-                // 老师改完体检问题后关窗，只有「放弃并关闭」一条路，全部修改重来。
-                // 这里补一句「导出参赛手册留档」的出路（审计 P1-15 最低版 / T23）。
-                if (ViewModel.IsFromOrderBook)
+                _confirmingClose = true;
+                Avalonia.Threading.Dispatcher.UIThread.Post(async () =>
                 {
-                    var export = await ConfirmDialog.ShowAsync(
-                        this, "关闭竞名？",
-                        $"当前有未保存的修改（{ViewModel.AllClasses.Count} 个班）。"
-                        + "秩序册工程没有逐班原文件，「保存」不可用；可以先导出参赛手册留档。",
-                        "先导出留档", "放弃并关闭", danger: false);
-                    if (export)
+                    try
                     {
-                        // 走既有的导出流程；用户取消保存框时留在编辑态不关窗。
-                        await OnExportHandBookAsync();
-                        // 只认**本次**真的写出的文件：旧实现一直留着上一次的路径，
-                        // 在保存框里取消也会被判成「已留档」而直接关窗（审计 P2-16）。
-                        if (!_archiveExport.HasArchive)
-                            return;
-                    }
-                }
+                        // 秩序册工程没有逐班原文件，「保存 / 另存为」都是灰的——
+                        // 老师改完体检问题后关窗，只有「放弃并关闭」一条路，全部修改重来。
+                        // 这里补一句「导出参赛手册留档」的出路（审计 P1-15 最低版 / T23）。
+                        if (ViewModel.IsFromOrderBook)
+                        {
+                            var export = await ConfirmDialog.ShowAsync(
+                                this, "关闭竞名？",
+                                $"当前有未保存的修改（{ViewModel.AllClasses.Count} 个班）。"
+                                + "秩序册工程没有逐班原文件，「保存」不可用；可以先导出参赛手册留档。",
+                                "先导出留档", "放弃并关闭", danger: false);
+                            if (export)
+                            {
+                                // 走既有的导出流程；用户取消保存框时留在编辑态不关窗。
+                                await OnExportHandBookAsync();
+                                // 只认**本次**真的写出的文件：旧实现一直留着上一次的路径，
+                                // 在保存框里取消也会被判成「已留档」而直接关窗（审计 P2-16）。
+                                if (!_archiveExport.HasArchive)
+                                    return;
+                            }
+                        }
 
-                if (await ConfirmDialog.ShowAsync(
-                        this, "确认关闭？",
-                        "关闭后当前修改不会保留。",
-                        "放弃并关闭", "继续编辑", danger: true))
-                {
-                    _closeConfirmed = true;
-                    Close();
-                }
-            });
+                        if (await ConfirmDialog.ShowAsync(
+                                this, "确认关闭？",
+                                "关闭后当前修改不会保留。",
+                                "放弃并关闭", "继续编辑", danger: true))
+                        {
+                            _closeConfirmed = true;
+                            Close();
+                        }
+                    }
+                    finally
+                    {
+                        // 选「继续编辑」或先导出留档后都要放开闸门，否则再点 X 永远关不掉。
+                        _confirmingClose = false;
+                    }
+                });
+            }
         }
 
         base.OnClosing(e);
@@ -421,6 +446,9 @@ public partial class MeetRosterWindow : Window
     private void OnClearHighlight(object? sender, RoutedEventArgs e) =>
         ViewModel.ClearScheduleHighlight();
 
+    /// <summary>忙碌遮罩上的「取消」：长任务在下一个检查点停下（审计 P2-9）。</summary>
+    private void OnCancelBusy(object? sender, RoutedEventArgs e) => ViewModel.CancelBusy();
+
     private void OnSelectRegistration(object? sender, RoutedEventArgs e) =>
         ViewModel.SelectSection("registration");
 
@@ -602,6 +630,103 @@ public partial class MeetRosterWindow : Window
 
     private async void OnImportRosterList(object? sender, RoutedEventArgs e) =>
         await PickAndImportRosterAsync();
+
+    /// <summary>
+    /// 从本机名单库取用一份名单（某个具体版本）。当前引用的名单在名单库里已有更新版本时，
+    /// 先问要不要升级——升级走确认页，逐条列出新增 / 移除 / 疑似匹配，不擅自合并。
+    /// </summary>
+    private async void OnPickRosterFromLibrary(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var target = ViewModel.GetRosterLibraryUpgradeTarget();
+            var current = ViewModel.CurrentRosterLibrarySnapshot();
+            if (target is not null && current is not null)
+            {
+                var upgrade = await ConfirmDialog.ShowAsync(
+                    this, "名单库里有更新的版本",
+                    $"当前引用的是「{current.Name}」第 {current.Revision} 版，名单库里已经是第 {target.Revision} 版。\n"
+                    + "升级会打开确认页，逐条列出新增、移除与疑似匹配；也可以先不升级，另选一份名单。",
+                    "升级名单", "另选一份");
+                if (upgrade)
+                {
+                    await UpgradeRosterFromLibraryAsync(current, target);
+                    return;
+                }
+            }
+
+            var snapshot = await TeachCraft.Roster.App.RosterWindows.PickAsync(
+                this, title: "从名单库选择学生名单");
+            if (snapshot is null) return;
+
+            ViewModel.ApplyRosterFromLibrary(snapshot);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "从名单库选择"), true);
+        }
+    }
+
+    /// <summary>把当前班级（未选中班级时为全部班级）的运动员存入本机名单库；新建还是追加新版本由老师选。</summary>
+    private async void OnSaveRosterToLibrary(object? sender, RoutedEventArgs e)
+    {
+        var entries = ViewModel.BuildRosterLibraryEntries();
+        if (entries.Count == 0)
+        {
+            ViewModel.SetStatus("当前没有可存入名单库的学生", true);
+            return;
+        }
+
+        try
+        {
+            var saved = await TeachCraft.Roster.App.RosterWindows.SaveAsync(
+                this,
+                entries,
+                MeetRosterRosterLibrary.AppLabel,
+                ViewModel.RosterLibraryDefaultName,
+                ViewModel.RosterLibraryDefaultClassName);
+            if (saved is null) return;
+
+            ViewModel.LinkRosterLibrarySave(saved);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "存入名单库"), true);
+        }
+    }
+
+    /// <summary>打开升级确认页并套用老师确认的方案；取消则当前名单保持原样。</summary>
+    private async Task UpgradeRosterFromLibraryAsync(
+        TeachCraft.Roster.RosterSnapshot current,
+        TeachCraft.Roster.RosterSnapshot target)
+    {
+        var decision = await TeachCraft.Roster.App.RosterWindows.ConfirmUpgradeAsync(this, current, target);
+        if (decision is null) return;
+
+        ViewModel.ApplyRosterLibraryUpgrade(decision);
+    }
+
+    /// <summary>名单库里有新版本时直接升级：先过差异确认页，取消则报名名单保持原样。</summary>
+    private async void OnUpgradeRosterFromLibrary(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var target = ViewModel.GetRosterLibraryUpgradeTarget();
+            var current = ViewModel.CurrentRosterLibrarySnapshot();
+            if (target is null || current is null)
+            {
+                ViewModel.RefreshRosterLibraryState();
+                ViewModel.SetStatus("名单库里没有比当前更新的版本。");
+                return;
+            }
+
+            await UpgradeRosterFromLibraryAsync(current, target);
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "升级名单"), true);
+        }
+    }
 
     /// <summary>
     /// 添加运动员：已导入名单时弹出名单挑选窗（与「选择项目」同构，可多选），

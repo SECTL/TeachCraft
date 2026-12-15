@@ -3,6 +3,7 @@ using System.Text.RegularExpressions;
 using Homework.Core.Grading;
 using Homework.Core.Recognition;
 using SkiaSharp;
+using TeachCraft.IO;
 
 namespace PaperCraft.Core;
 
@@ -93,19 +94,48 @@ public static class ZhixueAnswerCardRenderer
         }
     }
 
+    /// <summary>
+    /// 把智学网样式答题卡排成 PDF 并写到 <paramref name="outputPath"/>。
+    /// <para>
+    /// 输出走本机输出事务：成品先写进目标同目录的暂存区，渲染完整结束才原子替换目标，
+    /// 中途失败不会留下半截 PDF，也不会破坏目标位置原有的文件。
+    /// <paramref name="transactionOptions"/> 仅供测试与故障演练注入文件系统 / 事务日志目录。
+    /// </para>
+    /// </summary>
     public static IReadOnlyList<GradingQuestion> SavePdf(
         string outputPath,
         ParsedExamPaper paper,
         ExamHeaderConfig header,
         ZhixueAnswerCardConfig? config = null,
-        int pdfDpi = 600)
+        int pdfDpi = 600,
+        OutputTransactionOptions? transactionOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(paper);
+        ArgumentNullException.ThrowIfNull(header);
+
+        return AtomicExport.Write(
+            outputPath,
+            AtomicExport.SourcesOf(paper),
+            staged => WritePdf(staged, paper, header, config, pdfDpi),
+            transactionOptions);
+    }
+
+    /// <summary>
+    /// 把智学网样式答题卡 PDF 直接写到 <paramref name="outputPath"/>；落盘策略（暂存 / 发布）由调用方负责，
+    /// 「一键导出」的多文件事务也走这里，因此不再自己建目录。
+    /// </summary>
+    internal static IReadOnlyList<GradingQuestion> WritePdf(
+        string outputPath,
+        ParsedExamPaper paper,
+        ExamHeaderConfig header,
+        ZhixueAnswerCardConfig? config,
+        int pdfDpi)
     {
         ArgumentNullException.ThrowIfNull(paper);
         ArgumentNullException.ThrowIfNull(header);
 
         var cfg = config ?? new ZhixueAnswerCardConfig();
         var (_, _, widthPt, heightPt) = DescribeSheet(cfg.Layout);
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         var clampedDpi = Math.Clamp(pdfDpi, 150, 1200);
         var (pictures, boxes, totalSubPages, _) = RecordSheetPictures(paper, header, cfg);
         try

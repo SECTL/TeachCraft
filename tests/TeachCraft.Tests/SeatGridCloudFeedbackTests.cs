@@ -105,4 +105,58 @@ public sealed class SeatGridCloudFeedbackTests
         Assert.Contains("SeatGridCloudWindow.ExamSnapshotBlockedMessage", method);
         Assert.DoesNotContain("ViewModel.IsExamMode ||", method);
     }
+
+    [Fact]
+    public void ReconcileExistingDocument_ClearsStaleOrInvalidIdentity_AndKeepsLiveMatch()
+    {
+        var docs = new[]
+        {
+            new SeatGridCloudEntry("doc-live", "八一班座位表", DateTimeOffset.UtcNow, 1024, 3),
+        };
+
+        // 1) 远端已删 → 自动清零，防 NotFound 死锁
+        var missing = SeatGridCloudWindow.ReconcileExistingDocument("doc-deleted", 2, docs);
+        Assert.Null(missing.ExistingId);
+        Assert.Equal(0, missing.ExpectedRevision);
+        Assert.True(missing.ClearedStale);
+
+        // 2) 修订号无效（<= 0）→ 自动清零，防新建冲突
+        var badRev = SeatGridCloudWindow.ReconcileExistingDocument("doc-live", 0, docs);
+        Assert.Null(badRev.ExistingId);
+        Assert.Equal(0, badRev.ExpectedRevision);
+        Assert.True(badRev.ClearedStale);
+
+        // 3) 正常存在且修订号有效 → 保留（冲突仍由存储层校验）
+        var live = SeatGridCloudWindow.ReconcileExistingDocument("doc-live", 3, docs);
+        Assert.Equal("doc-live", live.ExistingId);
+        Assert.Equal(3, live.ExpectedRevision);
+        Assert.False(live.ClearedStale);
+
+        // 4) 本无旧文档 ID → 无变更
+        var none = SeatGridCloudWindow.ReconcileExistingDocument(null, 0, docs);
+        Assert.Null(none.ExistingId);
+        Assert.Equal(0, none.ExpectedRevision);
+        Assert.False(none.ClearedStale);
+    }
+
+    [Theory]
+    [InlineData("九年级六班座位表", "九六班", "九年级六班座位表")]
+    [InlineData("   ", "九六班", "九六班座位表")]
+    [InlineData("", "", "班级座位表")]
+    public void ResolveCloudDocumentName_NeverReturnsBlank(string? title, string? rosterName, string expected)
+        => Assert.Equal(expected, SeatGridViewModel.ResolveCloudDocumentName(title, rosterName));
+
+    [Fact]
+    public void UploadDocumentButton_NotHardDisabledWithoutDocument_AndAccountSettingsOpensSettingsCenter()
+    {
+        var cloudWindow = RepoRoot.Read("src/SeatGrid.App/Cloud/SeatGridCloudWindow.cs");
+        Assert.DoesNotContain("_documentUpload.IsEnabled = _document is not null;", cloudWindow);
+        Assert.Contains("_documentUpload.IsEnabled = _cloud.IsAvailable;", cloudWindow);
+        Assert.Contains("ReconcileExistingDocument(_existingId, _expectedRevision, documents)", cloudWindow);
+
+        var seatBridge = RepoRoot.Read("src/TeachCraft.App/Cloud/SeatGridCloudBridge.cs");
+        Assert.Contains("OpenSettingsAsync(SettingsSection.AccountSync)", seatBridge);
+        var homeworkBridge = RepoRoot.Read("src/TeachCraft.App/Cloud/HomeworkRosterBridge.cs");
+        Assert.Contains("OpenSettingsAsync(SettingsSection.AccountSync)", homeworkBridge);
+    }
 }

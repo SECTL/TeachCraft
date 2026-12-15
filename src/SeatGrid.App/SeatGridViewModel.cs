@@ -119,7 +119,12 @@ public partial class SeatGridViewModel : ObservableObject
 
     public string LinkedRosterId => _linkedRosterId;
 
+    public string LinkedRosterName => _linkedRosterName;
+
     public SeatGridRosterFields LinkedFields => _linkedFields;
+
+    /// <summary>自动同步成功上传座位表后触发（传递最新文档 ID 与版本），供宿主窗口同步本地缓存避免手动上传撞版本冲突。</summary>
+    public event Action<string, int>? AutoSyncDocumentSaved;
 
     public bool ShowCloudAccountLink => !CanUseCloud;
 
@@ -269,13 +274,14 @@ public partial class SeatGridViewModel : ObservableObject
                     return;
                 if (IsExamMode || !HasLinkedRoster) return;
 
-                var document = BuildCloudDocument(Title);
+                var document = BuildCloudDocument(ResolveCloudDocumentName(Title, _linkedRosterName));
                 var (id, revision) = bridge is ISeatGridLastDocumentSource source
                     ? source.GetLastDocument()
                     : (null, 0);
                 var result = await bridge.UploadDocumentAsync(document, id, revision, cts.Token)
                     .ConfigureAwait(false);
                 bridge.RememberDocument(result.Entry.Id, result.Entry.Revision);
+                NotifyAutoSyncDocumentSaved(result.Entry.Id, result.Entry.Revision);
             }
             catch (OperationCanceledException) when (cts.IsCancellationRequested)
             {
@@ -287,6 +293,22 @@ public partial class SeatGridViewModel : ObservableObject
                 ReportAutoSyncFailure($"自动同步失败：{ErrorText.Describe(ex, "上传座位表")}。可手动上传。");
             }
         }, cts.Token);
+    }
+
+    private void NotifyAutoSyncDocumentSaved(string documentId, int revision)
+    {
+        if (Application.Current is not null && !Dispatcher.UIThread.CheckAccess())
+            Dispatcher.UIThread.Post(() => AutoSyncDocumentSaved?.Invoke(documentId, revision));
+        else
+            AutoSyncDocumentSaved?.Invoke(documentId, revision);
+    }
+
+    /// <summary>确保上传云端的座位表文档名称非空（纯函数）。</summary>
+    public static string ResolveCloudDocumentName(string? title, string? linkedRosterName)
+    {
+        if (!string.IsNullOrWhiteSpace(title)) return title.Trim();
+        if (!string.IsNullOrWhiteSpace(linkedRosterName)) return $"{linkedRosterName.Trim()}座位表";
+        return "班级座位表";
     }
 
     private void ReportAutoSyncFailure(string message)
@@ -312,6 +334,7 @@ public partial class SeatGridViewModel : ObservableObject
             kv => kv.Key,
             kv => new SeatZoneState { Allowed = kv.Value.Allowed.ToList(), Denied = kv.Value.Denied.ToList() }),
         Style = CaptureStyle(),
+        RosterLibraryLink = _rosterLibraryLink,
         IsExam = IsExamMode && _examPlan is not null,
         Exam = IsExamMode && _examPlan is { } exam
             ? new ExamPlanSnapshot
@@ -449,6 +472,9 @@ public partial class SeatGridViewModel : ObservableObject
                 Zones = snapshot.Zones.ToDictionary(kv => kv.Key, kv => kv.Value.ToZone()),
             });
             OnPropertyChanged(nameof(Constraints));
+
+            // 名单库引用跟着快照走：撤销「升级」之后，工程仍指向升级前的那一版。
+            SetRosterLibraryLink(snapshot.RosterLibraryLink);
 
             BuildGrid();
             RefreshStudents();

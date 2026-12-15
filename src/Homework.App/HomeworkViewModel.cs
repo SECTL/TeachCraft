@@ -7,6 +7,7 @@ using Homework.Core.Grading;
 using Homework.Core.Models;
 using Homework.Core.Pages;
 using Homework.Core.Persistence;
+using TeachCraft.Roster;
 
 namespace Homework.App;
 
@@ -25,12 +26,14 @@ public sealed partial class HomeworkViewModel : ObservableObject
     private HomeworkGradingSettings _gradingSettings = HomeworkGradingSettings.Default;
     private IReadOnlyList<GradingTemplate> _gradingTemplates = Array.Empty<GradingTemplate>();
     private IHomeworkBatchStore _batchStore = new NoopHomeworkBatchStore();
+    private IRosterLibraryStore? _library;
     private DispatcherTimer? _autosaveTimer;
     private FileSystemWatcher? _externalWatcher;
     private DispatcherTimer? _externalSyncDebounce;
     private DateTimeOffset? _lastProcessedSignalAt;
     private readonly Dictionary<Guid, DateTimeOffset> _lastDiskTimestamps = [];
     private readonly HashSet<Guid> _dirtyBatchIds = [];
+    private readonly Dictionary<Guid, HomeworkBatchSnapshot> _pendingExternalConflicts = [];
     private readonly Dictionary<Guid, PageThumbnailCache> _batchCaches = [];
     private bool _historyLoaded;
     private BatchWorkspaceViewModel? _contentWorkspace;
@@ -390,7 +393,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
                 continue;
             }
 
-            if (_lastDiskTimestamps.TryGetValue(snapshot.Id, out var known) && snapshot.UpdatedAt <= known)
+            if (!IsDiskSnapshotNewer(existing.Batch, snapshot))
             {
                 if (hasNewSignal && signal is { Action: "match" or "grade" } &&
                     signal.BatchId == snapshot.Id && Workspace is { } sameWs && sameWs.Batch.Id == snapshot.Id)
@@ -401,11 +404,29 @@ public sealed partial class HomeworkViewModel : ObservableObject
                 continue;
             }
 
+            // 本窗口有未保存的修改，磁盘上却是别的程序写的新版本：不能整份替换（审计 P1-1）。
+            // 旧实现直接 ApplyExternalSnapshot 并清掉脏标记——老师刚改的那一页无提示消失，
+            // 自动保存也不会再把它写回去。现在停在冲突上，由老师决定载入外部版本还是保留自己的修改。
+            if (_dirtyBatchIds.Contains(snapshot.Id))
+            {
+                var sameAsPending = _pendingExternalConflicts.TryGetValue(snapshot.Id, out var pending)
+                                    && pending.Revision == snapshot.Revision
+                                    && pending.UpdatedAt == snapshot.UpdatedAt;
+                _pendingExternalConflicts[snapshot.Id] = snapshot;
+                if (!sameAsPending)
+                {
+                    StatusText = $"「{existing.Title}」刚被其他程序修改；这里还有未保存的修改，未自动载入外部版本。";
+                    ExternalConflictDetected?.Invoke(this, new ExternalBatchConflictEventArgs(snapshot.Id, existing.Title));
+                }
+                continue;
+            }
+
             try
             {
                 existing.Batch.ApplyExternalSnapshot(snapshot);
                 existing.Refresh();
                 _dirtyBatchIds.Remove(snapshot.Id);
+                _pendingExternalConflicts.Remove(snapshot.Id);
                 _lastDiskTimestamps[snapshot.Id] = snapshot.UpdatedAt;
 
                 var matchingSignal = signal is not null && signal.BatchId == snapshot.Id ? signal : null;
@@ -428,6 +449,79 @@ public sealed partial class HomeworkViewModel : ObservableObject
         }
 
         return synced;
+    }
+
+    /// <summary>
+    /// 磁盘上的这一份是不是比内存里的新。
+    /// 归档版本号是精确依据：两处写入落在同一个时钟节拍里（时间戳相同）时，
+    /// 旧的「UpdatedAt &lt;= known 就跳过」会把外部写入当成没有发生。旧格式归档（两边都没有版本号）才退回时间戳。
+    /// </summary>
+    private bool IsDiskSnapshotNewer(HomeworkBatch batch, HomeworkBatchSnapshot snapshot)
+    {
+        if (snapshot.Revision > 0 || batch.Revision > 0)
+            return snapshot.Revision > batch.Revision;
+
+        return !_lastDiskTimestamps.TryGetValue(snapshot.Id, out var known) || snapshot.UpdatedAt > known;
+    }
+
+    /// <summary>
+    /// 本窗口有未保存的修改、磁盘上却出现了别的程序写入的新版本（审计 P1-1）。
+    /// 窗口订阅后弹确认框；没人订阅时只写状态栏，冲突留在 <see cref="ResolveExternalConflict"/> 里等老师决定。
+    /// </summary>
+    public event EventHandler<ExternalBatchConflictEventArgs>? ExternalConflictDetected;
+
+    public bool HasExternalConflict(Guid batchId) => _pendingExternalConflicts.ContainsKey(batchId);
+
+    /// <summary>老师选「载入外部版本」：放弃本窗口未保存的修改，整份换成磁盘上的新版本。</summary>
+    public bool ResolveExternalConflict(Guid batchId, ExternalConflictResolution resolution)
+    {
+        if (!_pendingExternalConflicts.TryGetValue(batchId, out var external)) return false;
+        var existing = Batches.FirstOrDefault(b => b.Batch.Id == batchId);
+        if (existing is null)
+        {
+            _pendingExternalConflicts.Remove(batchId);
+            return false;
+        }
+
+        if (resolution == ExternalConflictResolution.LoadExternal)
+        {
+            try
+            {
+                existing.Batch.ApplyExternalSnapshot(external);
+            }
+            catch (HomeworkException)
+            {
+                StatusText = "外部版本无法载入（数据已变化），请重新打开这个批次。";
+                return false;
+            }
+
+            existing.Refresh();
+            _dirtyBatchIds.Remove(batchId);
+            _lastDiskTimestamps[batchId] = external.UpdatedAt;
+            if (Workspace is { } openWs && openWs.Batch.Id == batchId)
+                openWs.RefreshFromExternalSnapshot(external);
+            _pendingExternalConflicts.Remove(batchId);
+            StatusText = $"已载入「{existing.Title}」的外部版本，本窗口未保存的修改已放弃。";
+            return true;
+        }
+
+        // 保留本窗口的修改：盖到外部版本之上（磁盘版本 + 1），这是老师明确选的方向。
+        var local = existing.Batch.Snapshot(DateTimeOffset.Now);
+        var disk = _batchStore.Load(batchId);
+        var forced = disk is null ? local : local with { Revision = disk.Revision + 1 };
+        if (!_batchStore.Save(forced))
+        {
+            StatusText = _batchStore.LastError ?? "覆盖外部版本失败：请检查本机存储权限。";
+            return false;
+        }
+
+        existing.Batch.MarkSaved(forced.Revision);
+        _dirtyBatchIds.Remove(batchId);
+        _lastDiskTimestamps[batchId] = forced.UpdatedAt;
+        _pendingExternalConflicts.Remove(batchId);
+        existing.Refresh();
+        StatusText = $"已用本窗口的修改覆盖「{existing.Title}」的外部版本。";
+        return true;
     }
 
     /// <summary>
@@ -455,6 +549,8 @@ public sealed partial class HomeworkViewModel : ObservableObject
             var snapshot = summary.Batch.Snapshot(DateTimeOffset.Now);
             if (_batchStore.Save(snapshot))
             {
+                // 写盘成功：内存版本跟上磁盘版本，下一次快照才是「磁盘版本 + 1」。
+                summary.Batch.MarkSaved(snapshot.Revision);
                 _dirtyBatchIds.Remove(summary.Batch.Id);
                 _lastDiskTimestamps[summary.Batch.Id] = snapshot.UpdatedAt;
                 // Snapshot 写入了新的 UpdatedAt，卡片上的「更新于」要刷新一次才不会停在旧时间。
@@ -540,6 +636,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
         if (!_batchStore.Save(snapshot))
             return false;
 
+        batch.MarkSaved(snapshot.Revision);
         RecordDiskSyncTimestamp(snapshot.Id, snapshot.UpdatedAt, signal);
         return true;
     }
@@ -553,6 +650,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(summary);
 
         _dirtyBatchIds.Remove(summary.Batch.Id);
+        _pendingExternalConflicts.Remove(summary.Batch.Id);
         if (Workspace is not null && ReferenceEquals(Workspace.Batch, summary.Batch))
             BackToHome();
 
@@ -577,12 +675,18 @@ public sealed partial class HomeworkViewModel : ObservableObject
         Workspace?.ConfigureGrading(settings, templates);
     }
 
+    /// <summary>
+    /// 注入本机名单库：工作区据此登记「辑册引用了哪份名单的哪一版」，并提示名单库里有新版可升级。
+    /// 传 null（走查 / 测试）时完全不碰名单库文件。
+    /// </summary>
+    public void AttachLibrary(IRosterLibraryStore? library) => _library = library;
+
     private void OpenWorkspace(HomeworkBatch batch, BatchSummaryViewModel summary)
     {
         if (_contentWorkspace is { } previous)
             previous.ContentChanged -= OnWorkspaceContentChanged;
 
-        var workspace = new BatchWorkspaceViewModel(batch);
+        var workspace = new BatchWorkspaceViewModel(batch, library: _library);
         workspace.ContentChanged += OnWorkspaceContentChanged;
         _contentWorkspace = workspace;
         workspace.ConfigureGrading(_gradingSettings, _gradingTemplates);

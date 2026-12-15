@@ -29,4 +29,9 @@
                       LogicalName="TeachCraft.Core.teachcraft-assistant.SKILL.md" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- 本机输出事务：工具箱的成品先写同目录暂存区，完整成功后才发布（见 .memory/21-输出事务层.md）。 -->
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
+  </ItemGroup>
+
 </Project>

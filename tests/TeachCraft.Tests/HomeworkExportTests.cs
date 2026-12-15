@@ -133,6 +133,12 @@ public sealed class HomeworkExportTests
     private static string Sha256(string path) =>
         Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
 
+    /// <summary>目录下的全部文件；目录还没被创建时算「一个都没有」。</summary>
+    private static string[] FilesUnder(string directory, string pattern = "*") =>
+        Directory.Exists(directory)
+            ? Directory.GetFiles(directory, pattern, SearchOption.AllDirectories)
+            : [];
+
     // ----------------------------- A: 逐页重命名归档 -----------------------------
 
     [Fact]
@@ -285,7 +291,9 @@ public sealed class HomeworkExportTests
         var before = Directory.GetFiles(f.Root, "*", SearchOption.AllDirectories).OrderBy(x => x).ToArray();
         var ex = Assert.Throws<HomeworkException>(() => HomeworkExporter.Execute(
             f.Batch, new HomeworkExportOptions(f.OutputDir, HomeworkExportMode.RenameArchive), plan));
-        Assert.Contains("请先处理冲突后再导出。", ex.Message);
+        // 只钉住这句指引本身：后半句的解释文字（「目标文件也可能是更早版本未完成的导出留下的…」）
+        // 由导出器自己决定，这里不锁死它的措辞。
+        Assert.Contains("请先处理冲突后再导出", ex.Message);
         var after = Directory.GetFiles(f.Root, "*", SearchOption.AllDirectories).OrderBy(x => x).ToArray();
         Assert.Equal(before, after);
     }
@@ -345,7 +353,9 @@ public sealed class HomeworkExportTests
         Assert.ThrowsAny<OperationCanceledException>(() =>
             HomeworkExporter.Execute(f.Batch, options, plan, progress, cts.Token));
 
-        Assert.Empty(Directory.GetFiles(f.OutputDir, "*", SearchOption.AllDirectories));
+        // 整份归档是一次事务：取消发生在暂存阶段时一个字节都没发布，连输出文件夹都不会留下。
+        Assert.Empty(FilesUnder(f.OutputDir));
+        Assert.False(Directory.Exists(f.OutputDir));
         Assert.All(sourceHashes, kv => Assert.Equal(kv.Value, Sha256(kv.Key)));
     }
 
@@ -382,8 +392,8 @@ public sealed class HomeworkExportTests
                     throw new IOException("模拟写入中断");
                 }));
 
-            var leftovers = Directory.GetFiles(f1.OutputDir, "*", SearchOption.AllDirectories);
-            Assert.Empty(leftovers);
+            Assert.Empty(FilesUnder(f1.OutputDir));
+            Assert.False(Directory.Exists(f1.OutputDir));
         }
 
         // 场景 B：目标文件已存在且允许覆盖时中途失败 -> 原字节完整保留、无 .tmp-* 残留。
@@ -404,7 +414,7 @@ public sealed class HomeworkExportTests
                 }));
 
             Assert.Equal(sentinel, File.ReadAllBytes(firstTarget));
-            Assert.Empty(Directory.GetFiles(f2.OutputDir, "*.tmp-*", SearchOption.AllDirectories));
+            Assert.Empty(FilesUnder(f2.OutputDir, "*.tmp-*"));
         }
 
         // 场景 C：归档含索引且不允许覆盖时，若索引文件已先存在，抛 HomeworkException、原索引不被破坏且无临时文件残留。
@@ -420,7 +430,7 @@ public sealed class HomeworkExportTests
             Assert.Throws<HomeworkException>(() => HomeworkExporter.Execute(f3.Batch, options, plan));
 
             Assert.Equal(sentinelIndex, File.ReadAllBytes(indexTarget));
-            Assert.Empty(Directory.GetFiles(f3.OutputDir, "*.tmp-*", SearchOption.AllDirectories));
+            Assert.Empty(FilesUnder(f3.OutputDir, "*.tmp-*"));
         }
     }
 }

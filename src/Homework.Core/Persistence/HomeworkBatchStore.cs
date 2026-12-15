@@ -72,6 +72,28 @@ public sealed class FileHomeworkBatchStore : IHomeworkBatchStore
         {
             Directory.CreateDirectory(RootDirectory);
             var path = PathFor(snapshot.Id);
+
+            // 乐观并发：文件已在时只接受「磁盘版本 + 1」（审计 P1-1）。
+            // 旧实现是盲写——MCP 在 T0 读档、T1 落盘，期间老师手工改的别的页会被整份盖掉；
+            // 这里比对磁盘版本，不连续就拒绝，由调用方如实提示重新载入。
+            // 文件不存在（新建批次，或归档被外部删掉后重新落盘）时无从比对，按原行为直接写。
+            if (File.Exists(path))
+            {
+                var existing = ReadOne(path);
+                if (existing is null)
+                {
+                    // 读不出来（损坏 / 版本不支持）就不盲写：宁可让老师重新载入。
+                    LastError = "本机归档文件已损坏或被其他程序改写，未保存。请重新载入后再试。";
+                    return false;
+                }
+
+                if (snapshot.Revision != existing.Revision + 1)
+                {
+                    LastError = "本批次已被其他程序修改，未保存。请重新载入后再试。";
+                    return false;
+                }
+            }
+
             var temporary = $"{path}.{Guid.NewGuid():N}.tmp";
             File.WriteAllText(temporary, JsonSerializer.Serialize(snapshot, JsonOptions));
             File.Move(temporary, path, overwrite: true);

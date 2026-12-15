@@ -1,5 +1,6 @@
 using ClosedXML.Excel;
 using MeetRoster.Core.Models;
+using TeachCraft.IO;
 
 namespace MeetRoster.Core.Export;
 
@@ -17,7 +18,10 @@ public static class MeetWorkbookExporter
     private static readonly XLColor HighlightFill = XLColor.FromHtml("#FBE4D7");
     private static readonly XLColor Wash = XLColor.FromHtml("#FCFAF4");
 
-    public static string Export(MeetProject project, MeetExportOptions options, string path)
+    public static string Export(
+        MeetProject project, MeetExportOptions options, string path,
+        CancellationToken cancellationToken = default,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (project.Classes.Count == 0)
             throw new InvalidOperationException("还没有导入任何班级，无法导出。");
@@ -30,20 +34,34 @@ public static class MeetWorkbookExporter
         MeetExportSourceGuard.EnsureNotOverwritingSources(
             target, project, "导入的原工作簿", "原始报名表");
 
-        var summaries = MeetExportBuilder.Build(project, options);
-        var directory = Path.GetDirectoryName(target);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
+        // 先登记事务再排版：目标正被另一次导出占用时立刻失败；
+        // 排版或写入中途失败、取消则整体回滚，目标位置不会留下半本工作簿，原有文件也不会被破坏。
+        MeetAtomicExport.Write(
+            target,
+            MeetAtomicExport.ProjectSources(project),
+            "导入的原工作簿或原始报名表",
+            staged =>
+            {
+                var summaries = MeetExportBuilder.Build(project, options);
 
-        using var workbook = new XLWorkbook();
-        if (options.IncludeRoster) WriteRosterSheet(workbook, project, summaries, options);
-        if (options.IncludeEvents) WriteEventSheet(workbook, summaries, options);
-        if (options.IncludeSchedule) WriteScheduleSheet(workbook, project, summaries, options);
-        if (options.IncludeClassSummary) WriteSummarySheet(workbook, project, summaries, options);
+                using var workbook = new XLWorkbook();
+                if (options.IncludeRoster) WriteRosterSheet(workbook, project, summaries, options);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (options.IncludeEvents) WriteEventSheet(workbook, summaries, options);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (options.IncludeSchedule) WriteScheduleSheet(workbook, project, summaries, options);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (options.IncludeClassSummary) WriteSummarySheet(workbook, project, summaries, options);
+                cancellationToken.ThrowIfCancellationRequested();
 
-        if (workbook.Worksheets.Count == 0)
-            workbook.AddWorksheet("说明").Cell(1, 1).Value = "没有勾选任何分页，未生成内容。";
+                if (workbook.Worksheets.Count == 0)
+                    workbook.AddWorksheet("说明").Cell(1, 1).Value = "没有勾选任何分页，未生成内容。";
 
-        workbook.SaveAs(target);
+                workbook.SaveAs(staged);
+            },
+            transactionOptions,
+            cancellationToken);
+
         return target;
     }
 

@@ -6,6 +6,7 @@ using PdfSharp.Pdf.IO;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
+using TeachCraft.IO;
 using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
 using TeachCraft.Shared;
 using A = DocumentFormat.OpenXml.Drawing;
@@ -19,13 +20,17 @@ namespace TeachCraft.Core.Tools;
 /// <summary>PDF / Word 处理：合并、拆分、互转、图片合成。</summary>
 public static class PdfToolbox
 {
+    /// <summary>报错时怎么称呼导入源。</summary>
+    private const string SourceDescription = "原始 PDF";
+
     static PdfToolbox()
     {
         QuestPDF.Settings.License = LicenseType.Community;
         QuestPDF.Settings.UseSystemFonts = true;
     }
 
-    public static string Merge(IReadOnlyList<string> inputs, string output)
+    public static string Merge(IReadOnlyList<string> inputs, string output,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (inputs.Count < 2) throw new ToolboxException("合并至少需要两份 PDF。");
         EnsureDistinct(inputs, output);
@@ -55,8 +60,11 @@ public static class PdfToolbox
                 }
             }
 
-            target.Save(output);
-            return $"{inputs.Count} 份文件 → {pages} 页 · {Path.GetFileName(output)}";
+            return ToolOutputTransaction.WriteFile(output, inputs, SourceDescription, staged =>
+            {
+                target.Save(staged);
+                return $"{inputs.Count} 份文件 → {pages} 页 · {Path.GetFileName(output)}";
+            }, transactionOptions);
         }
         catch (ToolboxException) { throw; }
         catch (Exception ex)
@@ -65,7 +73,8 @@ public static class PdfToolbox
         }
     }
 
-    public static string Split(string input, string output, string pageRange)
+    public static string Split(string input, string output, string pageRange,
+        OutputTransactionOptions? transactionOptions = null)
     {
         EnsureDistinct(new[] { input }, output);
         try
@@ -75,9 +84,12 @@ public static class PdfToolbox
 
             using var target = new PdfDocument();
             foreach (var page in pages) target.AddPage(source.Pages[page - 1]);
-            target.Save(output);
 
-            return $"第 {PdfPageRange.Describe(pages)} 页 · 共 {pages.Count} 页 → {Path.GetFileName(output)}";
+            return ToolOutputTransaction.WriteFile(output, new[] { input }, SourceDescription, staged =>
+            {
+                target.Save(staged);
+                return $"第 {PdfPageRange.Describe(pages)} 页 · 共 {pages.Count} 页 → {Path.GetFileName(output)}";
+            }, transactionOptions);
         }
         catch (ToolboxException) { throw; }
         catch (Exception ex)
@@ -87,7 +99,8 @@ public static class PdfToolbox
     }
 
     public static string ImagesToPdf(
-        IReadOnlyList<string> images, string output, IProgress<int>? progress = null)
+        IReadOnlyList<string> images, string output, IProgress<int>? progress = null,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (images.Count == 0) throw new ToolboxException("请先选择图片。");
 
@@ -95,25 +108,28 @@ public static class PdfToolbox
         {
             var index = 0;
             var total = Math.Max(1, images.Count);
-            Document.Create(container =>
+            return ToolOutputTransaction.WriteFile(output, images, "原始图片", staged =>
             {
-                foreach (var file in images)
+                Document.Create(container =>
                 {
-                    var (width, height) = ReadPixelSize(file);
-                    container.Page(page =>
+                    foreach (var file in images)
                     {
-                        page.Size(width > height ? PageSizes.A4.Landscape() : PageSizes.A4);
-                        page.Margin(24);
-                        page.PageColor(Colors.White);
-                        page.Content().AlignCenter().AlignMiddle().Image(file).FitArea();
-                    });
+                        var (width, height) = ReadPixelSize(file);
+                        container.Page(page =>
+                        {
+                            page.Size(width > height ? PageSizes.A4.Landscape() : PageSizes.A4);
+                            page.Margin(24);
+                            page.PageColor(Colors.White);
+                            page.Content().AlignCenter().AlignMiddle().Image(file).FitArea();
+                        });
 
-                    // 30 张照片合成 PDF 要几秒到十几秒，逐张上报（审计 P2-30）。
-                    progress?.Report(++index * 100 / total);
-                }
-            }).GeneratePdf(output);
+                        // 30 张照片合成 PDF 要几秒到十几秒，逐张上报（审计 P2-30）。
+                        progress?.Report(++index * 100 / total);
+                    }
+                }).GeneratePdf(staged);
 
-            return $"{images.Count} 张图片 → {images.Count} 页 PDF · {Path.GetFileName(output)}";
+                return $"{images.Count} 张图片 → {images.Count} 页 PDF · {Path.GetFileName(output)}";
+            }, transactionOptions);
         }
         catch (ToolboxException) { throw; }
         catch (Exception ex)
@@ -126,35 +142,44 @@ public static class PdfToolbox
         string input,
         string outputDirectory,
         int dpi,
-        IProgress<int>? progress = null)
+        IProgress<int>? progress = null,
+        OutputTransactionOptions? transactionOptions = null)
     {
-        Directory.CreateDirectory(outputDirectory);
         var baseName = SanitizeFileName(Path.GetFileNameWithoutExtension(input));
 
         try
         {
             var pageCount = PageCount(input);
+            // 零页 PDF 转不出任何图片；没有这条，事务层只会报「暂存区里没有任何文件」，老师看不懂。
+            if (pageCount == 0) throw new ToolboxException("这份 PDF 没有页面，无法转成图片。");
             using var stream = File.OpenRead(input);
 
             // 一次加载整份 PDF，再逐页惰性渲染；逐页调用 ToImage 会让 pdfium 每页重新解析整份文档。
             var options = new PDFtoImage.RenderOptions { Dpi = Math.Clamp(dpi, 72, 300) };
             var pages = Enumerable.Range(0, pageCount);
-            var index = 0;
-            foreach (var bitmap in RenderPdfPages(stream, pages, options))
+            // 整份 PDF 的页图在一个事务里写完才发布：中途失败 / 取消不会在输出文件夹里留下「只有前几页」的残件。
+            // 输出文件夹常与源 PDF 同目录、里面还有别的文件，所以只合并本次写出的页图，绝不整棵替换；
+            // 已存在的同名页图一律不覆盖（ToolDispatcher 的预检之外，提交时还会再查一次）。
+            return ToolOutputTransaction.WriteDirectory(outputDirectory, new[] { input }, SourceDescription,
+                allowOverwrite: false, transaction =>
             {
-                using (bitmap)
+                var index = 0;
+                foreach (var bitmap in RenderPdfPages(stream, pages, options))
                 {
-                    var path = Path.Combine(outputDirectory, $"{baseName}-第{index + 1}页.png");
-                    using var file = File.Create(path);
-                    if (!bitmap.Encode(file, SkiaSharp.SKEncodedImageFormat.Png, 100))
-                        throw new ToolboxException($"第 {index + 1} 页编码失败，请检查输出目录。");
+                    using (bitmap)
+                    {
+                        var path = transaction.GetStagedPath($"{baseName}-第{index + 1}页.png");
+                        using var file = File.Create(path);
+                        if (!bitmap.Encode(file, SkiaSharp.SKEncodedImageFormat.Png, 100))
+                            throw new ToolboxException($"第 {index + 1} 页编码失败，请检查输出目录。");
+                    }
+
+                    index++;
+                    progress?.Report(index * 100 / pageCount);
                 }
 
-                index++;
-                progress?.Report(index * 100 / pageCount);
-            }
-
-            return $"{pageCount} 页 → {pageCount} 张 PNG · {Path.GetFileName(outputDirectory)}";
+                return $"{pageCount} 页 → {pageCount} 张 PNG · {Path.GetFileName(outputDirectory)}";
+            }, transactionOptions);
         }
         catch (ToolboxException) { throw; }
         catch (Exception ex)
@@ -165,93 +190,97 @@ public static class PdfToolbox
 
     /// <summary>PDF 转 Word。keepLayout 为真时把每页渲染成图片嵌入 DOCX，版式不变但不可编辑。</summary>
     public static string PdfToWord(
-        string input, string output, bool keepLayout, int dpi = 150, IProgress<int>? progress = null)
+        string input, string output, bool keepLayout, int dpi = 150, IProgress<int>? progress = null,
+        OutputTransactionOptions? transactionOptions = null)
     {
         EnsureDistinct(new[] { input }, output);
         try
         {
             var pageCount = PageCount(input);
-            if (keepLayout)
+            return ToolOutputTransaction.WriteFile(output, new[] { input }, SourceDescription, staged =>
             {
-                using var word = WordprocessingDocument.Create(output, WordprocessingDocumentType.Document);
-                var main = word.AddMainDocumentPart();
-                var body = new W.Body();
-                main.Document = new W.Document(body);
-
-                using var pdfStream = File.OpenRead(input);
-                for (var index = 0; index < pageCount; index++)
+                if (keepLayout)
                 {
-                    using var bitmap = RenderPdfPage(
-                        pdfStream,
-                        index,
-                        // 与 PdfToImages 及界面 / 说明文案一致：72 起步。曾钳到 96，
-                        // 老师选 72 得到的实际是 96 的清晰度，与承诺不符（调研 P2-27）。
-                        new PDFtoImage.RenderOptions { Dpi = Math.Clamp(dpi, 72, 300) });
+                    using var word = WordprocessingDocument.Create(staged, WordprocessingDocumentType.Document);
+                    var main = word.AddMainDocumentPart();
+                    var body = new W.Body();
+                    main.Document = new W.Document(body);
 
-                    using var png = new MemoryStream();
-                    using (var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 92))
+                    using var pdfStream = File.OpenRead(input);
+                    for (var index = 0; index < pageCount; index++)
                     {
-                        data.SaveTo(png);
+                        using var bitmap = RenderPdfPage(
+                            pdfStream,
+                            index,
+                            // 与 PdfToImages 及界面 / 说明文案一致：72 起步。曾钳到 96，
+                            // 老师选 72 得到的实际是 96 的清晰度，与承诺不符（调研 P2-27）。
+                            new PDFtoImage.RenderOptions { Dpi = Math.Clamp(dpi, 72, 300) });
+
+                        using var png = new MemoryStream();
+                        using (var data = bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Png, 92))
+                        {
+                            data.SaveTo(png);
+                        }
+
+                        png.Position = 0;
+                        var imagePart = main.AddImagePart(ImagePartType.Png);
+                        imagePart.FeedData(png);
+                        body.Append(CreateImageParagraph(main, imagePart, bitmap.Width, bitmap.Height, index + 1));
+                        if (index < pageCount - 1) body.Append(PageBreakParagraph());
+
+                        // 逐页上报：80 页扫描件按 300 DPI 保留版面要跑几分钟，
+                        // 没有进度的话进度条恒为 0%，老师会以为死机并强关（审计 P2-30）。
+                        progress?.Report((index + 1) * 100 / Math.Max(1, pageCount));
                     }
 
-                    png.Position = 0;
-                    var imagePart = main.AddImagePart(ImagePartType.Png);
-                    imagePart.FeedData(png);
-                    body.Append(CreateImageParagraph(main, imagePart, bitmap.Width, bitmap.Height, index + 1));
-                    if (index < pageCount - 1) body.Append(PageBreakParagraph());
-
-                    // 逐页上报：80 页扫描件按 300 DPI 保留版面要跑几分钟，
-                    // 没有进度的话进度条恒为 0%，老师会以为死机并强关（审计 P2-30）。
-                    progress?.Report((index + 1) * 100 / Math.Max(1, pageCount));
+                    AppendSectionProperties(body);
+                    main.Document.Save();
+                    return $"{pageCount} 页 · 保留版面（图片页）→ {Path.GetFileName(output)}";
                 }
 
-                AppendSectionProperties(body);
-                main.Document.Save();
-                return $"{pageCount} 页 · 保留版面（图片页）→ {Path.GetFileName(output)}";
-            }
-
-            using var pdf = PigDocument.Open(input);
-            var paragraphs = new List<string>();
-            foreach (var page in pdf.GetPages())
-            {
-                string text;
-                try { text = ContentOrderTextExtractor.GetText(page); }
-                catch { text = page.Text; }
-
-                var lines = text.Replace("\r\n", "\n").Replace('\r', '\n')
-                    .Split('\n')
-                    .Select(line => line.TrimEnd())
-                    .ToList();
-
-                if (lines.All(string.IsNullOrWhiteSpace))
+                using var pdf = PigDocument.Open(input);
+                var paragraphs = new List<string>();
+                foreach (var page in pdf.GetPages())
                 {
-                    paragraphs.Add("（本页未提取到文字，可能需要选择“保留版面”模式）");
+                    string text;
+                    try { text = ContentOrderTextExtractor.GetText(page); }
+                    catch { text = page.Text; }
+
+                    var lines = text.Replace("\r\n", "\n").Replace('\r', '\n')
+                        .Split('\n')
+                        .Select(line => line.TrimEnd())
+                        .ToList();
+
+                    if (lines.All(string.IsNullOrWhiteSpace))
+                    {
+                        paragraphs.Add("（本页未提取到文字，可能需要选择“保留版面”模式）");
+                    }
+                    else
+                    {
+                        paragraphs.AddRange(lines.Where(line => !string.IsNullOrWhiteSpace(line)));
+                    }
+
+                    if (page.Number < pdf.NumberOfPages) paragraphs.Add("<<PAGEBREAK>>");
                 }
-                else
+
+                using (var word = WordprocessingDocument.Create(staged, WordprocessingDocumentType.Document))
                 {
-                    paragraphs.AddRange(lines.Where(line => !string.IsNullOrWhiteSpace(line)));
+                    var main = word.AddMainDocumentPart();
+                    var body = new W.Body();
+                    main.Document = new W.Document(body);
+
+                    foreach (var text in paragraphs)
+                    {
+                        if (text == "<<PAGEBREAK>>") { body.Append(PageBreakParagraph()); continue; }
+                        body.Append(CreateTextParagraph(text));
+                    }
+
+                    AppendSectionProperties(body);
+                    main.Document.Save();
                 }
 
-                if (page.Number < pdf.NumberOfPages) paragraphs.Add("<<PAGEBREAK>>");
-            }
-
-            using (var word = WordprocessingDocument.Create(output, WordprocessingDocumentType.Document))
-            {
-                var main = word.AddMainDocumentPart();
-                var body = new W.Body();
-                main.Document = new W.Document(body);
-
-                foreach (var text in paragraphs)
-                {
-                    if (text == "<<PAGEBREAK>>") { body.Append(PageBreakParagraph()); continue; }
-                    body.Append(CreateTextParagraph(text));
-                }
-
-                AppendSectionProperties(body);
-                main.Document.Save();
-            }
-
-            return $"{pageCount} 页 · 可编辑文字 → {Path.GetFileName(output)}";
+                return $"{pageCount} 页 · 可编辑文字 → {Path.GetFileName(output)}";
+            }, transactionOptions);
         }
         catch (ToolboxException) { throw; }
         catch (Exception ex)
@@ -260,7 +289,8 @@ public static class PdfToolbox
         }
     }
 
-    public static string WordToPdf(string input, string output)
+    public static string WordToPdf(string input, string output,
+        OutputTransactionOptions? transactionOptions = null)
     {
         EnsureDistinct(new[] { input }, output);
 
@@ -278,48 +308,51 @@ public static class PdfToolbox
             var blocks = body.ChildElements.ToList();
             var font = CjkFont.Family;
 
-            Document.Create(container =>
+            return ToolOutputTransaction.WriteFile(output, new[] { input }, "原始 Word 文档", staged =>
             {
-                container.Page(page =>
+                Document.Create(container =>
                 {
-                    page.Size(PageSizes.A4);
-                    page.Margin(2, Unit.Centimetre);
-                    page.DefaultTextStyle(style => style
-                        .FontFamily(font)
-                        .FontSize(10.5f)
-                        .FontColor(Colors.Black)
-                        .LineHeight(1.55f));
-
-                    page.Footer()
-                        .AlignRight()
-                        .Text(text =>
-                        {
-                            text.DefaultTextStyle(style => style.FontSize(8).FontColor(Colors.Grey.Medium));
-                            text.CurrentPageNumber();
-                            text.Span(" / ");
-                            text.TotalPages();
-                        });
-
-                    page.Content().Column(column =>
+                    container.Page(page =>
                     {
-                        column.Spacing(4);
-                        foreach (var block in blocks)
-                        {
-                            switch (block)
-                            {
-                                case W.Paragraph paragraph:
-                                    AppendParagraph(column, paragraph, word.MainDocumentPart);
-                                    break;
-                                case W.Table table:
-                                    AppendTable(column, table);
-                                    break;
-                            }
-                        }
-                    });
-                });
-            }).GeneratePdf(output);
+                        page.Size(PageSizes.A4);
+                        page.Margin(2, Unit.Centimetre);
+                        page.DefaultTextStyle(style => style
+                            .FontFamily(font)
+                            .FontSize(10.5f)
+                            .FontColor(Colors.Black)
+                            .LineHeight(1.55f));
 
-            return $"{Path.GetFileName(output)} · A4 · 已生成";
+                        page.Footer()
+                            .AlignRight()
+                            .Text(text =>
+                            {
+                                text.DefaultTextStyle(style => style.FontSize(8).FontColor(Colors.Grey.Medium));
+                                text.CurrentPageNumber();
+                                text.Span(" / ");
+                                text.TotalPages();
+                            });
+
+                        page.Content().Column(column =>
+                        {
+                            column.Spacing(4);
+                            foreach (var block in blocks)
+                            {
+                                switch (block)
+                                {
+                                    case W.Paragraph paragraph:
+                                        AppendParagraph(column, paragraph, word.MainDocumentPart);
+                                        break;
+                                    case W.Table table:
+                                        AppendTable(column, table);
+                                        break;
+                                }
+                            }
+                        });
+                    });
+                }).GeneratePdf(staged);
+
+                return $"{Path.GetFileName(output)} · A4 · 已生成";
+            }, transactionOptions);
         }
         catch (ToolboxException) { throw; }
         catch (Exception ex)

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using SkiaSharp;
+using TeachCraft.IO;
 
 namespace PaperCraft.Core;
 
@@ -79,7 +80,40 @@ public static class ExamPaperPdfRenderer
         return pages;
     }
 
+    /// <summary>
+    /// 把试卷排成 PDF 并写到 <paramref name="outputPath"/>。
+    /// <para>
+    /// 输出走本机输出事务：成品先写进目标同目录的暂存区，渲染完整结束才原子替换目标，
+    /// 中途失败不会留下半截 PDF，也不会破坏目标位置原有的文件。
+    /// <paramref name="transactionOptions"/> 仅供测试与故障演练注入文件系统 / 事务日志目录。
+    /// </para>
+    /// </summary>
     public static void SavePdf(
+        string outputPath,
+        ParsedExamPaper paper,
+        ExamTypesetSettings settings,
+        bool teacherAnswerEdition = false,
+        OutputTransactionOptions? transactionOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(paper);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        AtomicExport.Write(
+            outputPath,
+            AtomicExport.SourcesOf(paper),
+            staged =>
+            {
+                WritePdf(staged, paper, settings, teacherAnswerEdition);
+                return 0;
+            },
+            transactionOptions);
+    }
+
+    /// <summary>
+    /// 把试卷 PDF 直接写到 <paramref name="outputPath"/>；落盘策略（暂存 / 发布）由调用方负责，
+    /// 「一键导出」的多文件事务也走这里，因此不再自己建目录。
+    /// </summary>
+    internal static void WritePdf(
         string outputPath,
         ParsedExamPaper paper,
         ExamTypesetSettings settings,
@@ -88,7 +122,6 @@ public static class ExamPaperPdfRenderer
         ArgumentNullException.ThrowIfNull(paper);
         ArgumentNullException.ThrowIfNull(settings);
 
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
         var effectiveSize = ResolveEffectivePaperSize(settings, teacherAnswerEdition);
         var (widthPt, heightPt, _, _) = ExamTypesetSettings.DescribePage(effectiveSize);
         var pdfDpi = Math.Clamp(settings.PdfDpi, 150, 1200);

@@ -3,6 +3,7 @@ using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Wordprocessing;
 using SkiaSharp;
+using TeachCraft.IO;
 using A = DocumentFormat.OpenXml.Drawing;
 using DW = DocumentFormat.OpenXml.Drawing.Wordprocessing;
 using PIC = DocumentFormat.OpenXml.Drawing.Pictures;
@@ -16,7 +17,40 @@ namespace PaperCraft.Core;
 /// </summary>
 public static class ExamPaperDocxExporter
 {
+    /// <summary>
+    /// 把试卷排成 Word 并写到 <paramref name="outputPath"/>。
+    /// <para>
+    /// 输出走本机输出事务：成品先写进目标同目录的暂存区，整本工作簿写完才原子替换目标，
+    /// 中途失败不会留下半截 docx，也不会破坏目标位置原有的文件。
+    /// <paramref name="transactionOptions"/> 仅供测试与故障演练注入文件系统 / 事务日志目录。
+    /// </para>
+    /// </summary>
     public static void SaveDocx(
+        string outputPath,
+        ParsedExamPaper paper,
+        ExamTypesetSettings settings,
+        bool teacherAnswerEdition = false,
+        OutputTransactionOptions? transactionOptions = null)
+    {
+        ArgumentNullException.ThrowIfNull(paper);
+        ArgumentNullException.ThrowIfNull(settings);
+
+        AtomicExport.Write(
+            outputPath,
+            AtomicExport.SourcesOf(paper),
+            staged =>
+            {
+                WriteDocx(staged, paper, settings, teacherAnswerEdition);
+                return 0;
+            },
+            transactionOptions);
+    }
+
+    /// <summary>
+    /// 把试卷 docx 直接写到 <paramref name="outputPath"/>；落盘策略（暂存 / 发布）由调用方负责，
+    /// 「一键导出」的多文件事务也走这里，因此不再自己建目录。
+    /// </summary>
+    internal static void WriteDocx(
         string outputPath,
         ParsedExamPaper paper,
         ExamTypesetSettings settings,
@@ -24,8 +58,6 @@ public static class ExamPaperDocxExporter
     {
         ArgumentNullException.ThrowIfNull(paper);
         ArgumentNullException.ThrowIfNull(settings);
-
-        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(outputPath))!);
 
         var effectiveSize = ExamPaperPdfRenderer.ResolveEffectivePaperSize(settings, teacherAnswerEdition);
         var (widthPt, heightPt, columnCount, _) = ExamTypesetSettings.DescribePage(effectiveSize);

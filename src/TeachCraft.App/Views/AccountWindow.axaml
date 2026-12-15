@@ -3,11 +3,13 @@
         xmlns:views="using:TeachCraft.App.Views"
         x:Class="TeachCraft.App.Views.AccountWindow"
         Title="知微 · 账号与共享名单"
-        Width="520" Height="760"
+        Width="540" Height="780"
         MinWidth="460" MinHeight="620"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource PaperBrush}">
-    <Border Padding="28,26,28,32">
-        <views:AccountPanelView x:Name="Panel" />
-    </Border>
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <Border Padding="28,24,28,32">
+            <views:AccountPanelView x:Name="Panel" />
+        </Border>
+    </ScrollViewer>
 </Window>

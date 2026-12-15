@@ -6,8 +6,8 @@
              x:Class="TeachCraft.App.Views.WorkBuddyPanelView">
     <StackPanel Spacing="0">
 
-        <!-- 面板眉头：与工具／更新／账号／集控面板同构 -->
-        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,18">
+        <!-- 面板眉头：仅在独立抽屉时显示 -->
+        <Grid x:Name="DrawerChrome" ColumnDefinitions="*,Auto" Margin="0,0,0,18">
             <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                 <Border Width="18" Height="1" Background="{StaticResource AccentBrush}" VerticalAlignment="Center"
                         Opacity="0.8" />
@@ -25,29 +25,35 @@
             </Button>
         </Grid>
 
-        <TextBlock FontFamily="{StaticResource SerifFont}" FontSize="32" LetterSpacing="1"
-                   Foreground="{StaticResource InkBrush}">
+        <TextBlock x:Name="DrawerTitle" FontFamily="{StaticResource SerifFont}" FontSize="30" LetterSpacing="1"
+                   Foreground="{StaticResource InkBrush}" Margin="0,0,0,10">
             <Run Text="WorkBuddy 联动" />
         </TextBlock>
-        <TextBlock Text="{Binding StatusBanner}" FontSize="10.5" LineHeight="18" TextWrapping="Wrap"
-                   Foreground="{StaticResource AccentDeepBrush}" Margin="0,5,0,16" />
 
-        <!-- 00 Agent 实时活动台（有任务活跃或刚结束时高亮展示） -->
-        <StackPanel IsVisible="{Binding HasLiveActivity}" Spacing="0" Margin="0,0,0,20">
+        <!-- 状态说明横条 -->
+        <Border Classes="settings-banner" Margin="0,0,0,18">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
+                <Ellipse Grid.Column="0" Width="6" Height="6" Fill="{StaticResource AccentBrush}"
+                         VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding StatusBanner}" FontSize="12" LineHeight="18"
+                           TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+            </Grid>
+        </Border>
+
+        <!-- 00 Agent 实时活动台（嵌进设置中心时收起） -->
+        <StackPanel x:Name="LiveActivitySection" IsVisible="{Binding HasLiveActivity}" Spacing="0" Margin="0,0,0,22">
             <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
-                    <TextBlock Text="00" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                               Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-                    <TextBlock Text="Agent 实时活动台" FontSize="11.5" Foreground="{StaticResource InkBrush}"
-                               VerticalAlignment="Center" />
+                    <TextBlock Text="00" Classes="settings-sec-num" />
+                    <TextBlock Text="Agent 实时活动台" Classes="settings-sec-title" />
                 </StackPanel>
                 <TextBlock Grid.Column="1" Text="{Binding AgentUpdatedTimeText}"
-                           FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                           FontFamily="{StaticResource MonoFont}" FontSize="10"
                            Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
             </Grid>
 
-            <Border Classes="card" Padding="15,13">
-                <StackPanel Spacing="9">
+            <Border Classes="card" Padding="20,18" CornerRadius="10">
+                <StackPanel Spacing="10">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
                         <Panel Grid.Column="0" VerticalAlignment="Center">
                             <hwc:LivePulseDot IsVisible="{Binding IsAgentRunning}"
@@ -62,7 +68,7 @@
                             </Border>
                         </Panel>
                         <TextBlock Grid.Column="1" Text="{Binding AgentStepTitle}"
-                                   FontSize="12" FontWeight="SemiBold"
+                                   FontSize="13" FontWeight="SemiBold"
                                    Foreground="{StaticResource InkBrush}" TextWrapping="Wrap"
                                    VerticalAlignment="Center" />
                         <Border Grid.Column="2" IsVisible="{Binding HasParallelBadge}"
@@ -71,7 +77,7 @@
                                 BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
                                 VerticalAlignment="Center">
                             <TextBlock Text="{Binding AgentParallelBadge}"
-                                       FontSize="9.5" FontWeight="SemiBold"
+                                       FontSize="10" FontWeight="SemiBold"
                                        Foreground="{StaticResource AccentDeepBrush}" />
                         </Border>
                     </Grid>
@@ -92,11 +98,11 @@
                                     <StackPanel Orientation="Horizontal" Spacing="4" HorizontalAlignment="Center">
                                         <TextBlock Text="{Binding IndexText}"
                                                    FontFamily="{StaticResource MonoFont}"
-                                                   FontSize="9" FontWeight="Bold"
+                                                   FontSize="9.5" FontWeight="Bold"
                                                    Foreground="{Binding TextBrush}"
                                                    VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding Label}"
-                                                   FontSize="9.5" FontWeight="SemiBold"
+                                                   FontSize="10" FontWeight="SemiBold"
                                                    Foreground="{Binding TextBrush}"
                                                    VerticalAlignment="Center" />
                                     </StackPanel>
@@ -106,17 +112,17 @@
                     </ItemsControl>
 
                     <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding HasAgentFocusLabel}">
-                        <TextBlock Text="当前对象" FontSize="10" Foreground="{StaticResource MutedBrush}"
+                        <TextBlock Text="当前对象" FontSize="11" Foreground="{StaticResource MutedBrush}"
                                    VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding AgentFocusLabel}" FontSize="10.5" FontWeight="SemiBold"
+                        <TextBlock Text="{Binding AgentFocusLabel}" FontSize="11.5" FontWeight="SemiBold"
                                    Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap"
                                    VerticalAlignment="Center" />
                         <TextBlock Text="{Binding AgentProgressText}"
-                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="10.5"
                                    Foreground="{StaticResource AccentDeepBrush}" VerticalAlignment="Center" />
                     </StackPanel>
 
-                    <TextBlock Text="{Binding AgentSummaryText}" FontSize="10.5" LineHeight="17"
+                    <TextBlock Text="{Binding AgentSummaryText}" FontSize="11.5" LineHeight="18"
                                TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
 
                     <StackPanel Spacing="4" IsVisible="{Binding HasAgentBreakdownBar}">
@@ -128,7 +134,7 @@
                                                PendingCount="{Binding AgentBarPendingCount}" />
                         <TextBlock Text="{Binding AgentBreakdownSummary}"
                                    IsVisible="{Binding HasAgentBreakdownSummary}"
-                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="10"
                                    Foreground="{StaticResource AccentDeepBrush}" />
                     </StackPanel>
 
@@ -156,12 +162,12 @@
                                                  VerticalAlignment="Center" />
                                         <TextBlock Text="{Binding WorkerId}"
                                                    FontFamily="{StaticResource MonoFont}"
-                                                   FontSize="9" FontWeight="Bold"
+                                                   FontSize="9.5" FontWeight="Bold"
                                                    Foreground="{Binding TextForeground}"
                                                    VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding TargetLabel}" FontSize="9.5" FontWeight="SemiBold"
+                                        <TextBlock Text="{Binding TargetLabel}" FontSize="10" FontWeight="SemiBold"
                                                    Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
-                                        <TextBlock Text="{Binding StatusText}" FontSize="9"
+                                        <TextBlock Text="{Binding StatusText}" FontSize="9.5"
                                                    Foreground="{StaticResource InkSoftBrush}"
                                                    MaxWidth="135" TextTrimming="CharacterEllipsis"
                                                    VerticalAlignment="Center" />
@@ -174,10 +180,10 @@
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <Button Content="打开辑册查看" Classes="primary"
                                 IsVisible="{Binding AgentHasHomeworkBatch}"
-                                Click="OnOpenHomework" Padding="11,5"
+                                Click="OnOpenHomework" Padding="12,6" FontSize="12"
                                 AutomationProperties.Name="打开辑册查看" />
                         <Button Content="清除记录" Classes="ghost"
-                                Click="OnDismissLiveActivity" Padding="10,5"
+                                Click="OnDismissLiveActivity" Padding="12,6" FontSize="12"
                                 AutomationProperties.Name="清除 Agent 活动记录" />
                     </StackPanel>
 
@@ -191,15 +197,15 @@
                                 <DataTemplate x:DataType="vm:WorkBuddyActivityRowViewModel">
                                     <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="7" Margin="0,3">
                                         <TextBlock Grid.Column="0" Text="{Binding TimeLabel}"
-                                                   FontFamily="{StaticResource MonoFont}" FontSize="9"
+                                                   FontFamily="{StaticResource MonoFont}" FontSize="9.5"
                                                    Foreground="{StaticResource MutedBrush}"
                                                    VerticalAlignment="Center" />
                                         <Border Grid.Column="1" Background="{Binding PillBackground}"
                                                 CornerRadius="3" Padding="5,1" VerticalAlignment="Center">
-                                            <TextBlock Text="{Binding Tag}" FontSize="9" FontWeight="SemiBold"
+                                            <TextBlock Text="{Binding Tag}" FontSize="9.5" FontWeight="SemiBold"
                                                        Foreground="{Binding PillForeground}" />
                                         </Border>
-                                        <TextBlock Grid.Column="2" FontSize="10" TextWrapping="Wrap"
+                                        <TextBlock Grid.Column="2" FontSize="10.5" TextWrapping="Wrap"
                                                    Foreground="{StaticResource InkSoftBrush}"
                                                    VerticalAlignment="Center">
                                             <Run Text="{Binding TargetLabel}" FontWeight="SemiBold" />
@@ -216,98 +222,104 @@
         </StackPanel>
 
         <!-- 01 一键连接与跳转 -->
-        <StackPanel Orientation="Horizontal" Spacing="9" Margin="0,0,0,10">
-            <TextBlock Text="01" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                       Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="一键连接与跳转" FontSize="11.5" Foreground="{StaticResource InkBrush}"
-                       VerticalAlignment="Center" />
-        </StackPanel>
-        <Border Classes="card" Padding="16,14" Margin="0,0,0,20">
-            <StackPanel Spacing="12">
-                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto">
-                    <TextBlock Grid.Row="0" Grid.Column="0" Text="客户端" FontSize="10.5"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,0,14,0" />
-                    <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding ClientDetectText}" FontSize="10.5"
-                               TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="01" Classes="settings-sec-num" />
+                <TextBlock Text="一键连接与跳转" Classes="settings-sec-title" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="MCP &amp; SKILLS" Classes="eyebrow" VerticalAlignment="Center" />
+        </Grid>
+        <Border Classes="card" Padding="18,16" CornerRadius="10" Margin="0,0,0,18">
+            <StackPanel Spacing="13">
+                <Border Classes="settings-tile">
+                    <Grid ColumnDefinitions="76,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="14" RowSpacing="8">
+                        <TextBlock Grid.Row="0" Grid.Column="0" Text="客户端" Classes="settings-kv-key" />
+                        <TextBlock Grid.Row="0" Grid.Column="1" Text="{Binding ClientDetectText}" Classes="settings-kv-val" />
 
-                    <TextBlock Grid.Row="1" Grid.Column="0" Text="MCP 服务" FontSize="10.5"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,8,14,0" />
-                    <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding McpStatusText}" FontSize="10.5"
-                               TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" Margin="0,8,0,0" />
+                        <TextBlock Grid.Row="1" Grid.Column="0" Text="MCP 服务" Classes="settings-kv-key" />
+                        <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding McpStatusText}" Classes="settings-kv-val" />
 
-                    <TextBlock Grid.Row="2" Grid.Column="0" Text="教学技能" FontSize="10.5"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,8,14,0" />
-                    <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SkillStatusText}" FontSize="10.5"
-                               TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" Margin="0,8,0,0" />
+                        <TextBlock Grid.Row="2" Grid.Column="0" Text="教学技能" Classes="settings-kv-key" />
+                        <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SkillStatusText}" Classes="settings-kv-val" />
 
-                    <TextBlock Grid.Row="3" Grid.Column="0" Text="程序路径" FontSize="10.5"
-                               Foreground="{StaticResource MutedBrush}" Margin="0,8,14,0" />
-                    <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding TeachCraftPathText}"
-                               FontFamily="{StaticResource MonoFont}" FontSize="9.5"
-                               TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" Margin="0,8,0,0" />
-                </Grid>
-
-                <Border Height="1" Background="{StaticResource LineBrush}" />
-
-                <Button Content="{Binding PrimaryActionText}" Classes="primary" Click="OnInstallAndLaunch"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                        Padding="16,9" AutomationProperties.Name="一键接入并打开 WorkBuddy" />
-
-                <TextBlock Text="点击后只在本机 ~/.workbuddy 目录安全合并 teachcraft MCP 配置并释放教学助手技能，保留已有其它配置，完成后直接跳转到 WorkBuddy。"
-                           FontSize="9.5" LineHeight="16" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                        <TextBlock Grid.Row="3" Grid.Column="0" Text="程序路径" Classes="settings-kv-key" VerticalAlignment="Top" />
+                        <TextBlock Grid.Row="3" Grid.Column="1" Text="{Binding TeachCraftPathText}" Classes="settings-mono-val" />
+                    </Grid>
+                </Border>
 
                 <WrapPanel Orientation="Horizontal">
-                    <Button Content="仅写入配置" Classes="ghost" Click="OnInstallOnly"
-                            Margin="0,4,8,0" AutomationProperties.Name="仅写入配置" />
-                    <Button Content="仅打开 WorkBuddy" Classes="ghost" Click="OnLaunchOnly"
-                            IsEnabled="{Binding CanLaunchOnly}" Margin="0,4,8,0"
+                    <Button Content="{Binding PrimaryActionText}" Classes="primary" FontSize="12" Padding="16,8"
+                            Margin="0,0,8,6" Click="OnInstallAndLaunch"
+                            AutomationProperties.Name="一键接入并打开 WorkBuddy" />
+                    <Button Content="仅写入配置" Classes="ghost" FontSize="12" Padding="13,8"
+                            Margin="0,0,8,6" Click="OnInstallOnly"
+                            AutomationProperties.Name="仅写入配置" />
+                    <Button Content="仅打开 WorkBuddy" Classes="ghost" FontSize="12" Padding="13,8"
+                            Margin="0,0,8,6" Click="OnLaunchOnly" IsEnabled="{Binding CanLaunchOnly}"
                             AutomationProperties.Name="仅打开 WorkBuddy" />
-                    <Button Content="打开配置目录" Classes="ghost" Click="OnOpenConfigFolder"
-                            Margin="0,4,8,0" AutomationProperties.Name="打开配置目录" />
-                    <Button Content="移除接入" Classes="ghost" Click="OnRemove"
-                            IsEnabled="{Binding CanRemove}" Margin="0,4,0,0"
+                    <Button Content="打开配置目录" Classes="ghost" FontSize="12" Padding="13,8"
+                            Margin="0,0,8,6" Click="OnOpenConfigFolder"
+                            AutomationProperties.Name="打开配置目录" />
+                    <Button Content="移除接入" Classes="ghost" FontSize="12" Padding="13,8"
+                            Margin="0,0,0,6" Click="OnRemove" IsEnabled="{Binding CanRemove}"
                             AutomationProperties.Name="移除接入" />
                 </WrapPanel>
+
+                <TextBlock Text="点击后只在本机 ~/.workbuddy 目录安全合并 teachcraft MCP 配置并释放教学助手技能，保留已有其它配置，完成后直接跳转到 WorkBuddy。"
+                           Classes="settings-row-desc" />
             </StackPanel>
         </Border>
 
         <!-- 02 接入后可直接使用 -->
-        <StackPanel Orientation="Horizontal" Spacing="9" Margin="0,0,0,10">
-            <TextBlock Text="02" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                       Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="接入后可以直接这样问 WorkBuddy" FontSize="11.5" Foreground="{StaticResource InkBrush}"
-                       VerticalAlignment="Center" />
-        </StackPanel>
-        <Border Classes="card" Padding="16,14" Margin="0,0,0,20">
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="02" Classes="settings-sec-num" />
+                <TextBlock Text="接入后可以直接这样问 WorkBuddy" Classes="settings-sec-title" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="PROMPTS" Classes="eyebrow" VerticalAlignment="Center" />
+        </Grid>
+        <Border Classes="card" Padding="18,16" CornerRadius="10" Margin="0,0,0,18">
             <StackPanel Spacing="8">
-                <TextBlock Text="• 「帮我查一下最近一次作业谁没交、谁少交了页数」"
-                           FontSize="10.5" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
-                <TextBlock Text="• 「按题目统计本次作业正确率，找出需要复核的题目」"
-                           FontSize="10.5" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
-                <TextBlock Text="• 「生成一份 8 位学号空白答题卡 PDF，或者帮我归档导出批次」"
-                           FontSize="10.5" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
-                <TextBlock Text="• 「在成卷里把答题卡改成智学网 10 位考号、把第 23-24 题归到实验题并预览检查」"
-                           FontSize="10.5" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <Ellipse Grid.Column="0" Width="5" Height="5" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="「帮我查一下最近一次作业谁没交、谁少交了页数」"
+                               FontSize="12" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <Ellipse Grid.Column="0" Width="5" Height="5" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="「按题目统计本次作业正确率，找出需要复核的题目」"
+                               FontSize="12" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <Ellipse Grid.Column="0" Width="5" Height="5" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="「生成一份 8 位学号空白答题卡 PDF，或者帮我归档导出批次」"
+                               FontSize="12" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                </Grid>
+                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
+                    <Ellipse Grid.Column="0" Width="5" Height="5" Fill="{StaticResource AccentBrush}" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Text="「在成卷里把答题卡改成智学网 10 位考号、把第 23-24 题归到实验题并预览检查」"
+                               FontSize="12" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                </Grid>
             </StackPanel>
         </Border>
 
         <!-- 03 配置目录与备用片段 -->
-        <StackPanel Orientation="Horizontal" Spacing="9" Margin="0,0,0,10">
-            <TextBlock Text="03" FontFamily="{StaticResource MonoFont}" FontSize="9"
-                       Foreground="{StaticResource AccentBrush}" VerticalAlignment="Center" />
-            <TextBlock Text="配置位置与备用片段" FontSize="11.5" Foreground="{StaticResource InkBrush}"
-                       VerticalAlignment="Center" />
-        </StackPanel>
-        <Border Classes="card" Padding="16,14">
-            <StackPanel Spacing="9">
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="03" Classes="settings-sec-num" />
+                <TextBlock Text="配置位置与备用片段" Classes="settings-sec-title" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="CONFIG" Classes="eyebrow" VerticalAlignment="Center" />
+        </Grid>
+        <Border Classes="card" Padding="18,16" CornerRadius="10">
+            <StackPanel Spacing="10">
                 <TextBlock Text="{Binding ConfigRootText, StringFormat='写入目录：{0}'}"
-                           FontFamily="{StaticResource MonoFont}" FontSize="9.5"
-                           TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
-                <TextBox Text="{Binding McpSnippet}" IsReadOnly="True" AcceptsReturn="True"
-                         FontFamily="{StaticResource MonoFont}" FontSize="9.5"
-                         TextWrapping="Wrap" MinHeight="88" />
-                <Button Content="复制 MCP 配置片段" Classes="ghost" Click="OnCopySnippet"
-                        HorizontalAlignment="Left" AutomationProperties.Name="复制 MCP 配置片段" />
+                           Classes="settings-mono-val" Foreground="{StaticResource MutedBrush}" />
+                <TextBox Classes="code-block" Text="{Binding McpSnippet}" IsReadOnly="True"
+                         AcceptsReturn="True" TextWrapping="Wrap" MinHeight="104" />
+                <Button Content="复制 MCP 配置片段" Classes="ghost" FontSize="12" Padding="13,7"
+                        Click="OnCopySnippet" HorizontalAlignment="Left"
+                        AutomationProperties.Name="复制 MCP 配置片段" />
             </StackPanel>
         </Border>
 

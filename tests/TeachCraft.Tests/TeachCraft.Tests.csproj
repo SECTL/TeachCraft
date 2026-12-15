@@ -22,6 +22,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\TeachCraft.Core\TeachCraft.Core.csproj" />
+    <ProjectReference Include="..\..\src\TeachCraft.Roster\TeachCraft.Roster.csproj" />
+    <ProjectReference Include="..\..\src\TeachCraft.Roster.App\TeachCraft.Roster.App.csproj" />
     <ProjectReference Include="..\..\src\TeachCraft.Mcp\TeachCraft.Mcp.csproj" />
     <ProjectReference Include="..\..\src\SeatGrid.Core\SeatGrid.Core.csproj" />
     <ProjectReference Include="..\..\src\ClassBlock.Core\ClassBlock.Core.csproj" />
@@ -32,6 +34,8 @@
     <ProjectReference Include="..\..\src\GradeStrip.App\GradeStrip.App.csproj" />
     <ProjectReference Include="..\..\src\PaperCraft.Core\PaperCraft.Core.csproj" />
     <ProjectReference Include="..\..\src\PaperCraft.App\PaperCraft.App.csproj" />
+    <ProjectReference Include="..\..\src\FormLedger.Core\FormLedger.Core.csproj" />
+    <ProjectReference Include="..\..\src\FormLedger.App\FormLedger.App.csproj" />
     <ProjectReference Include="..\..\src\TeachCraft.App\TeachCraft.App.csproj" />
   </ItemGroup>
 

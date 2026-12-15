@@ -47,55 +47,56 @@ public sealed class AccountWiringTests
     }
 
     [Fact]
-    public void OpenAccountPanel_DoesNotGoOnline()
+    public void OpenAccountSettings_DoesNotGoOnline()
     {
         var account = new ThrowingAccountService();
         var runtime = new CloudRuntime(true, account, null, null,
             new NoopCloudSyncSettingsStore(), CloudSyncSettings.Default);
         var vm = new MainViewModel(cloudRuntime: runtime);
 
-        vm.OpenAccountPanel();
+        vm.OpenSettings(SettingsSection.AccountSync);
 
-        Assert.True(vm.IsAccountPanelOpen);
+        Assert.True(vm.Settings.IsOpen);
+        Assert.Equal(SettingsSection.AccountSync, vm.Settings.CurrentSection);
         Assert.Equal(0, account.Calls);
         Assert.False(vm.Account.IsBusy);
     }
 
     [Fact]
-    public void OpenAccountPanel_WithDisabledRuntime_DoesNotGoOnline()
+    public void OpenAccountSettings_WithDisabledRuntime_DoesNotGoOnline()
     {
         var vm = new MainViewModel(cloudRuntime: CloudRuntime.Disabled);
 
-        vm.OpenAccountPanel();
+        vm.OpenSettings(SettingsSection.AccountSync);
 
-        Assert.True(vm.IsAccountPanelOpen);
+        Assert.True(vm.Settings.IsOpen);
         Assert.False(vm.Account.IsConfigured);
         Assert.Equal(AccountViewModel.NotConfiguredStatus, vm.Account.StatusText);
     }
 
     [Fact]
-    public void OpenAccountPanel_IsMutuallyExclusiveWithOtherPanels()
+    public void OpenAccountSettings_SwitchesSectionAndClosesDrawers()
     {
         var vm = new MainViewModel();
 
-        vm.OpenUpdatePanel();
-        Assert.True(vm.IsUpdatePanelOpen);
+        vm.OpenSettings(SettingsSection.UpdateAbout);
+        Assert.Equal(SettingsSection.UpdateAbout, vm.Settings.CurrentSection);
 
-        vm.OpenAccountPanel();
+        vm.OpenSettings(SettingsSection.AccountSync);
 
-        Assert.True(vm.IsAccountPanelOpen);
-        Assert.False(vm.IsUpdatePanelOpen);
+        Assert.True(vm.Settings.IsOpen);
+        Assert.Equal(SettingsSection.AccountSync, vm.Settings.CurrentSection);
         Assert.False(vm.IsProjectPanelOpen);
         Assert.False(vm.IsToolPanelOpen);
-        Assert.True(vm.IsPanelOpen);
+        Assert.False(vm.IsPanelOpen);
 
         vm.OpenProject();
-        Assert.False(vm.IsAccountPanelOpen);
+        Assert.False(vm.Settings.IsOpen);
         Assert.True(vm.IsProjectPanelOpen);
 
-        vm.OpenAccountPanel();
-        vm.ClosePanels();
-        Assert.False(vm.IsAccountPanelOpen);
+        vm.OpenSettings(SettingsSection.AccountSync);
+        vm.CloseSettings();
+        Assert.False(vm.Settings.IsOpen);
         Assert.False(vm.IsPanelOpen);
     }
 
@@ -113,13 +114,13 @@ public sealed class AccountWiringTests
     [Fact]
     public void BothHosts_WireJumpToConsentToRevealConsent()
     {
-        // 账号页有两个宿主：主窗口抽屉与独立 AccountWindow（归位 / 辑册桥接、--account-shot）。
+        // 账号页有两个宿主：设置中心（主窗口主内容区）与独立 AccountWindow（归位 / 辑册桥接、--account-shot）。
         // 「查看并同意字段说明」按钮抛出的事件必须在两处都接到 RevealConsent，否则独立窗口里点了没反应。
         var mainWindow = RepoRoot.Read("src/TeachCraft.App/Views/MainWindow.axaml.cs");
         var accountWindow = RepoRoot.Read("src/TeachCraft.App/Views/AccountWindow.axaml.cs");
 
-        Assert.Contains("AccountPanel.JumpToConsentRequested", mainWindow, StringComparison.Ordinal);
-        Assert.Contains("AccountPanel.RevealConsent()", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("accountPanel.JumpToConsentRequested", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("accountPanel.RevealConsent()", mainWindow, StringComparison.Ordinal);
         Assert.Contains("Panel.JumpToConsentRequested", accountWindow, StringComparison.Ordinal);
         Assert.Contains("Panel.RevealConsent()", accountWindow, StringComparison.Ordinal);
     }

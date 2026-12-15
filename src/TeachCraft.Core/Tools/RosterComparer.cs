@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using ExcelDataReader;
+using TeachCraft.IO;
 using TeachCraft.Shared;
 
 namespace TeachCraft.Core.Tools;
@@ -40,7 +41,8 @@ public static class RosterComparer
                 .Select(pair => new RosterNameCount(pair.Key, pair.Value)).ToArray());
     }
 
-    public static string WriteReport(IReadOnlyList<string> inputs, string output)
+    public static string WriteReport(IReadOnlyList<string> inputs, string output,
+        OutputTransactionOptions? transactionOptions = null)
     {
         if (inputs.Count != 2)
             throw new ToolboxException("名单核对需要恰好两份名单文件：第 1 份为应交名单，第 2 份为已交名单。");
@@ -72,8 +74,11 @@ public static class RosterComparer
         foreach (var name in result.UnexpectedNames) report.AppendLine(name);
         if (result.UnexpectedNames.Count == 0) report.AppendLine("无");
 
-        File.WriteAllText(output, report.ToString(), new UTF8Encoding(false));
-        return $"已生成名单核对报告：{Path.GetFileName(output)}";
+        return ToolOutputTransaction.WriteFile(output, inputs, "名单文件", staged =>
+        {
+            File.WriteAllText(staged, report.ToString(), new UTF8Encoding(false));
+            return $"已生成名单核对报告：{Path.GetFileName(output)}";
+        }, transactionOptions);
     }
 
     private static string[] Normalize(IEnumerable<string> lines) => lines

@@ -17,4 +17,9 @@
     <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.4" />
   </ItemGroup>
 
+  <!-- 成品输出（PNG / PDF）走本机输出事务：先写同目录暂存区，完整成功后再一次性发布。 -->
+  <ItemGroup>
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
+  </ItemGroup>
+
 </Project>

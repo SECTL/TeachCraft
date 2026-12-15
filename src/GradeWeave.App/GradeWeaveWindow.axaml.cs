@@ -2510,10 +2510,13 @@ public partial class GradeWeaveWindow : Window
             var project = ViewModel.Project;
             var classId = request.ClassId;
             var teacherId = request.TeacherId;
-            var bytes = await Task.Run(() => teacherId is not null
-                ? new WeaveImageRenderer().RenderTeacherPng(project, teacherId, 2)
-                : new WeaveImageRenderer().RenderClassPng(project, classId!, 2));
-            await File.WriteAllBytesAsync(path, bytes);
+            // 落盘与路径保护都在 Core 层：先写暂存区、完整成功后再发布，界面不再直接写文件。
+            await Task.Run(() =>
+            {
+                var exporter = new WeavePngExporter();
+                if (teacherId is not null) exporter.ExportTeacherPng(project, teacherId, path, 2);
+                else exporter.ExportClassPng(project, classId!, path, 2);
+            });
             ViewModel.SetStatus("已导出课表图片。");
         }
         catch (Exception ex)

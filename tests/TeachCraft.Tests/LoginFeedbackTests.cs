@@ -26,7 +26,7 @@ public sealed class LoginFeedbackTests
         Assert.Contains("Click=\"OnJumpToConsent\"", xaml, StringComparison.Ordinal);
         Assert.Contains("ShowConsentPrompt", xaml, StringComparison.Ordinal);
         Assert.Contains("public void RevealConsent()", codeBehind, StringComparison.Ordinal);
-        Assert.Contains("AccountPanel.JumpToConsentRequested", mainWindow, StringComparison.Ordinal);
-        Assert.Contains("AccountPanel.RevealConsent()", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("accountPanel.JumpToConsentRequested", mainWindow, StringComparison.Ordinal);
+        Assert.Contains("accountPanel.RevealConsent()", mainWindow, StringComparison.Ordinal);
     }
 }

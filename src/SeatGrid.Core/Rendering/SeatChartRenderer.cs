@@ -7,7 +7,9 @@ using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using SkiaSharp;
+using SeatGrid.Core.Export;
 using SeatGrid.Core.Models;
+using TeachCraft.IO;
 
 namespace SeatGrid.Core.Rendering;
 
@@ -19,12 +21,18 @@ public static class SeatChartRenderer
     private static readonly Lazy<SKTypeface> BoldTypeface =
         new(() => SKFontManager.Default.MatchCharacter(null, SKFontStyle.Bold, null, '李') ?? RegularTypeface.Value);
 
-    public static void RenderPng(SeatChartDocument document, string path, double scale = 2.0)
+    /// <summary>
+    /// 导出座位表 PNG。渲染先在内存里做完，写盘走输出事务：
+    /// 目标位置要么是完整的旧图，要么是完整的新图，不会出现写了一半的 PNG。
+    /// </summary>
+    public static void RenderPng(
+        SeatChartDocument document,
+        string path,
+        double scale = 2.0,
+        OutputTransactionOptions? transactionOptions = null)
     {
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-        File.WriteAllBytes(path, RenderPngBytes(document, scale));
+        var bytes = RenderPngBytes(document, scale);
+        AtomicExport.Write(path, null, staged => File.WriteAllBytes(staged, bytes), transactionOptions);
     }
 
     public static byte[] RenderPngBytes(SeatChartDocument document, double scale)
@@ -67,7 +75,8 @@ public static class SeatChartRenderer
         CleanStalePreviews(directory);
 
         var path = Path.Combine(directory, $"seatgrid-{Guid.NewGuid():N}.png");
-        RenderPng(document, path, scale);
+        // 预览图是唯一文件名的临时产物，写坏了也只是关窗时被删掉，不需要输出事务。
+        File.WriteAllBytes(path, RenderPngBytes(document, scale));
         return path;
     }
 
@@ -91,7 +100,10 @@ public static class SeatChartRenderer
     /// 打印用 PDF：把座位表以高分辨率 PNG 铺进 A4，避免 PDF 后端把整个中文字体
     /// 内嵌进去（一张 80px 格子的座位表曾达到 23MB）。
     /// </summary>
-    public static void RenderPdf(SeatChartDocument document, string path)
+    public static void RenderPdf(
+        SeatChartDocument document,
+        string path,
+        OutputTransactionOptions? transactionOptions = null)
     {
         var metrics = Measure(document);
         var target = Math.Max(metrics.Width, metrics.Height);
@@ -101,19 +113,18 @@ public static class SeatChartRenderer
 
         QuestPDF.Settings.License = LicenseType.Community;
 
-        var directory = Path.GetDirectoryName(path);
-        if (!string.IsNullOrEmpty(directory)) Directory.CreateDirectory(directory);
-
-        Document.Create(container =>
-        {
-            container.Page(page =>
+        AtomicExport.Write(path, null, staged =>
+            Document.Create(container =>
             {
-                page.Size(landscape ? PageSizes.A4.Landscape() : PageSizes.A4);
-                page.Margin(10, Unit.Millimetre);
-                page.PageColor(Colors.White);
-                page.Content().Image(png).FitArea();
-            });
-        }).GeneratePdf(path);
+                container.Page(page =>
+                {
+                    page.Size(landscape ? PageSizes.A4.Landscape() : PageSizes.A4);
+                    page.Margin(10, Unit.Millimetre);
+                    page.PageColor(Colors.White);
+                    page.Content().Image(png).FitArea();
+                });
+            }).GeneratePdf(staged),
+            transactionOptions);
     }
 
     private static ChartMetrics Measure(SeatChartDocument document)

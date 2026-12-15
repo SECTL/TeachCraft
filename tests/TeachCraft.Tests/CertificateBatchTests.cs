@@ -3,6 +3,7 @@ using NPOI.HSSF.UserModel;
 using PdfSharp.Pdf.IO;
 using SkiaSharp;
 using TeachCraft.Core.Tools;
+using TeachCraft.IO;
 
 namespace TeachCraft.Tests;
 
@@ -267,7 +268,10 @@ public sealed class CertificateBatchTests : IDisposable
             reported.Add(value);
             if (value != cancelAt) return;
 
-            Assert.Single(Directory.GetFiles(_root, "*.certificate.tmp.pdf"));
+            // 渲染期间成品目录里只允许有暂存区：半截 PDF 在暂存区里，输出位置上什么都没有。
+            var staging = Assert.Single(Directory.GetDirectories(_root, OutputTransactionPaths.StagingPrefix + "*"));
+            Assert.True(File.Exists(Path.Combine(staging, OutputTransactionPaths.StageFolder, "cancelled.pdf")));
+            Assert.Empty(Directory.GetFiles(_root, "*.certificate.tmp.pdf"));
             if (createDestination)
             {
                 using var destination = new FileStream(output, FileMode.CreateNew);
@@ -287,6 +291,7 @@ public sealed class CertificateBatchTests : IDisposable
         else
             Assert.False(File.Exists(output));
         Assert.Empty(Directory.GetFiles(_root, "*.certificate.tmp.pdf"));
+        Assert.Empty(Directory.GetDirectories(_root, OutputTransactionPaths.StagingPrefix + "*"));
     }
 
     private sealed class InlineProgress(Action<int> report) : IProgress<int>

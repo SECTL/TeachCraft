@@ -114,12 +114,12 @@ public sealed class MainPanelSignInWiringTests
     }
 
     [Fact]
-    public void MainWindow_AccountPanelBindsToAccountViewModel()
+    public void SettingsPage_AccountPanelBindsToAccountViewModel()
     {
         // 面板若继承 MainWindow 的 MainViewModel，AccountText/CloudEnabled 等属性不存在，
         // 账号卡会整块空白（截图里"状态/账号"两行没有值）。显式绑定是硬约束。
-        var xaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Views", "MainWindow.axaml"));
-        var marker = "AccountPanelView x:Name=\"AccountPanel\"";
+        var xaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Views", "SettingsPageView.axaml"));
+        var marker = "AccountPanelView x:Name=\"AccountPanelHost\"";
         var index = xaml.IndexOf(marker, StringComparison.Ordinal);
         Assert.True(index >= 0, "找不到 AccountPanelView 声明");
         var declaration = xaml.Substring(index, Math.Min(400, xaml.Length - index));
