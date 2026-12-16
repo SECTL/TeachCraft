@@ -37,6 +37,7 @@ public sealed partial class ExportOptionsWindow : Window, INotifyPropertyChanged
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = viewModel;
 
         _viewModel.PropertyChanged += (_, args) =>

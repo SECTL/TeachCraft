@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using TeachCraft.Shared;
 
 namespace TeachCraft.Roster.App;
 
@@ -9,6 +10,7 @@ public partial class RosterTextWindow : Window
     public RosterTextWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         Opened += (_, _) => PasteBox.Focus();
     }
 

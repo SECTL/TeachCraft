@@ -59,6 +59,7 @@ public sealed class DeskStickerOptionsWindow : Window
         MinHeight = 620;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Paper;
+        WindowMotion.Attach(this);
         Opened += (_, _) => WindowFit.Clamp(this);
 
         _className = new TextBox { Classes = { "field" }, Text = title };
@@ -220,6 +221,7 @@ public sealed class DeskStickerOptionsWindow : Window
             var bitmap = new Bitmap(stream);
             (_preview.Source as IDisposable)?.Dispose();
             _preview.Source = bitmap;
+            PaperEntrance.RunSoftFade(_preview, fromOpacity: 0.72, responseSeconds: 0.13);
             _previewHint.IsVisible = false;
         }
         catch (OperationCanceledException)

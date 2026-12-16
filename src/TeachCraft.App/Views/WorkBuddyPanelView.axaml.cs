@@ -1,5 +1,7 @@
+using System;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 namespace TeachCraft.App.Views;
 
@@ -36,9 +38,12 @@ public partial class WorkBuddyPanelView : UserControl
     public event EventHandler? OpenHomeworkRequested;
     public event EventHandler? DismissLiveActivityRequested;
 
+    private DispatcherTimer? _copyFeedbackTimer;
+
     public WorkBuddyPanelView()
     {
         InitializeComponent();
+        DetachedFromVisualTree += (_, _) => ResetCopyFeedback();
     }
 
     private void OnClose(object? sender, RoutedEventArgs e) => CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -47,7 +52,30 @@ public partial class WorkBuddyPanelView : UserControl
     private void OnLaunchOnly(object? sender, RoutedEventArgs e) => LaunchOnlyRequested?.Invoke(this, EventArgs.Empty);
     private void OnOpenConfigFolder(object? sender, RoutedEventArgs e) => OpenConfigFolderRequested?.Invoke(this, EventArgs.Empty);
     private void OnRemove(object? sender, RoutedEventArgs e) => RemoveRequested?.Invoke(this, EventArgs.Empty);
-    private void OnCopySnippet(object? sender, RoutedEventArgs e) => CopySnippetRequested?.Invoke(this, EventArgs.Empty);
+    private void OnCopySnippet(object? sender, RoutedEventArgs e)
+    {
+        CopySnippetRequested?.Invoke(this, EventArgs.Empty);
+        if (TopLevel.GetTopLevel(this)?.Clipboard is null) return;
+
+        CopySnippetButton.Content = "已复制 ✓";
+        _copyFeedbackTimer ??= CreateCopyFeedbackTimer();
+        _copyFeedbackTimer.Stop();
+        _copyFeedbackTimer.Start();
+    }
+
+    private DispatcherTimer CreateCopyFeedbackTimer()
+    {
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1500) };
+        timer.Tick += (_, _) => ResetCopyFeedback();
+        return timer;
+    }
+
+    private void ResetCopyFeedback()
+    {
+        _copyFeedbackTimer?.Stop();
+        if (CopySnippetButton is not null)
+            CopySnippetButton.Content = "复制 MCP 配置片段";
+    }
     private void OnOpenHomework(object? sender, RoutedEventArgs e) => OpenHomeworkRequested?.Invoke(this, EventArgs.Empty);
     private void OnDismissLiveActivity(object? sender, RoutedEventArgs e) => DismissLiveActivityRequested?.Invoke(this, EventArgs.Empty);
 }

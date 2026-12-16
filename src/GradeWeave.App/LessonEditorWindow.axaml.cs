@@ -26,6 +26,7 @@ public partial class LessonEditorWindow : Window
     public LessonEditorWindow(WeaveProject project, string classId, int dayIndex, int period)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new LessonEditorViewModel(project, classId, dayIndex, period);
         DataContext = _viewModel;
         Opened += (_, _) => WindowFit.Clamp(this);

@@ -54,6 +54,7 @@ public sealed class SeatCanvasEditorWindow : Window
         ShowInTaskbar = false;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Paper;
+        WindowMotion.Attach(this);
         Opened += (_, _) => WindowFit.Clamp(this);
 
         Content = BuildContent();

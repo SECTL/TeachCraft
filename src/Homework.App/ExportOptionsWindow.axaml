@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Homework.App"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Name="Root"
         x:Class="Homework.App.ExportOptionsWindow"
         x:DataType="app:ExportOptionsViewModel"
@@ -23,6 +24,13 @@
         </Style>
         <Style Selector="ListBox.mode-list ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Window.allow-motion ListBox.mode-list ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.11" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="ListBox.mode-list ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource PinnedBrush}" />
@@ -117,39 +125,44 @@
                                     </StackPanel>
                                 </Border>
 
-                                <StackPanel Spacing="5" IsVisible="{Binding #Root.HasConflicts}">
-                                    <TextBlock Text="冲突（必须处理）" Classes="field-label"
-                                               Foreground="{StaticResource AccentDeepBrush}" />
-                                    <ItemsControl ItemsSource="{Binding Conflicts}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding}" FontSize="10.5" LineHeight="16"
-                                                           Foreground="{StaticResource AccentDeepBrush}"
-                                                           TextWrapping="Wrap" Margin="0,0,0,3" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
+                                <shared:PaperSectionReveal IsExpanded="{Binding #Root.HasConflicts}" ResponseSeconds="0.16">
+                                    <StackPanel Spacing="5">
+                                        <TextBlock Text="冲突（必须处理）" Classes="field-label"
+                                                   Foreground="{StaticResource AccentDeepBrush}" />
+                                        <ItemsControl ItemsSource="{Binding Conflicts}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" FontSize="10.5" LineHeight="16"
+                                                               Foreground="{StaticResource AccentDeepBrush}"
+                                                               TextWrapping="Wrap" Margin="0,0,0,3" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
 
-                                <StackPanel Spacing="5" IsVisible="{Binding #Root.HasWarnings}">
-                                    <TextBlock Text="提示" Classes="field-label" />
-                                    <ItemsControl ItemsSource="{Binding Warnings}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <TextBlock Text="{Binding}" Classes="helper"
-                                                           Margin="0,0,0,3" />
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </StackPanel>
+                                <shared:PaperSectionReveal IsExpanded="{Binding #Root.HasWarnings}" ResponseSeconds="0.16">
+                                    <StackPanel Spacing="5">
+                                        <TextBlock Text="提示" Classes="field-label" />
+                                        <ItemsControl ItemsSource="{Binding Warnings}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <TextBlock Text="{Binding}" Classes="helper"
+                                                               Margin="0,0,0,3" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
 
-                                <Border IsVisible="{Binding #Root.HasDialogError}"
-                                        Background="{StaticResource AccentWashBrush}"
-                                        BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
-                                        CornerRadius="6" Padding="10,8">
-                                    <TextBlock Text="{Binding #Root.DialogError}" FontSize="10.5"
-                                               TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
-                                </Border>
+                                <shared:PaperSectionReveal IsExpanded="{Binding #Root.HasDialogError}" ResponseSeconds="0.16">
+                                    <Border Background="{StaticResource AccentWashBrush}"
+                                            BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                                            CornerRadius="6" Padding="10,8">
+                                        <TextBlock Text="{Binding #Root.DialogError}" FontSize="10.5"
+                                                   TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
+                                    </Border>
+                                </shared:PaperSectionReveal>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -187,19 +200,21 @@
                     <TextBlock Grid.Row="2" Text="{Binding #Root.ModeExplanation}"
                                Classes="helper" Margin="0,0,0,10" />
 
-                    <StackPanel Grid.Row="3" Spacing="5" Margin="0,0,0,10"
-                                IsVisible="{Binding #Root.HasDiagnostics}">
-                        <TextBlock Text="冲突与提示（前 6 条）" Classes="field-label" />
-                        <ItemsControl ItemsSource="{Binding #Root.DiagnosticLines}">
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <TextBlock Text="{Binding}" FontSize="10.5" LineHeight="16"
-                                               Foreground="{StaticResource InkSoftBrush}"
-                                               TextWrapping="Wrap" Margin="0,0,0,2" />
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </StackPanel>
+                    <shared:PaperSectionReveal Grid.Row="3" Margin="0,0,0,10"
+                                               IsExpanded="{Binding #Root.HasDiagnostics}" ResponseSeconds="0.16">
+                        <StackPanel Spacing="5">
+                            <TextBlock Text="冲突与提示（前 6 条）" Classes="field-label" />
+                            <ItemsControl ItemsSource="{Binding #Root.DiagnosticLines}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <TextBlock Text="{Binding}" FontSize="10.5" LineHeight="16"
+                                                   Foreground="{StaticResource InkSoftBrush}"
+                                                   TextWrapping="Wrap" Margin="0,0,0,2" />
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </shared:PaperSectionReveal>
 
                     <ScrollViewer Grid.Row="4" VerticalScrollBarVisibility="Auto"
                                   IsVisible="{Binding #Root.HasTreeSketch}">

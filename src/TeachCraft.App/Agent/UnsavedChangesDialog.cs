@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using TeachCraft.Shared;
 
 namespace TeachCraft.App.Agent;
 
@@ -40,6 +41,7 @@ internal static class UnsavedChangesDialog
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Paper,
         };
+        WindowMotion.Attach(dialog);
 
         var saveBtn = new Button
         {

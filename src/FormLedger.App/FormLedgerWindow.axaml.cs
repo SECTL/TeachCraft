@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
@@ -92,6 +93,7 @@ public partial class FormLedgerWindow : Window
     private readonly FormLedgerViewModel _viewModel;
     private readonly IRosterLibraryStore? _library;
     private DispatcherTimer? _previewTimer;
+    private bool _pendingPreviewSoftFade;
 
     public FormLedgerWindow()
         : this(new FormLedgerViewModel())
@@ -103,8 +105,10 @@ public partial class FormLedgerWindow : Window
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _library = _viewModel.Library;
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = _viewModel;
 
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.PreviewInvalidated += OnPreviewInvalidated;
         if (_library is not null) _library.Changed += OnLibraryChanged;
         Opened += (_, _) =>
@@ -115,10 +119,20 @@ public partial class FormLedgerWindow : Window
         };
         Closed += (_, _) =>
         {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PreviewInvalidated -= OnPreviewInvalidated;
             if (_library is not null) _library.Changed -= OnLibraryChanged;
             _previewTimer?.Stop();
         };
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (IsLoaded && e.PropertyName is nameof(FormLedgerViewModel.SelectedTemplate)
+            or nameof(FormLedgerViewModel.PreviewPageIndex))
+        {
+            _pendingPreviewSoftFade = true;
+        }
     }
 
     public FormLedgerViewModel ViewModel => _viewModel;
@@ -166,7 +180,11 @@ public partial class FormLedgerWindow : Window
     private async void OnPreviewTimerTick(object? sender, EventArgs e)
     {
         _previewTimer?.Stop();
+        var fade = _pendingPreviewSoftFade;
+        _pendingPreviewSoftFade = false;
         await _viewModel.RenderPreviewAsync();
+        if (fade && IsLoaded && _viewModel.HasPreview)
+            PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: 0.88, responseSeconds: 0.13);
     }
 
     private void RequestPreview() => OnPreviewInvalidated();

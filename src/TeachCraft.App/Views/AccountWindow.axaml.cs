@@ -3,6 +3,7 @@ using System.Threading.Tasks;
 using Avalonia.Controls;
 using TeachCraft.App.Cloud;
 using TeachCraft.App.ViewModels;
+using TeachCraft.Shared;
 
 namespace TeachCraft.App.Views;
 
@@ -20,6 +21,7 @@ public partial class AccountWindow : Window
     public AccountWindow(AccountViewModel viewModel)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = viewModel;
 
         Panel.CloseRequested += (_, _) => Close();

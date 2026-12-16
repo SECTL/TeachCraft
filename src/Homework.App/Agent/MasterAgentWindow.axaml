@@ -197,7 +197,7 @@
     </Window.Resources>
 
     <Window.Styles>
-        <Style Selector="Border.work-tool-card">
+        <Style Selector="Window.allow-motion Border.work-tool-card">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.16" />
@@ -208,6 +208,8 @@
         <Style Selector="Path.work-chevron">
             <Setter Property="RenderTransform" Value="rotate(0deg)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Path.work-chevron">
             <Setter Property="Transitions">
                 <Transitions>
                     <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.22" Easing="CubicEaseOut" />
@@ -237,6 +239,53 @@
             <Setter Property="Background" Value="#FBF0EA" />
             <Setter Property="BorderBrush" Value="#E5AF97" />
             <Setter Property="Foreground" Value="#8F3F2E" />
+        </Style>
+        <Style Selector="Button.ai-primary">
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Background" Value="#1C1B18" />
+            <Setter Property="BorderBrush" Value="#1C1B18" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="#FAF9F5" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.ai-primary /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#1C1B18" />
+            <Setter Property="BorderBrush" Value="#1C1B18" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.ai-primary /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.15" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Button.ai-primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#D97757" />
+            <Setter Property="BorderBrush" Value="#C46141" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+        </Style>
+        <Style Selector="Button.ai-primary:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#B95738" />
+            <Setter Property="BorderBrush" Value="#A34A36" />
+            <Setter Property="Foreground" Value="#FFFFFF" />
+        </Style>
+        <Style Selector="Button.ai-primary:disabled">
+            <Setter Property="Foreground" Value="#9B9486" />
+            <Setter Property="Cursor" Value="Arrow" />
+        </Style>
+        <Style Selector="Button.ai-primary:disabled /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#EDEAE1" />
+            <Setter Property="BorderBrush" Value="#DFDBD0" />
+            <Setter Property="Foreground" Value="#9B9486" />
         </Style>
     </Window.Styles>
 

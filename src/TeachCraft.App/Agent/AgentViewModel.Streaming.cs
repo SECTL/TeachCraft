@@ -93,6 +93,7 @@ public sealed partial class AgentViewModel
         var activeProfile = hub.ActiveProfile;
         var baseSession = session;
         var startStamp = _now();
+        var startClearVersion = GetSessionClearVersion(baseSession.Id);
 
         _turnSubagentItemsRemaining = MaxSubagentItemsPerTurn;
         var totalToolCalls = 0;
@@ -278,7 +279,7 @@ public sealed partial class AgentViewModel
                 {
                     var failure = result.Error ?? "模型没有返回内容。";
                     await FinalizeStreamingTurnAsync(
-                        generationId, baseSession, userTurn, assistantRow, failure,
+                        generationId, baseSession, startClearVersion, userTurn, assistantRow, failure,
                         collectedActions, collectedPending,
                         overallWatch.ElapsedMilliseconds, isError: true, statusText: failure).ConfigureAwait(false);
                     return;
@@ -372,7 +373,7 @@ public sealed partial class AgentViewModel
                     {
                         var budgetNotice = $"单轮工具调用次数达到上限（最多 {MaxTotalToolCallsPerTurn} 次），已停止继续调用工具。";
                         await FinalizeStreamingTurnAsync(
-                            generationId, baseSession, userTurn, assistantRow, budgetNotice,
+                            generationId, baseSession, startClearVersion, userTurn, assistantRow, budgetNotice,
                             collectedActions, collectedPending,
                             overallWatch.ElapsedMilliseconds, isError: false, statusText: budgetNotice).ConfigureAwait(false);
                         return;
@@ -475,7 +476,7 @@ public sealed partial class AgentViewModel
                     ? $"已生成 {collectedPending.Count} 项待确认建议 · {settings.Model}"
                     : $"已由模型回答 · {settings.Model}";
                 await FinalizeStreamingTurnAsync(
-                    generationId, baseSession, userTurn, assistantRow, finalText,
+                    generationId, baseSession, startClearVersion, userTurn, assistantRow, finalText,
                     collectedActions, collectedPending,
                     overallWatch.ElapsedMilliseconds, isError: false,
                     statusText: finishStatus).ConfigureAwait(false);
@@ -484,7 +485,7 @@ public sealed partial class AgentViewModel
 
             const string limitReply = "已完成多轮工具调用；如需继续处理，请再发一条指令。";
             await FinalizeStreamingTurnAsync(
-                generationId, baseSession, userTurn, assistantRow, limitReply,
+                generationId, baseSession, startClearVersion, userTurn, assistantRow, limitReply,
                 collectedActions, collectedPending,
                 overallWatch.ElapsedMilliseconds, isError: false,
                 statusText: $"已由模型回答 · {settings.Model}").ConfigureAwait(false);
@@ -495,7 +496,7 @@ public sealed partial class AgentViewModel
                 ? "已停止生成回复。"
                 : partialText.TrimEnd() + "\n\n（已停止生成）";
             await FinalizeStreamingTurnAsync(
-                generationId, baseSession, userTurn, assistantRow, cancelledText,
+                generationId, baseSession, startClearVersion, userTurn, assistantRow, cancelledText,
                 collectedActions, collectedPending,
                 overallWatch.ElapsedMilliseconds, isError: false,
                 statusText: "已停止生成").ConfigureAwait(false);
@@ -521,6 +522,7 @@ public sealed partial class AgentViewModel
     private async Task FinalizeStreamingTurnAsync(
         long generationId,
         AgentSession baseSession,
+        long startClearVersion,
         AgentTurn userTurn,
         AgentTurnRowViewModel assistantRow,
         string finalText,
@@ -532,6 +534,13 @@ public sealed partial class AgentViewModel
     {
         await RunOnUiAsync(() =>
         {
+            var currentSession = _workspace.Sessions.FirstOrDefault(s => s.Id == baseSession.Id);
+            if (currentSession is null || GetSessionClearVersion(baseSession.Id) != startClearVersion)
+            {
+                // 会话已在生成中途被删除或清空：绝不把取消后的僵尸消息回写进工作区，也不覆盖用户刚执行的操作状态。
+                return;
+            }
+
             var finishStamp = _now();
             assistantRow.Finish(
                 finalText,
@@ -541,7 +550,6 @@ public sealed partial class AgentViewModel
                 pendingActions.Count > 0 ? pendingActions : null);
 
             var original = _workspace;
-            var currentSession = _workspace.Sessions.FirstOrDefault(s => s.Id == baseSession.Id) ?? baseSession;
             var assistantTurn = new AgentTurn(
                 AgentTurnRole.Assistant,
                 finalText,

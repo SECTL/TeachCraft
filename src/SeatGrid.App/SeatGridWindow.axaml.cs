@@ -49,6 +49,7 @@ public partial class SeatGridWindow : Window
 
     private DragMode _dragMode;
     private SeatCellViewModel? _dragSource;   // Seat 模式：被拖的学生卡
+    private Button? _dragSourceButton;       // Seat 模式：被拖的源按钮（拖拽期间压暗）
     private int _dragRow;                     // Row 模式：源排（0 基）
     private int _dragGroup;                   // Column 模式：源组（0 基）
     private int _dragColumn;                  // Column 模式：源列（0 基组内列）
@@ -87,6 +88,7 @@ public partial class SeatGridWindow : Window
     public SeatGridWindow(SeatGridViewModel viewModel, ISeatGridCloudBridge? cloudBridge = null)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = viewModel;
         _cloud = cloudBridge;
         viewModel.AttachCloud(cloudBridge);
@@ -99,7 +101,11 @@ public partial class SeatGridWindow : Window
             _lastDocumentRevision = revision;
         }
         viewModel.AutoSyncDocumentSaved += OnAutoSyncDocumentSaved;
-        Closed += (_, _) => viewModel.AutoSyncDocumentSaved -= OnAutoSyncDocumentSaved;
+        Closed += (_, _) =>
+        {
+            viewModel.AutoSyncDocumentSaved -= OnAutoSyncDocumentSaved;
+            StopGhostFly();
+        };
 
         // 名单库只订阅本进程事件（不轮询、不联网）；关窗时断开，名单与座位都不受影响。
         viewModel.AttachRosterLibrary(RosterLibrary.Current);
@@ -626,6 +632,7 @@ public partial class SeatGridWindow : Window
             case SeatCellViewModel seat when !seat.IsEmpty:
                 _dragMode = DragMode.Seat;
                 _dragSource = seat;
+                _dragSourceButton = button;
                 break;
             case RowViewModel row when button.Classes.Contains("line-handle"):
                 _dragMode = DragMode.Row;
@@ -762,6 +769,8 @@ public partial class SeatGridWindow : Window
         if (_dragMode != DragMode.Seat) return; // 行列拖拽不显示浮层，靠高亮目标线反馈
 
         var source = _dragSource!;
+        if (_dragSourceButton is not null)
+            _dragSourceButton.Opacity = 0.42;
         var ghostWidth = _dragSourceSize.Width > 1 ? _dragSourceSize.Width : 92;
         var ghostHeight = _dragSourceSize.Height > 1 ? _dragSourceSize.Height : 56;
         _dragGhost = new Border
@@ -985,11 +994,12 @@ public partial class SeatGridWindow : Window
             () => ViewModel.MoveSeatStudent(source, target.Value.Seat));
     }
 
-    /// <summary>启动幽灵飞行：速度越快时长越短（快甩 120ms，慢放 200ms）。</summary>
+    /// <summary>启动幽灵飞行：速度越快时长越短（快甩 120ms，慢放 200ms）；减弱动效下 0ms 直接落位。</summary>
     private void BeginGhostFly(Point targetCenter, double speed, Action commit)
     {
-        if (_dragGhost is null)
+        if (MotionPreference.ReduceMotion || _dragGhost is null)
         {
+            EndDragVisuals();
             commit();
             return;
         }
@@ -1006,6 +1016,7 @@ public partial class SeatGridWindow : Window
             _flyClock = Stopwatch.StartNew();
         }
 
+        _flyClock!.Restart();
         _flyLastTime = 0;
         _flyTimer.Start();
     }
@@ -1015,6 +1026,12 @@ public partial class SeatGridWindow : Window
         if (_dragGhost is null)
         {
             StopGhostFly();
+            return;
+        }
+
+        if (MotionPreference.ReduceMotion)
+        {
+            FinalizeGhostFly();
             return;
         }
 
@@ -1029,6 +1046,14 @@ public partial class SeatGridWindow : Window
         _flyCurrent = new Point(_flyCurrent.X + step.X, _flyCurrent.Y + step.Y);
         Canvas.SetLeft(_dragGhost, _flyCurrent.X);
         Canvas.SetTop(_dragGhost, _flyCurrent.Y);
+
+        if (_dragGhost.RenderTransform is ScaleTransform ghostScale)
+        {
+            var ratio = Math.Clamp(elapsed.TotalSeconds / Math.Max(0.05, _flyDuration.TotalSeconds), 0, 1);
+            var settle = 1.04 - 0.04 * (1 - Math.Pow(1 - ratio, 3));
+            ghostScale.ScaleX = settle;
+            ghostScale.ScaleY = settle;
+        }
 
         if (Math.Sqrt(remaining.X * remaining.X + remaining.Y * remaining.Y) > 0.7 &&
             elapsed < _flyDuration) return;
@@ -1054,6 +1079,11 @@ public partial class SeatGridWindow : Window
     /// <summary>结束拖拽跟踪（高亮与拖拽字段），幽灵与飞行动画保留给落点提交。</summary>
     private void EndDragTracking()
     {
+        if (_dragSourceButton is not null)
+        {
+            _dragSourceButton.Opacity = 1.0;
+            _dragSourceButton = null;
+        }
         _dropTarget?.SetDropTarget(false);
         _dropTarget = null;
         ClearLineHighlight();

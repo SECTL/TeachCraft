@@ -15,9 +15,7 @@ public sealed partial class AgentViewModel
             return;
         }
 
-        var tags = inlineTags
-            .Concat(AgentMemoryEntry.NormalizeTags(SplitTagText(NewMemoryTagsText)))
-            .ToArray();
+        var tags = AgentMemoryEntry.NormalizeTags(inlineTags.Concat(SplitTagText(NewMemoryTagsText)));
 
         var now = _now();
         var entry = AgentMemoryEntry.Create(content, tags, NewMemoryPinned, now);
@@ -68,6 +66,15 @@ public sealed partial class AgentViewModel
             return;
 
         SetStatus("记忆已更新");
+    }
+
+    /// <summary>编辑记忆时按 Esc 取消改动，还原为已落盘的原文。</summary>
+    public void RevertMemoryEdit(AgentMemoryRowViewModel row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        var memory = _workspace.Memories.FirstOrDefault(item => item.Id == row.Id);
+        if (memory is null) return;
+        row.Content = memory.Content;
     }
 
     public void RemoveMemory(AgentMemoryRowViewModel row)

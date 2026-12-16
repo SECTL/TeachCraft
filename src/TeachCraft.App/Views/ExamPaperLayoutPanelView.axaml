@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TeachCraft.App.ViewModels"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:Class="TeachCraft.App.Views.ExamPaperLayoutPanelView"
              x:DataType="vm:ToolItemViewModel">
     <Grid RowDefinitions="Auto,*,Auto" ColumnDefinitions="420,*"
@@ -71,13 +72,17 @@
                     <TextBlock Text="{Binding PlainNote}" Classes="helper" />
                 </Border>
 
-                <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsBusy}">
-                    <TextBlock Text="正在排版…" FontSize="10.5" Foreground="{StaticResource MutedBrush}" />
-                    <Button Classes="link" Content="取消" Click="OnCancelTool"
-                            IsVisible="{Binding !CancelRequested}" AutomationProperties.Name="取消试卷排版" />
-                </StackPanel>
-                <TextBlock Text="{Binding ResultText}" IsVisible="{Binding HasResult}" FontSize="10.5"
-                           LineHeight="17" TextWrapping="Wrap" Foreground="{Binding ResultBrush}" />
+                <shared:PaperSectionReveal IsExpanded="{Binding IsBusy}" ResponseSeconds="0.16" SlideOffset="4">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="正在排版…" FontSize="10.5" Foreground="{StaticResource MutedBrush}" />
+                        <Button Classes="link" Content="取消" Click="OnCancelTool"
+                                IsVisible="{Binding !CancelRequested}" AutomationProperties.Name="取消试卷排版" />
+                    </StackPanel>
+                </shared:PaperSectionReveal>
+                <shared:PaperSectionReveal IsExpanded="{Binding HasResult}" ResponseSeconds="0.17" SlideOffset="4">
+                    <TextBlock Text="{Binding ResultText}" FontSize="10.5"
+                               LineHeight="17" TextWrapping="Wrap" Foreground="{Binding ResultBrush}" />
+                </shared:PaperSectionReveal>
             </StackPanel>
         </ScrollViewer>
 
@@ -98,7 +103,7 @@
                 <Border Grid.Row="1" Background="{StaticResource CardBrush}"
                         BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
                     <Panel>
-                        <Image IsVisible="{Binding HasExamPaperPreview}"
+                        <Image x:Name="PreviewImage" IsVisible="{Binding HasExamPaperPreview}"
                                Source="{Binding ExamPaperPreviewImage}" Stretch="Uniform"
                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                AutomationProperties.Name="试卷排版预览" />

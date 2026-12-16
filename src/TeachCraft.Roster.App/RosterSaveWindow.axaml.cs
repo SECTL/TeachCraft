@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using TeachCraft.Shared;
 
 namespace TeachCraft.Roster.App;
 
@@ -16,6 +17,7 @@ public partial class RosterSaveWindow : Window
         IRosterLibraryStore? store = null)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new RosterSaveViewModel(entries, appLabel, defaultName, defaultClassName, store);
         DataContext = _viewModel;
     }

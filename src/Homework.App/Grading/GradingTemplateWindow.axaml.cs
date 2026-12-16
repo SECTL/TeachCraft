@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
@@ -12,6 +13,8 @@ namespace Homework.App.Grading;
 /// </summary>
 public sealed partial class GradingTemplateWindow : Window
 {
+    private bool _wasTypeStage;
+
     public GradingTemplateWindow()
         : this(new GradingTemplateViewModel(new NoopGradingTemplateStore()))
     {
@@ -21,12 +24,30 @@ public sealed partial class GradingTemplateWindow : Window
     {
         ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = ViewModel;
+        _wasTypeStage = ViewModel.IsTypeStage;
+        ViewModel.PropertyChanged += OnViewModelPropertyChanged;
+        Closed += (_, _) => ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Opened += (_, _) =>
         {
             WindowFit.Clamp(this);
             ViewModel.LoadTemplates();
         };
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is not (nameof(GradingTemplateViewModel.IsTypeStage) or nameof(GradingTemplateViewModel.IsConfigStage)))
+            return;
+
+        var isType = ViewModel.IsTypeStage;
+        if (isType == _wasTypeStage) return;
+        _wasTypeStage = isType;
+        if (!IsLoaded) return;
+
+        PaperEntrance.CancelCascade(isType ? ConfigStageHost : TypeStageHost);
+        PaperEntrance.RunStaggeredCascade(isType ? TypeStageHost : ConfigStageHost, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 12);
     }
 
     public GradingTemplateViewModel ViewModel { get; }

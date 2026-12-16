@@ -48,6 +48,7 @@ public sealed class ColorSwatchButton : Button
         // 外侧 hover 描边环，避免白底色块在白卡上看不清边界
         _ring = new Border
         {
+            Classes = { "swatch-ring" },
             CornerRadius = new CornerRadius(6),
             BorderBrush = Brushes.Transparent,
             BorderThickness = new Thickness(1.5),

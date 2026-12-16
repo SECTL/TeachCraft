@@ -13,6 +13,7 @@ using Avalonia.VisualTree;
 using System.Linq;
 using TeachCraft.App.ViewModels;
 using TeachCraft.Core.Tools;
+using TeachCraft.Shared;
 using SkiaSharp;
 
 namespace TeachCraft.App.Views;
@@ -128,6 +129,7 @@ public partial class CertificateBatchPanelView : UserControl
             if (!IsCurrent(tool, cancellation)) return;
             using var stream = new MemoryStream(result.Preview.Png);
             tool.CertificatePreviewImage = new Bitmap(stream);
+            PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: 0.72, responseSeconds: 0.13);
             tool.CertificatePreviewCaption = record.Name;
             tool.Certificate?.ConfirmTemplatePreviewContent(templateRevision, result.ContentHash);
             tool.FinishCertificatePreview();

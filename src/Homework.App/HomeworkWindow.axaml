@@ -43,6 +43,8 @@
             <Setter Property="Padding" Value="16,14" />
             <Setter Property="Margin" Value="0,0,0,10" />
             <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.batch-card">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.14" />
@@ -64,6 +66,8 @@
             <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="Padding" Value="12,8" />
             <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.page-row">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.1" />
@@ -83,6 +87,8 @@
             <Setter Property="BorderThickness" Value="0,0,0,1" />
             <Setter Property="Padding" Value="12,7" />
             <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.student-row">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.1" />
@@ -319,6 +325,14 @@
             <Setter Property="BorderBrush" Value="#1C1B18" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.ai-primary /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.15" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.15" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="Button.ai-primary:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="#D97757" />
@@ -884,7 +898,7 @@
                                 <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto"
                                               HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel>
-                                        <ItemsControl ItemsSource="{Binding VisiblePages}">
+                                        <ItemsControl x:Name="VisiblePagesItems" ItemsSource="{Binding VisiblePages}">
                                             <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="app:PageItemViewModel">
                                                 <Border Classes="page-row" Classes.selected="{Binding IsSelected}"
@@ -1077,13 +1091,13 @@
                                                             Content="明细" FontSize="10.5" Padding="4,1"
                                                             AutomationProperties.Name="展开或收起批改明细" />
                                                 </Grid>
-                                                <Border Background="{StaticResource PaperBrush}"
-                                                        BorderBrush="{StaticResource LineBrush}"
-                                                        BorderThickness="1" CornerRadius="6" Padding="5,4"
-                                                        IsVisible="{Binding IsLiveLogExpanded}">
-                                                    <ScrollViewer x:Name="GradingLiveLog" MaxHeight="72"
-                                                                  VerticalScrollBarVisibility="Auto"
-                                                                  HorizontalScrollBarVisibility="Disabled">
+                                                <controls:WorkDetailsReveal IsExpanded="{Binding IsLiveLogExpanded}" Duration="0:0:0.18">
+                                                    <Border Background="{StaticResource PaperBrush}"
+                                                            BorderBrush="{StaticResource LineBrush}"
+                                                            BorderThickness="1" CornerRadius="6" Padding="5,4">
+                                                        <ScrollViewer x:Name="GradingLiveLog" MaxHeight="72"
+                                                                      VerticalScrollBarVisibility="Auto"
+                                                                      HorizontalScrollBarVisibility="Disabled">
                                                         <ItemsControl ItemsSource="{Binding LiveGradingEntries}">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="app:GradingLiveEntry">
@@ -1140,7 +1154,8 @@
                                                             </ItemsControl.ItemTemplate>
                                                         </ItemsControl>
                                                     </ScrollViewer>
-                                                </Border>
+                                                    </Border>
+                                                </controls:WorkDetailsReveal>
                                             </StackPanel>
                                         </Border>
 
@@ -1571,7 +1586,7 @@
                                                 </StackPanel>
                                             </Border>
                                             <!-- 画布右上角实时处理透镜胶囊：当前选中的页正由 WorkBuddy 子代理分析时常驻提醒 -->
-                                            <Border ZIndex="10" IsVisible="{Binding IsSelectedPageExternalAgentActive}"
+                                            <Border x:Name="ExternalAgentPill" ZIndex="10" IsVisible="{Binding IsSelectedPageExternalAgentActive}"
                                                     HorizontalAlignment="Right" VerticalAlignment="Top"
                                                     Margin="0,12,12,0"
                                                     Background="#F5FFF6EE"
@@ -1586,7 +1601,7 @@
                                                 </StackPanel>
                                             </Border>
                                             <!-- 框选操作条 -->
-                                            <Border ZIndex="10" IsVisible="{Binding IsSelectingFillInRegion}"
+                                            <Border x:Name="FillInRegionBar" ZIndex="10" IsVisible="{Binding IsSelectingFillInRegion}"
                                                     HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                                     Background="{StaticResource CardBrush}"
                                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
@@ -1604,7 +1619,7 @@
                                                 </StackPanel>
                                             </Border>
                                             <!-- 匹配区域框选操作条：应用写回批次级区域，取消丢弃草稿。 -->
-                                            <Border ZIndex="10" IsVisible="{Binding IsSelectingMatchRegion}"
+                                            <Border x:Name="MatchRegionBar" ZIndex="10" IsVisible="{Binding IsSelectingMatchRegion}"
                                                     HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                                     Background="{StaticResource CardBrush}"
                                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
@@ -1617,7 +1632,7 @@
                                                 </StackPanel>
                                             </Border>
                                             <!-- 人工批改判定条：点选题目区域后弹出，五值判定 + 可选分值；全程不联网。 -->
-                                            <Border ZIndex="12" IsVisible="{Binding HasPendingManualQuestion}"
+                                            <Border x:Name="ManualVerdictBar" ZIndex="12" IsVisible="{Binding HasPendingManualQuestion}"
                                                     HorizontalAlignment="Center" VerticalAlignment="Bottom"
                                                     Margin="0,0,0,12" MaxWidth="680"
                                                     Classes="chart-card" Padding="12,10">
@@ -1784,7 +1799,7 @@
                                     <Grid Grid.Row="4">
                                         <ScrollViewer VerticalScrollBarVisibility="Auto"
                                                       HorizontalScrollBarVisibility="Disabled" Margin="0,0,18,0">
-                                            <ItemsControl ItemsSource="{Binding Students}">
+                                            <ItemsControl x:Name="StudentsItems" ItemsSource="{Binding Students}">
                                                 <ItemsControl.ItemTemplate>
                                                     <DataTemplate x:DataType="app:StudentRowViewModel">
                                                         <Border Classes="student-row" Tapped="OnMatchStudent">
@@ -2571,8 +2586,11 @@
 
         <!-- ==================== 忙碌遮罩（覆盖整窗；批改期间由 ShowBusyOverlay 让位给进程横幅） ==================== -->
         <Border IsVisible="{Binding Workspace.ShowBusyOverlay, FallbackValue=false}" Classes="busy-overlay" ZIndex="100">
-            <Border Classes="busy-card" Width="360" HorizontalAlignment="Center"
+            <Border Classes="busy-card" Classes.busy-in="{Binding Workspace.ShowBusyOverlay, FallbackValue=false}" Width="360" HorizontalAlignment="Center"
                     VerticalAlignment="Center">
+                <Border.RenderTransform>
+                    <ScaleTransform ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
                 <StackPanel Spacing="14">
                     <!-- BusyText 的 setter 在 VM 里是私有的；进度百分比由代码直接写这个 TextBlock。 -->
                     <TextBlock x:Name="BusyMessageText" Text="{Binding BusyText}"

@@ -50,7 +50,6 @@ public partial class CommandPaletteOverlay : UserControl
         {
             if (!visible) return;
             Dispatcher.UIThread.Post(() => QueryBox.Focus(), DispatcherPriority.Input);
-            PlayEnter();
         }));
     }
 
@@ -94,22 +93,6 @@ public partial class CommandPaletteOverlay : UserControl
                 .FirstOrDefault(b => b.Classes.Contains("palette-row") && ReferenceEquals(b.Tag, row));
             border?.BringIntoView();
         }, DispatcherPriority.Render);
-    }
-
-    /// <summary>进场只做一次 140ms 淡入：面板是高频工具，不该有位移与缩放的排场。</summary>
-    private void PlayEnter()
-    {
-        var card = PaletteCard;
-        if (card is null) return;
-
-        if (MotionPreference.ReduceMotion)
-        {
-            card.Opacity = 1;
-            return;
-        }
-
-        card.Opacity = 0;
-        Dispatcher.UIThread.Post(() => card.Opacity = 1, DispatcherPriority.Render);
     }
 
     private void OnOverlayKeyDown(object? sender, KeyEventArgs e)

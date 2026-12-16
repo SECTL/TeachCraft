@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:GradeWeave.App"
         xmlns:models="using:GradeWeave.Core.Models"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="GradeWeave.App.AssignmentEditorWindow"
         x:DataType="app:AssignmentEditorViewModel"
         Title="教师分工"
@@ -10,6 +11,14 @@
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource PaperBrush}">
     <Window.Styles>
+        <Style Selector="Window.allow-motion Button.segment /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="TextBox.cell">
             <Setter Property="Background" Value="#FCFBF7" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
@@ -131,7 +140,7 @@
         </Grid>
 
         <!-- 教师名单：先建名单，再分工。 -->
-        <Grid Grid.Row="2" IsVisible="{Binding IsRosterView}" RowDefinitions="Auto,Auto,*"
+        <Grid x:Name="RosterPerspectivePanel" Grid.Row="2" IsVisible="{Binding IsRosterView}" RowDefinitions="Auto,Auto,*"
               RowSpacing="10" Margin="18,10,18,8">
             <Border Grid.Row="0" Background="{StaticResource WashHoverBrush}" BorderBrush="#E3B7A4" BorderThickness="1"
                     CornerRadius="9" Padding="12,10">
@@ -171,7 +180,7 @@
                                 AutomationProperties.Name="添加教师到名单" />
                     </Grid>
 
-                    <Expander Header="批量添加教师（每行：姓名,学科）">
+                    <Expander Classes="paper-expander" Header="批量添加教师（每行：姓名,学科）">
                         <StackPanel Spacing="6" Margin="0,4,0,0">
                             <TextBox Text="{Binding BulkTeacherInput, Mode=TwoWay}"
                                      AcceptsReturn="True" Height="88" TextWrapping="NoWrap"
@@ -268,7 +277,7 @@
         </Grid>
 
         <!-- 班级视角：原有表格，一班一行。 -->
-        <Grid Grid.Row="2" IsVisible="{Binding IsClassView}" RowDefinitions="Auto,*"
+        <Grid x:Name="ClassPerspectivePanel" Grid.Row="2" IsVisible="{Binding IsClassView}" RowDefinitions="Auto,*"
               Margin="18,10,4,8">
             <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="6">
                 <Button Classes="ghost" Content="+ 添加班级" Command="{Binding AddClassCommand}"
@@ -379,7 +388,7 @@
         </Grid>
 
         <!-- 教师视角：左侧教师名录，右侧该教师的班级 × 学科勾选矩阵。 -->
-        <Grid Grid.Row="2" IsVisible="{Binding IsTeacherView}" ColumnDefinitions="252,*"
+        <Grid x:Name="TeacherPerspectivePanel" Grid.Row="2" IsVisible="{Binding IsTeacherView}" ColumnDefinitions="252,*"
               ColumnSpacing="12" Margin="18,10,18,8">
             <Border Classes="panel-card">
                 <Grid RowDefinitions="Auto,Auto,*">
@@ -578,7 +587,7 @@
         </Grid>
 
         <!-- 学科视角：左侧学科列表，右侧按班填教师，支持批量填入。 -->
-        <Grid Grid.Row="2" IsVisible="{Binding IsSubjectView}" ColumnDefinitions="252,*"
+        <Grid x:Name="SubjectPerspectivePanel" Grid.Row="2" IsVisible="{Binding IsSubjectView}" ColumnDefinitions="252,*"
               ColumnSpacing="12" Margin="18,10,18,8">
             <Border Classes="panel-card">
                 <Grid RowDefinitions="Auto,*">
@@ -661,7 +670,7 @@
                     </Border>
 
                     <Grid Grid.Row="2" ColumnDefinitions="*,232" ColumnSpacing="10">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto"
+                        <ScrollViewer x:Name="SubjectRowsScroll" VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled">
                             <ItemsControl x:Name="SubjectRowsList" ItemsSource="{Binding SubjectClassRows}"
                                           Margin="0,0,14,0">
@@ -746,7 +755,7 @@
         </Grid>
 
         <!-- 分工体检：总体进度、待补分工与教师负载。 -->
-        <Grid Grid.Row="2" IsVisible="{Binding IsOverviewView}" RowDefinitions="Auto,*"
+        <Grid x:Name="OverviewPerspectivePanel" Grid.Row="2" IsVisible="{Binding IsOverviewView}" RowDefinitions="Auto,*"
               RowSpacing="10" Margin="18,10,18,8">
             <Grid Grid.Row="0" ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
                 <Border Classes="metric-card">

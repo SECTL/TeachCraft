@@ -14,12 +14,21 @@ public sealed partial class AgentViewModel
         }
     }
 
+    private readonly Dictionary<Guid, long> _sessionClearVersions = new();
+
+    private long GetSessionClearVersion(Guid sessionId) =>
+        _sessionClearVersions.TryGetValue(sessionId, out var version) ? version : 0;
+
+    private void BumpSessionClearVersion(Guid sessionId) =>
+        _sessionClearVersions[sessionId] = GetSessionClearVersion(sessionId) + 1;
+
     /// <summary>切换当前会话；若流式响应尚未结束，先优雅停止当前生成避免串台。</summary>
     public void SelectSession(AgentSessionRowViewModel row)
     {
         ArgumentNullException.ThrowIfNull(row);
         if (_syncing || row.Id == _selectedSession?.Id) return;
 
+        CancelRenameSession();
         if (IsBusy) CancelGeneration();
 
         var session = _workspace.Sessions.FirstOrDefault(s => s.Id == row.Id);
@@ -40,6 +49,7 @@ public sealed partial class AgentViewModel
 
     public void NewSession()
     {
+        CancelRenameSession();
         if (IsBusy) CancelGeneration();
         var session = CreateSession();
         var next = _workspace with
@@ -65,6 +75,8 @@ public sealed partial class AgentViewModel
             return;
         }
 
+        if (_workspace.ActiveSessionId == row.Id)
+            CancelRenameSession();
         if (IsBusy && _workspace.ActiveSessionId == row.Id)
             CancelGeneration();
 
@@ -113,6 +125,7 @@ public sealed partial class AgentViewModel
         var target = _workspace.Sessions.FirstOrDefault(s => s.Id == row.Id);
         if (target is null) return;
 
+        CancelRenameSession();
         if (IsBusy) CancelGeneration();
 
         var now = _now();
@@ -140,6 +153,8 @@ public sealed partial class AgentViewModel
             return;
         }
 
+        if (_workspace.ActiveSessionId == row.Id)
+            CancelRenameSession();
         if (IsBusy && _workspace.ActiveSessionId == row.Id)
             CancelGeneration();
 
@@ -215,6 +230,8 @@ public sealed partial class AgentViewModel
         var session = _workspace.ActiveSession;
         if (session is null) return;
 
+        CancelRenameSession();
+        BumpSessionClearVersion(session.Id);
         if (IsBusy) CancelGeneration();
 
         var pinnedIds = _workspace.PinnedMemories.Select(m => m.Id).ToArray();
@@ -309,6 +326,8 @@ public sealed partial class AgentViewModel
         OnPropertyChanged(nameof(SessionCount));
         OnPropertyChanged(nameof(ArchivedCount));
         OnPropertyChanged(nameof(HasArchivedSessions));
+        OnPropertyChanged(nameof(ShowArchivedSection));
+        OnPropertyChanged(nameof(ShowSessionNoMatch));
         OnPropertyChanged(nameof(SessionCountText));
         OnPropertyChanged(nameof(ArchivedCountText));
         OnPropertyChanged(nameof(ShowSessionFilter));

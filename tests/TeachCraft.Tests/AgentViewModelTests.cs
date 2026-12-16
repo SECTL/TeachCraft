@@ -997,6 +997,94 @@ public sealed class AgentViewModelTests
         Assert.False(draft.IsDirty);
     }
 
+    [Fact]
+    public void ComposerModeHintText_MatchesCtrlEnterShortcut_AndQuickCommandExamplesFollowModelState()
+    {
+        var vm = NewVm(
+            settings: new InMemoryAgentModelSettingsStore(),
+            secrets: new InMemoryAgentSecretStore(),
+            client: new FakeModelClient());
+
+        Assert.Contains("Ctrl+Enter 发送 / Enter 换行", vm.ComposerModeHintText);
+        Assert.Equal("记住 周三下午不排公开课", vm.HomeQuickCommands[0].DisplayExample);
+
+        Assert.True(vm.SaveModelSettings(Enabled(), "sk-synthetic-1234", false, out _));
+
+        Assert.Contains("Ctrl+Enter 发送 / Enter 换行", vm.ComposerModeHintText);
+        Assert.Equal("让 AI 提取标签并生成写入建议", vm.HomeQuickCommands[0].DisplayExample);
+    }
+
+    [Fact]
+    public void SessionSearch_TracksNoMatchAndFilteredArchivedVisibility()
+    {
+        var vm = NewVm();
+        vm.Input = "/记住 物理实验分组";
+        vm.Send();
+        vm.ArchiveSession(vm.Sessions[0]);
+
+        Assert.True(vm.HasArchivedSessions);
+        Assert.True(vm.ShowArchivedSection);
+        Assert.False(vm.ShowSessionNoMatch);
+
+        vm.SessionSearch = "完全不存在的关键字XYZ";
+        Assert.Empty(vm.Sessions);
+        Assert.Empty(vm.ArchivedSessions);
+        Assert.True(vm.ShowSessionNoMatch);
+        Assert.False(vm.ShowArchivedSection);
+
+        vm.ClearSessionSearch();
+        Assert.False(vm.ShowSessionNoMatch);
+        Assert.True(vm.ShowArchivedSection);
+    }
+
+    [Fact]
+    public void SessionTransitions_CancelActiveRenameDraft()
+    {
+        var vm = NewVm();
+        vm.Input = "/记住 一";
+        vm.Send();
+        var first = vm.Sessions[0];
+        vm.NewSession();
+        vm.Input = "/记住 二";
+        vm.Send();
+
+        vm.BeginRenameSession();
+        vm.RenameDraft = "未提交标题";
+        Assert.True(vm.IsRenamingSession);
+
+        vm.SelectSession(vm.Sessions.First(s => s.Id == first.Id));
+        Assert.False(vm.IsRenamingSession);
+        Assert.Equal(string.Empty, vm.RenameDraft);
+
+        vm.BeginRenameSession();
+        vm.RenameDraft = "另一个草稿";
+        vm.ClearActiveSession();
+        Assert.False(vm.IsRenamingSession);
+        Assert.Equal(string.Empty, vm.RenameDraft);
+
+        vm.BeginRenameSession();
+        vm.RenameDraft = "草稿三";
+        vm.NewSession();
+        Assert.False(vm.IsRenamingSession);
+        Assert.Equal(string.Empty, vm.RenameDraft);
+    }
+
+    [Fact]
+    public void RevertMemoryEdit_RestoresPersistedContent_AndAddMemoryDeduplicatesTags()
+    {
+        var vm = NewVm();
+        vm.NewMemoryText = "周五收齐周记 #班务 #教研";
+        vm.NewMemoryTagsText = "班务, 检查";
+        vm.AddMemory();
+
+        var row = Assert.Single(vm.Memories);
+        Assert.Equal(["班务", "教研", "检查"], row.Tags);
+
+        row.Content = "误改的内容";
+        vm.RevertMemoryEdit(row);
+        Assert.Equal("周五收齐周记", row.Content);
+    }
+
     private sealed class ControllableWorkspaceStore : IAgentWorkspaceStore
     {
         private AgentWorkspace _saved = AgentWorkspace.Empty;

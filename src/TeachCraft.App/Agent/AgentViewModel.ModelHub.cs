@@ -128,6 +128,7 @@ public sealed partial class AgentViewModel
         ModelSettingsError = hubLoaded.Error ?? legacyLoaded.Error ?? _profileSecretStore.LastError ?? _secretStore.LastError;
 
         RebuildSessionModelOptions();
+        RefreshQuickCommands();
         OnPropertyChanged(nameof(ModelHub));
         OnPropertyChanged(nameof(ModelSettings));
         OnPropertyChanged(nameof(HasApiKey));

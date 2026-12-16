@@ -35,6 +35,31 @@
         <Style Selector="Button.choice:disabled">
             <Setter Property="Opacity" Value="0.62" />
         </Style>
+        <Style Selector="Window.allow-motion Button.choice /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.choice-accent">
+            <Setter Property="Opacity" Value="0" />
+            <Setter Property="RenderTransform" Value="scaleY(0.35)" />
+            <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.choice-accent">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.14" Easing="CubicEaseOut" />
+                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.16" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Border.choice-accent.active">
+            <Setter Property="Opacity" Value="1" />
+            <Setter Property="RenderTransform" Value="scaleY(1)" />
+        </Style>
     </Window.Styles>
 
     <Grid RowDefinitions="Auto,Auto,*,Auto">
@@ -74,7 +99,8 @@
                                 <Grid ColumnDefinitions="4,*,Auto" ColumnSpacing="9">
                                     <Border Width="4" Height="30" CornerRadius="2"
                                             Background="{StaticResource AccentBrush}"
-                                            VerticalAlignment="Center" IsVisible="{Binding IsSelected}" />
+                                            VerticalAlignment="Center"
+                                            Classes="choice-accent" Classes.active="{Binding IsSelected}" />
                                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold"
                                                    Foreground="{StaticResource InkBrush}" />

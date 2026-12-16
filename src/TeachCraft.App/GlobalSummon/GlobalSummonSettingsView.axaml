@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TeachCraft.App.GlobalSummon"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:DataType="vm:GlobalSummonSettingsViewModel"
              x:Class="TeachCraft.App.GlobalSummon.GlobalSummonSettingsView">
     <UserControl.Styles>
@@ -73,10 +74,13 @@
                             AutomationProperties.Name="关闭全局唤起" />
                 </StackPanel>
 
-                <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="12"
-                           TextWrapping="Wrap" VerticalAlignment="Center"
-                           IsVisible="{Binding ShowSeparateStatusText}"
-                           Classes="status" Classes.error="{Binding StatusIsError}" />
+                <shared:PaperSectionReveal Grid.Column="1" VerticalAlignment="Center"
+                                           IsExpanded="{Binding ShowSeparateStatusText}"
+                                           ResponseSeconds="0.16" SlideOffset="3">
+                    <TextBlock Text="{Binding StatusText}" FontSize="12"
+                               TextWrapping="Wrap" VerticalAlignment="Center"
+                               Classes="status" Classes.error="{Binding StatusIsError}" />
+                </shared:PaperSectionReveal>
             </Grid>
 
             <Border Height="1" Background="{StaticResource LineBrush}" />

@@ -5,8 +5,6 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
-using Avalonia.Animation;
-using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
@@ -60,10 +58,12 @@ public partial class MainWindow : Window
     private IAppWindowCoordinator? _commandPaletteCoordinator; // 应用级窗口协调器（App 层注入，两层入口共用）
     private GlobalSummonController? _globalSummonController;    // 全局唤起控制器（App 层注入）
     private GlobalSummonSettingsViewModel? _globalSummonSettings; // 设置中心「常规与唤起」的内容
+    private MainViewModel? _motionHookedVm;
     private Vector _workbenchOffset;                            // 进设置页前工作台的滚动位置
     public MainWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         SearchBox.KeyDown += OnSearchKeyDown;
         CertificatePanel.TemplatePickRequested += (_, _) => _ = PickCertificateRoleAsync(template: true);
         CertificatePanel.RosterPickRequested += (_, _) => _ = PickCertificateRoleAsync(template: false);
@@ -157,6 +157,10 @@ public partial class MainWindow : Window
         // 走查通道不受影响：焦点归还只是把键盘焦点挪回搜索框，无副作用。
         DataContextChanged += (_, _) =>
         {
+            if (_motionHookedVm is not null) _motionHookedVm.PropertyChanged -= OnMotionVmPropertyChanged;
+            _motionHookedVm = DataContextAsMainViewModel;
+            if (_motionHookedVm is not null) _motionHookedVm.PropertyChanged += OnMotionVmPropertyChanged;
+
             if (_oobeHooked is not null) _oobeHooked.Closed -= OnOobeClosed;
             _oobeHooked = DataContextAsMainViewModel?.Oobe;
             _oobeHooked?.Closed += OnOobeClosed;
@@ -170,6 +174,24 @@ public partial class MainWindow : Window
 
             ResetCommandPalette();
         };
+
+        Closed += (_, _) =>
+        {
+            if (_motionHookedVm is not null) _motionHookedVm.PropertyChanged -= OnMotionVmPropertyChanged;
+            _motionHookedVm = null;
+            StopPanelAnimation();
+            _revealScrollTimer?.Stop();
+        };
+    }
+
+    private void OnMotionVmPropertyChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MainViewModel.IsUpdateAvailable)
+            && _motionHookedVm is { IsUpdateAvailable: true }
+            && IsLoaded)
+        {
+            PaperEntrance.RunPopIn(UpdateBadgeBar, fromScale: 0.97, fromX: 8, fromY: 0, responseSeconds: 0.15);
+        }
     }
 
     protected override void OnSizeChanged(SizeChangedEventArgs e)
@@ -181,11 +203,15 @@ public partial class MainWindow : Window
         PanelHost.Width = _panelWidth;
         if (PanelHost.RenderTransform is not TranslateTransform transform) return;
         if (!ViewModel.IsPanelOpen)
+        {
             transform.X = _panelWidth;
+            _panelSpring.Snap(_panelWidth);
+        }
         else if (_panelTargetX > 0.5)
         {
             _panelTargetX = _panelWidth;
             transform.X = _panelWidth;
+            _panelSpring.Snap(_panelWidth);
         }
     }
 
@@ -287,10 +313,13 @@ public partial class MainWindow : Window
         ViewModel.IsPrivacyPopoverOpen = false;
 
         // 第一次进设置页时记住工作台位置，离开时原样还原。
-        if (!ViewModel.Settings.IsOpen) _workbenchOffset = MainScroll.Offset;
+        var wasSettingsOpen = ViewModel.Settings.IsOpen;
+        if (!wasSettingsOpen) _workbenchOffset = MainScroll.Offset;
 
         var changed = ViewModel.OpenSettings(section);
         if (changed) SettingsPage.ContentOffset = new Vector(0, 0);
+        if (!wasSettingsOpen)
+            SettingsPage.PlayOpenCascade();
 
         // 安全页补一次可用性探测：只读本机能力，不弹系统验证框。
         if (section == SettingsSection.SecurityPrivacy)
@@ -309,6 +338,8 @@ public partial class MainWindow : Window
     {
         if (!ViewModel.Settings.IsOpen) return;
         ViewModel.CloseSettings();
+        PaperEntrance.RunStaggeredCascade(MainSidebarStack, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        PaperEntrance.RunStaggeredCascade(WorkbenchContentStack, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 12);
 
         var offset = _workbenchOffset;
         Dispatcher.UIThread.Post(() => MainScroll.Offset = offset, DispatcherPriority.Loaded);
@@ -567,6 +598,7 @@ public partial class MainWindow : Window
             if (!wasOpen)
             {
                 transform.X = PanelWidth;
+                _panelSpring.Snap(PanelWidth);
                 PanelHost.Opacity = 0;
                 Backdrop.Opacity = 0;
             }
@@ -594,12 +626,12 @@ public partial class MainWindow : Window
         return _panelTcs.Task;
     }
 
-    // 单一进度模型：只改 TranslateTransform.X 与 Opacity，开关共用一条指数曲线。
-    // 旧实现把关闭动画的 0% 关键帧写死成 X=0、Opacity=1，面板滑到一半再按 Esc 会先弹回全开位。
+    // 临界阻尼弹簧模型：只改 TranslateTransform.X 与 Opacity，中途折返保留实时速度。
     private const double StandardPanelWidth = 452;
     private double _panelWidth = StandardPanelWidth;
     private double PanelWidth => _panelWidth;
     private double _panelTargetX = StandardPanelWidth;
+    private PaperSpring1D _panelSpring = new(StandardPanelWidth);
     private double _panelLastTime;
     private DispatcherTimer? _panelTimer;
     private Stopwatch? _panelClock;
@@ -609,30 +641,15 @@ public partial class MainWindow : Window
     {
         _panelTargetX = targetX;
 
-        // 系统开了「减弱动效」：不做横移，打开改为 120ms 纯 Opacity 淡入（X 直接落位），
-        // 关闭保持当前位置淡出。依旧可打断，每次都从当前透明度续接。
-        if (TeachCraft.Shared.MotionPreference.ReduceMotion)
+        if (MotionPreference.ReduceMotion)
         {
-            var opening = targetX < PanelWidth - 0.5;
-            if (opening && PanelHost.RenderTransform is TranslateTransform snapTransform)
-                snapTransform.X = targetX;
-
-            _reducedFadeActive = true;
-            _reducedFadeClosing = !opening;
-            _reducedFadeFrom = PanelHost.Opacity;
-            _reducedFadeTarget = opening ? 1 : 0;
-
-            if (_panelTimer is null)
-            {
-                _panelTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
-                _panelTimer.Tick += OnPanelTick;
-                _panelClock = Stopwatch.StartNew();
-            }
-
-            _reducedFadeStart = _panelClock!.Elapsed.TotalSeconds;
-            _panelTimer.Start();
+            SnapPanelToTarget(targetX);
             return;
         }
+
+        if (PanelHost.RenderTransform is TranslateTransform currentTransform)
+            _panelSpring.Value = currentTransform.X;
+        _panelSpring.Target = targetX;
 
         if (_panelTimer is null)
         {
@@ -650,27 +667,18 @@ public partial class MainWindow : Window
 
     private void StopPanelAnimation() => _panelTimer?.Stop();
 
-    private bool _reducedFadeActive;
-    private bool _reducedFadeClosing;
-    private double _reducedFadeStart;
-    private double _reducedFadeFrom;
-    private double _reducedFadeTarget;
-
-    private void OnReducedPanelFadeTick()
+    private void SnapPanelToTarget(double targetX)
     {
-        var progress = Math.Clamp((_panelClock!.Elapsed.TotalSeconds - _reducedFadeStart) / 0.12, 0, 1);
-        var opacity = _reducedFadeFrom + (_reducedFadeTarget - _reducedFadeFrom) * progress;
+        StopPanelAnimation();
+        _panelSpring.Snap(targetX);
+        var opening = targetX < PanelWidth - 0.5;
+        if (PanelHost.RenderTransform is TranslateTransform transform)
+            transform.X = targetX;
+        var opacity = opening ? 1d : 0d;
         PanelHost.Opacity = opacity;
         Backdrop.Opacity = opacity;
 
-        if (progress < 1) return;
-
-        StopPanelAnimation();
-        _reducedFadeActive = false;
-        PanelHost.Opacity = _reducedFadeTarget;
-        Backdrop.Opacity = _reducedFadeTarget;
-
-        if (!_reducedFadeClosing) return; // 停在打开态
+        if (opening) return;
 
         ViewModel.ClosePanels();
         PanelHost.IsVisible = false;
@@ -682,9 +690,9 @@ public partial class MainWindow : Window
 
     private void OnPanelTick(object? sender, EventArgs e)
     {
-        if (_reducedFadeActive)
+        if (MotionPreference.ReduceMotion)
         {
-            OnReducedPanelFadeTick();
+            SnapPanelToTarget(_panelTargetX);
             return;
         }
 
@@ -695,24 +703,23 @@ public partial class MainWindow : Window
         }
 
         var now = _panelClock!.Elapsed.TotalSeconds;
-        var dt = Math.Clamp(now - _panelLastTime, 0.001, 0.05);
+        var dt = Math.Clamp(now - _panelLastTime, 1.0 / 120.0, 1.0 / 24.0);
         _panelLastTime = now;
 
-        // 指数趋近（约等于临界阻尼，response ≈ 0.09s）：每帧按比例靠近目标。
-        // 目标随时可改，运动始终从当前屏幕位置续接，不会出现「砖墙」。
-        var k = 1 - Math.Exp(-dt / 0.09);
-        transform.X += (_panelTargetX - transform.X) * k;
+        var response = _panelTargetX < 0.5 ? 0.19 : 0.16;
+        var settled = _panelSpring.Step(dt, response, 0.5, 4.0);
+        transform.X = _panelSpring.Value;
 
-        var progress = Math.Clamp(1 - transform.X / PanelWidth, 0, 1);
+        var progress = PanelWidth > 1 ? Math.Clamp(1 - transform.X / PanelWidth, 0, 1) : 1;
         PanelHost.Opacity = progress;
         Backdrop.Opacity = progress;
 
-        if (Math.Abs(transform.X - _panelTargetX) > 0.7) return;
+        if (!settled) return;
 
         transform.X = _panelTargetX;
-        var settled = _panelTargetX <= 0.5 ? 1d : 0d;
-        PanelHost.Opacity = settled;
-        Backdrop.Opacity = settled;
+        var finalOpacity = _panelTargetX <= 0.5 ? 1d : 0d;
+        PanelHost.Opacity = finalOpacity;
+        Backdrop.Opacity = finalOpacity;
         StopPanelAnimation();
 
         if (_panelTargetX < PanelWidth) return; // 停在打开态，无需收尾
@@ -727,56 +734,54 @@ public partial class MainWindow : Window
 
     // ----------------------------- 导航 -----------------------------
 
+    private string _lastNavSection = "all";
+    private string _lastToolCategory = "all";
+
     /// <summary>点主侧栏的工作台入口：先退出设置页，再回到对应工作台页面。</summary>
     private void LeaveSettings()
     {
-        if (ViewModel.Settings.IsOpen) ViewModel.CloseSettings();
+        if (!ViewModel.Settings.IsOpen) return;
+        ViewModel.CloseSettings();
+        PaperEntrance.RunStaggeredCascade(MainSidebarStack, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        PaperEntrance.RunStaggeredCascade(WorkbenchContentStack, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 12);
     }
 
-    private void OnNavAll(object? sender, RoutedEventArgs e)
+    private void SwitchWorkbenchSection(string section)
     {
+        var leftSettings = ViewModel.Settings.IsOpen;
         LeaveSettings();
         ViewModel.IsPrivacyPopoverOpen = false;
-        ViewModel.SetSection("all");
+        var changed = !string.Equals(_lastNavSection, section, StringComparison.Ordinal);
+        _lastNavSection = section;
+        ViewModel.SetSection(section);
         MainScroll.Offset = new Vector(0, 0);
+        if (!leftSettings && changed && IsLoaded)
+            PaperEntrance.RunStaggeredCascade(WorkbenchContentStack, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 12);
     }
 
-    private void OnNavApps(object? sender, RoutedEventArgs e)
+    private void SwitchToolCategory(string category)
     {
-        LeaveSettings();
-        ViewModel.IsPrivacyPopoverOpen = false;
-        ViewModel.SetSection("apps");
-        MainScroll.Offset = new Vector(0, 0);
+        var changed = !string.Equals(_lastToolCategory, category, StringComparison.Ordinal);
+        _lastToolCategory = category;
+        ViewModel.SetToolCategory(category);
+        if (changed && IsLoaded)
+            PaperEntrance.RunStaggeredCascade(ToolGroupsHost, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 12);
     }
 
-    private void OnNavImage(object? sender, RoutedEventArgs e)
-    {
-        LeaveSettings();
-        ViewModel.IsPrivacyPopoverOpen = false;
-        ViewModel.SetSection("image");
-        MainScroll.Offset = new Vector(0, 0);
-    }
+    private void OnNavAll(object? sender, RoutedEventArgs e) => SwitchWorkbenchSection("all");
 
-    private void OnNavFile(object? sender, RoutedEventArgs e)
-    {
-        LeaveSettings();
-        ViewModel.IsPrivacyPopoverOpen = false;
-        ViewModel.SetSection("file");
-        MainScroll.Offset = new Vector(0, 0);
-    }
+    private void OnNavApps(object? sender, RoutedEventArgs e) => SwitchWorkbenchSection("apps");
 
-    private void OnNavTeach(object? sender, RoutedEventArgs e)
-    {
-        LeaveSettings();
-        ViewModel.IsPrivacyPopoverOpen = false;
-        ViewModel.SetSection("teach");
-        MainScroll.Offset = new Vector(0, 0);
-    }
+    private void OnNavImage(object? sender, RoutedEventArgs e) => SwitchWorkbenchSection("image");
 
-    private void OnToolTabAll(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("all");
-    private void OnToolTabImage(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("image");
-    private void OnToolTabFile(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("file");
-    private void OnToolTabTeach(object? sender, RoutedEventArgs e) => ViewModel.SetToolCategory("teach");
+    private void OnNavFile(object? sender, RoutedEventArgs e) => SwitchWorkbenchSection("file");
+
+    private void OnNavTeach(object? sender, RoutedEventArgs e) => SwitchWorkbenchSection("teach");
+
+    private void OnToolTabAll(object? sender, RoutedEventArgs e) => SwitchToolCategory("all");
+    private void OnToolTabImage(object? sender, RoutedEventArgs e) => SwitchToolCategory("image");
+    private void OnToolTabFile(object? sender, RoutedEventArgs e) => SwitchToolCategory("file");
+    private void OnToolTabTeach(object? sender, RoutedEventArgs e) => SwitchToolCategory("teach");
 
     private void OnClearSearchClick(object? sender, RoutedEventArgs e)
     {
@@ -790,6 +795,7 @@ public partial class MainWindow : Window
         // 两个浮层互斥：点开隐私说明时把命令面板收起来。
         if (_commandPalette is { IsOpen: true } palette) palette.Close();
         ViewModel.IsPrivacyPopoverOpen = true;
+        PaperEntrance.RunPopIn(PrivacyPopoverCard, fromScale: 0.96, fromX: 0, fromY: 6, responseSeconds: 0.14);
         ViewModel.SetStatus("正在查看 本机优先与联网说明");
     }
 
@@ -957,6 +963,13 @@ public partial class MainWindow : Window
     private void RevealScrollTo(Control? card)
     {
         if (card is null) return;
+        if (MotionPreference.ReduceMotion)
+        {
+            _revealScrollTimer?.Stop();
+            _pendingScrollCard = null;
+            ScrollIntoView(card);
+            return;
+        }
 
         // 复用同一个定时器：每次展开都 new 一个会让 Tick 委托与卡片一起挂在窗口上，
         // 反复展开几十次就积压几十个计时器，而且旧的那些还会按过期卡片乱滚。
@@ -1047,7 +1060,7 @@ public partial class MainWindow : Window
         target = Math.Clamp(target, 0, maxOffset);
         if (Math.Abs(target - offset) < 1) return;
 
-        MainScroll.Offset = new Vector(MainScroll.Offset.X, target);
+        PaperEntrance.SmoothScrollTo(MainScroll, new Vector(MainScroll.Offset.X, target), responseSeconds: 0.16);
     }
 
     // ----------------------------- 文件选择 -----------------------------

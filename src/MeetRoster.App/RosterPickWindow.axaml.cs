@@ -22,6 +22,7 @@ public partial class RosterPickWindow : Window
     public RosterPickWindow(RosterPickViewModel viewModel)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = viewModel;
         DataContext = viewModel;
         Opened += (_, _) =>

@@ -128,6 +128,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         IRosterLibraryStore? library = null)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = viewModel;
         DataContext = viewModel;
         // 走查注入 Noop，绝不读也不写真实归档；正常启动读写本机 batches 目录。
@@ -141,6 +142,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         if (_library is not null) _library.Changed += OnLibraryChanged;
         Closed += (_, _) =>
         {
+            StopZoomSpring();
             if (_library is not null) _library.Changed -= OnLibraryChanged;
         };
         _gradingSettingsStore = gradingSettingsStore
@@ -336,6 +338,30 @@ public partial class HomeworkWindow : Window, IScanImportSink
             Workspace?.ActiveLiveCanvasQuestion is { } active)
         {
             EnsureNormRectVisibleInPreview(active.Rect);
+            return;
+        }
+
+        if (!IsLoaded || Workspace is not { } wsLive) return;
+
+        if (e.PropertyName == nameof(BatchWorkspaceViewModel.IsSelectedPageExternalAgentActive)
+            && wsLive.IsSelectedPageExternalAgentActive)
+        {
+            PaperEntrance.RunPopIn(ExternalAgentPill, fromScale: 0.96, fromX: 0, fromY: -4, responseSeconds: 0.14);
+        }
+        else if (e.PropertyName == nameof(BatchWorkspaceViewModel.IsSelectingFillInRegion)
+            && wsLive.IsSelectingFillInRegion)
+        {
+            PaperEntrance.RunPopIn(FillInRegionBar, fromScale: 0.96, fromX: 0, fromY: 4, responseSeconds: 0.14);
+        }
+        else if (e.PropertyName == nameof(BatchWorkspaceViewModel.IsSelectingMatchRegion)
+            && wsLive.IsSelectingMatchRegion)
+        {
+            PaperEntrance.RunPopIn(MatchRegionBar, fromScale: 0.96, fromX: 0, fromY: 4, responseSeconds: 0.14);
+        }
+        else if (e.PropertyName == nameof(BatchWorkspaceViewModel.HasPendingManualQuestion)
+            && wsLive.HasPendingManualQuestion)
+        {
+            PaperEntrance.RunPopIn(ManualVerdictBar, fromScale: 0.96, fromX: 0, fromY: 4, responseSeconds: 0.14);
         }
     }
 
@@ -408,7 +434,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var maxY = Math.Max(0d, extent.Height - viewport.Height);
         var targetX = Math.Clamp(cx - viewport.Width * 0.5, 0d, maxX);
         var targetY = Math.Clamp(cy - viewport.Height * 0.5, 0d, maxY);
-        scroll.Offset = new Vector(targetX, targetY);
+        PaperEntrance.SmoothScrollTo(scroll, new Vector(targetX, targetY), responseSeconds: 0.16);
     }
 
     private void BringQuestionCardIntoView(string questionId)
@@ -595,27 +621,42 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnShowPending(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is { } ws) ws.ShowAllPages = false;
+        if (Workspace is not { } ws || !ws.ShowAllPages) return;
+        ws.ShowAllPages = false;
+        if (IsLoaded)
+            PaperEntrance.RunStaggeredCascade(VisiblePagesItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
     }
 
     private void OnShowAllPages(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is { } ws) ws.ShowAllPages = true;
+        if (Workspace is not { } ws || ws.ShowAllPages) return;
+        ws.ShowAllPages = true;
+        if (IsLoaded)
+            PaperEntrance.RunStaggeredCascade(VisiblePagesItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
     }
 
     private void OnShowUnmatched(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is { } ws) ws.ShowOnlyUnmatchedStudents = true;
+        if (Workspace is not { } ws || ws.ShowOnlyUnmatchedStudents) return;
+        ws.ShowOnlyUnmatchedStudents = true;
+        if (IsLoaded)
+            PaperEntrance.RunStaggeredCascade(StudentsItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
     }
 
     private void OnShowMatched(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is { } ws) ws.ShowOnlyMatchedStudents = true;
+        if (Workspace is not { } ws || ws.ShowOnlyMatchedStudents) return;
+        ws.ShowOnlyMatchedStudents = true;
+        if (IsLoaded)
+            PaperEntrance.RunStaggeredCascade(StudentsItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
     }
 
     private void OnShowAllStudents(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is { } ws) ws.ShowAllStudents = true;
+        if (Workspace is not { } ws || ws.ShowAllStudents) return;
+        ws.ShowAllStudents = true;
+        if (IsLoaded)
+            PaperEntrance.RunStaggeredCascade(StudentsItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
     }
 
     private void OnSelectPage(object? sender, RoutedEventArgs e)
@@ -719,14 +760,49 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnRedo(object? sender, RoutedEventArgs e) => Workspace?.Redo();
 
-    private void OnZoomIn(object? sender, RoutedEventArgs e) =>
-        ZoomKeepingCenter(() => Workspace?.ZoomIn());
+    private void OnZoomIn(object? sender, RoutedEventArgs e)
+    {
+        if (Workspace is not { } ws) return;
+        var basePercent = _zoomSpringRunning ? _zoomSpringTarget : ws.ZoomPercent;
+        ZoomKeepingCenter(ZoomMath.Step(basePercent, 1));
+    }
 
-    private void OnZoomOut(object? sender, RoutedEventArgs e) =>
-        ZoomKeepingCenter(() => Workspace?.ZoomOut());
+    private void OnZoomOut(object? sender, RoutedEventArgs e)
+    {
+        if (Workspace is not { } ws) return;
+        var basePercent = _zoomSpringRunning ? _zoomSpringTarget : ws.ZoomPercent;
+        ZoomKeepingCenter(ZoomMath.Step(basePercent, -1));
+    }
 
-    private void OnZoomFit(object? sender, RoutedEventArgs e) =>
-        ZoomKeepingCenter(() => Workspace?.ZoomToFit());
+    private void OnZoomFit(object? sender, RoutedEventArgs e)
+    {
+        if (Workspace is not { } ws) return;
+        var target = ZoomMath.Fit(ws.PreviewPixelWidth, ws.PreviewPixelHeight,
+            ws.PreviewViewportWidth, ws.PreviewViewportHeight);
+        ZoomKeepingCenter(target);
+    }
+
+    private void ZoomKeepingCenter(double targetPercent)
+    {
+        if (Workspace is not { } ws) return;
+        targetPercent = ZoomMath.Clamp(targetPercent);
+        if (MotionPreference.ReduceMotion
+            || PreviewScroll is not { } scroll
+            || scroll.Extent.Width <= 0 || scroll.Extent.Height <= 0
+            || scroll.Viewport.Width <= 0 || scroll.Viewport.Height <= 0)
+        {
+            ZoomKeepingCenter(() => ws.SetZoomPercent(targetPercent));
+            return;
+        }
+
+        var extent = scroll.Extent;
+        var viewport = scroll.Viewport;
+        var relativeX = (scroll.Offset.X + viewport.Width / 2) / extent.Width;
+        var relativeY = (scroll.Offset.Y + viewport.Height / 2) / extent.Height;
+        StartZoomSpring(ws, scroll, targetPercent,
+            new Point(viewport.Width / 2, viewport.Height / 2),
+            relativeX, relativeY, viewport);
+    }
 
     /// <summary>
     /// 缩放前后保持视口中心对应的图像位置不变，避免放大时图像从左上角往右下膨胀。

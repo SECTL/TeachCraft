@@ -48,14 +48,38 @@
             <Setter Property="Padding" Value="20" />
         </Style>
 
-        <!-- 忙碌遮罩卡片：进入时从 0.96 轻微放大淡入（0.22s，克制动效）。
-             动画只在未开启系统「减弱动效」时挂载（窗口 ctor 加 allow-motion 类）。 -->
+        <!-- 忙碌遮罩卡片：进入时从 0.96 轻微放大淡入（0.20s，克制动效）。
+             动画只在未开启系统「减弱动效」时挂载（窗口 ctor 经 WindowMotion 维护 allow-motion 类）。 -->
+        <Style Selector="Window.allow-motion Border.busy-overlay[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="0:0:0.14" Easing="CubicEaseOut" FillMode="Forward">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="0" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
+        <Style Selector="Window.allow-motion :is(Control).busy-scrim[IsVisible=True]">
+            <Style.Animations>
+                <Animation Duration="0:0:0.14" Easing="CubicEaseOut" FillMode="Forward">
+                    <KeyFrame Cue="0%">
+                        <Setter Property="Opacity" Value="0" />
+                    </KeyFrame>
+                    <KeyFrame Cue="100%">
+                        <Setter Property="Opacity" Value="1" />
+                    </KeyFrame>
+                </Animation>
+            </Style.Animations>
+        </Style>
         <Style Selector="Border.busy-in">
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
         </Style>
         <Style Selector="Window.allow-motion Border.busy-in">
             <Style.Animations>
-                <Animation Duration="0:0:0.22" Easing="CubicEaseOut" FillMode="Forward">
+                <Animation Duration="0:0:0.20" Easing="CubicEaseOut" FillMode="Forward">
                     <KeyFrame Cue="0%">
                         <Setter Property="Opacity" Value="0" />
                         <Setter Property="ScaleTransform.ScaleX" Value="0.96" />
@@ -121,7 +145,7 @@
             <Setter Property="LetterSpacing" Value="0.8" />
         </Style>
 
-        <!-- 按钮系统：Apple 式物理按压反馈（80ms scale(0.97) 快速响应，零延迟） -->
+        <!-- 按钮系统：Apple 式物理按压反馈（80ms scale(0.97) 快速响应，受 Window.allow-motion 门控） -->
         <Style Selector="Button">
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Padding" Value="15,8" />
@@ -130,6 +154,8 @@
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Button">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.12" />
@@ -139,13 +165,15 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button:pressed">
+        <Style Selector="Window.allow-motion Button:pressed">
             <Setter Property="RenderTransform" Value="scale(0.97)" />
         </Style>
 
-        <!-- 返回按钮：带有向左微移的方向指示动画 (Directional Feedback) -->
+        <!-- 返回按钮：带有向左微移的方向指示动画 (Directional Feedback，受 Window.allow-motion 门控) -->
         <Style Selector="Button.back-btn">
             <Setter Property="RenderTransform" Value="none" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.back-btn">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.12" />
@@ -154,10 +182,10 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Button.back-btn:pointerover">
+        <Style Selector="Window.allow-motion Button.back-btn:pointerover">
             <Setter Property="RenderTransform" Value="translate(-2.5px, 0px)" />
         </Style>
-        <Style Selector="Button.back-btn:pressed">
+        <Style Selector="Window.allow-motion Button.back-btn:pressed">
             <Setter Property="RenderTransform" Value="translate(-3.5px, 0px) scale(0.97)" />
         </Style>
 
@@ -232,6 +260,13 @@
             <Setter Property="Padding" Value="12,8" />
             <Setter Property="FontSize" Value="12" />
             <Setter Property="Opacity" Value="0.78" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.nav.nav-action">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.14" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="Button.nav.nav-action:pointerover">
             <Setter Property="Opacity" Value="1.0" />
@@ -321,6 +356,8 @@
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.clickable">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
@@ -333,7 +370,7 @@
             <Setter Property="BorderBrush" Value="#CFC8B6" />
             <Setter Property="Background" Value="#FEFCF7" />
         </Style>
-        <Style Selector="Border.card.clickable:pressed">
+        <Style Selector="Window.allow-motion Border.card.clickable:pressed">
             <Setter Property="RenderTransform" Value="scale(0.992)" />
         </Style>
 
@@ -356,7 +393,8 @@
         </Style>
 
         <!-- 学生排名行：整行可悬停、可点击，具备按下反馈 -->
-        <Style Selector="Border.rank-row">
+        <Style Selector="Border.rank-row" />
+        <Style Selector="Window.allow-motion Border.rank-row">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.1" />
@@ -370,10 +408,10 @@
             <Setter Property="Background" Value="#F2EEE2" />
         </Style>
 
-        <!-- 页面视图切换进场动效：当 IsVisible 变为 True 时，执行细腻的淡入 -->
-        <Style Selector=":is(Control).view-transition[IsVisible=True]">
+        <!-- 页面视图切换进场动效：当 IsVisible 变为 True 时，执行细腻的淡入（受 Window.allow-motion 门控） -->
+        <Style Selector="Window.allow-motion :is(Control).view-transition[IsVisible=True]">
             <Style.Animations>
-                <Animation Duration="0:0:0.2" FillMode="Forward" Easing="CubicEaseOut">
+                <Animation Duration="0:0:0.18" FillMode="Forward" Easing="CubicEaseOut">
                     <KeyFrame Cue="0%">
                         <Setter Property="Opacity" Value="0" />
                     </KeyFrame>
@@ -384,8 +422,8 @@
             </Style.Animations>
         </Style>
 
-        <!-- 关键修复：让 Button 模板内部的 ContentPresenter 拥有真正的色彩平滑过渡 -->
-        <Style Selector="Button /template/ ContentPresenter#PART_ContentPresenter">
+        <!-- 关键修复：让 Button 模板内部的 ContentPresenter 拥有真正的色彩平滑过渡（受 Window.allow-motion 门控） -->
+        <Style Selector="Window.allow-motion Button /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.15" />
@@ -396,7 +434,8 @@
         </Style>
 
         <!-- 空状态拖拽虚线框过渡 -->
-        <Style Selector="Border.drop-box">
+        <Style Selector="Border.drop-box" />
+        <Style Selector="Window.allow-motion Border.drop-box">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.15" />
@@ -430,10 +469,12 @@
             <Setter Property="Padding" Value="10,0" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="FontWeight" Value="Normal" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.rank-seg-btn">
             <Setter Property="Transitions">
                 <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.15" />
-                    <BrushTransition Property="Foreground" Duration="0:0:0.15" />
+                    <BrushTransition Property="Background" Duration="0:0:0.14" />
+                    <BrushTransition Property="Foreground" Duration="0:0:0.14" />
                 </Transitions>
             </Setter>
         </Style>

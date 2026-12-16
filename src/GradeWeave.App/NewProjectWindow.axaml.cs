@@ -15,6 +15,7 @@ public partial class NewProjectWindow : Window
     public NewProjectWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = _viewModel;
         Opened += (_, _) => WindowFit.Clamp(this);
     }

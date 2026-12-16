@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
 using GradeStrip.App.ViewModels;
+using TeachCraft.Shared;
 
 namespace GradeStrip.App.Controls;
 
@@ -25,6 +26,9 @@ public sealed class CompareBar : Control
 
     public static readonly StyledProperty<IBrush?> AverageBrushProperty =
         AvaloniaProperty.Register<CompareBar, IBrush?>(nameof(AverageBrush));
+
+    public static readonly StyledProperty<bool> AnimateEntranceProperty =
+        AvaloniaProperty.Register<CompareBar, bool>(nameof(AnimateEntrance), defaultValue: true);
 
     public double Fill
     {
@@ -50,8 +54,15 @@ public sealed class CompareBar : Control
         set => SetValue(AverageBrushProperty, value);
     }
 
+    public bool AnimateEntrance
+    {
+        get => GetValue(AnimateEntranceProperty);
+        set => SetValue(AnimateEntranceProperty, value);
+    }
+
     private double _progress = 1.0;
     private Stopwatch? _stopwatch;
+    private DispatcherTimer? _timer;
     private bool _animating;
 
     static CompareBar()
@@ -65,45 +76,72 @@ public sealed class CompareBar : Control
         StartEntranceAnimation();
     }
 
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        SnapToFinal();
+        base.OnDetachedFromVisualTree(e);
+    }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == FillProperty || change.Property == AverageProperty)
-        {
             StartEntranceAnimation();
-        }
+        else if (change.Property == AnimateEntranceProperty && !change.GetNewValue<bool>())
+            SnapToFinal();
     }
 
     private void StartEntranceAnimation()
     {
-        _stopwatch = Stopwatch.StartNew();
+        if (!AnimateEntrance || MotionPreference.ReduceMotion || TopLevel.GetTopLevel(this) is null)
+        {
+            SnapToFinal();
+            return;
+        }
+
+        _stopwatch ??= Stopwatch.StartNew();
+        _stopwatch.Restart();
         _animating = true;
         _progress = 0;
-        Dispatcher.UIThread.Post(TickAnimation, DispatcherPriority.Render);
+
+        if (_timer is null)
+        {
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _timer.Tick += (_, _) => TickAnimation();
+        }
+        _timer.Start();
+    }
+
+    private void SnapToFinal()
+    {
+        _animating = false;
+        _timer?.Stop();
+        _stopwatch?.Stop();
+        if (_progress < 1.0)
+        {
+            _progress = 1.0;
+            InvalidateVisual();
+        }
     }
 
     private void TickAnimation()
     {
-        if (!_animating || _stopwatch is null) return;
+        if (!_animating || _stopwatch is null || MotionPreference.ReduceMotion || TopLevel.GetTopLevel(this) is null)
+        {
+            SnapToFinal();
+            return;
+        }
 
-        const double durationMs = 320;
+        const double durationMs = 200;
         var elapsed = _stopwatch.Elapsed.TotalMilliseconds;
         var t = Math.Clamp(elapsed / durationMs, 0, 1);
 
-        // Apple / Emil Kowalski 黄金缓动曲线 CubicEaseOut: 1 - (1 - t)^3
+        // CubicEaseOut: 1 - (1 - t)^3
         _progress = 1 - Math.Pow(1 - t, 3);
         InvalidateVisual();
 
-        if (t < 1)
-        {
-            Dispatcher.UIThread.Post(TickAnimation, DispatcherPriority.Render);
-        }
-        else
-        {
-            _progress = 1.0;
-            _animating = false;
-            _stopwatch.Stop();
-        }
+        if (t >= 1)
+            SnapToFinal();
     }
 
     public override void Render(DrawingContext context)

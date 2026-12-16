@@ -74,11 +74,6 @@
                 BorderThickness="1"
                 CornerRadius="10"
                 BoxShadow="0 18 48 0 #26141413">
-            <Border.Transitions>
-                <Transitions>
-                    <DoubleTransition Property="Opacity" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                </Transitions>
-            </Border.Transitions>
 
             <Grid RowDefinitions="Auto,*,Auto">
                 <!-- 查询框 -->

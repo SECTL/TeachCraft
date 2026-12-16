@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using Avalonia;
@@ -8,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using GradeStrip.App.ViewModels;
 using GradeStrip.Core.Comparison;
 using TeachCraft.Shared;
@@ -48,24 +50,65 @@ public partial class MainWindow : Window
 
         _isWalkthrough = IsWalkthroughCommandLine(commandLineArgs);
 
-        // 系统开了「减弱动效」：入场缩放与忙碌旋转不再挂载（样式挂在 Window.allow-motion 下），
-        // 旋转弧换成不确定进度条。探测失败按正常动效处理。
-        if (TeachCraft.Shared.MotionPreference.ReduceMotion)
+        WindowMotion.Attach(this);
+        SyncBusyIndicator();
+        MotionPreference.Changed += OnMotionPreferenceChanged;
+        DataContextChanged += (_, _) => HookOverlayMotion();
+        Closed += (_, _) =>
         {
-            Classes.Remove("allow-motion");
-            BusySpinner.IsVisible = false;
-            BusyIndeterminate.IsVisible = true;
-        }
-        else
-        {
-            Classes.Add("allow-motion");
-        }
+            MotionPreference.Changed -= OnMotionPreferenceChanged;
+            UnhookOverlayMotion();
+        };
 
         // 与其余窗口一致：打开后把窗口钳进屏幕工作区（此前是唯一引入 WindowFit 却从不调用的窗口）。
         Opened += (_, _) => WindowFit.Clamp(this);
 
         // Esc 关闭考试管理遮罩：走隧道阶段（handledEventsToo），按钮吞掉 KeyDown 也照样能收到。
         AddHandler(KeyDownEvent, OnWindowKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
+    }
+
+    private MainViewModel? _motionHookedVm;
+
+    private void OnMotionPreferenceChanged()
+    {
+        if (Dispatcher.UIThread.CheckAccess())
+            SyncBusyIndicator();
+        else
+            Dispatcher.UIThread.Post(SyncBusyIndicator, DispatcherPriority.Send);
+    }
+
+    private void SyncBusyIndicator()
+    {
+        var reduced = MotionPreference.ReduceMotion;
+        BusySpinner.IsVisible = !reduced;
+        BusyIndeterminate.IsVisible = reduced;
+    }
+
+    private void HookOverlayMotion()
+    {
+        UnhookOverlayMotion();
+        _motionHookedVm = DataContext as MainViewModel;
+        if (_motionHookedVm is not null)
+            _motionHookedVm.PropertyChanged += OnOverlayMotionPropertyChanged;
+    }
+
+    private void UnhookOverlayMotion()
+    {
+        if (_motionHookedVm is not null)
+        {
+            _motionHookedVm.PropertyChanged -= OnOverlayMotionPropertyChanged;
+            _motionHookedVm = null;
+        }
+    }
+
+    private void OnOverlayMotionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!IsLoaded || _motionHookedVm is null) return;
+
+        if (e.PropertyName == nameof(MainViewModel.IsExamManagerOpen) && _motionHookedVm.IsExamManagerOpen)
+            PaperEntrance.RunPopIn(ExamManagerCard, fromScale: 0.96, fromX: 0, fromY: 6, responseSeconds: 0.14);
+        else if (e.PropertyName == nameof(MainViewModel.IsRemoveConfirmOpen) && _motionHookedVm.IsRemoveConfirmOpen)
+            PaperEntrance.RunPopIn(RemoveConfirmCard, fromScale: 0.96, fromX: 0, fromY: 6, responseSeconds: 0.14);
     }
 
     /// <summary>

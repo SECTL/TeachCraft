@@ -6,6 +6,15 @@
              Focusable="True"
              KeyboardNavigation.TabNavigation="Cycle"
              Background="{StaticResource PaperBrush}">
+    <UserControl.Styles>
+        <Style Selector="Window.allow-motion Border.oobe-progress-fill">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Width" Duration="0:0:0.2" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
+    </UserControl.Styles>
     <!-- 遮罩根必须不透明且吃点击：主内容区在引导打开时被 IsEnabled=false 整条置灰，
          只有这层不透明背景盖住它，置灰才看不见；同时它挡住所有点击穿透。 -->
 
@@ -88,14 +97,8 @@
                         HorizontalAlignment="Center" VerticalAlignment="Center">
                 <Border Width="96" Height="2" CornerRadius="1"
                         Background="{StaticResource LineBrush}" VerticalAlignment="Center">
-                    <Border HorizontalAlignment="Left" CornerRadius="1"
+                    <Border Classes="oobe-progress-fill" HorizontalAlignment="Left" CornerRadius="1"
                             Background="{StaticResource AccentBrush}">
-                        <Border.Transitions>
-                            <Transitions>
-                                <DoubleTransition Property="Width" Duration="0:0:0.2"
-                                                  Easing="CubicEaseOut" />
-                            </Transitions>
-                        </Border.Transitions>
                         <Border.Width>
                             <MultiBinding Converter="{x:Static vm:OobeProgressConverter.Instance}">
                                 <Binding Path="CurrentIndex" />

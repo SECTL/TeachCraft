@@ -16,8 +16,7 @@
         <StackPanel Spacing="0">
             <Grid ColumnDefinitions="38,*,Auto,Auto" ColumnSpacing="12">
                 <Border Grid.Column="0" Classes="tool-glyph" Width="38" Height="38"
-                        CornerRadius="7" BorderBrush="#E3DDCE" BorderThickness="1"
-                        Background="#FCFAF4">
+                        CornerRadius="7" BorderThickness="1">
                     <Path Classes="tool-glyph-icon"
                           Data="{Binding IconPathData, Converter={x:Static conv:GeometryPathConverter.Instance}}"
                           Width="18" Height="18" Stretch="Uniform"
@@ -56,7 +55,7 @@
                 <Path Grid.Column="3" Classes="tool-chevron"
                       Classes.expanded="{Binding IsDescriptionExpanded}"
                       Data="M 1 1 L 6 6 L 11 1"
-                      Stroke="{StaticResource MutedBrush}" StrokeThickness="1.3"
+                      StrokeThickness="1.3"
                       StrokeLineCap="Round" StrokeJoin="Round"
                       Width="11" Height="6.5" VerticalAlignment="Center"
                       IsHitTestVisible="False" />

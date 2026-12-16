@@ -31,6 +31,7 @@ public sealed partial class FillInTemplateWindow : Window
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = viewModel;
 
         Opened += async (_, _) =>
@@ -72,6 +73,8 @@ public sealed partial class FillInTemplateWindow : Window
             await Task.Delay(200, token);
             token.ThrowIfCancellationRequested();
             await _viewModel.LoadPreviewAsync();
+            if (!token.IsCancellationRequested && IsLoaded)
+                PaperEntrance.RunSoftFade(TemplatePreviewImage, fromOpacity: 0.78, responseSeconds: 0.13);
         }
         catch (OperationCanceledException)
         {

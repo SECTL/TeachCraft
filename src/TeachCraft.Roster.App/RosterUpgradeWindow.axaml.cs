@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using TeachCraft.Shared;
 
 namespace TeachCraft.Roster.App;
 
@@ -11,6 +12,7 @@ public partial class RosterUpgradeWindow : Window
     public RosterUpgradeWindow(RosterSnapshot current, RosterSnapshot target)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new RosterUpgradeViewModel(current, target);
         DataContext = _viewModel;
     }

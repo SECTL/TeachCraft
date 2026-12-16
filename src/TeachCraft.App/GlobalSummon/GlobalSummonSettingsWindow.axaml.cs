@@ -1,6 +1,7 @@
 using System;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using TeachCraft.Shared;
 
 namespace TeachCraft.App.GlobalSummon;
 
@@ -26,6 +27,7 @@ public partial class GlobalSummonSettingsWindow : Window
     {
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = _viewModel;
     }
 

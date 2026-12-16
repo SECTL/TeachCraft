@@ -77,6 +77,11 @@ public partial class GradeWeaveWindow : Window
     private Border? _selectedBorder;
     private IBrush? _selectedBrush;
     private Thickness _selectedThickness;
+    private Border? _dragSourceBorder;
+    private Border? _pulsedBorder;
+    private int _lastStep = 1;
+    private int _lastViewMode;
+    private bool _wasMasterView;
     private Point _pressPoint;
     private Point _grabOffset;          // 按下点相对源格左上角的偏移
     private Size _dragSourceSize;       // 源格实际尺寸，幽灵不再用固定 112×58
@@ -113,7 +118,11 @@ public partial class GradeWeaveWindow : Window
     public GradeWeaveWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext ??= new GradeWeaveViewModel();
+        _lastStep = ViewModel.ActiveStep;
+        _lastViewMode = ViewModel.ViewMode;
+        _wasMasterView = ViewModel.IsMasterView;
 
         ViewModel.PropertyChanged += OnViewModelPropertyChanged;
         ViewModel.ProjectChanged += OnProjectChanged;
@@ -253,6 +262,9 @@ public partial class GradeWeaveWindow : Window
     {
         _isClosing = true;
         _autosaveTimer.Stop();
+        StopGhostFly();
+        PaperEntrance.CancelHighlight(_pulsedBorder);
+        _pulsedBorder = null;
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         ViewModel.ProjectChanged -= OnProjectChanged;
@@ -272,8 +284,35 @@ public partial class GradeWeaveWindow : Window
     private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(GradeWeaveViewModel.ActiveStep))
+        {
+            var nextStep = ViewModel.ActiveStep;
+            var prevStep = _lastStep;
+            _lastStep = nextStep;
             BuildCurrentStep();
+            _lastViewMode = ViewModel.ViewMode;
+            _wasMasterView = ViewModel.IsMasterView;
+
+            if (IsLoaded && nextStep != prevStep && StepPanelFor(nextStep) is { } panel)
+            {
+                var dir = nextStep >= prevStep ? 1 : -1;
+                PaperEntrance.CancelCascade(StepPanelFor(prevStep));
+                if (nextStep == 5)
+                    PaperEntrance.RunSlideFade(panel, fromX: 0, fromY: dir * 10, responseSeconds: 0.15);
+                else
+                    PaperEntrance.RunStaggeredCascade(panel, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+            }
+        }
     }
+
+    private Grid? StepPanelFor(int step) => step switch
+    {
+        1 => TimetableStepPanel,
+        2 => ResearchStepPanel,
+        3 => LayeredStepPanel,
+        4 => MeetingStepPanel,
+        5 => ScheduleStepPanel,
+        _ => null,
+    };
 
     private void BuildCurrentStep()
     {
@@ -706,12 +745,24 @@ public partial class GradeWeaveWindow : Window
 
     private void BuildScheduleGrid()
     {
+        if (_pulsedBorder is not null)
+        {
+            PaperEntrance.CancelHighlight(_pulsedBorder);
+            _pulsedBorder = null;
+        }
         ClearDragVisuals();
         ClearSelectionVisual();
         _dragState = DragState.None;
         _dragSource = null;
 
         var master = ViewModel.IsMasterView;
+        var mode = ViewModel.ViewMode;
+        var masterChanged = _wasMasterView != master;
+        var modeChanged = _lastViewMode != mode;
+        var dir = mode >= _lastViewMode ? 1 : -1;
+        _wasMasterView = master;
+        _lastViewMode = mode;
+
         ScheduleGridHost.IsVisible = !master;
         MasterViewport.IsVisible = master;
 
@@ -721,6 +772,12 @@ public partial class GradeWeaveWindow : Window
         var index = BuildScheduleIndex();
         if (master) BuildMasterGrid(index, periods);
         else BuildClassOrTeacherGrid(index, periods);
+
+        if (IsLoaded && ViewModel.IsScheduleStep && (masterChanged || modeChanged))
+        {
+            var viewport = master ? MasterViewport : ClassTeacherViewport;
+            PaperEntrance.RunSlideFade(viewport, fromX: dir * 10, fromY: 0, responseSeconds: 0.14);
+        }
     }
 
     /// <summary>一次网格刷新内复用的只读索引，避免每格线性扫描整份工程。</summary>
@@ -1395,6 +1452,7 @@ public partial class GradeWeaveWindow : Window
 
         _dragState = DragState.Candidate;
         _dragSource = cellTag;
+        _dragSourceBorder = border;
     }
 
     private void OnGridPointerMoved(object? sender, PointerEventArgs e)
@@ -1626,6 +1684,8 @@ public partial class GradeWeaveWindow : Window
 
         var subject = ViewModel.Project.FindSubject(lesson.SubjectId)?.Name ?? "课程";
         var teacher = ViewModel.Project.FindTeacher(lesson.TeacherId)?.Name;
+        if (_dragSourceBorder is not null)
+            _dragSourceBorder.Opacity = 0.42;
 
         _dragGhost = new Border
         {
@@ -1637,6 +1697,8 @@ public partial class GradeWeaveWindow : Window
             CornerRadius = new CornerRadius(8),
             Opacity = 0.94,
             IsHitTestVisible = false,
+            RenderTransform = new ScaleTransform(1.04, 1.04),
+            RenderTransformOrigin = new RelativePoint(0.5, 0.5, RelativeUnit.Relative),
             Child = new StackPanel
             {
                 Spacing = 2,
@@ -1803,11 +1865,12 @@ public partial class GradeWeaveWindow : Window
         ViewModel.SetStatus("拖拽未落在课程格上，未移动。");
     }
 
-    /// <summary>启动幽灵飞行：速度越快时长越短（快甩 120ms，慢放 200ms）。</summary>
+    /// <summary>启动幽灵飞行：速度越快时长越短（快甩 120ms，慢放 200ms）；减弱动效下 0ms 直接落位。</summary>
     private void BeginGhostFly(Point targetCenterWindow, double speed, Action commit)
     {
-        if (_dragGhost is null)
+        if (MotionPreference.ReduceMotion || _dragGhost is null)
         {
+            EndDragVisuals();
             commit();
             return;
         }
@@ -1824,6 +1887,7 @@ public partial class GradeWeaveWindow : Window
             _flyClock = Stopwatch.StartNew();
         }
 
+        _flyClock!.Restart();
         _flyLastTime = 0;
         _flyTimer.Start();
     }
@@ -1833,6 +1897,12 @@ public partial class GradeWeaveWindow : Window
         if (_dragGhost is null)
         {
             StopGhostFly();
+            return;
+        }
+
+        if (MotionPreference.ReduceMotion)
+        {
+            FinalizeGhostFly();
             return;
         }
 
@@ -1847,6 +1917,14 @@ public partial class GradeWeaveWindow : Window
         _flyCurrent = new Point(_flyCurrent.X + step.X, _flyCurrent.Y + step.Y);
         Canvas.SetLeft(_dragGhost, _flyCurrent.X);
         Canvas.SetTop(_dragGhost, _flyCurrent.Y);
+
+        if (_dragGhost.RenderTransform is ScaleTransform ghostScale)
+        {
+            var ratio = Math.Clamp(elapsed.TotalSeconds / Math.Max(0.05, _flyDuration.TotalSeconds), 0, 1);
+            var settle = 1.04 - 0.04 * (1 - Math.Pow(1 - ratio, 3));
+            ghostScale.ScaleX = settle;
+            ghostScale.ScaleY = settle;
+        }
 
         if (remaining.Length > 0.7 && elapsed < _flyDuration) return;
         FinalizeGhostFly();
@@ -1871,6 +1949,11 @@ public partial class GradeWeaveWindow : Window
     /// <summary>结束拖拽跟踪（高亮与拖拽字段），幽灵与飞行动画保留给落点提交。</summary>
     private void EndDragTracking()
     {
+        if (_dragSourceBorder is not null)
+        {
+            _dragSourceBorder.Opacity = 1.0;
+            _dragSourceBorder = null;
+        }
         RestoreDropTarget();
         _dragState = DragState.None;
         _dragSource = null;
@@ -1891,9 +1974,12 @@ public partial class GradeWeaveWindow : Window
     {
         if (ReferenceEquals(tag, _dropTargetTag) && ReferenceEquals(border, _dropTargetBorder)) return;
 
+        PaperEntrance.CancelHighlight(_dropTargetBorder);
         RestoreDropTarget();
         if (tag is null || border is null) return;
 
+        PaperEntrance.CancelHighlight(border);
+        if (ReferenceEquals(_pulsedBorder, border)) _pulsedBorder = null;
         _dropTargetTag = tag;
         _dropTargetBorder = border;
         _dropTargetBrush = border.BorderBrush;
@@ -1930,11 +2016,14 @@ public partial class GradeWeaveWindow : Window
         if (_selectedTag is not null && tag == _selectedTag && ReferenceEquals(border, _selectedBorder))
             return;
 
+        PaperEntrance.CancelHighlight(_selectedBorder);
         RestoreSelection();
         _selectedTag = tag;
         _selectedBorder = border;
         if (border is null) return;
 
+        PaperEntrance.CancelHighlight(border);
+        if (ReferenceEquals(_pulsedBorder, border)) _pulsedBorder = null;
         _selectedBrush = border.BorderBrush;
         _selectedThickness = border.BorderThickness;
         border.BorderBrush = InkBrush;
@@ -2372,6 +2461,14 @@ public partial class GradeWeaveWindow : Window
 
             SelectCell(tag, border);
             border.BringIntoView();
+            _pulsedBorder = border;
+            PaperEntrance.PulseHighlight(
+                border,
+                Color.Parse("#FBEDE7"),
+                settleFill: border.Background,
+                flashBorder: Color.Parse("#D97757"),
+                settleBorder: border.BorderBrush,
+                durationMs: 540);
             return true;
         }
 

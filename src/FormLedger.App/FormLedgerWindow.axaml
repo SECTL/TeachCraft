@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:FormLedger.App"
         xmlns:core="using:FormLedger.Core.Models"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="FormLedger.App.FormLedgerWindow"
         x:DataType="app:FormLedgerViewModel"
         Title="制式 · FormLedger"
@@ -88,6 +89,13 @@
             <Setter Property="Padding" Value="8,6" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="Margin" Value="0,1" />
+        </Style>
+        <Style Selector="Window.allow-motion ListBox.roster ListBoxItem">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.11" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="ListBox.roster ListBoxItem:pointerover">
             <Setter Property="Background" Value="#F7F4EB" />
@@ -179,10 +187,12 @@
                             </StackPanel>
                             <TextBlock Text="一份名单供所有模板共用；按名单排行的模板在导入名单前排不出来。"
                                        Classes="helper" />
-                            <TextBlock Text="{Binding RosterLinkSummary}" Classes="helper"
-                                       IsVisible="{Binding HasRosterLink}" />
-                            <TextBlock Text="{Binding RosterUpgradeHint}" Classes="helper" Foreground="#8F3F2E"
-                                       IsVisible="{Binding HasRosterUpgradeHint}" />
+                            <shared:PaperSectionReveal IsExpanded="{Binding HasRosterLink}" ResponseSeconds="0.16">
+                                <TextBlock Text="{Binding RosterLinkSummary}" Classes="helper" />
+                            </shared:PaperSectionReveal>
+                            <shared:PaperSectionReveal IsExpanded="{Binding HasRosterUpgradeHint}" ResponseSeconds="0.16">
+                                <TextBlock Text="{Binding RosterUpgradeHint}" Classes="helper" Foreground="#8F3F2E" />
+                            </shared:PaperSectionReveal>
                             <WrapPanel Orientation="Horizontal" Margin="0,2,0,0">
                                 <Button Classes="ghost" Content="从名单库选…" Padding="7,3" FontSize="10.5"
                                         Margin="0,0,4,4" Click="OnPickLibraryRoster"
@@ -198,19 +208,21 @@
                     </Border>
 
                     <!-- 导入提醒：如实列出，不静默丢 -->
-                    <Border Grid.Row="3" Background="#FBF3EC" BorderBrush="#E5AF97" BorderThickness="1"
-                            CornerRadius="6" Padding="10,8" IsVisible="{Binding HasRosterWarnings}">
-                        <StackPanel Spacing="4">
-                            <TextBlock Text="导入提醒" FontSize="11" FontWeight="SemiBold" Foreground="#8F3F2E" />
-                            <ItemsControl ItemsSource="{Binding RosterWarnings}" MaxHeight="110">
-                                <ItemsControl.ItemTemplate>
-                                    <DataTemplate x:DataType="x:String">
-                                        <TextBlock Text="{Binding}" Classes="helper" Foreground="#8F3F2E" Margin="0,0,0,3" />
-                                    </DataTemplate>
-                                </ItemsControl.ItemTemplate>
-                            </ItemsControl>
-                        </StackPanel>
-                    </Border>
+                    <shared:PaperSectionReveal Grid.Row="3" IsExpanded="{Binding HasRosterWarnings}" ResponseSeconds="0.16">
+                        <Border Background="#FBF3EC" BorderBrush="#E5AF97" BorderThickness="1"
+                                CornerRadius="6" Padding="10,8">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="导入提醒" FontSize="11" FontWeight="SemiBold" Foreground="#8F3F2E" />
+                                <ItemsControl ItemsSource="{Binding RosterWarnings}" MaxHeight="110">
+                                    <ItemsControl.ItemTemplate>
+                                        <DataTemplate x:DataType="x:String">
+                                            <TextBlock Text="{Binding}" Classes="helper" Foreground="#8F3F2E" Margin="0,0,0,3" />
+                                        </DataTemplate>
+                                    </ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                            </StackPanel>
+                        </Border>
+                    </shared:PaperSectionReveal>
                 </Grid>
             </Border>
 
@@ -244,7 +256,7 @@
                                        Margin="20">
                                     <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
                                             BorderThickness="1">
-                                        <Image Source="{Binding PreviewPng, Converter={StaticResource PngBytesToBitmap}}"
+                                        <Image x:Name="PreviewImage" Source="{Binding PreviewPng, Converter={StaticResource PngBytesToBitmap}}"
                                                RenderOptions.BitmapInterpolationMode="HighQuality"
                                                Stretch="Fill" />
                                     </Border>
@@ -305,60 +317,70 @@
                         </StackPanel>
 
                         <!-- 展开列 -->
-                        <StackPanel Spacing="6" IsVisible="{Binding ShowSpanSettings}">
-                            <StackPanel Spacing="2">
-                                <TextBlock Text="{Binding SpanUnitLabel}" Classes="field-label" />
-                                <NumericUpDown Classes="field" Minimum="1" Maximum="60" Increment="1"
-                                               FormatString="0" ShowButtonSpinner="False"
-                                               Value="{Binding SpanCount, Mode=TwoWay}"
-                                               AutomationProperties.Name="展开列数" />
-                            </StackPanel>
-
-                            <StackPanel Spacing="6" IsVisible="{Binding ShowDateSettings}">
+                        <shared:PaperSectionReveal IsExpanded="{Binding ShowSpanSettings}" ResponseSeconds="0.16">
+                            <StackPanel Spacing="6">
                                 <StackPanel Spacing="2">
-                                    <TextBlock Text="起始日期" Classes="field-label" />
-                                    <DatePicker Classes="field" SelectedDate="{Binding SpanStart, Mode=TwoWay}"
-                                                AutomationProperties.Name="起始日期" />
-                                </StackPanel>
-                                <StackPanel Spacing="2">
-                                    <TextBlock Text="间隔天数" Classes="field-label" />
-                                    <NumericUpDown Classes="field" Minimum="1" Maximum="30" Increment="1"
+                                    <TextBlock Text="{Binding SpanUnitLabel}" Classes="field-label" />
+                                    <NumericUpDown Classes="field" Minimum="1" Maximum="60" Increment="1"
                                                    FormatString="0" ShowButtonSpinner="False"
-                                                   Value="{Binding SpanStepDays, Mode=TwoWay}"
-                                                   AutomationProperties.Name="间隔天数" />
+                                                   Value="{Binding SpanCount, Mode=TwoWay}"
+                                                   AutomationProperties.Name="展开列数" />
                                 </StackPanel>
-                                <CheckBox IsChecked="{Binding SkipWeekends, Mode=TwoWay}"
-                                          Content="跳过周末" AutomationProperties.Name="跳过周末" />
+
+                                <shared:PaperSectionReveal IsExpanded="{Binding ShowDateSettings}" ResponseSeconds="0.16">
+                                    <StackPanel Spacing="6">
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="起始日期" Classes="field-label" />
+                                            <DatePicker Classes="field" SelectedDate="{Binding SpanStart, Mode=TwoWay}"
+                                                        AutomationProperties.Name="起始日期" />
+                                        </StackPanel>
+                                        <StackPanel Spacing="2">
+                                            <TextBlock Text="间隔天数" Classes="field-label" />
+                                            <NumericUpDown Classes="field" Minimum="1" Maximum="30" Increment="1"
+                                                           FormatString="0" ShowButtonSpinner="False"
+                                                           Value="{Binding SpanStepDays, Mode=TwoWay}"
+                                                           AutomationProperties.Name="间隔天数" />
+                                        </StackPanel>
+                                        <CheckBox IsChecked="{Binding SkipWeekends, Mode=TwoWay}"
+                                                  Content="跳过周末" AutomationProperties.Name="跳过周末" />
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
                             </StackPanel>
-                        </StackPanel>
+                        </shared:PaperSectionReveal>
 
                         <!-- 行数 / 行标签 -->
-                        <StackPanel Spacing="2" IsVisible="{Binding ShowRowCount}">
-                            <TextBlock Text="行数" Classes="field-label" />
-                            <NumericUpDown Classes="field" Minimum="1" Maximum="500" Increment="1"
-                                           FormatString="0" ShowButtonSpinner="False"
-                                           Value="{Binding RowCount, Mode=TwoWay}"
-                                           AutomationProperties.Name="行数" />
-                            <TextBlock Text="{Binding RowCountHint}" Classes="helper" />
-                        </StackPanel>
+                        <shared:PaperSectionReveal IsExpanded="{Binding ShowRowCount}" ResponseSeconds="0.16">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="行数" Classes="field-label" />
+                                <NumericUpDown Classes="field" Minimum="1" Maximum="500" Increment="1"
+                                               FormatString="0" ShowButtonSpinner="False"
+                                               Value="{Binding RowCount, Mode=TwoWay}"
+                                               AutomationProperties.Name="行数" />
+                                <TextBlock Text="{Binding RowCountHint}" Classes="helper" />
+                            </StackPanel>
+                        </shared:PaperSectionReveal>
 
-                        <StackPanel Spacing="2" IsVisible="{Binding ShowRowLabels}">
-                            <TextBlock Text="行标签（每行一个）" Classes="field-label" />
-                            <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
-                                     MinHeight="128" MaxHeight="220"
-                                     Text="{Binding RowLabelsText, Mode=TwoWay}"
-                                     AutomationProperties.Name="行标签" />
-                            <TextBlock Text="{Binding RowLabelsHint}" Classes="helper" />
-                        </StackPanel>
+                        <shared:PaperSectionReveal IsExpanded="{Binding ShowRowLabels}" ResponseSeconds="0.16">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="行标签（每行一个）" Classes="field-label" />
+                                <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
+                                         MinHeight="128" MaxHeight="220"
+                                         Text="{Binding RowLabelsText, Mode=TwoWay}"
+                                         AutomationProperties.Name="行标签" />
+                                <TextBlock Text="{Binding RowLabelsHint}" Classes="helper" />
+                            </StackPanel>
+                        </shared:PaperSectionReveal>
 
-                        <StackPanel Spacing="2" IsVisible="{Binding ShowBlankRows}">
-                            <TextBlock Text="末尾空白行" Classes="field-label" />
-                            <NumericUpDown Classes="field" Minimum="0" Maximum="200" Increment="1"
-                                           FormatString="0" ShowButtonSpinner="False"
-                                           Value="{Binding BlankRows, Mode=TwoWay}"
-                                           AutomationProperties.Name="末尾空白行" />
-                            <TextBlock Text="留给转学来的学生或临时补记。" Classes="helper" />
-                        </StackPanel>
+                        <shared:PaperSectionReveal IsExpanded="{Binding ShowBlankRows}" ResponseSeconds="0.16">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="末尾空白行" Classes="field-label" />
+                                <NumericUpDown Classes="field" Minimum="0" Maximum="200" Increment="1"
+                                               FormatString="0" ShowButtonSpinner="False"
+                                               Value="{Binding BlankRows, Mode=TwoWay}"
+                                               AutomationProperties.Name="末尾空白行" />
+                                <TextBlock Text="留给转学来的学生或临时补记。" Classes="helper" />
+                            </StackPanel>
+                        </shared:PaperSectionReveal>
 
                         <!-- 列 -->
                         <StackPanel Spacing="6">

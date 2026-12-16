@@ -1,8 +1,12 @@
+using System.ComponentModel;
+using System.Linq;
 using System.Threading.Tasks;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using GradeWeave.Core.Models;
 using TeachCraft.Shared;
 
@@ -11,23 +15,53 @@ namespace GradeWeave.App;
 public partial class AssignmentEditorWindow : Window
 {
     private readonly AssignmentEditorViewModel _viewModel;
+    private int _lastViewMode;
     private bool _closeReady;
     private bool _guardOpen;
 
     public AssignmentEditorWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new AssignmentEditorViewModel(new WeaveProject());
         DataContext = _viewModel;
+        _lastViewMode = _viewModel.ViewMode;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        Closed += (_, _) => _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Opened += (_, _) => WindowFit.Clamp(this);
     }
 
     public AssignmentEditorWindow(WeaveProject project)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new AssignmentEditorViewModel(project);
         DataContext = _viewModel;
+        _lastViewMode = _viewModel.ViewMode;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        Closed += (_, _) => _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
         Opened += (_, _) => WindowFit.Clamp(this);
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(AssignmentEditorViewModel.ViewMode)) return;
+
+        var next = _viewModel.ViewMode;
+        var prev = _lastViewMode;
+        _lastViewMode = next;
+        if (!IsLoaded || next == prev) return;
+
+        var panel = next switch
+        {
+            0 => RosterPerspectivePanel,
+            1 => ClassPerspectivePanel,
+            2 => TeacherPerspectivePanel,
+            3 => SubjectPerspectivePanel,
+            4 => OverviewPerspectivePanel,
+            _ => null,
+        };
+        PaperEntrance.RunSlideFade(panel, fromX: (next >= prev ? 1 : -1) * 12, fromY: 0, responseSeconds: 0.15);
     }
 
     /// <summary>设计走查：切到指定视角（0 名单 / 1 班级 / 2 教师 / 3 学科 / 4 体检），可顺便选中教师。</summary>
@@ -104,7 +138,34 @@ public partial class AssignmentEditorWindow : Window
                 continue;
 
             if (SubjectRowsList.ContainerFromIndex(index) is Control row)
-                row.BringIntoView();
+            {
+                if (row.TranslatePoint(default, SubjectRowsScroll) is { } topLeft)
+                {
+                    var viewportH = SubjectRowsScroll.Viewport.Height;
+                    var targetY = Math.Clamp(
+                        SubjectRowsScroll.Offset.Y + topLeft.Y - (viewportH - row.Bounds.Height) * 0.5,
+                        0,
+                        Math.Max(0, SubjectRowsScroll.Extent.Height - viewportH));
+                    PaperEntrance.SmoothScrollTo(SubjectRowsScroll, new Vector(SubjectRowsScroll.Offset.X, targetY), responseSeconds: 0.16);
+                }
+                else
+                {
+                    row.BringIntoView();
+                }
+
+                var card = row as Border ?? row.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("list-row"));
+                if (card is not null)
+                {
+                    PaperEntrance.CancelHighlight(card);
+                    PaperEntrance.PulseHighlight(
+                        card,
+                        Color.Parse("#FBEDE7"),
+                        settleFill: null,
+                        flashBorder: Color.Parse("#D97757"),
+                        settleBorder: null,
+                        durationMs: 520);
+                }
+            }
             return;
         }
     }

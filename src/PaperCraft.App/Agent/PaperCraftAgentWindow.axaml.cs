@@ -26,6 +26,7 @@ public sealed partial class PaperCraftAgentWindow : Window
         ViewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         _openWorkBuddyRequested = openWorkBuddyRequested;
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = ViewModel;
 
         WorkBuddyButton.IsVisible = _openWorkBuddyRequested is not null;
@@ -49,7 +50,10 @@ public sealed partial class PaperCraftAgentWindow : Window
     {
         Dispatcher.UIThread.Post(() =>
         {
-            ChatScroll.ScrollToEnd();
+            PaperEntrance.SmoothScrollTo(
+                ChatScroll,
+                new Vector(ChatScroll.Offset.X, ChatScroll.Extent.Height),
+                responseSeconds: 0.16);
         }, DispatcherPriority.Background);
     }
 

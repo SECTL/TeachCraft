@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:Homework.App"
         xmlns:models="using:Homework.Core.Models"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Name="Root"
         x:Class="Homework.App.FillInTemplateWindow"
         x:DataType="app:FillInTemplateViewModel"
@@ -55,18 +56,20 @@
                                     </ComboBox>
                                 </StackPanel>
 
-                                <StackPanel Spacing="4" IsVisible="{Binding IsOneClass}">
-                                    <TextBlock Classes="field-label" Text="选择班级" />
-                                    <ComboBox Classes="field" ItemsSource="{Binding Classes}"
-                                              SelectedItem="{Binding SelectedClass, Mode=TwoWay}"
-                                              AutomationProperties.Name="选择班级">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="models:HomeworkClass">
-                                                <TextBlock Text="{Binding Name}" FontSize="11.5" />
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                </StackPanel>
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsOneClass}" ResponseSeconds="0.16">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Classes="field-label" Text="选择班级" />
+                                        <ComboBox Classes="field" ItemsSource="{Binding Classes}"
+                                                  SelectedItem="{Binding SelectedClass, Mode=TwoWay}"
+                                                  AutomationProperties.Name="选择班级">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="models:HomeworkClass">
+                                                    <TextBlock Text="{Binding Name}" FontSize="11.5" />
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
 
                                 <StackPanel Spacing="4">
                                     <TextBlock Classes="field-label" Text="输出格式" />
@@ -121,7 +124,7 @@
                     <Border Grid.Row="1" ClipToBounds="True" Background="{StaticResource PaperBrush}"
                             BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
                             CornerRadius="8" Padding="8">
-                        <Image Source="{Binding PreviewImage}" Stretch="Uniform"
+                        <Image x:Name="TemplatePreviewImage" Source="{Binding PreviewImage}" Stretch="Uniform"
                                HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                AutomationProperties.Name="模板预览" />
                     </Border>

@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:GradeWeave.App"
         xmlns:models="using:GradeWeave.Core.Models"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="GradeWeave.App.GradeWeaveWindow"
         x:DataType="app:GradeWeaveViewModel"
         Title="织序 · GradeWeave"
@@ -53,6 +54,22 @@
         </Style>
         <Style Selector="Button.step-nav.active /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="#F1EEE5" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.step-nav /template/ ContentPresenter#PART_ContentPresenter,
+                         Window.allow-motion Button.activity-row /template/ ContentPresenter#PART_ContentPresenter,
+                         Window.allow-motion ListBox.pick ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion Ellipse#StatusDot">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Fill" Duration="0:0:0.18" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="Border.small-badge">
             <Setter Property="Background" Value="{StaticResource PaperBrush}" />
@@ -263,7 +280,7 @@
             <!-- 右侧内容 -->
             <Grid Grid.Column="1" Margin="14">
                 <!-- ==================== 01 作息时间 ==================== -->
-                <Grid IsVisible="{Binding IsTimetableStep}" ColumnDefinitions="300,*,320" ColumnSpacing="12">
+                <Grid x:Name="TimetableStepPanel" IsVisible="{Binding IsTimetableStep}" ColumnDefinitions="300,*,320" ColumnSpacing="12">
                     <Border Grid.Column="0" Classes="panel-card">
                         <Grid RowDefinitions="Auto,Auto,Auto,Auto,Auto,*,Auto" RowSpacing="10">
                             <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
@@ -426,7 +443,7 @@
                 </Grid>
 
                 <!-- ==================== 02 教研 ==================== -->
-                <Grid IsVisible="{Binding IsResearchStep}" ColumnDefinitions="280,*" ColumnSpacing="12">
+                <Grid x:Name="ResearchStepPanel" IsVisible="{Binding IsResearchStep}" ColumnDefinitions="280,*" ColumnSpacing="12">
                     <Border Grid.Column="0" Classes="panel-card">
                         <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="9">
                             <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
@@ -463,22 +480,24 @@
                                        Text="同一学科可有多段，例如上午 1—4 节、下午 5—7 节；相邻格子会自动合并。" />
                             <!-- 导入提醒：导入器算出的「哪里没读懂」不能只躺在 Project.Warnings 里。
                                  周课时全为 0 时生成出来是整片空白、冲突台也不报，老师只能逐格比对原件。 -->
-                            <Expander Grid.Row="4" IsVisible="{Binding HasImportWarnings}"
-                                      HorizontalAlignment="Stretch" Margin="0,4,0,0">
-                                <Expander.Header>
-                                    <TextBlock Text="{Binding ImportWarningSummary}" FontSize="10.5"
-                                               Foreground="{StaticResource AccentDeepBrush}" />
-                                </Expander.Header>
-                                <ItemsControl ItemsSource="{Binding ImportWarnings}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <TextBlock Text="{Binding}" FontSize="10" LineHeight="16"
-                                                       TextWrapping="Wrap" Margin="0,2,0,0"
-                                                       Foreground="{StaticResource InkSoftBrush}" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </Expander>
+                            <shared:PaperSectionReveal Grid.Row="4" IsExpanded="{Binding HasImportWarnings}"
+                                                       ResponseSeconds="0.17" SlideOffset="4" Margin="0,4,0,0">
+                                <Expander Classes="paper-expander" Padding="10,8" HorizontalAlignment="Stretch">
+                                    <Expander.Header>
+                                        <TextBlock Text="{Binding ImportWarningSummary}" FontSize="10.5"
+                                                   Foreground="{StaticResource AccentDeepBrush}" />
+                                    </Expander.Header>
+                                    <ItemsControl ItemsSource="{Binding ImportWarnings}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate>
+                                                <TextBlock Text="{Binding}" FontSize="10" LineHeight="16"
+                                                           TextWrapping="Wrap" Margin="0,2,0,0"
+                                                           Foreground="{StaticResource InkSoftBrush}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </Expander>
+                            </shared:PaperSectionReveal>
                         </Grid>
                     </Border>
 
@@ -525,7 +544,7 @@
                 </Grid>
 
                 <!-- ==================== 02 分层走班 ==================== -->
-                <Grid IsVisible="{Binding IsLayeredStep}" ColumnDefinitions="280,*,250" ColumnSpacing="12">
+                <Grid x:Name="LayeredStepPanel" IsVisible="{Binding IsLayeredStep}" ColumnDefinitions="280,*,250" ColumnSpacing="12">
                     <Border Grid.Column="0" Classes="panel-card">
                         <Grid RowDefinitions="Auto,Auto,*,Auto,Auto" RowSpacing="8">
                             <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
@@ -641,15 +660,19 @@
                                         <ComboBoxItem Content="固定时段（学校已排定，自选星期与节次）" />
                                         <ComboBoxItem Content="自动安排（推荐：生成课表时统一落位）" />
                                     </ComboBox>
-                                    <TextBlock IsVisible="{Binding IsLayeredFlexible}" Classes="helper"
-                                               Text="生成课表时自动挑选所有参与班与层教师都空闲的节次；落位后参与班同节均上走班课，状态栏与格子会提示实际时段。" />
+                                    <shared:PaperSectionReveal IsExpanded="{Binding IsLayeredFlexible}" ResponseSeconds="0.16" SlideOffset="4">
+                                        <TextBlock Classes="helper"
+                                                   Text="生成课表时自动挑选所有参与班与层教师都空闲的节次；落位后参与班同节均上走班课，状态栏与格子会提示实际时段。" />
+                                    </shared:PaperSectionReveal>
                                 </StackPanel>
 
-                                <StackPanel Spacing="4" IsVisible="{Binding IsLayeredFlexible}">
-                                    <TextBlock Classes="field-label" Text="每周走班课时" />
-                                    <ComboBox Classes="field" ItemsSource="{Binding LayeredHourChoices}"
-                                              SelectedItem="{Binding LayeredWeeklyHours, Mode=TwoWay}" />
-                                </StackPanel>
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsLayeredFlexible}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Classes="field-label" Text="每周走班课时" />
+                                        <ComboBox Classes="field" ItemsSource="{Binding LayeredHourChoices}"
+                                                  SelectedItem="{Binding LayeredWeeklyHours, Mode=TwoWay}" />
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
 
                                 <Grid ColumnDefinitions="*,96,96" ColumnSpacing="7"
                                       IsVisible="{Binding !IsLayeredFlexible}">
@@ -755,7 +778,7 @@
                 </Grid>
 
                 <!-- ==================== 03 领导会议 ==================== -->
-                <Grid IsVisible="{Binding IsMeetingStep}" ColumnDefinitions="280,*" ColumnSpacing="12">
+                <Grid x:Name="MeetingStepPanel" IsVisible="{Binding IsMeetingStep}" ColumnDefinitions="280,*" ColumnSpacing="12">
                     <Border Grid.Column="0" Classes="panel-card">
                         <Grid RowDefinitions="Auto,Auto,*,Auto,Auto,Auto" RowSpacing="8">
                             <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
@@ -948,7 +971,7 @@
                 </Grid>
 
                 <!-- ==================== 04 正式编排 ==================== -->
-                <Grid IsVisible="{Binding IsScheduleStep}" ColumnDefinitions="280,*,320" ColumnSpacing="12">
+                <Grid x:Name="ScheduleStepPanel" IsVisible="{Binding IsScheduleStep}" ColumnDefinitions="280,*,320" ColumnSpacing="12">
                     <Border Grid.Column="0" Classes="panel-card">
                         <Grid RowDefinitions="Auto,Auto,Auto,*,Auto,Auto" RowSpacing="8">
                             <StackPanel Grid.Row="0" Spacing="3">
@@ -1180,7 +1203,7 @@
                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
                                     CornerRadius="8" ClipToBounds="True">
                                 <Grid>
-                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                                    <ScrollViewer x:Name="ClassTeacherViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
                                         <Grid x:Name="ScheduleGridHost" Margin="1"
                                               Background="{StaticResource LineBrush}"
                                               RowSpacing="1" ColumnSpacing="1" />
@@ -1343,8 +1366,12 @@
                      绑 ShowBusyOverlay 而不是 IsBusy：置忙后延迟 400ms 才亮，
                      快操作（导出 Excel 1–2 秒）不再整屏闪一下。 -->
                 <Border IsVisible="{Binding ShowBusyOverlay}" Classes="busy-overlay" ZIndex="50">
-                    <Border Classes="busy-card" HorizontalAlignment="Center"
+                    <Border Classes="busy-card" Classes.busy-in="{Binding ShowBusyOverlay}"
+                            HorizontalAlignment="Center"
                             VerticalAlignment="Center">
+                        <Border.RenderTransform>
+                            <ScaleTransform ScaleX="1" ScaleY="1" />
+                        </Border.RenderTransform>
                         <StackPanel Spacing="10" HorizontalAlignment="Center">
                             <TextBlock Text="{Binding BusyOverlayTitle}" FontFamily="{StaticResource SerifFont}"
                                        FontSize="17" Foreground="{StaticResource InkBrush}"
@@ -1367,7 +1394,7 @@
         <Border Grid.Row="2" Classes="app-statusbar">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="7">
-                    <Ellipse Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                    <Ellipse x:Name="StatusDot" Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding StatusText}" FontSize="11"
                                Foreground="{StaticResource MutedBrush}"
                                TextTrimming="CharacterEllipsis" MaxWidth="780"

@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
@@ -27,14 +28,23 @@ public partial class ClassBlockWindow : Window
     public ClassBlockWindow(ClassBlockViewModel viewModel)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = viewModel;
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
         Opened += (_, _) => WindowFit.Clamp(this);
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(ClassBlockViewModel.Preview) && IsLoaded && ViewModel.Preview is not null)
+            PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: 0.72, responseSeconds: 0.13);
     }
 
     private ClassBlockViewModel ViewModel => (ClassBlockViewModel)DataContext!;
 
     protected override void OnClosed(EventArgs e)
     {
+        ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
         // 先取消仍在跑的渲染，再释放当前位图，避免后台任务回写一张无人引用的图。
         ViewModel.CancelPendingPreview();
         ViewModel.Preview = null;

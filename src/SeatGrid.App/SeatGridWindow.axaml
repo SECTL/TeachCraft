@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:SeatGrid.App"
         xmlns:controls="using:SeatGrid.App.Controls"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="SeatGrid.App.SeatGridWindow"
         x:DataType="app:SeatGridViewModel"
         Title="归位 · SeatGrid"
@@ -91,6 +92,23 @@
             <Setter Property="FontWeight" Value="Normal" />
             <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
         </Style>
+        <Style Selector="Window.allow-motion Button.segment /template/ ContentPresenter#PART_ContentPresenter,
+                         Window.allow-motion Button.mode /template/ ContentPresenter#PART_ContentPresenter,
+                         Window.allow-motion Button.accent-outline /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion Border.swatch-ring">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Button.segment:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource WashBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
@@ -163,14 +181,24 @@
             <Setter Property="FontSize" Value="11" />
             <Setter Property="CornerRadius" Value="5" />
         </Style>
+        <Style Selector="Button.mode /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        </Style>
+        <Style Selector="Button.mode:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#F7F4EB" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
         <Style Selector="Button.mode.active">
             <Setter Property="Background" Value="#F1EEE5" />
             <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
             <Setter Property="BorderBrush" Value="#D6D1C4" />
         </Style>
-        <Style Selector="Button.mode:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="#F7F4EB" />
+        <Style Selector="Button.mode.active /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.mode.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#F1EEE5" />
             <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="#D6D1C4" />
         </Style>
         <Style Selector="Button.accent-outline">
             <Setter Property="Background" Value="Transparent" />
@@ -428,9 +456,10 @@
                         <TextBlock Text="{Binding RosterLibrarySummary}" FontSize="9.5"
                                    Foreground="{StaticResource MutedBrush}" TextTrimming="CharacterEllipsis"
                                    IsVisible="{Binding HasRosterLibraryLink}" />
-                        <TextBlock Text="{Binding RosterLibraryHint}" FontSize="9.5" TextWrapping="Wrap"
-                                   Foreground="{StaticResource AccentDeepBrush}"
-                                   IsVisible="{Binding HasRosterLibraryHint}" />
+                        <shared:PaperSectionReveal IsExpanded="{Binding HasRosterLibraryHint}" ResponseSeconds="0.17" SlideOffset="4">
+                            <TextBlock Text="{Binding RosterLibraryHint}" FontSize="9.5" TextWrapping="Wrap"
+                                       Foreground="{StaticResource AccentDeepBrush}" />
+                        </shared:PaperSectionReveal>
                     </StackPanel>
 
                     <TextBox Grid.Row="2" Classes="search" Text="{Binding SearchText, Mode=TwoWay}"
@@ -503,7 +532,8 @@
                         </StackPanel>
                     </Border>
 
-                    <Expander Grid.Row="5" Header="{Binding EditPanelTitle}" HorizontalAlignment="Stretch"
+                    <Expander Grid.Row="5" Classes="paper-expander" Header="{Binding EditPanelTitle}"
+                              Padding="10,8" HorizontalAlignment="Stretch"
                               FontSize="11" IsExpanded="False">
                         <StackPanel Spacing="7" Margin="0,8,0,0">
                             <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
@@ -997,32 +1027,35 @@
                                            Text="锁定：选中座位后按 L 或点上方按钮；互斥 = 前后左右都不挨着，结对 = 坐同一张双人桌。" />
 
                                 <!-- 排座说明：与规则行同款的行按钮，展开后列出每条未满足的规则 -->
-                                <StackPanel Spacing="6" IsVisible="{Binding Constraints.HasIssues}">
-                                    <Button Classes="ghost tool" Click="OnToggleIssues"
-                                            HorizontalContentAlignment="Stretch"
-                                            AutomationProperties.Name="展开或收起排座说明">
-                                        <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="{Binding Constraints.IssuesTitle}" FontSize="11" />
-                                            <TextBlock Grid.Column="1" Text="{Binding Constraints.IssuesChevron}"
-                                                       FontSize="9" Foreground="{StaticResource MutedBrush}"
-                                                       VerticalAlignment="Center" />
-                                        </Grid>
-                                    </Button>
-                                    <Border Background="{StaticResource WashBrush}"
-                                            BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                                            CornerRadius="5" Padding="8,6"
-                                            IsVisible="{Binding Constraints.IssuesExpanded}">
-                                        <ItemsControl ItemsSource="{Binding Constraints.Issues}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Text="{Binding}" FontSize="10" LineHeight="15"
-                                                               Foreground="{StaticResource AccentDeepBrush}"
-                                                               TextWrapping="Wrap" Margin="0,0,0,4" />
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </Border>
-                                </StackPanel>
+                                <shared:PaperSectionReveal IsExpanded="{Binding Constraints.HasIssues}" ResponseSeconds="0.17" SlideOffset="4">
+                                    <StackPanel Spacing="6">
+                                        <Button Classes="ghost tool" Click="OnToggleIssues"
+                                                HorizontalContentAlignment="Stretch"
+                                                AutomationProperties.Name="展开或收起排座说明">
+                                            <Grid ColumnDefinitions="*,Auto">
+                                                <TextBlock Text="{Binding Constraints.IssuesTitle}" FontSize="11" />
+                                                <TextBlock Grid.Column="1" Text="{Binding Constraints.IssuesChevron}"
+                                                           FontSize="9" Foreground="{StaticResource MutedBrush}"
+                                                           VerticalAlignment="Center" />
+                                            </Grid>
+                                        </Button>
+                                        <shared:PaperSectionReveal IsExpanded="{Binding Constraints.IssuesExpanded}" ResponseSeconds="0.17" SlideOffset="4">
+                                            <Border Background="{StaticResource WashBrush}"
+                                                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                                    CornerRadius="5" Padding="8,6">
+                                                <ItemsControl ItemsSource="{Binding Constraints.Issues}">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <TextBlock Text="{Binding}" FontSize="10" LineHeight="15"
+                                                                       Foreground="{StaticResource AccentDeepBrush}"
+                                                                       TextWrapping="Wrap" Margin="0,0,0,4" />
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </Border>
+                                        </shared:PaperSectionReveal>
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
                             </StackPanel>
                         </Border>
                         <Border Classes="inspector-divider" />
@@ -1363,13 +1396,17 @@
              导入名单 / 生成预览 / 三种导出都要持续几百毫秒到几秒。没有可见反馈时，
              老师会以为程序卡死并强关（强关会丢掉正在写的文件）。
              400ms 后才亮：几十人的小名单瞬间完成，一闪而过的遮罩比不动更晃眼。 -->
-        <Border Grid.Row="0" Grid.RowSpan="3" IsVisible="{Binding ShowBusyOverlay}"
+        <Border Grid.Row="0" Grid.RowSpan="3" Classes="busy-overlay" IsVisible="{Binding ShowBusyOverlay}"
                 Background="#B3FAF9F5" ZIndex="60">
-            <Border Background="{StaticResource CardBrush}"
+            <Border Classes.busy-in="{Binding ShowBusyOverlay}"
+                    Background="{StaticResource CardBrush}"
                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
                     CornerRadius="10" Padding="30,24"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
                     MaxWidth="420">
+                <Border.RenderTransform>
+                    <ScaleTransform ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
                 <StackPanel Spacing="12">
                     <TextBlock Text="{Binding BusyTitle}" FontFamily="{StaticResource SerifFont}"
                                FontSize="17" Foreground="{StaticResource InkBrush}"

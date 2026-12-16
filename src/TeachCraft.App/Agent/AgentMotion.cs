@@ -75,7 +75,7 @@ public enum AgentRevealEdge
 /// <summary>
 /// 由 <see cref="AgentSpring1D"/> 驱动的可打断展开容器基类：
 /// 收起完成后同步置 <c>IsVisible = false</c>，避免隐藏控件残留在 Tab 键盘焦点链里；
-/// 减弱动效或脱离可视树时立刻或仅以短透明度淡入落位，不做平移动效。
+/// 减弱动效或脱离可视树时 0ms 直接落位，不做平移动效。
 /// </summary>
 public abstract class AgentSpringRevealBase : Decorator
 {
@@ -89,15 +89,11 @@ public abstract class AgentSpringRevealBase : Decorator
         AvaloniaProperty.Register<AgentSpringRevealBase, bool>(nameof(AnimateOnAttach));
 
     private const double FrameIntervalSeconds = 1.0 / 60.0;
-    private const double ReducedFadeSeconds = 0.09;
 
     private AgentSpring1D _spring = new(1);
     private DispatcherTimer? _timer;
     private Stopwatch? _clock;
     private double _lastTimestamp;
-    private double _reducedStart;
-    private double _reducedFromOpacity;
-    private bool _reducedFading;
     private bool _attachedOnce;
 
     protected AgentSpringRevealBase()
@@ -160,6 +156,10 @@ public abstract class AgentSpringRevealBase : Decorator
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         StopTimer();
+        var p = IsExpanded ? 1.0 : 0.0;
+        _spring.Snap(p);
+        IsVisible = IsExpanded;
+        ApplyVisualState(p);
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -175,40 +175,15 @@ public abstract class AgentSpringRevealBase : Decorator
     {
         var target = expanded ? 1.0 : 0.0;
 
-        if (VisualRoot is null)
+        if (VisualRoot is null || MotionPreference.ReduceMotion)
         {
             StopTimer();
-            _reducedFading = false;
             _spring.Snap(target);
             IsVisible = expanded;
             ApplyVisualState(target);
             return;
         }
 
-        if (MotionPreference.ReduceMotion)
-        {
-            _spring.Snap(target);
-            if (!expanded)
-            {
-                StopTimer();
-                _reducedFading = false;
-                IsVisible = false;
-                ApplyVisualState(0);
-                return;
-            }
-
-            // 减弱动效下展开：布局尺寸直接到位，仅做 90ms 轻柔淡入，不触发位移或尺寸动画。
-            _reducedFading = true;
-            _reducedFromOpacity = IsVisible ? Opacity : 0.0;
-            IsVisible = true;
-            ApplyVisualState(1.0);
-            Opacity = _reducedFromOpacity;
-            EnsureTimer();
-            _reducedStart = _clock!.Elapsed.TotalSeconds;
-            return;
-        }
-
-        _reducedFading = false;
         _spring.Target = target;
         if (Math.Abs(_spring.Value - target) < 0.0005 && Math.Abs(_spring.Velocity) < 0.01 && _timer?.IsEnabled != true)
         {
@@ -241,26 +216,17 @@ public abstract class AgentSpringRevealBase : Decorator
 
     private void OnTick(object? sender, EventArgs e)
     {
-        if (_clock is null)
+        if (_clock is null || VisualRoot is null || MotionPreference.ReduceMotion)
         {
             StopTimer();
+            var pSnap = IsExpanded ? 1.0 : 0.0;
+            _spring.Snap(pSnap);
+            IsVisible = IsExpanded;
+            ApplyVisualState(pSnap);
             return;
         }
 
         var now = _clock.Elapsed.TotalSeconds;
-        if (_reducedFading)
-        {
-            var ratio = Math.Clamp((now - _reducedStart) / ReducedFadeSeconds, 0, 1);
-            Opacity = _reducedFromOpacity + (1.0 - _reducedFromOpacity) * ratio;
-            if (ratio >= 1.0)
-            {
-                _reducedFading = false;
-                Opacity = 1.0;
-                StopTimer();
-            }
-            return;
-        }
-
         var dt = Math.Clamp(now - _lastTimestamp, 1.0 / 120.0, 1.0 / 24.0);
         _lastTimestamp = now;
 
@@ -404,7 +370,6 @@ public sealed class AgentSectionReveal : AgentSpringRevealBase
 public static class AgentEntranceMotion
 {
     private const double FrameIntervalSeconds = 1.0 / 60.0;
-    private const double ReducedFadeSeconds = 0.09;
 
     private static readonly ConditionalWeakTable<Control, ActiveState> States = new();
 
@@ -417,9 +382,7 @@ public static class AgentEntranceMotion
         public AgentSpring1D OffsetXSpring = new(0);
         public AgentSpring1D ScaleSpring = new(1);
         public double ResponseSeconds = 0.16;
-        public bool ReducedFadeOnly;
-        public double ReducedStartTime;
-        public double ReducedFromOpacity;
+        public Action? ExitCompleted;
         public DispatcherTimer? Timer;
         public Stopwatch? Clock;
         public double LastTimestamp;
@@ -455,6 +418,51 @@ public static class AgentEntranceMotion
         RunCompositeEntrance(target, startOffsetX, startScale, responseSeconds);
     }
 
+    /// <summary>浮层对称退场，期间若再次调用入场可顺滑打断反向；隐藏后自动恢复透明度与变换。</summary>
+    public static void RunPopOut(
+        Control? target,
+        double toOffsetX = 0,
+        double toScale = 0.94,
+        double responseSeconds = 0.11,
+        Action? onCompleted = null)
+    {
+        if (target is null)
+        {
+            onCompleted?.Invoke();
+            return;
+        }
+
+        var state = States.GetOrCreateValue(target);
+        EnsureDetachedHook(target, state);
+
+        if (MotionPreference.ReduceMotion || TopLevel.GetTopLevel(target) is null)
+        {
+            state.Timer?.Stop();
+            state.ExitCompleted = null;
+            SnapRest(target, state);
+            onCompleted?.Invoke();
+            return;
+        }
+
+        state.ResponseSeconds = Math.Max(0.05, responseSeconds);
+        state.ExitCompleted = onCompleted;
+
+        var isIdle = state.Timer?.IsEnabled != true;
+        if (isIdle)
+        {
+            state.OpacitySpring = new AgentSpring1D(Math.Clamp(target.Opacity, 0, 1));
+            state.OffsetXSpring = new AgentSpring1D(0);
+            state.ScaleSpring = new AgentSpring1D(1);
+        }
+
+        state.OpacitySpring.Target = 0.0;
+        state.OffsetXSpring.Target = toOffsetX;
+        state.ScaleSpring.Target = toScale;
+
+        ApplyToTarget(target, state, attachTransform: true);
+        StartTimer(target, state);
+    }
+
     private static void RunCompositeEntrance(
         Control target,
         double startOffsetX,
@@ -462,38 +470,17 @@ public static class AgentEntranceMotion
         double responseSeconds)
     {
         var state = States.GetOrCreateValue(target);
-        if (!state.DetachedHooked)
-        {
-            state.DetachedHooked = true;
-            target.DetachedFromVisualTree += (_, _) => state.Timer?.Stop();
-        }
+        EnsureDetachedHook(target, state);
+        state.ExitCompleted = null;
 
-        if (TopLevel.GetTopLevel(target) is null)
+        if (MotionPreference.ReduceMotion || TopLevel.GetTopLevel(target) is null)
         {
             state.Timer?.Stop();
-            state.OpacitySpring.Snap(1.0);
-            state.OffsetXSpring.Snap(0);
-            state.ScaleSpring.Snap(1.0);
-            ApplyToTarget(target, state, attachTransform: false);
+            SnapRest(target, state);
             return;
         }
 
         var isIdle = state.Timer?.IsEnabled != true;
-        if (MotionPreference.ReduceMotion)
-        {
-            state.ReducedFadeOnly = true;
-            state.ScaleSpring.Snap(1.0);
-            state.OffsetXSpring.Snap(0);
-            state.ReducedFromOpacity = isIdle ? 0.0 : Math.Clamp(target.Opacity, 0, 1);
-            target.Opacity = state.ReducedFromOpacity;
-            ApplyToTarget(target, state, attachTransform: false);
-
-            StartTimer(target, state);
-            state.ReducedStartTime = state.Clock!.Elapsed.TotalSeconds;
-            return;
-        }
-
-        state.ReducedFadeOnly = false;
         state.ResponseSeconds = Math.Max(0.05, responseSeconds);
 
         if (isIdle)
@@ -515,6 +502,29 @@ public static class AgentEntranceMotion
         StartTimer(target, state);
     }
 
+    private static void EnsureDetachedHook(Control target, ActiveState state)
+    {
+        if (state.DetachedHooked) return;
+        state.DetachedHooked = true;
+        target.DetachedFromVisualTree += (_, _) =>
+        {
+            state.Timer?.Stop();
+            state.ExitCompleted = null;
+            SnapRest(target, state);
+        };
+    }
+
+    private static void SnapRest(Control target, ActiveState state)
+    {
+        state.OpacitySpring.Snap(1.0);
+        state.OffsetXSpring.Snap(0);
+        state.ScaleSpring.Snap(1.0);
+        target.Opacity = 1.0;
+        state.Translate.X = 0;
+        state.Scale.ScaleX = 1.0;
+        state.Scale.ScaleY = 1.0;
+    }
+
     private static void StartTimer(Control target, ActiveState state)
     {
         if (state.Timer is null)
@@ -533,26 +543,17 @@ public static class AgentEntranceMotion
 
     private static void OnTick(Control target, ActiveState state)
     {
-        if (TopLevel.GetTopLevel(target) is null || state.Clock is null)
+        if (TopLevel.GetTopLevel(target) is null || state.Clock is null || MotionPreference.ReduceMotion)
         {
             state.Timer?.Stop();
+            var exit = state.ExitCompleted;
+            state.ExitCompleted = null;
+            SnapRest(target, state);
+            exit?.Invoke();
             return;
         }
 
         var now = state.Clock.Elapsed.TotalSeconds;
-        if (state.ReducedFadeOnly)
-        {
-            var ratio = Math.Clamp((now - state.ReducedStartTime) / ReducedFadeSeconds, 0, 1);
-            target.Opacity = state.ReducedFromOpacity + (1.0 - state.ReducedFromOpacity) * ratio;
-            if (ratio >= 1.0)
-            {
-                state.ReducedFadeOnly = false;
-                target.Opacity = 1.0;
-                state.Timer?.Stop();
-            }
-            return;
-        }
-
         var dt = Math.Clamp(now - state.LastTimestamp, 1.0 / 120.0, 1.0 / 24.0);
         state.LastTimestamp = now;
 
@@ -563,7 +564,14 @@ public static class AgentEntranceMotion
         ApplyToTarget(target, state, attachTransform: true);
 
         if (doneOpacity && doneOffset && doneScale)
+        {
             state.Timer?.Stop();
+            var exit = state.ExitCompleted;
+            state.ExitCompleted = null;
+            exit?.Invoke();
+            if (exit is not null && !target.IsVisible)
+                SnapRest(target, state);
+        }
     }
 
     private static void ApplyToTarget(Control target, ActiveState state, bool attachTransform)

@@ -1,0 +1,471 @@
+using System.Reflection;
+using System.Xml.Linq;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Homework.App;
+
+namespace TeachCraft.Tests;
+
+/// <summary>
+/// 纸墨动效回归护栏：验证临界阻尼弹簧无过冲、减弱动效 0ms 落位契约、
+/// 窗口 allow-motion 同步与零定时污染、以及全仓已修复动效表面的防退化守卫。
+/// </summary>
+public sealed class PaperMotionTests
+{
+    private static readonly Assembly SharedHostAssembly = typeof(HomeworkWindow).Assembly;
+    private static readonly XNamespace AvaloniaNs = "https://github.com/avaloniaui";
+
+    private sealed class MotionOverrideScope : IDisposable
+    {
+        private readonly MethodInfo _overrideMethod;
+
+        public MotionOverrideScope(bool reduceMotion)
+        {
+            var prefType = SharedHostAssembly.GetType("TeachCraft.Shared.MotionPreference", throwOnError: true)!;
+            _overrideMethod = prefType.GetMethod(
+                "OverrideForDiagnostics",
+                BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+            _overrideMethod.Invoke(null, [reduceMotion]);
+        }
+
+        public void Dispose() => _overrideMethod.Invoke(null, [null]);
+    }
+
+    private static bool GetReduceMotion()
+    {
+        var prefType = SharedHostAssembly.GetType("TeachCraft.Shared.MotionPreference", throwOnError: true)!;
+        return (bool)prefType.GetProperty("ReduceMotion", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!
+            .GetValue(null)!;
+    }
+
+    [Fact]
+    public void PaperSpring1D_CriticallyDamped_SettlesWithoutOvershootAndRetargetsSmoothly()
+    {
+        var springType = SharedHostAssembly.GetType("TeachCraft.Shared.PaperSpring1D", throwOnError: true)!;
+        var valueField = springType.GetField("Value")!;
+        var velocityField = springType.GetField("Velocity")!;
+        var targetField = springType.GetField("Target")!;
+        var stepMethod = springType.GetMethod("Step")!;
+        var snapMethod = springType.GetMethod("Snap")!;
+        var isSettledMethod = springType.GetMethod("IsSettled")!;
+
+        // 1. 正向运动：0 -> 1 无过冲且收敛归零速度
+        var spring = Activator.CreateInstance(springType, 0.0)!;
+        targetField.SetValue(spring, 1.0);
+
+        const double dt = 1.0 / 60.0;
+        var maxValue = 0.0;
+        var settled = false;
+        for (var i = 0; i < 180; i++)
+        {
+            settled = (bool)stepMethod.Invoke(spring, [dt, 0.16, 0.001, 0.01])!;
+            var v = (double)valueField.GetValue(spring)!;
+            if (v > maxValue) maxValue = v;
+            if (settled) break;
+        }
+
+        Assert.True(settled);
+        Assert.Equal(1.0, (double)valueField.GetValue(spring)!);
+        Assert.Equal(0.0, (double)velocityField.GetValue(spring)!);
+        Assert.True(maxValue <= 1.0 + 1e-6, $"Observed overshoot: max={maxValue}");
+
+        // 2. 反向运动：1 -> 0 无下冲
+        targetField.SetValue(spring, 0.0);
+        var minValue = 1.0;
+        settled = false;
+        for (var i = 0; i < 180; i++)
+        {
+            settled = (bool)stepMethod.Invoke(spring, [dt, 0.16, 0.001, 0.01])!;
+            var v = (double)valueField.GetValue(spring)!;
+            if (v < minValue) minValue = v;
+            if (settled) break;
+        }
+
+        Assert.True(settled);
+        Assert.Equal(0.0, (double)valueField.GetValue(spring)!);
+        Assert.Equal(0.0, (double)velocityField.GetValue(spring)!);
+        Assert.True(minValue >= -1e-6, $"Observed undershoot: min={minValue}");
+
+        // 3. 半途改目标继承速度、无跳变且顺利收敛
+        targetField.SetValue(spring, 1.0);
+        for (var i = 0; i < 3; i++)
+            stepMethod.Invoke(spring, [dt, 0.16, 0.001, 0.01]);
+
+        var midValue = (double)valueField.GetValue(spring)!;
+        var midVelocity = (double)velocityField.GetValue(spring)!;
+        Assert.True(midValue > 0 && midValue < 1.0);
+        Assert.True(midVelocity > 0);
+
+        targetField.SetValue(spring, 0.0);
+        settled = false;
+        for (var i = 0; i < 240; i++)
+        {
+            settled = (bool)stepMethod.Invoke(spring, [dt, 0.16, 0.001, 0.01])!;
+            var v = (double)valueField.GetValue(spring)!;
+            Assert.InRange(v, -1e-6, 1.0 + 1e-6);
+            if (settled) break;
+        }
+
+        Assert.True(settled);
+        Assert.Equal(0.0, (double)valueField.GetValue(spring)!);
+
+        // 4. Snap 立即落位
+        snapMethod.Invoke(spring, [0.42]);
+        Assert.Equal(0.42, (double)valueField.GetValue(spring)!);
+        Assert.Equal(0.42, (double)targetField.GetValue(spring)!);
+        Assert.Equal(0.0, (double)velocityField.GetValue(spring)!);
+        Assert.True((bool)isSettledMethod.Invoke(spring, [0.001, 0.01])!);
+    }
+
+    [Fact]
+    public void MotionPreference_OverrideFiresChangedAndTogglesDeterministically()
+    {
+        var prefType = SharedHostAssembly.GetType("TeachCraft.Shared.MotionPreference", throwOnError: true)!;
+        var changedEvent = prefType.GetEvent("Changed", BindingFlags.Static | BindingFlags.NonPublic | BindingFlags.Public)!;
+        var addMethod = changedEvent.GetAddMethod(nonPublic: true)!;
+        var removeMethod = changedEvent.GetRemoveMethod(nonPublic: true)!;
+        var count = 0;
+        Action handler = () => count++;
+        addMethod.Invoke(null, [handler]);
+
+        try
+        {
+            using (new MotionOverrideScope(true))
+            {
+                Assert.True(GetReduceMotion());
+            }
+
+            using (new MotionOverrideScope(false))
+            {
+                Assert.False(GetReduceMotion());
+            }
+
+            Assert.True(count >= 4);
+        }
+        finally
+        {
+            removeMethod.Invoke(null, [handler]);
+        }
+    }
+
+    [Fact]
+    public void PaperSectionReveal_ReducedMotionSnapsVisibilityAndProgressImmediately()
+    {
+        var revealType = SharedHostAssembly.GetType("TeachCraft.Shared.PaperSectionReveal", throwOnError: true)!;
+        var isExpandedProp = revealType.GetProperty("IsExpanded")!;
+        var progressProp = revealType.GetProperty("Progress")!;
+        var runningProp = revealType.GetProperty("IsRevealRunning")!;
+
+        using var _ = new MotionOverrideScope(true);
+        Assert.True(GetReduceMotion());
+
+        var reveal = (Decorator)Activator.CreateInstance(revealType)!;
+        reveal.Child = new Border { Width = 200, Height = 64 };
+
+        isExpandedProp.SetValue(reveal, false);
+        Assert.Equal(0.0, (double)progressProp.GetValue(reveal)!);
+        Assert.False(reveal.IsVisible);
+        Assert.False((bool)runningProp.GetValue(reveal)!);
+
+        isExpandedProp.SetValue(reveal, true);
+        Assert.Equal(1.0, (double)progressProp.GetValue(reveal)!);
+        Assert.True(reveal.IsVisible);
+        Assert.False((bool)runningProp.GetValue(reveal)!);
+    }
+
+    [Fact]
+    public void PaperEntrance_ReducedMotionSnapsEnterSoftFadeAndPopOutImmediately()
+    {
+        var entranceType = SharedHostAssembly.GetType("TeachCraft.Shared.PaperEntrance", throwOnError: true)!;
+        var runSlideFade = entranceType.GetMethod("RunSlideFade", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+        var runPopIn = entranceType.GetMethod("RunPopIn", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+        var runSoftFade = entranceType.GetMethod("RunSoftFade", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+        var runPopOut = entranceType.GetMethod("RunPopOut", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+
+        using var _ = new MotionOverrideScope(true);
+        Assert.True(GetReduceMotion());
+
+        var target = new Border { Opacity = 0.2, Width = 120, Height = 40 };
+
+        runSlideFade.Invoke(null, [target, 16.0, 8.0, 0.15]);
+        Assert.Equal(1.0, target.Opacity);
+        AssertRestTransform(target);
+
+        target.Opacity = 0.1;
+        runPopIn.Invoke(null, [target, 0.95, 0.0, 6.0, 0.15]);
+        Assert.Equal(1.0, target.Opacity);
+        AssertRestTransform(target);
+
+        target.Opacity = 0.3;
+        runSoftFade.Invoke(null, [target, 0.72, 0.13]);
+        Assert.Equal(1.0, target.Opacity);
+
+        var exited = false;
+        runPopOut.Invoke(null, [target, 0.97, 4.0, 0.11, (Action)(() =>
+        {
+            exited = true;
+            target.IsVisible = false;
+        })]);
+        Assert.True(exited);
+        Assert.False(target.IsVisible);
+        Assert.Equal(1.0, target.Opacity);
+        AssertRestTransform(target);
+    }
+
+    [Fact]
+    public void WindowMotion_HasAllowMotionSyncAndContainsZeroTimerTokens()
+    {
+        var windowMotion = RepoRoot.Read(Path.Combine("src", "Shared", "WindowMotion.cs"));
+        Assert.Contains("allow-motion", windowMotion, StringComparison.Ordinal);
+        Assert.Contains("MotionPreference.Changed += OnPreferenceChanged;", windowMotion, StringComparison.Ordinal);
+        Assert.Contains("MotionPreference.Changed -= OnPreferenceChanged;", windowMotion, StringComparison.Ordinal);
+        Assert.DoesNotContain("Timer", windowMotion, StringComparison.Ordinal);
+        Assert.DoesNotContain("Task.Delay(", windowMotion, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("src/TeachCraft.App/Views/MainWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Agent/AgentWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Agent/AgentSettingsWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Views/AccountWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Views/UpdateChangelogWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/GlobalSummon/GlobalSummonSettingsWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Agent/UnsavedChangesDialog.cs")]
+    [InlineData("src/Shared/ConfirmDialog.cs")]
+    [InlineData("src/GradeStrip.App/Views/MainWindow.axaml.cs")]
+    [InlineData("src/SeatGrid.App/SeatGridWindow.axaml.cs")]
+    [InlineData("src/SeatGrid.App/SeatPreviewWindow.axaml.cs")]
+    [InlineData("src/SeatGrid.App/DeskStickerOptionsWindow.cs")]
+    [InlineData("src/SeatGrid.App/SeatCanvasEditorWindow.cs")]
+    [InlineData("src/SeatGrid.App/Cloud/RosterFieldSelectionWindow.cs")]
+    [InlineData("src/SeatGrid.App/Cloud/SeatGridCloudWindow.cs")]
+    [InlineData("src/ClassBlock.App/ClassBlockWindow.axaml.cs")]
+    [InlineData("src/ClassBlock.App/TimetableTemplateEditorWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/GradeWeaveWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/AssignmentEditorWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/ExportOptionsWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/NewProjectWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/TimetableEditorWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/LessonEditorWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/ActivityEditorWindow.axaml.cs")]
+    [InlineData("src/GradeWeave.App/ConflictCenterWindow.axaml.cs")]
+    [InlineData("src/MeetRoster.App/MeetRosterWindow.axaml.cs")]
+    [InlineData("src/MeetRoster.App/EventEditorWindow.axaml.cs")]
+    [InlineData("src/MeetRoster.App/RosterPickWindow.axaml.cs")]
+    [InlineData("src/MeetRoster.App/MeetExportOptionsWindow.axaml.cs")]
+    [InlineData("src/Homework.App/HomeworkWindow.axaml.cs")]
+    [InlineData("src/Homework.App/Agent/MasterAgentWindow.axaml.cs")]
+    [InlineData("src/Homework.App/Grading/GradingTemplateWindow.axaml.cs")]
+    [InlineData("src/Homework.App/Cloud/CloudArchiveWindow.axaml.cs")]
+    [InlineData("src/Homework.App/Cloud/SharedRosterPickerWindow.axaml.cs")]
+    [InlineData("src/Homework.App/ScanTaskWindow.axaml.cs")]
+    [InlineData("src/Homework.App/ExportOptionsWindow.axaml.cs")]
+    [InlineData("src/Homework.App/FillInTemplateWindow.axaml.cs")]
+    [InlineData("src/Homework.App/RosterImportWindow.axaml.cs")]
+    [InlineData("src/PaperCraft.App/PaperCraftWindow.axaml.cs")]
+    [InlineData("src/PaperCraft.App/Agent/PaperCraftAgentWindow.axaml.cs")]
+    [InlineData("src/FormLedger.App/FormLedgerWindow.axaml.cs")]
+    [InlineData("src/FormLedger.App/RosterPasteWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.Roster.App/RosterLibraryWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.Roster.App/RosterPickerWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.Roster.App/RosterSaveWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.Roster.App/RosterTextWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.Roster.App/RosterUpgradeWindow.axaml.cs")]
+    public void ApplicationWindow_AttachesWindowMotion(string relativePath)
+    {
+        var code = RepoRoot.Read(relativePath.Replace('/', Path.DirectorySeparatorChar));
+        var expected = relativePath.EndsWith("Dialog.cs", StringComparison.Ordinal)
+            ? "WindowMotion.Attach(dialog);"
+            : "WindowMotion.Attach(this);";
+        Assert.Contains(expected, code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Stage4And5_FlyoutClocksAndGradeStripControls_RespectReduceMotion()
+    {
+        var seatGridCode = RepoRoot.Read(Path.Combine("src", "SeatGrid.App", "SeatGridWindow.axaml.cs"));
+        Assert.Contains("_flyClock!.Restart();", seatGridCode, StringComparison.Ordinal);
+        Assert.Contains("MotionPreference.ReduceMotion", seatGridCode, StringComparison.Ordinal);
+
+        var gradeWeaveCode = RepoRoot.Read(Path.Combine("src", "GradeWeave.App", "GradeWeaveWindow.axaml.cs"));
+        Assert.Contains("_flyClock!.Restart();", gradeWeaveCode, StringComparison.Ordinal);
+        Assert.Contains("MotionPreference.ReduceMotion", gradeWeaveCode, StringComparison.Ordinal);
+
+        var gradeStripXaml = RepoRoot.Read(Path.Combine("src", "GradeStrip.App", "Views", "MainWindow.axaml"));
+        Assert.Contains("AnimateEntrance=\"False\"", gradeStripXaml, StringComparison.Ordinal);
+
+        string[] controlFiles =
+        [
+            "CompareBar.cs",
+            "MorphTextBlock.cs",
+            "MultiExamTrendChart.cs",
+            "PositionBar.cs",
+            "TierBar.cs",
+        ];
+        foreach (var file in controlFiles)
+        {
+            var code = RepoRoot.Read(Path.Combine("src", "GradeStrip.App", "Controls", file));
+            Assert.Contains("MotionPreference.ReduceMotion", code, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void Stage3And6_OverlaysAndAgentWindows_GateTransitionsUnderAllowMotion()
+    {
+        var paletteXaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Controls", "CommandPaletteOverlay.axaml"));
+        var paletteCode = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Controls", "CommandPaletteOverlay.axaml.cs"));
+        Assert.DoesNotContain("DoubleTransition Property=\"Opacity\"", paletteXaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("PlayEnter", paletteCode, StringComparison.Ordinal);
+
+        var oobeXaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Controls", "OobeOverlayView.axaml"));
+        Assert.Contains("Window.allow-motion Border.oobe-progress-fill", oobeXaml, StringComparison.Ordinal);
+
+        var agentMotion = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Agent", "AgentMotion.cs"));
+        Assert.Contains("MotionPreference.ReduceMotion", agentMotion, StringComparison.Ordinal);
+
+        string[] xamlWindows =
+        [
+            "src/Homework.App/HomeworkWindow.axaml",
+            "src/Homework.App/Agent/MasterAgentWindow.axaml",
+            "src/PaperCraft.App/Agent/PaperCraftAgentWindow.axaml",
+        ];
+
+        foreach (var relPath in xamlWindows)
+        {
+            var doc = XDocument.Parse(RepoRoot.Read(relPath.Replace('/', Path.DirectorySeparatorChar)));
+
+            // 禁止内联 <Border.Transitions> 等绕过 Window.allow-motion 的写法
+            Assert.DoesNotContain(doc.Descendants(), e =>
+                e.Name.LocalName.EndsWith(".Transitions", StringComparison.Ordinal));
+
+            // 每个设了 Transitions 的 Style，其 Selector 都必须带 allow-motion 门控
+            foreach (var style in doc.Descendants(AvaloniaNs + "Style"))
+            {
+                var setsTransitions = style.Elements(AvaloniaNs + "Setter")
+                    .Any(s => string.Equals(s.Attribute("Property")?.Value, "Transitions", StringComparison.Ordinal));
+                if (setsTransitions)
+                {
+                    var selector = style.Attribute("Selector")?.Value ?? string.Empty;
+                    Assert.Contains("allow-motion", selector, StringComparison.Ordinal);
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void PaperEntrance_CubicBezier0161031_MatchesLuminaliumCurveAndZeroOvershoot()
+    {
+        var entranceType = SharedHostAssembly.GetType("TeachCraft.Shared.PaperEntrance", throwOnError: true)!;
+        var eval = entranceType.GetMethod("EvaluateCubicBezier", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+
+        double Eval(double t) => (double)eval.Invoke(null, [t, 0.16, 1.0, 0.3, 1.0])!;
+
+        Assert.Equal(0.0, Eval(0.0));
+        Assert.Equal(1.0, Eval(1.0));
+
+        var prev = 0.0;
+        for (var i = 1; i <= 100; i++)
+        {
+            var y = Eval(i / 100.0);
+            Assert.InRange(y, prev - 1e-9, 1.0 + 1e-9);
+            prev = y;
+        }
+
+        // cubic-bezier(0.16, 1, 0.3, 1) 具备极快起步与丝滑长尾：25% 时间即推进 >72%，50% 时间 >92%
+        Assert.True(Eval(0.25) > 0.72, $"Expected >0.72 at t=0.25, got {Eval(0.25)}");
+        Assert.True(Eval(0.50) > 0.92, $"Expected >0.92 at t=0.50, got {Eval(0.50)}");
+    }
+
+    [Fact]
+    public void PaperEntrance_RunStaggeredCascade_ReducedMotionPreservesChildStateAndIsCancelSafe()
+    {
+        var entranceType = SharedHostAssembly.GetType("TeachCraft.Shared.PaperEntrance", throwOnError: true)!;
+        var runCascade = entranceType.GetMethod("RunStaggeredCascade", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+        var cancelCascade = entranceType.GetMethod("CancelCascade", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)!;
+
+        using var _ = new MotionOverrideScope(true);
+        Assert.True(GetReduceMotion());
+
+        var first = new Border { Width = 120, Height = 28 };
+        var second = new Border { Width = 120, Height = 28, Opacity = 0.7 };
+        var hidden = new Border { Width = 120, Height = 28, IsVisible = false };
+        var host = new StackPanel();
+        host.Children.Add(first);
+        host.Children.Add(second);
+        host.Children.Add(hidden);
+
+        runCascade.Invoke(null, [host, -20.0, 0.0, 40.0, 500.0, 15]);
+
+        Assert.Equal(1.0, first.Opacity);
+        Assert.Equal(0.7, second.Opacity);
+        Assert.Null(first.RenderTransform);
+        Assert.Null(second.RenderTransform);
+        Assert.False(hidden.IsVisible);
+
+        cancelCascade.Invoke(null, [host]);
+        Assert.Equal(1.0, first.Opacity);
+        Assert.Equal(0.7, second.Opacity);
+    }
+
+    [Theory]
+    [InlineData("src/TeachCraft.App/Agent/AgentWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Agent/AgentSettingsWindow.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Views/SettingsPageView.axaml.cs")]
+    [InlineData("src/TeachCraft.App/Views/MainWindow.axaml.cs")]
+    [InlineData("src/Homework.App/HomeworkWindow.axaml.cs")]
+    [InlineData("src/Homework.App/Grading/GradingTemplateWindow.axaml.cs")]
+    [InlineData("src/Homework.App/ScanTaskWindow.axaml.cs")]
+    [InlineData("src/Homework.App/RosterImportWindow.axaml.cs")]
+    [InlineData("src/SeatGrid.App/Cloud/SeatGridCloudWindow.cs")]
+    [InlineData("src/GradeWeave.App/GradeWeaveWindow.axaml.cs")]
+    [InlineData("src/MeetRoster.App/MeetRosterWindow.axaml.cs")]
+    public void TabbedAndNavigatedPanels_UseStaggeredCascade(string relativePath)
+    {
+        var code = RepoRoot.Read(relativePath.Replace('/', Path.DirectorySeparatorChar));
+        Assert.Contains("PaperEntrance.RunStaggeredCascade(", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AllXamlFiles_NeverUseCrossAssemblyUsingForTeachCraftShared()
+    {
+        foreach (var (path, text) in RepoRoot.ReadAll("src", ".axaml"))
+        {
+            Assert.False(
+                text.Contains("using:TeachCraft.Shared", StringComparison.Ordinal),
+                $"XAML file '{path}' must use clr-namespace:TeachCraft.Shared so XamlX binds to its local assembly's internal PaperSectionReveal.");
+        }
+    }
+
+    private static void AssertRestTransform(Control target)
+    {
+        if (target.RenderTransform is null) return;
+        if (target.RenderTransform is TranslateTransform tt)
+        {
+            Assert.Equal(0.0, tt.X);
+            Assert.Equal(0.0, tt.Y);
+            return;
+        }
+        if (target.RenderTransform is ScaleTransform st)
+        {
+            Assert.Equal(1.0, st.ScaleX);
+            Assert.Equal(1.0, st.ScaleY);
+            return;
+        }
+        if (target.RenderTransform is TransformGroup group)
+        {
+            foreach (var child in group.Children)
+            {
+                if (child is TranslateTransform gtt)
+                {
+                    Assert.Equal(0.0, gtt.X);
+                    Assert.Equal(0.0, gtt.Y);
+                }
+                else if (child is ScaleTransform gst)
+                {
+                    Assert.Equal(1.0, gst.ScaleX);
+                    Assert.Equal(1.0, gst.ScaleY);
+                }
+            }
+        }
+    }
+}

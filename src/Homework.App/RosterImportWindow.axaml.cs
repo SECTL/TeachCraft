@@ -30,6 +30,7 @@ public sealed partial class RosterImportWindow : Window, INotifyPropertyChanged
     public RosterImportWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         Opened += (_, _) => WindowFit.Clamp(this);
     }
 
@@ -71,6 +72,7 @@ public sealed partial class RosterImportWindow : Window, INotifyPropertyChanged
 
     private void SwitchTab(bool excel)
     {
+        var changed = _isExcelTab != excel;
         _isExcelTab = excel;
         ExcelPanel.IsVisible = excel;
         PastePanel.IsVisible = !excel;
@@ -85,6 +87,11 @@ public sealed partial class RosterImportWindow : Window, INotifyPropertyChanged
             ExcelTabButton.Classes.Remove("active");
         }
         UpdateConfirmState();
+        if (changed && IsLoaded)
+        {
+            PaperEntrance.CancelCascade(excel ? PastePanel : ExcelPanel);
+            PaperEntrance.RunStaggeredCascade(excel ? ExcelPanel : PastePanel, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        }
     }
 
     private async void OnPickFile(object? sender, RoutedEventArgs e)

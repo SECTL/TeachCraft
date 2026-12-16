@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -9,6 +10,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using MeetRoster.Core.Export;
 using MeetRoster.Core.Import;
@@ -36,6 +38,8 @@ public partial class MeetRosterWindow : Window
     /// 第一框选「继续编辑」、第二框选「放弃」时，老师已经分不清哪个决定生效。
     /// </summary>
     private bool _confirmingClose;
+    private DispatcherTimer? _highlightTimer;
+    private bool _wasRegistrationView;
 
     public MeetRosterWindow() : this(new MeetRosterViewModel())
     {
@@ -44,11 +48,19 @@ public partial class MeetRosterWindow : Window
     public MeetRosterWindow(MeetRosterViewModel viewModel)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = viewModel;
+        _wasRegistrationView = viewModel.IsRegistrationView;
 
         // 名单库只订阅本进程事件（不轮询、不联网）；关窗时断开，工程与名单都不受影响。
         viewModel.AttachRosterLibrary(TeachCraft.Roster.RosterLibrary.Current);
-        Closed += (_, _) => viewModel.DetachRosterLibrary();
+        viewModel.PropertyChanged += OnViewModelPropertyChanged;
+        Closed += (_, _) =>
+        {
+            viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            viewModel.DetachRosterLibrary();
+            StopHighlightTransition();
+        };
 
         Opened += (_, _) =>
         {
@@ -57,6 +69,57 @@ public partial class MeetRosterWindow : Window
         };
         SizeChanged += (_, _) => UpdateCompact();
         KeyDown += OnWindowKeyDown;
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MeetRosterViewModel.IsRegistrationView))
+        {
+            var isReg = ViewModel.IsRegistrationView;
+            var changed = isReg != _wasRegistrationView;
+            _wasRegistrationView = isReg;
+            if (IsLoaded && changed)
+            {
+                if (isReg)
+                {
+                    PaperEntrance.CancelCascade(ScheduleViewPanel);
+                    PaperEntrance.RunStaggeredCascade(RegistrationViewPanel, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+                }
+                else
+                {
+                    PaperEntrance.CancelCascade(RegistrationViewPanel);
+                    PaperEntrance.RunStaggeredCascade(ScheduleViewPanel, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+                }
+            }
+        }
+        else if (e.PropertyName == nameof(MeetRosterViewModel.ScheduleHighlightClass) && IsLoaded)
+        {
+            BeginHighlightTransition();
+        }
+    }
+
+    private void BeginHighlightTransition()
+    {
+        if (MotionPreference.ReduceMotion)
+        {
+            StopHighlightTransition();
+            return;
+        }
+
+        Classes.Add("highlight-transition");
+        if (_highlightTimer is null)
+        {
+            _highlightTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+            _highlightTimer.Tick += (_, _) => StopHighlightTransition();
+        }
+        _highlightTimer.Stop();
+        _highlightTimer.Start();
+    }
+
+    private void StopHighlightTransition()
+    {
+        _highlightTimer?.Stop();
+        Classes.Remove("highlight-transition");
     }
 
     private MeetRosterViewModel ViewModel => (MeetRosterViewModel)DataContext!;
@@ -458,13 +521,23 @@ public partial class MeetRosterWindow : Window
     private void OnSelectDay(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: ScheduleDayItemViewModel day })
+        {
             ViewModel.SelectDay(day);
+            ScheduleScroll.Offset = new Vector(0, 0);
+            if (IsLoaded)
+                PaperEntrance.RunSoftFade(ScheduleScroll, fromOpacity: 0.72, responseSeconds: 0.13);
+        }
     }
 
     private void OnSelectCategory(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: ScheduleCategoryItemViewModel category })
+        {
             ViewModel.SelectScheduleCategory(category);
+            ScheduleScroll.Offset = new Vector(0, 0);
+            if (IsLoaded)
+                PaperEntrance.RunSoftFade(ScheduleScroll, fromOpacity: 0.72, responseSeconds: 0.13);
+        }
     }
 
     public async Task LoadRegistrationForCaptureAsync(string path)

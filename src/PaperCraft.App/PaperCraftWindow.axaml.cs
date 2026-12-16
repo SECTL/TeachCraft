@@ -86,6 +86,7 @@ public sealed partial class PaperCraftWindow : Window
                 ? RunSyncAsync(action)
                 : Dispatcher.UIThread.InvokeAsync(action).GetTask());
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = ViewModel;
 
         KeyDown += OnWindowKeyDown;
@@ -147,17 +148,99 @@ public sealed partial class PaperCraftWindow : Window
             ViewModel.RemoveQuestion(row);
     }
 
-    private void OnPreviewStudent(object? sender, RoutedEventArgs e) => ViewModel.PreviewKind = PaperPreviewKind.StudentPaper;
-    private void OnPreviewTeacher(object? sender, RoutedEventArgs e) => ViewModel.PreviewKind = PaperPreviewKind.TeacherAnswers;
-    private void OnPreviewAnswerCard(object? sender, RoutedEventArgs e) => ViewModel.PreviewKind = PaperPreviewKind.AnswerCard;
+    private void OnPreviewStudent(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.PreviewKind != PaperPreviewKind.StudentPaper)
+        {
+            ViewModel.PreviewKind = PaperPreviewKind.StudentPaper;
+            SoftFadePreviewIfInteractive();
+        }
+    }
+
+    private void OnPreviewTeacher(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.PreviewKind != PaperPreviewKind.TeacherAnswers)
+        {
+            ViewModel.PreviewKind = PaperPreviewKind.TeacherAnswers;
+            SoftFadePreviewIfInteractive();
+        }
+    }
+
+    private void OnPreviewAnswerCard(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.PreviewKind != PaperPreviewKind.AnswerCard)
+        {
+            ViewModel.PreviewKind = PaperPreviewKind.AnswerCard;
+            SoftFadePreviewIfInteractive();
+        }
+    }
+
     private void OnAnswerCardByOrder(object? sender, RoutedEventArgs e) => ViewModel.AnswerCardStyle = PaperCraft.Core.ExamAnswerCardStyle.ByPaperOrder;
     private void OnAnswerCardByType(object? sender, RoutedEventArgs e) => ViewModel.AnswerCardStyle = PaperCraft.Core.ExamAnswerCardStyle.ByQuestionType;
     private void OnAnswerCardZhixue(object? sender, RoutedEventArgs e) => ViewModel.AnswerCardStyle = PaperCraft.Core.ExamAnswerCardStyle.Zhixuewang;
-    private void OnPrevPage(object? sender, RoutedEventArgs e) => ViewModel.PrevPreviewPage();
-    private void OnNextPage(object? sender, RoutedEventArgs e) => ViewModel.NextPreviewPage();
-    private void OnZoomIn(object? sender, RoutedEventArgs e) => ZoomKeepingCenter(() => ViewModel.ZoomIn());
-    private void OnZoomOut(object? sender, RoutedEventArgs e) => ZoomKeepingCenter(() => ViewModel.ZoomOut());
-    private void OnZoomFit(object? sender, RoutedEventArgs e) => ZoomKeepingCenter(() => ViewModel.ZoomToFit());
+
+    private void OnPrevPage(object? sender, RoutedEventArgs e)
+    {
+        var before = ViewModel.CurrentPreviewPageNumber;
+        ViewModel.PrevPreviewPage();
+        if (ViewModel.CurrentPreviewPageNumber != before)
+            SoftFadePreviewIfInteractive();
+    }
+
+    private void OnNextPage(object? sender, RoutedEventArgs e)
+    {
+        var before = ViewModel.CurrentPreviewPageNumber;
+        ViewModel.NextPreviewPage();
+        if (ViewModel.CurrentPreviewPageNumber != before)
+            SoftFadePreviewIfInteractive();
+    }
+
+    private void OnZoomIn(object? sender, RoutedEventArgs e)
+    {
+        var basePercent = _zoomSpringRunning ? _zoomSpringTarget : ViewModel.ZoomPercent;
+        ZoomKeepingCenter(PreviewZoomMath.Step(basePercent, 1, 5d));
+    }
+
+    private void OnZoomOut(object? sender, RoutedEventArgs e)
+    {
+        var basePercent = _zoomSpringRunning ? _zoomSpringTarget : ViewModel.ZoomPercent;
+        ZoomKeepingCenter(PreviewZoomMath.Step(basePercent, -1, 5d));
+    }
+
+    private void OnZoomFit(object? sender, RoutedEventArgs e)
+    {
+        var target = PreviewZoomMath.Fit(
+            ViewModel.PreviewPixelWidth, ViewModel.PreviewPixelHeight,
+            ViewModel.PreviewViewportWidth, ViewModel.PreviewViewportHeight, 5d);
+        ZoomKeepingCenter(target);
+    }
+
+    private void SoftFadePreviewIfInteractive()
+    {
+        if (!_isWalkthrough && IsLoaded && ViewModel.HasPreview)
+            PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: 0.88, responseSeconds: 0.13);
+    }
+
+    private void ZoomKeepingCenter(double targetPercent)
+    {
+        targetPercent = PreviewZoomMath.Clamp(targetPercent, 5d);
+        if (MotionPreference.ReduceMotion
+            || PreviewScroll is not { } scroll
+            || scroll.Extent.Width <= 0 || scroll.Extent.Height <= 0
+            || scroll.Viewport.Width <= 0 || scroll.Viewport.Height <= 0)
+        {
+            ZoomKeepingCenter(() => ViewModel.SetZoomPercent(targetPercent));
+            return;
+        }
+
+        var extent = scroll.Extent;
+        var viewport = scroll.Viewport;
+        var relativeX = (scroll.Offset.X + viewport.Width / 2) / extent.Width;
+        var relativeY = (scroll.Offset.Y + viewport.Height / 2) / extent.Height;
+        StartZoomSpring(targetPercent,
+            new Point(viewport.Width / 2, viewport.Height / 2),
+            relativeX, relativeY, viewport);
+    }
 
     private void OnPreviewSizeChanged(object? sender, SizeChangedEventArgs e)
     {

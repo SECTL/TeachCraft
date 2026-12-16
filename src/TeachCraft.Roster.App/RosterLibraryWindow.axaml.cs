@@ -26,6 +26,7 @@ public partial class RosterLibraryWindow : Window
     public RosterLibraryWindow(IRosterLibraryStore? store = null)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
 
         _store = store ?? RosterLibrary.Current;
         _viewModel = new RosterLibraryViewModel(_store);

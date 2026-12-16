@@ -3,6 +3,7 @@
              xmlns:vm="using:TeachCraft.App.ViewModels"
              xmlns:views="using:TeachCraft.App.Views"
              xmlns:summon="using:TeachCraft.App.GlobalSummon"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:DataType="vm:MainViewModel"
              x:Class="TeachCraft.App.Views.SettingsPageView"
              Background="{StaticResource PaperBrush}">
@@ -47,6 +48,8 @@
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.settings-icon-well">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.15" />
@@ -62,6 +65,13 @@
         <Style Selector="Path.settings-nav-icon">
             <Setter Property="Stroke" Value="{StaticResource MutedBrush}" />
         </Style>
+        <Style Selector="Window.allow-motion Path.settings-nav-icon">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Stroke" Duration="0:0:0.14" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Path.settings-nav-icon.active">
             <Setter Property="Stroke" Value="{StaticResource AccentDeepBrush}" />
         </Style>
@@ -70,6 +80,13 @@
             <Setter Property="FontSize" Value="12.5" />
             <Setter Property="FontWeight" Value="Medium" />
             <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+        <Style Selector="Window.allow-motion TextBlock.settings-nav-title">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Foreground" Duration="0:0:0.14" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="TextBlock.settings-nav-title.active">
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -113,7 +130,7 @@
     <Grid ColumnDefinitions="Auto,*">
 
         <!-- 常规宽度：左侧分类索引栏（210 DIP） -->
-        <Border x:Name="SideNav" Grid.Column="0" Width="210"
+        <Border x:Name="SideNav" Grid.Column="0" Width="210" ClipToBounds="True"
                 Background="{StaticResource WashBrush}"
                 BorderBrush="{StaticResource LineBrush}" BorderThickness="0,0,1,0"
                 Padding="12,16,12,14">
@@ -126,7 +143,7 @@
                 </Grid>
 
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <ItemsControl ItemsSource="{Binding Settings.Rows}">
+                    <ItemsControl x:Name="SideNavItems" ItemsSource="{Binding Settings.Rows}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:SettingsSectionRow">
                                 <Button Classes="settings-nav" Classes.active="{Binding IsSelected}"
@@ -245,7 +262,7 @@
                     <StackPanel MaxWidth="820" HorizontalAlignment="Stretch" Spacing="0">
 
                         <!-- ============ 常规与唤起 ============ -->
-                        <StackPanel IsVisible="{Binding Settings.IsGeneralSection}" Spacing="0">
+                        <StackPanel x:Name="GeneralSectionPanel" IsVisible="{Binding Settings.IsGeneralSection}" Spacing="0">
                             <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                                     <TextBlock Text="01" Classes="settings-sec-num" />
@@ -299,7 +316,7 @@
                         </StackPanel>
 
                         <!-- ============ 本机数据 ============ -->
-                        <StackPanel IsVisible="{Binding Settings.IsLocalDataSection}" Spacing="0">
+                        <StackPanel x:Name="LocalDataSectionPanel" IsVisible="{Binding Settings.IsLocalDataSection}" Spacing="0">
                             <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
                                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
                                     <TextBlock Text="01" Classes="settings-sec-num" />
@@ -389,23 +406,23 @@
                         </StackPanel>
 
                         <!-- ============ 账号与同步 ============ -->
-                        <StackPanel IsVisible="{Binding Settings.IsAccountSyncSection}" Spacing="0">
+                        <StackPanel x:Name="AccountSectionPanel" IsVisible="{Binding Settings.IsAccountSyncSection}" Spacing="0">
                             <!-- 必须显式绑定 Account：否则继承 MainViewModel，账号卡会整块空白。 -->
                             <views:AccountPanelView x:Name="AccountPanelHost" DataContext="{Binding Account}" />
                         </StackPanel>
 
                         <!-- ============ 集控与设备 ============ -->
-                        <StackPanel IsVisible="{Binding Settings.IsControlDeviceSection}" Spacing="0">
+                        <StackPanel x:Name="ControlSectionPanel" IsVisible="{Binding Settings.IsControlDeviceSection}" Spacing="0">
                             <views:ControlPanelView x:Name="ControlPanelHost" DataContext="{Binding ControlCenter}" />
                         </StackPanel>
 
                         <!-- ============ 协同与扩展 ============ -->
-                        <StackPanel IsVisible="{Binding Settings.IsCollaborationSection}" Spacing="0">
+                        <StackPanel x:Name="CollaborationSectionPanel" IsVisible="{Binding Settings.IsCollaborationSection}" Spacing="0">
                             <views:WorkBuddyPanelView x:Name="WorkBuddyPanelHost" DataContext="{Binding WorkBuddy}" />
                         </StackPanel>
 
                         <!-- ============ 安全与隐私 ============ -->
-                        <StackPanel IsVisible="{Binding Settings.IsSecurityPrivacySection}" Spacing="0">
+                        <StackPanel x:Name="SecuritySectionPanel" IsVisible="{Binding Settings.IsSecurityPrivacySection}" Spacing="0">
                             <views:SecurityPanelView x:Name="SecurityPanelHost" DataContext="{Binding SecurityPanel}" />
 
                             <Grid ColumnDefinitions="*,Auto" Margin="0,18,0,10">
@@ -430,7 +447,7 @@
                         </StackPanel>
 
                         <!-- ============ 更新与关于 ============ -->
-                        <StackPanel IsVisible="{Binding Settings.IsUpdateAboutSection}" Spacing="0">
+                        <StackPanel x:Name="UpdateSectionPanel" IsVisible="{Binding Settings.IsUpdateAboutSection}" Spacing="0">
                             <views:UpdatePanelView x:Name="UpdatePanelHost" />
 
                             <Grid ColumnDefinitions="*,Auto" Margin="0,18,0,10">

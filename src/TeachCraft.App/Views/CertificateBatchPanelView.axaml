@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TeachCraft.App.ViewModels"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:Class="TeachCraft.App.Views.CertificateBatchPanelView"
              x:DataType="vm:ToolItemViewModel">
     <UserControl.Styles>
@@ -34,6 +35,13 @@
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="BorderThickness" Value="2" />
             <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.position-handle">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="Border.position-handle:pointerover, Border.position-handle:focus-visible">
             <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
@@ -186,7 +194,7 @@
                 <Border Grid.Row="1" Background="{StaticResource CardBrush}"
                         BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="6" Padding="12">
                     <Panel x:Name="PreviewSurface" ClipToBounds="True">
-                        <Image IsVisible="{Binding HasCertificatePreview}"
+                        <Image x:Name="PreviewImage" IsVisible="{Binding HasCertificatePreview}"
                                 Source="{Binding CertificatePreviewImage}" Stretch="Uniform"
                                 HorizontalAlignment="Stretch" VerticalAlignment="Stretch"
                                 AutomationProperties.Name="奖状预览" />
@@ -238,17 +246,27 @@
         <Grid x:Name="ActionArea" Grid.Row="2" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,12,0,0">
             <StackPanel Spacing="4" VerticalAlignment="Center">
                 <TextBlock x:Name="MappingHint" Text="{Binding Certificate.MappingHint}" Classes="helper" />
-                <TextBlock Text="{Binding ResultText}" IsVisible="{Binding HasResult}" FontSize="10.5"
-                           TextWrapping="Wrap" Foreground="{Binding ResultBrush}" />
-                <ProgressBar Value="{Binding Progress}" IsVisible="{Binding HasProgress}" Height="2" />
-                <TextBlock Text="{Binding CertificateOutputFeedback}" Classes="helper" IsVisible="{Binding HasOutput}" />
-                <Button Classes="link" Content="打开上次成品所在文件夹" Click="OnOpenOutput"
-                        IsVisible="{Binding HasOutput}" HorizontalAlignment="Left" ToolTip.Tip="{Binding LastOutputPath}"
-                        AutomationProperties.Name="打开上次奖状成品所在文件夹" />
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8" IsVisible="{Binding IsBusy}">
-                    <TextBlock Classes="helper" Text="正在生成奖状；取消后将停止后续页面，不保留本次输出。" />
-                    <Button Grid.Column="1" Classes="link" Content="取消" Click="OnCancelTool" IsVisible="{Binding !CancelRequested}" />
-                </Grid>
+                <shared:PaperSectionReveal IsExpanded="{Binding HasResult}" ResponseSeconds="0.16" SlideOffset="4">
+                    <TextBlock Text="{Binding ResultText}" FontSize="10.5"
+                               TextWrapping="Wrap" Foreground="{Binding ResultBrush}" />
+                </shared:PaperSectionReveal>
+                <shared:PaperSectionReveal IsExpanded="{Binding HasProgress}" ResponseSeconds="0.16" SlideOffset="3">
+                    <ProgressBar Value="{Binding Progress}" Height="2" />
+                </shared:PaperSectionReveal>
+                <shared:PaperSectionReveal IsExpanded="{Binding HasOutput}" ResponseSeconds="0.16" SlideOffset="4">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{Binding CertificateOutputFeedback}" Classes="helper" />
+                        <Button Classes="link" Content="打开上次成品所在文件夹" Click="OnOpenOutput"
+                                HorizontalAlignment="Left" ToolTip.Tip="{Binding LastOutputPath}"
+                                AutomationProperties.Name="打开上次奖状成品所在文件夹" />
+                    </StackPanel>
+                </shared:PaperSectionReveal>
+                <shared:PaperSectionReveal IsExpanded="{Binding IsBusy}" ResponseSeconds="0.16" SlideOffset="4">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Classes="helper" Text="正在生成奖状；取消后将停止后续页面，不保留本次输出。" />
+                        <Button Grid.Column="1" Classes="link" Content="取消" Click="OnCancelTool" IsVisible="{Binding !CancelRequested}" />
+                    </Grid>
+                </shared:PaperSectionReveal>
             </StackPanel>
             <Button Grid.Column="1" Classes="primary" Content="生成奖状 PDF" Click="OnRun"
                     IsEnabled="{Binding CanRun}" Height="40" Padding="16,0"

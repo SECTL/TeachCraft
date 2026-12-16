@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TeachCraft.App.ViewModels"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:DataType="vm:MainViewModel"
              x:Class="TeachCraft.App.Views.UpdatePanelView">
     <StackPanel Spacing="0">
@@ -110,24 +111,28 @@
                            LineHeight="21" TextWrapping="Wrap" Foreground="{StaticResource InkBrush}" />
 
                 <!-- 回退提示 -->
-                <TextBlock Text="{Binding SourceNoteText}" FontSize="12" LineHeight="18"
-                           TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}"
-                           IsVisible="{Binding HasSourceNote}" />
+                <shared:PaperSectionReveal IsExpanded="{Binding HasSourceNote}" ResponseSeconds="0.16" SlideOffset="4">
+                    <TextBlock Text="{Binding SourceNoteText}" FontSize="12" LineHeight="18"
+                               TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
+                </shared:PaperSectionReveal>
 
                 <!-- 下载进度：只在忙碌时出现 -->
-                <ProgressBar Value="{Binding UpdateProgress}" Maximum="100" Height="4"
-                             IsVisible="{Binding IsUpdateBusy}"
-                             Foreground="{StaticResource AccentBrush}"
-                             Background="{StaticResource LineBrush}" />
+                <shared:PaperSectionReveal IsExpanded="{Binding IsUpdateBusy}" ResponseSeconds="0.16" SlideOffset="3">
+                    <ProgressBar Value="{Binding UpdateProgress}" Maximum="100" Height="4"
+                                 Foreground="{StaticResource AccentBrush}"
+                                 Background="{StaticResource LineBrush}" />
+                </shared:PaperSectionReveal>
 
-                <TextBlock Text="{Binding UpdateProgressDetail}" FontFamily="{StaticResource MonoFont}"
-                           FontSize="11" Foreground="{StaticResource MutedBrush}"
-                           TextWrapping="Wrap"
-                           IsVisible="{Binding HasUpdateSpeed}"
-                           AutomationProperties.Name="下载速度与剩余时间" />
+                <shared:PaperSectionReveal IsExpanded="{Binding HasUpdateSpeed}" ResponseSeconds="0.16" SlideOffset="3">
+                    <TextBlock Text="{Binding UpdateProgressDetail}" FontFamily="{StaticResource MonoFont}"
+                               FontSize="11" Foreground="{StaticResource MutedBrush}"
+                               TextWrapping="Wrap"
+                               AutomationProperties.Name="下载速度与剩余时间" />
+                </shared:PaperSectionReveal>
 
-                <TextBlock Text="{Binding UpdateExplanation}" Classes="settings-row-desc"
-                           IsVisible="{Binding IsUpdateAvailable}" />
+                <shared:PaperSectionReveal IsExpanded="{Binding IsUpdateAvailable}" ResponseSeconds="0.16" SlideOffset="4">
+                    <TextBlock Text="{Binding UpdateExplanation}" Classes="settings-row-desc" />
+                </shared:PaperSectionReveal>
 
                 <StackPanel Orientation="Horizontal" Spacing="10">
                     <Button Content="检查更新" Classes="primary" FontSize="12" Padding="16,8"

@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:GradeStrip.App.ViewModels"
         xmlns:ctl="using:GradeStrip.App.Controls"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d" d:DesignWidth="1180" d:DesignHeight="800"
@@ -244,20 +245,21 @@
                 <StackPanel Spacing="14">
 
                     <!-- 提示横幅 (当表格为简表或数据不完整时展示) -->
-                    <Border Background="#FDF6F2" BorderBrush="#E9C4B6" BorderThickness="1"
-                            CornerRadius="8" Padding="14,10"
-                            IsVisible="{Binding HasImportNotice}">
-                        <Grid ColumnDefinitions="Auto,*,Auto">
-                            <Border Grid.Column="0" Width="6" Height="6" CornerRadius="3"
-                                    Background="{StaticResource AccentDeepBrush}"
-                                    VerticalAlignment="Center" Margin="0,0,10,0" />
-                            <TextBlock Grid.Column="1" Text="{Binding ImportNotice}" FontSize="12"
-                                       Foreground="{StaticResource AccentDeepBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                            <Button Grid.Column="2" Classes="ghost" Content="✕" Padding="6,2" FontSize="11"
-                                    Click="OnDismissNotice" ToolTip.Tip="关闭提示"
-                                    AutomationProperties.Name="关闭导入提示" />
-                        </Grid>
-                    </Border>
+                    <shared:PaperSectionReveal IsExpanded="{Binding HasImportNotice}" ResponseSeconds="0.17" SlideOffset="4">
+                        <Border Background="#FDF6F2" BorderBrush="#E9C4B6" BorderThickness="1"
+                                CornerRadius="8" Padding="14,10">
+                            <Grid ColumnDefinitions="Auto,*,Auto">
+                                <Border Grid.Column="0" Width="6" Height="6" CornerRadius="3"
+                                        Background="{StaticResource AccentDeepBrush}"
+                                        VerticalAlignment="Center" Margin="0,0,10,0" />
+                                <TextBlock Grid.Column="1" Text="{Binding ImportNotice}" FontSize="12"
+                                           Foreground="{StaticResource AccentDeepBrush}" VerticalAlignment="Center" TextWrapping="Wrap" />
+                                <Button Grid.Column="2" Classes="ghost" Content="✕" Padding="6,2" FontSize="11"
+                                        Click="OnDismissNotice" ToolTip.Tip="关闭提示"
+                                        AutomationProperties.Name="关闭导入提示" />
+                            </Grid>
+                        </Border>
+                    </shared:PaperSectionReveal>
 
                     <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="12"
                           IsVisible="{Binding HasData}">
@@ -1323,6 +1325,7 @@
                                                                 Tag="{Binding StudentName}" Click="OnStudentNameClick"
                                                                 FontSize="13" VerticalAlignment="Center" />
                                                         <ctl:CompareBar Grid.Column="2" Height="12" VerticalAlignment="Center" Margin="0,0,16,0"
+                                                                        AnimateEntrance="False"
                                                                         Fill="{Binding FillWeight}"
                                                                         Average="{Binding AverageWeight}"
                                                                         AverageBrush="{StaticResource AccentBrush}" />
@@ -1350,7 +1353,7 @@
             </ScrollViewer>
 
             <!-- 成绩条 -->
-            <Grid Grid.Row="2" IsVisible="{Binding IsStripsVisible}"
+            <Grid Grid.Row="2" Classes="view-transition" IsVisible="{Binding IsStripsVisible}"
                   Margin="34,18,34,0" RowDefinitions="Auto,*">
 
                 <Border Classes="card" Padding="16,14" Margin="0,0,0,14">
@@ -1734,9 +1737,10 @@
         <!-- 考试批次管理弹窗 (Modal Overlay) -->
         <!-- Esc 关闭回概览：键位在窗口层接（Tunnel，见 MainWindow.axaml.cs OnWindowKeyDown），
              不在遮罩上接——焦点可能还留在背后的「考试管理」按钮上，事件不会经过遮罩（审计 P3-4）。 -->
-        <Grid Grid.ColumnSpan="2" Background="#70141413"
+        <Grid Grid.ColumnSpan="2" Classes="busy-scrim" Background="#70141413"
               IsVisible="{Binding IsExamManagerOpen}">
-            <Border Classes="card" HorizontalAlignment="Center" VerticalAlignment="Center"
+            <Border x:Name="ExamManagerCard" Classes="card" RenderTransformOrigin="50%,50%"
+                    HorizontalAlignment="Center" VerticalAlignment="Center"
                     Width="720" MaxHeight="600" Padding="28,24" Background="{StaticResource PaperBrush}">
                 <Grid RowDefinitions="Auto,*,Auto">
                     <!-- 弹窗顶栏 -->
@@ -1855,9 +1859,10 @@
         </Grid>
 
         <!-- 删除考试确认弹窗：二次确认，防止误删整场数据 -->
-        <Grid Grid.ColumnSpan="2" Background="#40141413"
+        <Grid Grid.ColumnSpan="2" Classes="busy-scrim" Background="#40141413"
               IsVisible="{Binding IsRemoveConfirmOpen}">
-            <Border Classes="card" Width="380" Padding="24,22"
+            <Border x:Name="RemoveConfirmCard" Classes="card" Width="380" Padding="24,22"
+                    RenderTransformOrigin="50%,50%"
                     HorizontalAlignment="Center" VerticalAlignment="Center">
                 <StackPanel Spacing="14">
                     <StackPanel Spacing="6">
@@ -1880,7 +1885,7 @@
         <!-- 忙碌遮罩：导入 / 解析 / 导出期间挡住重复操作，旋转弧线提示程序仍在工作。
              绑 ShowBusyOverlay 而不是 IsBusy：置忙后延迟 400ms 才亮，
              导出 30 人成绩条这种 200ms 的操作不再整屏闪一下（审计 P3-24）。 -->
-        <Grid Grid.ColumnSpan="2" Background="#66141413"
+        <Grid Grid.ColumnSpan="2" Classes="busy-scrim" Background="#66141413"
               IsVisible="{Binding ShowBusyOverlay}">
             <Border Classes="card" Classes.busy-in="{Binding ShowBusyOverlay}"
                     Width="284" Padding="26,24"

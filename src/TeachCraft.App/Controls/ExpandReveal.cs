@@ -113,7 +113,9 @@ public sealed class ExpandReveal : Decorator
     {
         // 子内容始终按自然高度排列，多出来的部分由 ClipToBounds 裁掉，
         // 这样揭示过程中文字不会因为高度被压而逐行跳动。
-        Child?.Arrange(new Rect(0, 0, finalSize.Width, _contentHeight));
+        var slide = MotionPreference.ReduceMotion ? 0 : 5.0;
+        var offsetY = _progress >= 0.999 ? 0 : -slide * (1 - _progress);
+        Child?.Arrange(new Rect(0, offsetY, finalSize.Width, _contentHeight));
         return finalSize;
     }
 
@@ -162,6 +164,7 @@ public sealed class ExpandReveal : Decorator
     {
         Opacity = _progress;
         IsHitTestVisible = _progress > 0.001;
+        IsEnabled = _progress > 0.001 || IsExpanded;
         InvalidateMeasure();
     }
 

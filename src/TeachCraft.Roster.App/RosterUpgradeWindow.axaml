@@ -10,6 +10,24 @@
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource PaperBrush}">
 
+  <Window.Styles>
+    <Style Selector="Window.allow-motion ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.11" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Window.allow-motion Button /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="Background" Duration="0:0:0.13" />
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.13" />
+        </Transitions>
+      </Setter>
+    </Style>
+  </Window.Styles>
+
   <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="20,16" RowSpacing="10">
 
     <StackPanel Grid.Row="0" Spacing="4">

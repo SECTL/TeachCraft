@@ -22,6 +22,7 @@ public partial class CloudArchiveWindow : Window
     public CloudArchiveWindow(CloudArchiveViewModel viewModel)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = viewModel;
         DataContext = viewModel;
         Opened += OnOpened;

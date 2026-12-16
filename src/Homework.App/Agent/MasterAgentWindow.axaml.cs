@@ -14,6 +14,7 @@ public sealed partial class MasterAgentWindow : Window
     public MasterAgentWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         Opened += (_, _) =>
         {
             WindowFit.Clamp(this);
@@ -58,7 +59,10 @@ public sealed partial class MasterAgentWindow : Window
         if (e.Action is not (NotifyCollectionChangedAction.Add or NotifyCollectionChangedAction.Replace))
             return;
         Dispatcher.UIThread.Post(
-            () => LiveThinkingScroll.Offset = new Vector(LiveThinkingScroll.Offset.X, LiveThinkingScroll.Extent.Height),
+            () => PaperEntrance.SmoothScrollTo(
+                LiveThinkingScroll,
+                new Vector(LiveThinkingScroll.Offset.X, LiveThinkingScroll.Extent.Height),
+                responseSeconds: 0.14),
             DispatcherPriority.Loaded);
     }
 
@@ -75,10 +79,16 @@ public sealed partial class MasterAgentWindow : Window
                 && lastCard.Bounds.Height > ChatScroll.Viewport.Height * 0.88)
             {
                 var targetY = Math.Max(0, lastCard.Bounds.Y - 4);
-                ChatScroll.Offset = new Vector(ChatScroll.Offset.X, targetY);
+                PaperEntrance.SmoothScrollTo(
+                    ChatScroll,
+                    new Vector(ChatScroll.Offset.X, targetY),
+                    responseSeconds: 0.16);
                 return;
             }
-            ChatScroll.Offset = new Vector(ChatScroll.Offset.X, ChatScroll.Extent.Height);
+            PaperEntrance.SmoothScrollTo(
+                ChatScroll,
+                new Vector(ChatScroll.Offset.X, ChatScroll.Extent.Height),
+                responseSeconds: 0.16);
         }, DispatcherPriority.Loaded);
     }
 

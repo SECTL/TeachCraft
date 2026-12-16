@@ -35,6 +35,7 @@ public partial class TimetableEditorWindow : Window
     public TimetableEditorWindow(WeaveProject project)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
 
         _viewModel = new TimetableEditorViewModel(project);
         DataContext = _viewModel;

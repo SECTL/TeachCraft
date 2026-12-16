@@ -2,6 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:ClassBlock.App"
         xmlns:ct="using:ClassBlock.Core.Timetable"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="ClassBlock.App.ClassBlockWindow"
         x:DataType="app:ClassBlockViewModel"
         Title="时序 · ClassBlock"
@@ -30,6 +31,20 @@
         </Style>
         <Style Selector="ListBox.classes ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="#F1EEE5" />
+        </Style>
+        <Style Selector="Window.allow-motion ListBox.classes ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.11" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion Ellipse#StatusDot">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Fill" Duration="0:0:0.18" />
+                </Transitions>
+            </Setter>
         </Style>
         <Style Selector="Border.class-badge">
             <Setter Property="Background" Value="{StaticResource PaperBrush}" />
@@ -144,17 +159,21 @@
                     </StackPanel>
 
                     <StackPanel Grid.Row="2" Spacing="5">
-                        <Border IsVisible="{Binding HasWarnings}" Background="#FDF6F2"
-                                BorderBrush="#E9C4B6" BorderThickness="1" CornerRadius="6" Padding="9,7">
-                            <TextBlock Text="{Binding WarningText}" FontSize="10" LineHeight="15"
-                                       Foreground="{StaticResource AccentDeepBrush}" TextWrapping="Wrap" />
-                        </Border>
+                        <shared:PaperSectionReveal IsExpanded="{Binding HasWarnings}" ResponseSeconds="0.17" SlideOffset="4">
+                            <Border Background="#FDF6F2"
+                                    BorderBrush="#E9C4B6" BorderThickness="1" CornerRadius="6" Padding="9,7">
+                                <TextBlock Text="{Binding WarningText}" FontSize="10" LineHeight="15"
+                                           Foreground="{StaticResource AccentDeepBrush}" TextWrapping="Wrap" />
+                            </Border>
+                        </shared:PaperSectionReveal>
                         <!-- 模板损坏是老师自己的资产消失，必须持久可见（审计 P3-8）。 -->
-                        <Border IsVisible="{Binding HasTemplateWarnings}" Background="#FDF6F2"
-                                BorderBrush="#E9C4B6" BorderThickness="1" CornerRadius="6" Padding="9,7">
-                            <TextBlock Text="{Binding TemplateWarningText}" FontSize="10" LineHeight="15"
-                                       Foreground="{StaticResource AccentDeepBrush}" TextWrapping="Wrap" />
-                        </Border>
+                        <shared:PaperSectionReveal IsExpanded="{Binding HasTemplateWarnings}" ResponseSeconds="0.17" SlideOffset="4">
+                            <Border Background="#FDF6F2"
+                                    BorderBrush="#E9C4B6" BorderThickness="1" CornerRadius="6" Padding="9,7">
+                                <TextBlock Text="{Binding TemplateWarningText}" FontSize="10" LineHeight="15"
+                                           Foreground="{StaticResource AccentDeepBrush}" TextWrapping="Wrap" />
+                            </Border>
+                        </shared:PaperSectionReveal>
                     </StackPanel>
 
                     <TextBox Grid.Row="3" Classes="search compact" Text="{Binding SearchText, Mode=TwoWay}"
@@ -215,7 +234,7 @@
             <!-- 课程表 -->
             <Border Grid.Column="1" Classes="workspace-panel" Padding="24" ClipToBounds="True">
                 <Grid>
-                    <Image Source="{Binding Preview}" Stretch="Uniform"
+                    <Image x:Name="PreviewImage" Source="{Binding Preview}" Stretch="Uniform"
                            RenderOptions.BitmapInterpolationMode="HighQuality"
                            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
 
@@ -365,7 +384,7 @@
         <Border Grid.Row="2" Classes="app-statusbar">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="7">
-                    <Ellipse Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                    <Ellipse x:Name="StatusDot" Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding StatusText}" FontSize="11"
                                Foreground="{StaticResource MutedBrush}"
                                TextTrimming="CharacterEllipsis" MaxWidth="760"
@@ -387,9 +406,12 @@
              400ms 后才亮：小总表瞬间完成，一闪而过的遮罩比不动更晃眼。 -->
         <Border Grid.Row="0" Grid.RowSpan="3" IsVisible="{Binding ShowBusyOverlay}"
                 Classes="busy-overlay" ZIndex="60">
-            <Border Classes="busy-card"
+            <Border Classes="busy-card" Classes.busy-in="{Binding ShowBusyOverlay}"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
                     MaxWidth="420">
+                <Border.RenderTransform>
+                    <ScaleTransform ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
                 <StackPanel Spacing="12">
                     <TextBlock Text="{Binding BusyTitle}" FontFamily="{StaticResource SerifFont}"
                                FontSize="17" Foreground="{StaticResource InkBrush}"

@@ -30,6 +30,7 @@ public partial class UpdateChangelogWindow : Window
     {
         ArgumentNullException.ThrowIfNull(document);
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = document;
         Opened += (_, _) => WindowFit.Clamp(this);
     }

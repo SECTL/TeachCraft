@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:MeetRoster.App"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="MeetRoster.App.MeetExportOptionsWindow"
         x:DataType="app:MeetExportOptionsViewModel"
         Title="导出参赛手册"
@@ -82,49 +83,55 @@
                                     </ComboBox>
                                 </StackPanel>
 
-                                <StackPanel Spacing="4" IsVisible="{Binding ShowStyleChoice}">
-                                    <TextBlock Classes="field-label" Text="Excel 样式" />
-                                    <ComboBox Classes="field styles" x:Name="StyleBox"
-                                              ItemsSource="{Binding Styles}"
-                                              SelectedItem="{Binding SelectedStyle, Mode=TwoWay}"
-                                              AutomationProperties.Name="Excel 样式">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="app:MeetExcelStyleOption">
-                                                <StackPanel Spacing="1" Margin="0,2"
-                                                            IsEnabled="{Binding IsAvailable}"
-                                                            Opacity="{Binding ItemOpacity}">
-                                                    <TextBlock Text="{Binding Label}" FontSize="11.5"
-                                                               Foreground="{StaticResource InkBrush}" />
-                                                    <TextBlock Text="{Binding Hint}" FontSize="10"
-                                                               Foreground="{StaticResource MutedBrush}"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                    <TextBlock Classes="helper" Text="{Binding StyleHint}" />
-                                </StackPanel>
+                                <shared:PaperSectionReveal IsExpanded="{Binding ShowStyleChoice}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Classes="field-label" Text="Excel 样式" />
+                                        <ComboBox Classes="field styles" x:Name="StyleBox"
+                                                  ItemsSource="{Binding Styles}"
+                                                  SelectedItem="{Binding SelectedStyle, Mode=TwoWay}"
+                                                  AutomationProperties.Name="Excel 样式">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="app:MeetExcelStyleOption">
+                                                    <StackPanel Spacing="1" Margin="0,2"
+                                                                IsEnabled="{Binding IsAvailable}"
+                                                                Opacity="{Binding ItemOpacity}">
+                                                        <TextBlock Text="{Binding Label}" FontSize="11.5"
+                                                                   Foreground="{StaticResource InkBrush}" />
+                                                        <TextBlock Text="{Binding Hint}" FontSize="10"
+                                                                   Foreground="{StaticResource MutedBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <TextBlock Classes="helper" Text="{Binding StyleHint}" />
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
 
-                                <StackPanel Spacing="4" IsVisible="{Binding ShowLayoutChoice}">
-                                    <TextBlock Classes="field-label" Text="PDF 版式" />
-                                    <ComboBox Classes="field" ItemsSource="{Binding Layouts}"
-                                              SelectedItem="{Binding SelectedLayout, Mode=TwoWay}"
-                                              AutomationProperties.Name="PDF 版式">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="app:MeetExportLayoutOption">
-                                                <StackPanel Spacing="1" Margin="0,2">
-                                                    <TextBlock Text="{Binding Label}" FontSize="11.5"
-                                                               Foreground="{StaticResource InkBrush}" />
-                                                    <TextBlock Text="{Binding Hint}" FontSize="10"
-                                                               Foreground="{StaticResource MutedBrush}"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                    <TextBlock Classes="helper" IsVisible="{Binding IsCardLayout}"
-                                               Text="赛程卡只画赛程：报名名单 / 单项报名 / 参赛概览在卡片版式里不出页。" />
-                                </StackPanel>
+                                <shared:PaperSectionReveal IsExpanded="{Binding ShowLayoutChoice}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <StackPanel Spacing="4">
+                                        <TextBlock Classes="field-label" Text="PDF 版式" />
+                                        <ComboBox Classes="field" ItemsSource="{Binding Layouts}"
+                                                  SelectedItem="{Binding SelectedLayout, Mode=TwoWay}"
+                                                  AutomationProperties.Name="PDF 版式">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="app:MeetExportLayoutOption">
+                                                    <StackPanel Spacing="1" Margin="0,2">
+                                                        <TextBlock Text="{Binding Label}" FontSize="11.5"
+                                                                   Foreground="{StaticResource InkBrush}" />
+                                                        <TextBlock Text="{Binding Hint}" FontSize="10"
+                                                                   Foreground="{StaticResource MutedBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <shared:PaperSectionReveal IsExpanded="{Binding IsCardLayout}" ResponseSeconds="0.16" SlideOffset="4">
+                                            <TextBlock Classes="helper"
+                                                       Text="赛程卡只画赛程：报名名单 / 单项报名 / 参赛概览在卡片版式里不出页。" />
+                                        </shared:PaperSectionReveal>
+                                    </StackPanel>
+                                </shared:PaperSectionReveal>
                             </StackPanel>
                         </Border>
 
@@ -152,8 +159,10 @@
                                           IsEnabled="{Binding CanHighlight}" />
                                 <TextBlock Classes="helper"
                                            Text="Excel 分四页并冻结表头；PDF 表格版跨页自动重复表头。" />
-                                <TextBlock Classes="helper" IsVisible="{Binding IsCardLayout}"
-                                           Text="赛程卡版每个时段一张卡，左侧时间、彩色分类徽标、选手标签；一天放不下时另起一页。" />
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsCardLayout}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <TextBlock Classes="helper"
+                                               Text="赛程卡版每个时段一张卡，左侧时间、彩色分类徽标、选手标签；一天放不下时另起一页。" />
+                                </shared:PaperSectionReveal>
                             </StackPanel>
                         </Border>
 
@@ -176,12 +185,14 @@
                                                Text="保存位置在下一步选择；若目标文件夹已有同名文件会先询问是否覆盖。" />
                                 </StackPanel>
 
-                                <Border IsVisible="{Binding HasError}" Background="{StaticResource AccentWashBrush}"
-                                        BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
-                                        CornerRadius="6" Padding="10,8">
-                                    <TextBlock Text="{Binding Error}" FontSize="10.5" TextWrapping="Wrap"
-                                               Foreground="{StaticResource AccentDeepBrush}" />
-                                </Border>
+                                <shared:PaperSectionReveal IsExpanded="{Binding HasError}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <Border Background="{StaticResource AccentWashBrush}"
+                                            BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                                            CornerRadius="6" Padding="10,8">
+                                        <TextBlock Text="{Binding Error}" FontSize="10.5" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource AccentDeepBrush}" />
+                                    </Border>
+                                </shared:PaperSectionReveal>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -206,7 +217,7 @@
                         <Panel>
                             <ScrollViewer VerticalScrollBarVisibility="Auto"
                                           IsVisible="{Binding HasPreview}">
-                                <Image Source="{Binding PreviewImage}" Stretch="Uniform"
+                                <Image x:Name="PreviewImage" Source="{Binding PreviewImage}" Stretch="Uniform"
                                        HorizontalAlignment="Center"
                                        AutomationProperties.Name="导出预览" />
                             </ScrollViewer>

@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using TeachCraft.Shared;
 
 namespace TeachCraft.Roster.App;
 
@@ -11,6 +12,7 @@ public partial class RosterPickerWindow : Window
     public RosterPickerWindow(IRosterLibraryStore? store = null, string? title = null)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new RosterPickerViewModel(store, title);
         DataContext = _viewModel;
     }

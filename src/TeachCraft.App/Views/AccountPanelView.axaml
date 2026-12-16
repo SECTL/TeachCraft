@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TeachCraft.App.ViewModels"
              xmlns:cloud="using:TeachCraft.Core.Cloud"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:DataType="vm:AccountViewModel"
              x:Class="TeachCraft.App.Views.AccountPanelView">
     <StackPanel Spacing="0">
@@ -44,10 +45,12 @@
             </Grid>
         </Border>
 
-        <Border Classes="settings-banner warn" IsVisible="{Binding HasSettingsSaveWarning}" Margin="0,0,0,16">
-            <TextBlock Text="{Binding SettingsSaveWarning}" FontSize="12" LineHeight="18"
-                       TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
-        </Border>
+        <shared:PaperSectionReveal IsExpanded="{Binding HasSettingsSaveWarning}" ResponseSeconds="0.17" SlideOffset="4">
+            <Border Classes="settings-banner warn" Margin="0,0,0,16">
+                <TextBlock Text="{Binding SettingsSaveWarning}" FontSize="12" LineHeight="18"
+                           TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
+            </Border>
+        </shared:PaperSectionReveal>
 
         <!-- 01 账号 -->
         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
@@ -77,17 +80,18 @@
                             AutomationProperties.Name="退出登录" />
                 </StackPanel>
 
-                <Border IsVisible="{Binding ShowConsentPrompt}"
-                        Classes="notice" CornerRadius="8" Padding="14,12">
-                    <StackPanel Spacing="10">
-                        <TextBlock Text="{x:Static cloud:CloudErrorText.ConsentRequiredDetailed}"
-                                   FontSize="12" LineHeight="19" TextWrapping="Wrap"
-                                   Foreground="{StaticResource InkBrush}" />
-                        <Button Content="查看并同意字段说明" Classes="primary" FontSize="12" Padding="13,7"
-                                Click="OnJumpToConsent" HorizontalAlignment="Left"
-                                AutomationProperties.Name="查看并同意字段说明" />
-                    </StackPanel>
-                </Border>
+                <shared:PaperSectionReveal IsExpanded="{Binding ShowConsentPrompt}" ResponseSeconds="0.17" SlideOffset="4">
+                    <Border Classes="notice" CornerRadius="8" Padding="14,12">
+                        <StackPanel Spacing="10">
+                            <TextBlock Text="{x:Static cloud:CloudErrorText.ConsentRequiredDetailed}"
+                                       FontSize="12" LineHeight="19" TextWrapping="Wrap"
+                                       Foreground="{StaticResource InkBrush}" />
+                            <Button Content="查看并同意字段说明" Classes="primary" FontSize="12" Padding="13,7"
+                                    Click="OnJumpToConsent" HorizontalAlignment="Left"
+                                    AutomationProperties.Name="查看并同意字段说明" />
+                        </StackPanel>
+                    </Border>
+                </shared:PaperSectionReveal>
 
                 <Border Height="1" Background="{StaticResource LineBrush}" />
 

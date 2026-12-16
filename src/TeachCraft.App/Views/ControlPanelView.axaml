@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TeachCraft.App.ViewModels"
              xmlns:ctrl="using:TeachCraft.Core.Control"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:DataType="vm:ControlViewModel"
              x:Class="TeachCraft.App.Views.ControlPanelView">
     <StackPanel Spacing="0">
@@ -44,22 +45,28 @@
             </Grid>
         </Border>
 
-        <Border Classes="settings-banner warn" IsVisible="{Binding HasSettingsSaveWarning}" Margin="0,0,0,16">
-            <TextBlock Text="{Binding SettingsSaveWarning}" FontSize="12" LineHeight="18"
-                       TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
-        </Border>
+        <shared:PaperSectionReveal IsExpanded="{Binding HasSettingsSaveWarning}" ResponseSeconds="0.17" SlideOffset="4">
+            <Border Classes="settings-banner warn" Margin="0,0,0,16">
+                <TextBlock Text="{Binding SettingsSaveWarning}" FontSize="12" LineHeight="18"
+                           TextWrapping="Wrap" Foreground="{StaticResource AccentDeepBrush}" />
+            </Border>
+        </shared:PaperSectionReveal>
 
         <!-- 异常状态提示横幅（被接管 / 被移除） -->
-        <Border Classes="settings-banner warn" IsVisible="{Binding IsSuperseded}" Margin="0,0,0,16">
-            <TextBlock Text="当前班级已被另一台设备接管，本机已回到未占班状态。如需恢复调度，请在下方重新点「占用此班」。"
-                       FontSize="12" LineHeight="18" TextWrapping="Wrap"
-                       Foreground="{StaticResource InkBrush}" />
-        </Border>
-        <Border Classes="settings-banner warn" IsVisible="{Binding IsRevoked}" Margin="0,0,0,16">
-            <TextBlock Text="设备凭证已被管理员移除，已停止自动重连。请重新输入地点ID与配对码，或点击「清除本机接入」。"
-                       FontSize="12" LineHeight="18" TextWrapping="Wrap"
-                       Foreground="{StaticResource InkBrush}" />
-        </Border>
+        <shared:PaperSectionReveal IsExpanded="{Binding IsSuperseded}" ResponseSeconds="0.17" SlideOffset="4">
+            <Border Classes="settings-banner warn" Margin="0,0,0,16">
+                <TextBlock Text="当前班级已被另一台设备接管，本机已回到未占班状态。如需恢复调度，请在下方重新点「占用此班」。"
+                           FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                           Foreground="{StaticResource InkBrush}" />
+            </Border>
+        </shared:PaperSectionReveal>
+        <shared:PaperSectionReveal IsExpanded="{Binding IsRevoked}" ResponseSeconds="0.17" SlideOffset="4">
+            <Border Classes="settings-banner warn" Margin="0,0,0,16">
+                <TextBlock Text="设备凭证已被管理员移除，已停止自动重连。请重新输入地点ID与配对码，或点击「清除本机接入」。"
+                           FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                           Foreground="{StaticResource InkBrush}" />
+            </Border>
+        </shared:PaperSectionReveal>
 
         <!-- 01 连接开关与设备状态 -->
         <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
@@ -177,20 +184,23 @@
                         <Button Content="用选中地点接入" Classes="ghost" FontSize="12" Padding="13,7"
                                 Click="OnEnrollWithAccount" IsEnabled="{Binding CanUseAccountEnroll}" />
                     </StackPanel>
-                    <ComboBox ItemsSource="{Binding AccountSites}"
-                              SelectedItem="{Binding SelectedAccountSite}"
-                              IsVisible="{Binding HasAccountSites}"
-                              HorizontalAlignment="Stretch" Height="34">
-                        <ComboBox.ItemTemplate>
-                            <DataTemplate DataType="ctrl:ControlSiteSummary">
-                                <TextBlock Text="{Binding DisplayLabel}" FontSize="12" />
-                            </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                    </ComboBox>
+                    <shared:PaperSectionReveal IsExpanded="{Binding HasAccountSites}" ResponseSeconds="0.16" SlideOffset="4">
+                        <ComboBox ItemsSource="{Binding AccountSites}"
+                                  SelectedItem="{Binding SelectedAccountSite}"
+                                  HorizontalAlignment="Stretch" Height="34">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate DataType="ctrl:ControlSiteSummary">
+                                    <TextBlock Text="{Binding DisplayLabel}" FontSize="12" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </shared:PaperSectionReveal>
                 </StackPanel>
 
-                <TextBlock Text="{Binding FeedbackMessage}" FontSize="12" LineHeight="18" TextWrapping="Wrap"
-                           Foreground="{StaticResource AccentDeepBrush}" IsVisible="{Binding HasFeedbackMessage}" />
+                <shared:PaperSectionReveal IsExpanded="{Binding HasFeedbackMessage}" ResponseSeconds="0.16" SlideOffset="4">
+                    <TextBlock Text="{Binding FeedbackMessage}" FontSize="12" LineHeight="18" TextWrapping="Wrap"
+                               Foreground="{StaticResource AccentDeepBrush}" />
+                </shared:PaperSectionReveal>
             </StackPanel>
         </Border>
 
@@ -211,16 +221,17 @@
                             Margin="0,0,8,6" Click="OnAssignClass" IsEnabled="{Binding HasTreeClasses}" />
                 </WrapPanel>
 
-                <ComboBox ItemsSource="{Binding TreeClasses}"
-                          SelectedItem="{Binding SelectedTreeClass}"
-                          IsVisible="{Binding HasTreeClasses}"
-                          HorizontalAlignment="Stretch" Height="34">
-                    <ComboBox.ItemTemplate>
-                        <DataTemplate DataType="vm:ControlClassOption">
-                            <TextBlock Text="{Binding DisplayLabel}" FontSize="12" />
-                        </DataTemplate>
-                    </ComboBox.ItemTemplate>
-                </ComboBox>
+                <shared:PaperSectionReveal IsExpanded="{Binding HasTreeClasses}" ResponseSeconds="0.16" SlideOffset="4">
+                    <ComboBox ItemsSource="{Binding TreeClasses}"
+                              SelectedItem="{Binding SelectedTreeClass}"
+                              HorizontalAlignment="Stretch" Height="34">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate DataType="vm:ControlClassOption">
+                                <TextBlock Text="{Binding DisplayLabel}" FontSize="12" />
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                </shared:PaperSectionReveal>
 
                 <WrapPanel Orientation="Horizontal">
                     <Button Content="占用此班" Classes="primary" FontSize="12" Padding="14,7"
@@ -231,10 +242,12 @@
                             Click="OnPreviewSeats" IsEnabled="{Binding HasCredential}" />
                 </WrapPanel>
 
-                <Border Classes="settings-tile" IsVisible="{Binding HasSeatGeometrySummary}">
-                    <TextBlock Text="{Binding SeatGeometrySummary}" FontSize="12" LineHeight="18"
-                               TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
-                </Border>
+                <shared:PaperSectionReveal IsExpanded="{Binding HasSeatGeometrySummary}" ResponseSeconds="0.17" SlideOffset="4">
+                    <Border Classes="settings-tile">
+                        <TextBlock Text="{Binding SeatGeometrySummary}" FontSize="12" LineHeight="18"
+                                   TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                    </Border>
+                </shared:PaperSectionReveal>
             </StackPanel>
         </Border>
 

@@ -30,8 +30,7 @@ public partial class AgentWindow : Window
         _viewModel = viewModel ?? throw new ArgumentNullException(nameof(viewModel));
         InitializeComponent();
         DataContext = _viewModel;
-        if (!MotionPreference.ReduceMotion)
-            Classes.Add("allow-motion");
+        WindowMotion.Attach(this);
         WindowFit.Clamp(this);
         SyncHomeLayout();
         _lastInspectorTab = _viewModel.ActiveInspectorTab;
@@ -39,6 +38,11 @@ public partial class AgentWindow : Window
         _wasHoveredQuickModel = _viewModel.HasHoveredQuickModel;
         _wasBusy = _viewModel.IsBusy;
         _wasUndoAvailable = _viewModel.CanUndoLastToolAction;
+        _wasHomeEmpty = _viewModel.IsHomeEmpty;
+        _wasSidebarOpen = _viewModel.IsSidebarOpen;
+        _wasRenamingSession = _viewModel.IsRenamingSession;
+        UndoToolHost.IsVisible = _wasUndoAvailable;
+        HoverSpecCard.IsVisible = _wasHoveredQuickModel;
 
         _viewModel.SetConfirmToolHandler(req => ConfirmDialog.ShowAsync(
             this,
@@ -50,7 +54,7 @@ public partial class AgentWindow : Window
 
         _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         _viewModel.StreamingUpdated += OnStreamingUpdated;
-        ConversationScroll.PointerWheelChanged += (_, _) => UpdateAutoFollowFromScroll();
+        ConversationScroll.ScrollChanged += (_, _) => UpdateAutoFollowFromScroll();
         Closing += OnWindowClosing;
         Closed += (_, _) =>
         {
@@ -58,6 +62,7 @@ public partial class AgentWindow : Window
             _viewModel.StreamingUpdated -= OnStreamingUpdated;
             _viewModel.SetConfirmToolHandler(null);
             _viewModel.CancelGeneration();
+            StopAllCopyFeedback();
         };
         Opened += (_, _) =>
         {
@@ -75,6 +80,11 @@ public partial class AgentWindow : Window
     private bool _wasHoveredQuickModel;
     private bool _wasBusy;
     private bool _wasUndoAvailable;
+    private bool _wasHomeEmpty;
+    private bool _wasSidebarOpen;
+    private bool _wasRenamingSession;
+    private bool _scrollToBottomShown;
+    private readonly Dictionary<Button, (string OriginalLabel, DispatcherTimer Timer)> _copyFeedback = new();
 
     private async void OnWindowClosing(object? sender, WindowClosingEventArgs e)
     {
@@ -113,6 +123,47 @@ public partial class AgentWindow : Window
             _autoFollowStream = false;
         else if (distanceFromBottom <= 48)
             _autoFollowStream = true;
+
+        var shouldShowJump = !_viewModel.IsHomeEmpty && distanceFromBottom > 140;
+        if (shouldShowJump != _scrollToBottomShown)
+        {
+            _scrollToBottomShown = shouldShowJump;
+            if (shouldShowJump)
+            {
+                ScrollToBottomHost.IsVisible = true;
+                AgentEntranceMotion.RunPopIn(ScrollToBottomHost, startOffsetX: 0, startScale: 0.94, responseSeconds: 0.14);
+            }
+            else
+            {
+                AgentEntranceMotion.RunPopOut(
+                    ScrollToBottomHost,
+                    toOffsetX: 0,
+                    toScale: 0.94,
+                    responseSeconds: 0.11,
+                    () =>
+                    {
+                        if (!_scrollToBottomShown)
+                            ScrollToBottomHost.IsVisible = false;
+                    });
+            }
+        }
+    }
+
+    private void OnScrollToBottomClick(object? sender, RoutedEventArgs e)
+    {
+        _autoFollowStream = true;
+        _scrollToBottomShown = false;
+        AgentEntranceMotion.RunPopOut(
+            ScrollToBottomHost,
+            toOffsetX: 0,
+            toScale: 0.94,
+            responseSeconds: 0.11,
+            () =>
+            {
+                if (!_scrollToBottomShown)
+                    ScrollToBottomHost.IsVisible = false;
+            });
+        ScrollToEnd();
     }
 
     private void OnStreamingUpdated()
@@ -222,28 +273,46 @@ public partial class AgentWindow : Window
             var next = _viewModel.ActiveInspectorTab;
             if (next != _lastInspectorTab && _wasInspectorOpen)
             {
-                var panel = next switch
-                {
-                    AgentInspectorTab.Memories => MemoryInspectorPanel,
-                    AgentInspectorTab.Tasks => TaskInspectorPanel,
-                    AgentInspectorTab.Workflows => WorkflowInspectorPanel,
-                    _ => null,
-                };
-                var direction = (int)next > (int)_lastInspectorTab ? 1 : -1;
-                AgentEntranceMotion.RunDirectionalReveal(panel, direction, distance: 10, responseSeconds: 0.16);
+                PaperEntrance.CancelCascade(InspectorPanelFor(_lastInspectorTab));
+                PaperEntrance.RunStaggeredCascade(InspectorPanelFor(next), fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
             }
             _lastInspectorTab = next;
         }
         else if (e.PropertyName == nameof(AgentViewModel.IsInspectorOpen))
         {
-            _wasInspectorOpen = _viewModel.IsInspectorOpen;
+            var open = _viewModel.IsInspectorOpen;
+            if (open != _wasInspectorOpen)
+            {
+                _wasInspectorOpen = open;
+                if (open)
+                    PaperEntrance.RunStaggeredCascade(InspectorPanelFor(_viewModel.ActiveInspectorTab), fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+            }
         }
         else if (e.PropertyName == nameof(AgentViewModel.HasHoveredQuickModel))
         {
             var hasHover = _viewModel.HasHoveredQuickModel;
-            if (hasHover && !_wasHoveredQuickModel)
-                AgentEntranceMotion.RunPopIn(HoverSpecCard, startOffsetX: -10, startScale: 0.96, responseSeconds: 0.14);
-            _wasHoveredQuickModel = hasHover;
+            if (hasHover != _wasHoveredQuickModel)
+            {
+                _wasHoveredQuickModel = hasHover;
+                if (hasHover)
+                {
+                    HoverSpecCard.IsVisible = true;
+                    AgentEntranceMotion.RunPopIn(HoverSpecCard, startOffsetX: -10, startScale: 0.96, responseSeconds: 0.14);
+                }
+                else
+                {
+                    AgentEntranceMotion.RunPopOut(
+                        HoverSpecCard,
+                        toOffsetX: -6,
+                        toScale: 0.96,
+                        responseSeconds: 0.11,
+                        () =>
+                        {
+                            if (!_wasHoveredQuickModel)
+                                HoverSpecCard.IsVisible = false;
+                        });
+                }
+            }
         }
         else if (e.PropertyName == nameof(AgentViewModel.IsBusy))
         {
@@ -258,9 +327,50 @@ public partial class AgentWindow : Window
         else if (e.PropertyName == nameof(AgentViewModel.CanUndoLastToolAction))
         {
             var canUndo = _viewModel.CanUndoLastToolAction;
-            if (canUndo && !_wasUndoAvailable)
-                AgentEntranceMotion.RunPopIn(UndoToolHost, startOffsetX: 8, startScale: 0.95, responseSeconds: 0.16);
-            _wasUndoAvailable = canUndo;
+            if (canUndo != _wasUndoAvailable)
+            {
+                _wasUndoAvailable = canUndo;
+                if (canUndo)
+                {
+                    UndoToolHost.IsVisible = true;
+                    AgentEntranceMotion.RunPopIn(UndoToolHost, startOffsetX: 8, startScale: 0.95, responseSeconds: 0.16);
+                }
+                else
+                {
+                    AgentEntranceMotion.RunPopOut(
+                        UndoToolHost,
+                        toOffsetX: 6,
+                        toScale: 0.95,
+                        responseSeconds: 0.11,
+                        () =>
+                        {
+                            if (!_wasUndoAvailable)
+                                UndoToolHost.IsVisible = false;
+                        });
+                }
+            }
+        }
+        else if (e.PropertyName == nameof(AgentViewModel.IsSidebarOpen))
+        {
+            var open = _viewModel.IsSidebarOpen;
+            if (open != _wasSidebarOpen)
+            {
+                _wasSidebarOpen = open;
+                if (open)
+                    PaperEntrance.RunStaggeredCascade(SidebarContentGrid, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+                else
+                    AgentEntranceMotion.RunPopIn(SidebarExpandHost, startOffsetX: -6, startScale: 0.94, responseSeconds: 0.14);
+            }
+        }
+        else if (e.PropertyName == nameof(AgentViewModel.IsRenamingSession))
+        {
+            var renaming = _viewModel.IsRenamingSession;
+            if (renaming != _wasRenamingSession)
+            {
+                _wasRenamingSession = renaming;
+                if (renaming)
+                    AgentEntranceMotion.RunPopIn(RenamePanel, startOffsetX: -6, startScale: 0.97, responseSeconds: 0.13);
+            }
         }
     }
 
@@ -269,7 +379,45 @@ public partial class AgentWindow : Window
         var home = _viewModel.IsHomeEmpty;
         CenterStageGrid.RowDefinitions[2].Height = home ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
         ComposerHost.Margin = home ? new Thickness(28, 0, 28, 0) : new Thickness(28, 8, 28, 10);
+        if (home)
+        {
+            _scrollToBottomShown = false;
+            if (IsLoaded && ScrollToBottomHost.IsVisible)
+            {
+                AgentEntranceMotion.RunPopOut(
+                    ScrollToBottomHost,
+                    toOffsetX: 0,
+                    toScale: 0.94,
+                    responseSeconds: 0.11,
+                    () =>
+                    {
+                        if (!_scrollToBottomShown)
+                            ScrollToBottomHost.IsVisible = false;
+                    });
+            }
+            else
+            {
+                ScrollToBottomHost.IsVisible = false;
+            }
+        }
+
+        if (IsLoaded && home != _wasHomeEmpty)
+        {
+            if (home)
+                PaperEntrance.RunStaggeredCascade(HomeHeroPanel, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 10);
+            else
+                AgentEntranceMotion.RunDirectionalReveal(ConversationScroll, direction: 1, distance: 8, responseSeconds: 0.15);
+        }
+        _wasHomeEmpty = home;
     }
+
+    private Grid? InspectorPanelFor(AgentInspectorTab tab) => tab switch
+    {
+        AgentInspectorTab.Memories => MemoryInspectorPanel,
+        AgentInspectorTab.Tasks => TaskInspectorPanel,
+        AgentInspectorTab.Workflows => WorkflowInspectorPanel,
+        _ => null,
+    };
 
     private bool _sending;
 
@@ -317,6 +465,14 @@ public partial class AgentWindow : Window
                 e.Handled = true;
                 _viewModel.CancelRenameSession();
             }
+            return;
+        }
+
+        if (e.Key == Key.Escape && _viewModel.IsBusy)
+        {
+            e.Handled = true;
+            _viewModel.CancelGeneration();
+            ComposerInput.Focus();
             return;
         }
 
@@ -678,8 +834,8 @@ public partial class AgentWindow : Window
 
     private void OnCopyTextFromTag(object? sender, RoutedEventArgs e)
     {
-        if (sender is Button { Tag: string text } && !string.IsNullOrEmpty(text))
-            _ = CopyTextToClipboardAsync(text, "已复制到剪贴板");
+        if (sender is Button { Tag: string text } button && !string.IsNullOrEmpty(text))
+            _ = CopyTextToClipboardAsync(text, "已复制到剪贴板", button);
     }
 
     private void OnActionChipClick(object? sender, RoutedEventArgs e)
@@ -770,6 +926,23 @@ public partial class AgentWindow : Window
 
     private void OnAddMemory(object? sender, RoutedEventArgs e) => _viewModel.AddMemory();
 
+    private void OnNewMemoryKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            _viewModel.IsMemoryComposerOpen = false;
+            ComposerInput.Focus();
+            return;
+        }
+
+        if (e.Key == Key.Enter && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
+        {
+            e.Handled = true;
+            _viewModel.AddMemory();
+        }
+    }
+
     private void OnTogglePin(object? sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: AgentMemoryRowViewModel row })
@@ -798,6 +971,26 @@ public partial class AgentWindow : Window
             _viewModel.CommitMemoryEdit(row);
     }
 
+    private void OnMemoryEditKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (sender is not TextBox { Tag: AgentMemoryRowViewModel row }) return;
+
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            _viewModel.RevertMemoryEdit(row);
+            ComposerInput.Focus();
+            return;
+        }
+
+        if (e.Key == Key.Enter && (e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)))
+        {
+            e.Handled = true;
+            _viewModel.CommitMemoryEdit(row);
+            ComposerInput.Focus();
+        }
+    }
+
     private void OnAddTask(object? sender, RoutedEventArgs e) => _viewModel.AddTask();
 
     private void OnToggleTask(object? sender, RoutedEventArgs e)
@@ -824,8 +1017,8 @@ public partial class AgentWindow : Window
 
     private void OnCopyTurn(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: AgentTurnRowViewModel turn }) return;
-        _ = CopyTextToClipboardAsync(turn.Text, "已复制这条回复到剪贴板");
+        if (sender is not Button { Tag: AgentTurnRowViewModel turn } button) return;
+        _ = CopyTextToClipboardAsync(turn.Text, "已复制这条回复到剪贴板", button);
     }
 
     private void OnCopyConversation(object? sender, RoutedEventArgs e)
@@ -843,7 +1036,7 @@ public partial class AgentWindow : Window
         _ = CopyTextToClipboardAsync(text, $"已复制 {_viewModel.Turns.Count} 条对话到剪贴板");
     }
 
-    private async Task CopyTextToClipboardAsync(string text, string successMessage)
+    private async Task CopyTextToClipboardAsync(string text, string successMessage, Button? feedbackButton = null)
     {
         var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
         if (clipboard is null)
@@ -856,10 +1049,45 @@ public partial class AgentWindow : Window
         {
             await clipboard.SetValueAsync(DataFormat.Text, text);
             _viewModel.SetStatus(successMessage);
+            if (feedbackButton is not null)
+                FlashCopiedLabel(feedbackButton);
         }
         catch (Exception)
         {
             _viewModel.SetStatus("写入剪贴板失败，请重试。", error: true);
         }
+    }
+
+    private void FlashCopiedLabel(Button button)
+    {
+        if (_copyFeedback.TryGetValue(button, out var existing))
+        {
+            button.Content = "已复制";
+            existing.Timer.Stop();
+            existing.Timer.Start();
+            return;
+        }
+
+        if (button.Content is not string original) return;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1400) };
+        timer.Tick += (_, _) =>
+        {
+            timer.Stop();
+            _copyFeedback.Remove(button);
+            button.Content = original;
+        };
+        _copyFeedback[button] = (original, timer);
+        button.Content = "已复制";
+        timer.Start();
+    }
+
+    private void StopAllCopyFeedback()
+    {
+        foreach (var (button, entry) in _copyFeedback.ToArray())
+        {
+            entry.Timer.Stop();
+            button.Content = entry.OriginalLabel;
+        }
+        _copyFeedback.Clear();
     }
 }

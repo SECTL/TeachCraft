@@ -15,6 +15,7 @@ public partial class ConflictCenterWindow : Window
     public ConflictCenterWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         Opened += (_, _) => WindowFit.Clamp(this);
     }
 

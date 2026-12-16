@@ -139,6 +139,7 @@ public sealed class SeatGridCloudWindow : Window
         MinHeight = 520;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Paper;
+        WindowMotion.Attach(this);
         Opened += (_, _) => WindowFit.Clamp(this);
 
         _rosterList = new ListBox
@@ -374,7 +375,9 @@ public sealed class SeatGridCloudWindow : Window
 
     private void SelectTab(int index)
     {
-        _selectedTabIndex = index == 0 ? 0 : 1;
+        var previousIndex = _selectedTabIndex;
+        var nextIndex = index == 0 ? 0 : 1;
+        _selectedTabIndex = nextIndex;
         if (_rosterTabButton is not null)
             _rosterTabButton.Classes.Set("active", _selectedTabIndex == 0);
         if (_documentTabButton is not null)
@@ -383,6 +386,14 @@ public sealed class SeatGridCloudWindow : Window
             _rosterTabContent.IsVisible = _selectedTabIndex == 0;
         if (_documentTabContent is not null)
             _documentTabContent.IsVisible = _selectedTabIndex == 1;
+
+        if (IsLoaded && nextIndex != previousIndex)
+        {
+            var oldPanel = previousIndex == 0 ? _rosterTabContent as Control : _documentTabContent as Control;
+            var panel = nextIndex == 0 ? _rosterTabContent as Control : _documentTabContent as Control;
+            PaperEntrance.CancelCascade(oldPanel);
+            PaperEntrance.RunStaggeredCascade(panel, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        }
 
         if (_selectedTabIndex == 1)
         {

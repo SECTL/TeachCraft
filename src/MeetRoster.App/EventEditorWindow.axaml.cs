@@ -30,6 +30,7 @@ public partial class EventEditorWindow : Window
     public EventEditorWindow(MeetClass meetClass, AthleteRowViewModel row, string slotKey)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new EventEditorViewModel(meetClass, row, slotKey);
         DataContext = _viewModel;
         Opened += (_, _) =>

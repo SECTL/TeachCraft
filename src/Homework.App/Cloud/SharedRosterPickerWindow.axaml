@@ -17,6 +17,14 @@
             <Setter Property="Padding" Value="12,10" />
             <Setter Property="Margin" Value="0,0,0,7" />
         </Style>
+        <Style Selector="Window.allow-motion Border.roster-row">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Border.roster-row:pointerover">
             <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
         </Style>

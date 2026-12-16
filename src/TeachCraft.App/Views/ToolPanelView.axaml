@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:TeachCraft.App.ViewModels"
+             xmlns:shared="clr-namespace:TeachCraft.Shared"
              x:Class="TeachCraft.App.Views.ToolPanelView"
              x:DataType="vm:ToolItemViewModel">
     <StackPanel Spacing="0" IsVisible="{Binding !IsExamPaperLayout}">
@@ -244,31 +245,39 @@
         </Border>
 
         <!-- 运行 -->
-        <ProgressBar IsVisible="{Binding HasProgress}" Minimum="0" Maximum="100"
-                     Value="{Binding Progress}" Margin="0,18,0,0" />
-        <StackPanel Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsBusy}" Margin="0,8,0,0">
-            <TextBlock Text="正在处理…" FontSize="10.5" Foreground="{StaticResource MutedBrush}" />
-            <!-- 没有真实进度的工具不再显示 0%：那看起来像死机（审计 P2-30）。 -->
-            <TextBlock Text="{Binding Progress, StringFormat='{}{0:0}%'}" FontFamily="{StaticResource MonoFont}"
-                       FontSize="10.5" Foreground="{StaticResource AccentDeepBrush}"
-                       IsVisible="{Binding HasProgress}" />
-            <Button Classes="link" Content="取消" FontSize="10.5"
-                    Foreground="{StaticResource MutedBrush}"
-                    IsVisible="{Binding !CancelRequested}"
-                    VerticalAlignment="Center"
-                    Click="OnCancelTool"
-                    AutomationProperties.Name="取消处理" />
-            <TextBlock Text="取消将在本轮处理完成后生效" FontSize="10.5" Foreground="{StaticResource MutedBrush}"
-                       IsVisible="{Binding CancelRequested}" VerticalAlignment="Center" />
-        </StackPanel>
+        <shared:PaperSectionReveal IsExpanded="{Binding HasProgress}" ResponseSeconds="0.16" SlideOffset="3">
+            <ProgressBar Minimum="0" Maximum="100"
+                         Value="{Binding Progress}" Margin="0,18,0,0" />
+        </shared:PaperSectionReveal>
+        <shared:PaperSectionReveal IsExpanded="{Binding IsBusy}" ResponseSeconds="0.16" SlideOffset="4">
+            <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                <TextBlock Text="正在处理…" FontSize="10.5" Foreground="{StaticResource MutedBrush}" />
+                <!-- 没有真实进度的工具不再显示 0%：那看起来像死机（审计 P2-30）。 -->
+                <TextBlock Text="{Binding Progress, StringFormat='{}{0:0}%'}" FontFamily="{StaticResource MonoFont}"
+                           FontSize="10.5" Foreground="{StaticResource AccentDeepBrush}"
+                           IsVisible="{Binding HasProgress}" />
+                <Button Classes="link" Content="取消" FontSize="10.5"
+                        Foreground="{StaticResource MutedBrush}"
+                        IsVisible="{Binding !CancelRequested}"
+                        VerticalAlignment="Center"
+                        Click="OnCancelTool"
+                        AutomationProperties.Name="取消处理" />
+                <TextBlock Text="取消将在本轮处理完成后生效" FontSize="10.5" Foreground="{StaticResource MutedBrush}"
+                           IsVisible="{Binding CancelRequested}" VerticalAlignment="Center" />
+            </StackPanel>
+        </shared:PaperSectionReveal>
 
-        <TextBlock Text="{Binding ResultText}" IsVisible="{Binding HasResult}" FontSize="11"
-                   LineHeight="19" TextWrapping="Wrap" Foreground="{Binding ResultBrush}"
-                   Margin="0,16,0,0" />
+        <shared:PaperSectionReveal IsExpanded="{Binding HasResult}" ResponseSeconds="0.17" SlideOffset="4">
+            <TextBlock Text="{Binding ResultText}" FontSize="11"
+                       LineHeight="19" TextWrapping="Wrap" Foreground="{Binding ResultBrush}"
+                       Margin="0,16,0,0" />
+        </shared:PaperSectionReveal>
 
-        <Button Classes="link" Content="打开所在文件夹 →" FontSize="10.5"
-                Foreground="{StaticResource AccentDeepBrush}" IsVisible="{Binding HasOutput}"
-                HorizontalAlignment="Left" Margin="0,6,0,0" Click="OnOpenOutput" />
+        <shared:PaperSectionReveal IsExpanded="{Binding HasOutput}" ResponseSeconds="0.16" SlideOffset="4">
+            <Button Classes="link" Content="打开所在文件夹 →" FontSize="10.5"
+                    Foreground="{StaticResource AccentDeepBrush}"
+                    HorizontalAlignment="Left" Margin="0,6,0,0" Click="OnOpenOutput" />
+        </shared:PaperSectionReveal>
 
         <Button Classes="primary" Content="开始处理" AutomationProperties.Name="开始处理" HorizontalAlignment="Stretch"
                 HorizontalContentAlignment="Center" Height="40" Margin="0,14,0,0"

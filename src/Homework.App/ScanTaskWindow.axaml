@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:scan="using:Homework.App.Scanning"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="Homework.App.ScanTaskWindow"
         x:DataType="scan:ScanTaskViewModel"
         Title="扫描任务"
@@ -75,20 +76,22 @@
                         </Border>
 
                         <!-- ==================== 直接扫描 ==================== -->
-                        <StackPanel IsVisible="{Binding IsDirectMode}">
+                        <StackPanel x:Name="DirectScanSection" IsVisible="{Binding IsDirectMode}">
                             <Border Classes="inspector-divider" />
-                            <Border Classes="inspector-section" IsVisible="{Binding !IsWindows}">
-                                <Border Classes="notice">
-                                    <StackPanel Spacing="7">
-                                        <TextBlock Text="当前平台不支持直接扫描" Classes="section-title" />
-                                        <TextBlock Text="直接扫描使用 Windows 的 WIA 接口。macOS / Linux 请用系统扫描应用把文件保存到收件文件夹，软件会自动接收。"
-                                                   Classes="helper" />
-                                        <Button Classes="ghost top" Content="改用收件文件夹" Click="OnSwitchInbox"
-                                                HorizontalAlignment="Left"
-                                                AutomationProperties.Name="改用收件文件夹" />
-                                    </StackPanel>
+                            <shared:PaperSectionReveal IsExpanded="{Binding !IsWindows}" ResponseSeconds="0.16">
+                                <Border Classes="inspector-section">
+                                    <Border Classes="notice">
+                                        <StackPanel Spacing="7">
+                                            <TextBlock Text="当前平台不支持直接扫描" Classes="section-title" />
+                                            <TextBlock Text="直接扫描使用 Windows 的 WIA 接口。macOS / Linux 请用系统扫描应用把文件保存到收件文件夹，软件会自动接收。"
+                                                       Classes="helper" />
+                                            <Button Classes="ghost top" Content="改用收件文件夹" Click="OnSwitchInbox"
+                                                    HorizontalAlignment="Left"
+                                                    AutomationProperties.Name="改用收件文件夹" />
+                                        </StackPanel>
+                                    </Border>
                                 </Border>
-                            </Border>
+                            </shared:PaperSectionReveal>
 
                             <StackPanel IsVisible="{Binding IsWindows}">
                                 <Border Classes="inspector-section">
@@ -188,7 +191,7 @@
                         </StackPanel>
 
                         <!-- ==================== 收件文件夹 ==================== -->
-                        <StackPanel IsVisible="{Binding IsInboxMode}">
+                        <StackPanel x:Name="InboxScanSection" IsVisible="{Binding IsInboxMode}">
                             <Border Classes="inspector-divider" />
 
                             <Border Classes="inspector-section">

@@ -29,6 +29,7 @@ public partial class ScanTaskWindow : Window
     public ScanTaskWindow(ScanTaskViewModel viewModel, ScanTaskPreferencesStore? preferencesStore = null)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = viewModel;
         _preferencesStore = preferencesStore ?? new ScanTaskPreferencesStore();
         DataContext = viewModel;
@@ -81,9 +82,25 @@ public partial class ScanTaskWindow : Window
 
     // ----------------------------- 模式 -----------------------------
 
-    private void OnSwitchDirect(object? sender, RoutedEventArgs e) => _viewModel.SwitchToDirect();
+    private void OnSwitchDirect(object? sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.IsDirectMode)
+        {
+            PaperEntrance.CancelCascade(InboxScanSection);
+            _viewModel.SwitchToDirect();
+            PaperEntrance.RunStaggeredCascade(DirectScanSection, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        }
+    }
 
-    private void OnSwitchInbox(object? sender, RoutedEventArgs e) => _viewModel.SwitchToInbox();
+    private void OnSwitchInbox(object? sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.IsInboxMode)
+        {
+            PaperEntrance.CancelCascade(DirectScanSection);
+            _viewModel.SwitchToInbox();
+            PaperEntrance.RunStaggeredCascade(InboxScanSection, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        }
+    }
 
     // ----------------------------- 直接扫描 -----------------------------
 

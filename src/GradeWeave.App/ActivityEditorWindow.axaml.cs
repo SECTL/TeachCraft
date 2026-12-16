@@ -18,6 +18,7 @@ public partial class ActivityEditorWindow : Window
     public ActivityEditorWindow()
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
     }
 
     public ActivityEditorWindow(WeaveProject project, ActivityBlock? existing) : this()

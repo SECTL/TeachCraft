@@ -49,8 +49,7 @@ public partial class AgentSettingsWindow : Window
         InitializeComponent();
         DataContext = _viewModel;
         ModelPage.DataContext = _draft;
-        if (!MotionPreference.ReduceMotion)
-            Classes.Add("allow-motion");
+        WindowMotion.Attach(this);
         WindowFit.Clamp(this);
         SyncKeyBoxFromSelected();
         ShowModelError(_viewModel.ModelSettingsError);
@@ -67,7 +66,7 @@ public partial class AgentSettingsWindow : Window
         };
         Opened += (_, _) =>
         {
-            if (string.IsNullOrWhiteSpace(BaseUrlBox.Text))
+            if (_currentPage == AgentSettingsPage.Model && string.IsNullOrWhiteSpace(BaseUrlBox.Text))
                 BaseUrlBox.Focus();
         };
     }
@@ -119,7 +118,8 @@ public partial class AgentSettingsWindow : Window
         if (changed)
         {
             var direction = workflows ? 1 : -1;
-            AgentEntranceMotion.RunDirectionalReveal(workflows ? WorkflowPage : ModelPage, direction, distance: 12, responseSeconds: 0.16);
+            PaperEntrance.CancelCascade(workflows ? ModelPage : WorkflowPage);
+            PaperEntrance.RunStaggeredCascade(workflows ? WorkflowPage : ModelPage, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
             AgentEntranceMotion.RunDirectionalReveal(workflows ? WorkflowFooter : ModelFooter, direction, distance: 8, responseSeconds: 0.14);
         }
 
@@ -240,10 +240,18 @@ public partial class AgentSettingsWindow : Window
         _draft.SelectedProfile.PendingNewKey = ApiKeyBox.Text ?? string.Empty;
     }
 
+    private void ResetLatencyForProfileSwitch()
+    {
+        _testCts?.Cancel();
+        SetLatencyStatus("尚未测速", ResolveBrush("MutedBrush", Color.Parse("#6F6A5E")));
+        ShowFeedback(string.Empty, isError: false);
+    }
+
     private void OnAddBlankProfile(object? sender, RoutedEventArgs e)
     {
         _draft.AddProfileFromPreset(AgentProviderPresets.Find("custom"));
         SyncKeyBoxFromSelected();
+        ResetLatencyForProfileSwitch();
         ProfileNameBox.Focus();
     }
 
@@ -252,14 +260,19 @@ public partial class AgentSettingsWindow : Window
         if (sender is not Button { Tag: AgentProviderPreset preset }) return;
         _draft.AddProfileFromPreset(preset);
         SyncKeyBoxFromSelected();
+        ResetLatencyForProfileSwitch();
         ApiKeyBox.Focus();
     }
 
     private void OnSelectProviderProfile(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { Tag: AgentProviderDraftRow row }) return;
+        if (ReferenceEquals(_draft.SelectedProfile, row)) return;
         _draft.SelectProfile(row);
         SyncKeyBoxFromSelected();
+        ResetLatencyForProfileSwitch();
+        if (IsLoaded)
+            PaperEntrance.RunStaggeredCascade(ModelDetailContent, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 12);
     }
 
     private void OnActivateProviderProfile(object? sender, RoutedEventArgs e)
@@ -281,6 +294,7 @@ public partial class AgentSettingsWindow : Window
         _draft.SelectProfile(row);
         _draft.DuplicateSelectedProfile();
         SyncKeyBoxFromSelected();
+        ResetLatencyForProfileSwitch();
     }
 
     private async void OnDeleteProviderProfile(object? sender, RoutedEventArgs e)
@@ -307,6 +321,7 @@ public partial class AgentSettingsWindow : Window
             return;
         }
         SyncKeyBoxFromSelected();
+        ResetLatencyForProfileSwitch();
     }
 
     private void OnFillSuggestedModels(object? sender, RoutedEventArgs e) =>
@@ -405,7 +420,7 @@ public partial class AgentSettingsWindow : Window
         try
         {
             var (result, latencyMs) = await _viewModel.TestDraftConnectionAsync(_draft, cts.Token);
-            if (_isClosed) return;
+            if (_isClosed || cts.IsCancellationRequested) return;
 
             if (result.Success && !string.IsNullOrWhiteSpace(result.Text))
             {

@@ -42,6 +42,7 @@ public partial class OobeOverlayView : UserControl
     {
         InitializeComponent();
         DataContextChanged += (_, _) => HookViewModel();
+        DetachedFromVisualTree += (_, _) => StopAllAnimations();
         AddHandler(KeyDownEvent, OnOverlayKeyDown, RoutingStrategies.Tunnel);
         AddHandler(PointerPressedEvent, OnOverlayPointerPressed, RoutingStrategies.Tunnel);
 
@@ -90,6 +91,8 @@ public partial class OobeOverlayView : UserControl
     private OobeViewModel? ViewModel => DataContext as OobeViewModel;
 
     private TranslateTransform? _slide;
+    private DispatcherTimer? _cardTimer;
+    private readonly List<DispatcherTimer> _actionTimers = new();
     private int _lastIndex = 1;
 
     private Border? Card => this.GetVisualDescendants().OfType<Border>()
@@ -108,12 +111,14 @@ public partial class OobeOverlayView : UserControl
 
         var goingForward = newIndex > _lastIndex;
         _lastIndex = newIndex;
+        StopActionTimers();
 
         var card = Card;
         if (card is null) return;
 
         if (MotionPreference.ReduceMotion)
         {
+            StopCardTimer();
             // 减弱动效：不位移、不淡入，直接落位。
             // 曾经想「淡一下更容易看清换页」，但那是把位移换成透明度，
             // 仍然是一次可见的过渡——用户的偏好是不动，不是换一种动法。
@@ -123,6 +128,7 @@ public partial class OobeOverlayView : UserControl
         }
 
         _slide ??= new TranslateTransform();
+        _slide.Y = 0;
         card.RenderTransform = _slide;
 
         // 新内容从行进方向的反面进来：前进 → 从 +24 滑到 0；后退 → 从 -24 滑到 0。
@@ -150,13 +156,13 @@ public partial class OobeOverlayView : UserControl
 
         if (MotionPreference.ReduceMotion)
         {
+            StopAllAnimations();
             card.Opacity = 1;
             return;
         }
 
+        StopActionTimers();
         _slide ??= new TranslateTransform();
-        card.RenderTransform = _slide;
-
         var scale = new ScaleTransform(0.97, 0.97);
         var group = new TransformGroup();
         group.Children.Add(scale);
@@ -164,6 +170,7 @@ public partial class OobeOverlayView : UserControl
         card.RenderTransform = group;
 
         card.Opacity = 0;
+        _slide.X = 0;
         _slide.Y = 8;
 
         Animate(EnterMs, progress =>
@@ -175,6 +182,7 @@ public partial class OobeOverlayView : UserControl
         }, () =>
         {
             card.Opacity = 1;
+            _slide.X = 0;
             _slide.Y = 0;
             scale.ScaleX = scale.ScaleY = 1;
             // 进场结束后把变换组还原成单一平移，避免后续翻页叠在缩放上。
@@ -188,15 +196,22 @@ public partial class OobeOverlayView : UserControl
         var card = Card;
         if (card is null || MotionPreference.ReduceMotion)
         {
+            StopAllAnimations();
             after();
             return;
         }
 
+        StopActionTimers();
+        var translate = card.RenderTransform as TranslateTransform
+            ?? (card.RenderTransform as TransformGroup)?.Children.OfType<TranslateTransform>().FirstOrDefault();
+        var startY = translate?.Y ?? 0;
+        var startOpacity = card.Opacity;
+
         Animate(ExitMs, progress =>
         {
-            var eased = EaseInOutCubic(progress);
-            card.Opacity = 1 - eased;
-            if (card.RenderTransform is TranslateTransform t) t.Y = -6 * eased;
+            var eased = EaseOutCubic(progress);
+            card.Opacity = startOpacity * (1 - eased);
+            if (translate is not null) translate.Y = startY - 6 * eased;
         }, after);
     }
 
@@ -205,11 +220,9 @@ public partial class OobeOverlayView : UserControl
     /// <summary>cubic-bezier(0.23,1,0.32,1) 的近似：起点即快，尾部极缓。</summary>
     private static double EaseOutCubic(double t) => 1 - Math.Pow(1 - t, 3);
 
-    private static double EaseInOutCubic(double t) =>
-        t < 0.5 ? 4 * t * t * t : 1 - Math.Pow(-2 * t + 2, 3) / 2;
-
-    private static void Animate(double milliseconds, Action<double> onFrame, Action? onDone = null)
+    private void Animate(double milliseconds, Action<double> onFrame, Action? onDone = null)
     {
+        StopCardTimer();
         var clock = Stopwatch.StartNew();
         var seconds = milliseconds / 1000.0;
         DispatcherTimer? timer = null;
@@ -220,9 +233,29 @@ public partial class OobeOverlayView : UserControl
             onFrame(progress);
             if (progress < 1) return;
             timer!.Stop();
+            if (ReferenceEquals(_cardTimer, timer)) _cardTimer = null;
             onDone?.Invoke();
         };
+        _cardTimer = timer;
         timer.Start();
+    }
+
+    private void StopCardTimer()
+    {
+        _cardTimer?.Stop();
+        _cardTimer = null;
+    }
+
+    private void StopActionTimers()
+    {
+        foreach (var timer in _actionTimers) timer.Stop();
+        _actionTimers.Clear();
+    }
+
+    private void StopAllAnimations()
+    {
+        StopCardTimer();
+        StopActionTimers();
     }
 
     private void OnOverlayKeyDown(object? sender, KeyEventArgs e)
@@ -343,23 +376,34 @@ public partial class OobeOverlayView : UserControl
         var slide = new TranslateTransform(0, 6);
         button.RenderTransform = slide;
 
-        DispatcherTimer? timer = null;
-        timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(delay) };
-        timer.Tick += (_, _) =>
+        DispatcherTimer? delayTimer = null;
+        delayTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(Math.Max(1, delay)) };
+        delayTimer.Tick += (_, _) =>
         {
-            timer!.Stop();
-            Animate(180, progress =>
+            delayTimer!.Stop();
+            _actionTimers.Remove(delayTimer);
+
+            var clock = Stopwatch.StartNew();
+            const double actionSeconds = 0.18;
+            DispatcherTimer? animTimer = null;
+            animTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            animTimer.Tick += (_, _) =>
             {
+                var progress = Math.Clamp(clock.Elapsed.TotalSeconds / actionSeconds, 0, 1);
                 var eased = EaseOutCubic(progress);
                 button.Opacity = eased;
                 slide.Y = 6 * (1 - eased);
-            }, () =>
-            {
+                if (progress < 1) return;
+                animTimer!.Stop();
+                _actionTimers.Remove(animTimer);
                 button.Opacity = 1;
                 slide.Y = 0;
-            });
+            };
+            _actionTimers.Add(animTimer);
+            animTimer.Start();
         };
-        timer.Start();
+        _actionTimers.Add(delayTimer);
+        delayTimer.Start();
     }
 
     private void OnActionClick(object? sender, RoutedEventArgs e)

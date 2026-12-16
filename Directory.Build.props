@@ -23,6 +23,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/ConfirmDialog.cs" Link="Shared/ConfirmDialog.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/DragPhysics.cs" Link="Shared/DragPhysics.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/MotionPreference.cs" Link="Shared/MotionPreference.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)src/Shared/WindowMotion.cs" Link="Shared/WindowMotion.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)src/Shared/PaperMotion.cs" Link="Shared/PaperMotion.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/PreviewZoomMath.cs" Link="Shared/PreviewZoomMath.cs" />
   </ItemGroup>
 
@@ -36,8 +38,10 @@
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/ErrorText.cs" Link="Shared/ErrorText.cs" />
   </ItemGroup>
 
-  <!-- 名单库界面复用统一的纸墨确认弹窗（删除保护、写入新版本前的确认）。 -->
+  <!-- 名单库界面复用统一的纸墨确认弹窗（删除保护、写入新版本前的确认），并同步减弱动效门控（严禁定时器）。 -->
   <ItemGroup Condition="'$(MSBuildProjectName)' == 'TeachCraft.Roster.App'">
     <Compile Include="$(MSBuildThisFileDirectory)src/Shared/ConfirmDialog.cs" Link="Shared/ConfirmDialog.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)src/Shared/MotionPreference.cs" Link="Shared/MotionPreference.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)src/Shared/WindowMotion.cs" Link="Shared/WindowMotion.cs" />
   </ItemGroup>
 </Project>

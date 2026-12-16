@@ -15,7 +15,11 @@ public sealed partial class AgentViewModel
         AgentWorkflow? AddedWorkflow = null,
         AgentWorkflow? OverwrittenWorkflow = null);
 
-    private readonly Stack<AgentToolUndoEntry> _toolUndoStack = new();
+    private sealed record AgentToolUndoBatch(
+        string Description,
+        IReadOnlyList<AgentToolUndoEntry> Entries);
+
+    private readonly Stack<AgentToolUndoBatch> _toolUndoStack = new();
 
     public bool CanUndoLastToolAction => _toolUndoStack.Count > 0;
 
@@ -394,8 +398,13 @@ public sealed partial class AgentViewModel
             return false;
         }
 
-        foreach (var entry in undoEntries)
-            _toolUndoStack.Push(entry);
+        if (undoEntries.Count > 0)
+        {
+            var batchLabel = undoEntries.Count == 1
+                ? undoEntries[0].Description
+                : $"批量 {undoEntries.Count} 项改动";
+            _toolUndoStack.Push(new AgentToolUndoBatch(batchLabel, undoEntries));
+        }
 
         foreach (var (row, chip) in appliedStatuses)
         {
@@ -439,63 +448,68 @@ public sealed partial class AgentViewModel
             return false;
         }
 
-        var entry = _toolUndoStack.Peek();
+        var batch = _toolUndoStack.Peek();
         var now = _now();
         var next = _workspace;
 
-        if (entry.AddedMemory is { } addedMem)
+        // 按执行逆序逐项回滚同一批确认的所有改动，保证「全部确认执行」对应一次原子撤回。
+        for (var i = batch.Entries.Count - 1; i >= 0; i--)
         {
-            next = next with
+            var entry = batch.Entries[i];
+            if (entry.AddedMemory is { } addedMem)
             {
-                Memories = next.Memories.Where(m => m.Id != addedMem.Id).ToArray(),
-                UpdatedAt = now,
-            };
-        }
+                next = next with
+                {
+                    Memories = next.Memories.Where(m => m.Id != addedMem.Id).ToArray(),
+                    UpdatedAt = now,
+                };
+            }
 
-        if (entry.RemovedMemory is { } removedMem && next.Memories.All(m => m.Id != removedMem.Id))
-        {
-            var list = next.Memories.ToList();
-            var idx = entry.RemovedMemoryIndex >= 0 && entry.RemovedMemoryIndex <= list.Count
-                ? entry.RemovedMemoryIndex
-                : 0;
-            list.Insert(idx, removedMem);
-            next = next with { Memories = list, UpdatedAt = now };
-        }
+            if (entry.RemovedMemory is { } removedMem && next.Memories.All(m => m.Id != removedMem.Id))
+            {
+                var list = next.Memories.ToList();
+                var idx = entry.RemovedMemoryIndex >= 0 && entry.RemovedMemoryIndex <= list.Count
+                    ? entry.RemovedMemoryIndex
+                    : 0;
+                list.Insert(idx, removedMem);
+                next = next with { Memories = list, UpdatedAt = now };
+            }
 
-        if (entry.AddedTasks is { Count: > 0 } addedTasks)
-        {
-            var addedIds = addedTasks.Select(t => t.Id).ToHashSet();
-            next = next with
+            if (entry.AddedTasks is { Count: > 0 } addedTasks)
             {
-                Tasks = next.Tasks.Where(t => !addedIds.Contains(t.Id)).ToArray(),
-                UpdatedAt = now,
-            };
-        }
+                var addedIds = addedTasks.Select(t => t.Id).ToHashSet();
+                next = next with
+                {
+                    Tasks = next.Tasks.Where(t => !addedIds.Contains(t.Id)).ToArray(),
+                    UpdatedAt = now,
+                };
+            }
 
-        if (entry.CompletedTask is { } prevTask)
-        {
-            next = next with
+            if (entry.CompletedTask is { } prevTask)
             {
-                Tasks = next.Tasks.Select(t => t.Id == prevTask.Id ? prevTask : t).ToArray(),
-                UpdatedAt = now,
-            };
-        }
+                next = next with
+                {
+                    Tasks = next.Tasks.Select(t => t.Id == prevTask.Id ? prevTask : t).ToArray(),
+                    UpdatedAt = now,
+                };
+            }
 
-        if (entry.OverwrittenWorkflow is { } oldWf)
-        {
-            next = next with
+            if (entry.OverwrittenWorkflow is { } oldWf)
             {
-                Workflows = next.Workflows.Select(w => w.Id == oldWf.Id ? oldWf : w).ToArray(),
-                UpdatedAt = now,
-            };
-        }
-        else if (entry.AddedWorkflow is { } newWf)
-        {
-            next = next with
+                next = next with
+                {
+                    Workflows = next.Workflows.Select(w => w.Id == oldWf.Id ? oldWf : w).ToArray(),
+                    UpdatedAt = now,
+                };
+            }
+            else if (entry.AddedWorkflow is { } newWf)
             {
-                Workflows = next.Workflows.Where(w => w.Id != newWf.Id).ToArray(),
-                UpdatedAt = now,
-            };
+                next = next with
+                {
+                    Workflows = next.Workflows.Where(w => w.Id != newWf.Id).ToArray(),
+                    UpdatedAt = now,
+                };
+            }
         }
 
         if (!TryCommitWorkspace(next, "撤回 AI 改动失败"))
@@ -503,7 +517,7 @@ public sealed partial class AgentViewModel
 
         _toolUndoStack.Pop();
         NotifyStats();
-        SetStatus($"已撤回：{entry.Description}");
+        SetStatus($"已撤回：{batch.Description}");
         return true;
     }
 

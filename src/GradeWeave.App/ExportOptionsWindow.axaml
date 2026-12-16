@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:GradeWeave.App"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="GradeWeave.App.ExportOptionsWindow"
         x:DataType="app:ExportOptionsViewModel"
         Title="导出课表"
@@ -57,89 +58,100 @@
                                     </ComboBox>
                                 </StackPanel>
 
-                                <StackPanel Spacing="6" IsVisible="{Binding IsExcel}">
-                                    <TextBlock Classes="field-label" Text="Excel 样式" />
-                                    <ComboBox Classes="field" ItemsSource="{Binding Styles}"
-                                              SelectedItem="{Binding SelectedStyle, Mode=TwoWay}"
-                                              AutomationProperties.Name="Excel 样式">
-                                        <ComboBox.ItemTemplate>
-                                            <DataTemplate x:DataType="app:ExportStyleOption">
-                                                <StackPanel Spacing="1" Margin="0,2">
-                                                    <TextBlock Text="{Binding Label}" FontSize="11.5"
-                                                               Foreground="{StaticResource InkBrush}" />
-                                                    <TextBlock Text="{Binding Hint}" FontSize="10"
-                                                               Foreground="{StaticResource MutedBrush}"
-                                                               TextTrimming="CharacterEllipsis" />
-                                                </StackPanel>
-                                            </DataTemplate>
-                                        </ComboBox.ItemTemplate>
-                                    </ComboBox>
-                                    <TextBlock Classes="helper" Text="{Binding StyleHint}" />
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsExcel}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Classes="field-label" Text="Excel 样式" />
+                                        <ComboBox Classes="field" ItemsSource="{Binding Styles}"
+                                                  SelectedItem="{Binding SelectedStyle, Mode=TwoWay}"
+                                                  AutomationProperties.Name="Excel 样式">
+                                            <ComboBox.ItemTemplate>
+                                                <DataTemplate x:DataType="app:ExportStyleOption">
+                                                    <StackPanel Spacing="1" Margin="0,2">
+                                                        <TextBlock Text="{Binding Label}" FontSize="11.5"
+                                                                   Foreground="{StaticResource InkBrush}" />
+                                                        <TextBlock Text="{Binding Hint}" FontSize="10"
+                                                                   Foreground="{StaticResource MutedBrush}"
+                                                                   TextTrimming="CharacterEllipsis" />
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ComboBox.ItemTemplate>
+                                        </ComboBox>
+                                        <TextBlock Classes="helper" Text="{Binding StyleHint}" />
 
-                                    <StackPanel Spacing="4" IsVisible="{Binding ShowReferenceName}">
-                                        <TextBlock Classes="field-label" Text="本机样式名称" />
-                                        <TextBox Classes="field" Text="{Binding ReferenceStyleName, Mode=TwoWay}"
-                                                 PlaceholderText="例如：软件自带样式2" />
-                                        <TextBlock Classes="helper"
-                                                   Text="名称只保存在本机，不写入导出文件、工程或仓库。" />
+                                        <shared:PaperSectionReveal IsExpanded="{Binding ShowReferenceName}" ResponseSeconds="0.16" SlideOffset="4">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Classes="field-label" Text="本机样式名称" />
+                                                <TextBox Classes="field" Text="{Binding ReferenceStyleName, Mode=TwoWay}"
+                                                         PlaceholderText="例如：软件自带样式2" />
+                                                <TextBlock Classes="helper"
+                                                           Text="名称只保存在本机，不写入导出文件、工程或仓库。" />
+                                            </StackPanel>
+                                        </shared:PaperSectionReveal>
                                     </StackPanel>
-                                </StackPanel>
+                                </shared:PaperSectionReveal>
 
-                                <Border Classes="chart-card" IsVisible="{Binding ShowSheetChoices}">
-                                    <StackPanel Spacing="7">
-                                        <TextBlock Text="包含分页" Classes="subhead" />
-                                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="2">
-                                            <CheckBox Classes="sheet" Content="课程表总表"
-                                                      IsChecked="{Binding IncludeMaster, Mode=TwoWay}" />
-                                            <CheckBox Grid.Column="1" Classes="sheet" Content="教师分工表"
-                                                      IsChecked="{Binding IncludeAssignment, Mode=TwoWay}" />
-                                            <CheckBox Grid.Row="1" Classes="sheet" Content="教师职位安排表"
-                                                      IsChecked="{Binding IncludeTeacherPosition, Mode=TwoWay}" />
-                                            <CheckBox Grid.Row="1" Grid.Column="1" Classes="sheet" Content="班级课表"
-                                                      IsChecked="{Binding IncludeClassSheets, Mode=TwoWay}" />
-                                            <CheckBox Grid.Row="2" Classes="sheet" Content="教师课表"
-                                                      IsChecked="{Binding IncludeTeacherSheets, Mode=TwoWay}" />
-                                            <CheckBox Grid.Row="2" Grid.Column="1" Classes="sheet" Content="冲突页"
-                                                      IsChecked="{Binding IncludeConflict, Mode=TwoWay}" />
-                                        </Grid>
-                                        <TextBlock Classes="helper"
-                                                   Text="软件自带样式2按参考工作簿生成表一分工表、表二横向课程总表和表三教师职位表；软件自带样式沿用纸墨版式。" />
-                                    </StackPanel>
-                                </Border>
+                                <shared:PaperSectionReveal IsExpanded="{Binding ShowSheetChoices}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <Border Classes="chart-card">
+                                        <StackPanel Spacing="7">
+                                            <TextBlock Text="包含分页" Classes="subhead" />
+                                            <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto" RowSpacing="2">
+                                                <CheckBox Classes="sheet" Content="课程表总表"
+                                                          IsChecked="{Binding IncludeMaster, Mode=TwoWay}" />
+                                                <CheckBox Grid.Column="1" Classes="sheet" Content="教师分工表"
+                                                          IsChecked="{Binding IncludeAssignment, Mode=TwoWay}" />
+                                                <CheckBox Grid.Row="1" Classes="sheet" Content="教师职位安排表"
+                                                          IsChecked="{Binding IncludeTeacherPosition, Mode=TwoWay}" />
+                                                <CheckBox Grid.Row="1" Grid.Column="1" Classes="sheet" Content="班级课表"
+                                                          IsChecked="{Binding IncludeClassSheets, Mode=TwoWay}" />
+                                                <CheckBox Grid.Row="2" Classes="sheet" Content="教师课表"
+                                                          IsChecked="{Binding IncludeTeacherSheets, Mode=TwoWay}" />
+                                                <CheckBox Grid.Row="2" Grid.Column="1" Classes="sheet" Content="冲突页"
+                                                          IsChecked="{Binding IncludeConflict, Mode=TwoWay}" />
+                                            </Grid>
+                                            <TextBlock Classes="helper"
+                                                       Text="软件自带样式2按参考工作簿生成表一分工表、表二横向课程总表和表三教师职位表；软件自带样式沿用纸墨版式。" />
+                                        </StackPanel>
+                                    </Border>
+                                </shared:PaperSectionReveal>
 
                                 <!-- 希沃预设：只有一张表，分页勾选不生效，说明清楚为什么 -->
-                                <Border Classes="chart-card"
-                                        BorderBrush="{StaticResource AccentBrush}"
-                                        Background="{StaticResource WashHoverBrush}"
-                                        IsVisible="{Binding IsSeewoStyle}">
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsSeewoStyle}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <Border Classes="chart-card"
+                                            BorderBrush="{StaticResource AccentBrush}"
+                                            Background="{StaticResource WashHoverBrush}">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="希沃预设" Classes="subhead" />
+                                            <TextBlock Classes="helper"
+                                                       Text="希沃模板只有一张「班级课表计划」表，所以这里没有分页可选。导出的文件保留了模板自带的标题、填写须知、表头批注与合并单元格，只把示例行换成你的课表——可以直接上传希沃平台。" />
+                                            <TextBlock Classes="helper"
+                                                       Text="课节按工程的作息时间表编号（第 1 节…第 N 节）；课后服务与晚修不进希沃模板。" />
+                                        </StackPanel>
+                                    </Border>
+                                </shared:PaperSectionReveal>
+
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsImageOrPdf}" ResponseSeconds="0.16" SlideOffset="4">
                                     <StackPanel Spacing="6">
-                                        <TextBlock Text="希沃预设" Classes="subhead" />
-                                        <TextBlock Classes="helper"
-                                                   Text="希沃模板只有一张「班级课表计划」表，所以这里没有分页可选。导出的文件保留了模板自带的标题、填写须知、表头批注与合并单元格，只把示例行换成你的课表——可以直接上传希沃平台。" />
-                                        <TextBlock Classes="helper"
-                                                   Text="课节按工程的作息时间表编号（第 1 节…第 N 节）；课后服务与晚修不进希沃模板。" />
+                                        <TextBlock Classes="field-label" Text="导出对象" />
+                                        <ComboBox Classes="field"
+                                                  ItemsSource="{Binding ClassTargets}"
+                                                  SelectedItem="{Binding SelectedClassTarget, Mode=TwoWay}"
+                                                  AutomationProperties.Name="选择导出班级" />
+                                        <ComboBox Classes="field"
+                                                  ItemsSource="{Binding TeacherTargets}"
+                                                  SelectedItem="{Binding SelectedTeacherTarget, Mode=TwoWay}"
+                                                  AutomationProperties.Name="选择导出教师" />
+                                        <TextBlock Classes="helper" Text="{Binding TargetHint}" />
                                     </StackPanel>
-                                </Border>
+                                </shared:PaperSectionReveal>
 
-                                <StackPanel Spacing="6" IsVisible="{Binding IsImageOrPdf}">
-                                    <TextBlock Classes="field-label" Text="导出对象" />
-                                    <ComboBox Classes="field"
-                                              ItemsSource="{Binding ClassTargets}"
-                                              SelectedItem="{Binding SelectedClassTarget, Mode=TwoWay}"
-                                              AutomationProperties.Name="选择导出班级" />
-                                    <ComboBox Classes="field"
-                                              ItemsSource="{Binding TeacherTargets}"
-                                              SelectedItem="{Binding SelectedTeacherTarget, Mode=TwoWay}"
-                                              AutomationProperties.Name="选择导出教师" />
-                                    <TextBlock Classes="helper" Text="{Binding TargetHint}" />
-                                </StackPanel>
-
-                                <Border IsVisible="{Binding HasError}" Background="{StaticResource AccentWashBrush}"
-                                        BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
-                                        CornerRadius="6" Padding="10,8">
-                                    <TextBlock Text="{Binding Error}" FontSize="10.5" TextWrapping="Wrap"
-                                               Foreground="{StaticResource AccentDeepBrush}" />
-                                </Border>
+                                <shared:PaperSectionReveal IsExpanded="{Binding HasError}" ResponseSeconds="0.16" SlideOffset="4">
+                                    <Border Background="{StaticResource AccentWashBrush}"
+                                            BorderBrush="{StaticResource AccentBrush}" BorderThickness="1"
+                                            CornerRadius="6" Padding="10,8">
+                                        <TextBlock Text="{Binding Error}" FontSize="10.5" TextWrapping="Wrap"
+                                                   Foreground="{StaticResource AccentDeepBrush}" />
+                                    </Border>
+                                </shared:PaperSectionReveal>
                             </StackPanel>
                         </Border>
                     </StackPanel>
@@ -165,7 +177,7 @@
                             <ScrollViewer VerticalScrollBarVisibility="Auto"
                                           HorizontalScrollBarVisibility="Disabled"
                                           IsVisible="{Binding HasPreview}">
-                                <Image Source="{Binding PreviewImage}" Stretch="Uniform"
+                                <Image x:Name="PreviewImage" Source="{Binding PreviewImage}" Stretch="Uniform"
                                        HorizontalAlignment="Stretch" VerticalAlignment="Top"
                                        AutomationProperties.Name="导出预览" />
                             </ScrollViewer>

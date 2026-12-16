@@ -39,6 +39,7 @@ internal static class ConfirmDialog
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             Background = Paper,
         };
+        WindowMotion.Attach(dialog);
 
         var confirm = new Button
         {

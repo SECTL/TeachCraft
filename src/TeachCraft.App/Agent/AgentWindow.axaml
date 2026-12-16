@@ -254,6 +254,8 @@
             <Setter Property="Padding" Value="7,5" />
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="MinWidth" Value="0" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="CornerRadius" Value="7" />
         </Style>
         <Style Selector="Button.icon-btn /template/ ContentPresenter#PART_ContentPresenter">
@@ -926,6 +928,13 @@
             <Setter Property="Background" Value="{StaticResource InkBrush}" />
             <Setter Property="CornerRadius" Value="16" />
         </Style>
+        <Style Selector="Window.allow-motion Button.send">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" Easing="CubicEaseOut" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Window.allow-motion Button.send /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
@@ -1025,7 +1034,7 @@
             <agent:AgentSidebarReveal Grid.Column="0" TargetWidth="252" Edge="Left"
                                       IsExpanded="{Binding IsSidebarOpen}" ResponseSeconds="0.21">
                 <Border Width="252" Classes="rail" BorderThickness="0,0,1,0">
-                    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto">
+                    <Grid x:Name="SidebarContentGrid" RowDefinitions="Auto,Auto,Auto,*,Auto">
 
                     <!-- 品牌行 -->
                     <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="9" Margin="14,13,10,10">
@@ -1068,7 +1077,8 @@
                         <Button Grid.Column="2" Classes="icon-btn" Click="OnToggleSidebar"
                                 ToolTip.Tip="收起会话栏（Ctrl+\）"
                                 AutomationProperties.Name="收起会话栏">
-                            <Path Width="14" Height="14" Stretch="Uniform"
+                            <Path Width="14" Height="11" Stretch="Uniform"
+                                  HorizontalAlignment="Center" VerticalAlignment="Center"
                                   Data="M 2.5,3 H 13.5 A 1,1 0 0 1 14.5,4 V 12 A 1,1 0 0 1 13.5,13 H 2.5 A 1,1 0 0 1 1.5,12 V 4 A 1,1 0 0 1 2.5,3 Z M 5.8,3 V 13"
                                   Stroke="{StaticResource MutedBrush}" StrokeThickness="1.3"
                                   StrokeLineCap="Round" StrokeJoin="Round" />
@@ -1089,7 +1099,7 @@
                                     BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
                                     CornerRadius="4" Padding="5,1" VerticalAlignment="Center">
                                 <TextBlock Text="Ctrl+N" FontFamily="{StaticResource MonoFont}"
-                                           FontSize="8.5" Foreground="{StaticResource MutedBrush}" />
+                                           FontSize="10" Foreground="{StaticResource MutedBrush}" />
                             </Border>
                         </Grid>
                     </Button>
@@ -1113,9 +1123,21 @@
                         </Grid>
                     </StackPanel>
 
-                    <!-- 会话列表 + 已归档折叠抽屉 -->
+                    <!-- 会话列表 + 无匹配空态 + 已归档折叠抽屉 -->
                     <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto" Padding="10,0,10,10">
                         <StackPanel Spacing="6">
+                            <Border Classes="inspector-empty" IsVisible="{Binding ShowSessionNoMatch}"
+                                    Padding="12,14" Margin="2,2,2,0">
+                                <StackPanel Spacing="6">
+                                    <TextBlock Text="没有匹配的会话" FontSize="12" FontWeight="SemiBold"
+                                               Foreground="{StaticResource InkBrush}" />
+                                    <TextBlock Text="换个关键词试试，或清空筛选查看全部会话。" Classes="helper" TextWrapping="Wrap" />
+                                    <Button Classes="link" Content="清空搜索" Click="OnClearSessionSearch"
+                                            FontSize="11" HorizontalAlignment="Left"
+                                            AutomationProperties.Name="清空会话搜索" />
+                                </StackPanel>
+                            </Border>
+
                             <ItemsControl ItemsSource="{Binding Sessions}" AutomationProperties.Name="会话列表">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="agent:AgentSessionRowViewModel">
@@ -1160,7 +1182,8 @@
                                                     <Button Classes="session-act" Tag="{Binding}" Click="OnArchiveSession"
                                                             ToolTip.Tip="{Binding ArchiveTooltip}"
                                                             AutomationProperties.Name="归档会话">
-                                                        <Path Width="11.5" Height="11.5" Stretch="Uniform"
+                                                        <Path Width="12" Height="10.2" Stretch="Uniform"
+                                                              HorizontalAlignment="Center" VerticalAlignment="Center"
                                                               Data="M 2,3 H 14 V 5.8 H 2 Z M 3.2,5.8 V 13 H 12.8 V 5.8 M 6.4,8.5 H 9.6"
                                                               Stroke="{StaticResource MutedBrush}" StrokeThickness="1.25"
                                                               StrokeLineCap="Round" StrokeJoin="Round" />
@@ -1182,7 +1205,7 @@
                             </ItemsControl>
 
                             <!-- 已归档会话可折叠抽屉 -->
-                            <StackPanel Spacing="4" IsVisible="{Binding HasArchivedSessions}" Margin="0,4,0,0">
+                            <StackPanel Spacing="4" IsVisible="{Binding ShowArchivedSection}" Margin="0,4,0,0">
                                 <Button Classes="quiet" Click="OnToggleArchivedList"
                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                         Padding="4,4" AutomationProperties.Name="展开或收起已归档会话">
@@ -1270,8 +1293,8 @@
                                                    Foreground="{StaticResource MutedBrush}"
                                                    TextTrimming="CharacterEllipsis" MaxLines="1" />
                                     </StackPanel>
-                                    <Path Grid.Column="2" Width="12" Height="12" Stretch="Uniform"
-                                          VerticalAlignment="Center"
+                                    <Path Grid.Column="2" Width="6" Height="10.5" Stretch="Uniform"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
                                           Data="M 6,3 L 10,7 L 6,11"
                                           Stroke="{StaticResource MutedBrush}" StrokeThickness="1.35"
                                           StrokeLineCap="Round" StrokeJoin="Round" />
@@ -1281,7 +1304,7 @@
                             <Button Classes="rail-row" Click="OnOpenWorkflowSettings"
                                     AutomationProperties.Name="打开流程管理">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
-                                    <Path Grid.Column="0" Width="12" Height="12" Stretch="Uniform"
+                                    <Path Grid.Column="0" Width="12.5" Height="11" Stretch="Uniform"
                                           VerticalAlignment="Center"
                                           Data="M 3,2.5 H 6.5 L 8,4.2 H 13 A 1,1 0 0 1 14,5.2 V 12 A 1,1 0 0 1 13,13 H 3 A 1,1 0 0 1 2,12 V 3.5 A 1,1 0 0 1 3,2.5 Z"
                                           Stroke="{StaticResource MutedBrush}" StrokeThickness="1.25"
@@ -1289,7 +1312,7 @@
                                     <TextBlock Grid.Column="1" Text="流程编辑器" FontSize="11.5"
                                                Foreground="{StaticResource InkSoftBrush}" VerticalAlignment="Center" />
                                     <TextBlock Grid.Column="2" Text="{Binding WorkflowCountText}"
-                                               FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                               FontFamily="{StaticResource MonoFont}" FontSize="10"
                                                Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
                                 </Grid>
                             </Button>
@@ -1309,15 +1332,19 @@
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
 
                         <!-- 左侧展开侧栏钮（仅收起时突出，或随时可按） -->
-                        <Button Grid.Column="0" Classes="icon-btn" Click="OnToggleSidebar"
+                        <Border x:Name="SidebarExpandHost" Grid.Column="0"
                                 IsVisible="{Binding !IsSidebarOpen}"
-                                ToolTip.Tip="展开会话栏（Ctrl+\）"
-                                AutomationProperties.Name="展开会话栏">
-                            <Path Width="14" Height="14" Stretch="Uniform"
-                                  Data="M 2.5,3 H 13.5 A 1,1 0 0 1 14.5,4 V 12 A 1,1 0 0 1 13.5,13 H 2.5 A 1,1 0 0 1 1.5,12 V 4 A 1,1 0 0 1 2.5,3 Z M 5.8,3 V 13"
-                                  Stroke="{StaticResource InkSoftBrush}" StrokeThickness="1.3"
-                                  StrokeLineCap="Round" StrokeJoin="Round" />
-                        </Button>
+                                RenderTransformOrigin="0%,50%">
+                            <Button Classes="icon-btn" Click="OnToggleSidebar"
+                                    ToolTip.Tip="展开会话栏（Ctrl+\）"
+                                    AutomationProperties.Name="展开会话栏">
+                                <Path Width="14" Height="11" Stretch="Uniform"
+                                      HorizontalAlignment="Center" VerticalAlignment="Center"
+                                      Data="M 2.5,3 H 13.5 A 1,1 0 0 1 14.5,4 V 12 A 1,1 0 0 1 13.5,13 H 2.5 A 1,1 0 0 1 1.5,12 V 4 A 1,1 0 0 1 2.5,3 Z M 5.8,3 V 13"
+                                      Stroke="{StaticResource InkSoftBrush}" StrokeThickness="1.3"
+                                      StrokeLineCap="Round" StrokeJoin="Round" />
+                            </Button>
+                        </Border>
 
                         <!-- 中部标题：首页展示轻量面包屑，对话态展示线程标题与元信息 -->
                         <Panel Grid.Column="1" VerticalAlignment="Center">
@@ -1348,8 +1375,9 @@
                                     </StackPanel>
                                 </StackPanel>
 
-                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" MaxWidth="420"
+                                <Grid x:Name="RenamePanel" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6" MaxWidth="420"
                                       HorizontalAlignment="Left" VerticalAlignment="Center"
+                                      RenderTransformOrigin="0%,50%"
                                       IsVisible="{Binding IsRenamingSession}">
                                     <TextBox x:Name="RenameBox" Classes="field" MinWidth="220"
                                              Text="{Binding RenameDraft, Mode=TwoWay}"
@@ -1364,7 +1392,7 @@
 
                         <!-- 右侧：会话操作（首页隐藏）+ 撤回 AI 操作 + 右栏开关 -->
                         <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                            <Border x:Name="UndoToolHost" IsVisible="{Binding CanUndoLastToolAction}"
+                            <Border x:Name="UndoToolHost" IsVisible="False"
                                     RenderTransformOrigin="50%,50%">
                                 <Button Classes="tonal" Padding="8,4" FontSize="10.5"
                                         Content="{Binding UndoToolLabel}" Click="OnUndoLastToolAction"
@@ -1392,7 +1420,7 @@
                                     ToolTip.Tip="显示/隐藏右侧工作区（Ctrl+I）"
                                     AutomationProperties.Name="切换工作区面板">
                                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                                    <Path Width="13.5" Height="13.5" Stretch="Uniform" VerticalAlignment="Center"
+                                    <Path Width="13.5" Height="10.7" Stretch="Uniform" VerticalAlignment="Center"
                                           Data="M 2.5,3 H 13.5 A 1,1 0 0 1 14.5,4 V 12 A 1,1 0 0 1 13.5,13 H 2.5 A 1,1 0 0 1 1.5,12 V 4 A 1,1 0 0 1 2.5,3 Z M 10.2,3 V 13"
                                           Stroke="{StaticResource InkSoftBrush}" StrokeThickness="1.3"
                                           StrokeLineCap="Round" StrokeJoin="Round" />
@@ -1410,7 +1438,8 @@
                     <!-- Row 0：首页问候 Hero 或 对话流 -->
                     <Panel Grid.Row="0">
                         <!-- 首页 Hero -->
-                        <StackPanel IsVisible="{Binding IsHomeEmpty}"
+                        <StackPanel x:Name="HomeHeroPanel" IsVisible="{Binding IsHomeEmpty}"
+                                    RenderTransformOrigin="50%,50%"
                                     VerticalAlignment="Bottom" HorizontalAlignment="Center"
                                     MaxWidth="560" Spacing="0" Margin="28,16,28,20">
                             <Viewbox Width="42" Height="42" HorizontalAlignment="Center" Margin="0,0,0,12">
@@ -1720,6 +1749,25 @@
                                 </ItemsControl.ItemTemplate>
                             </ItemsControl>
                         </ScrollViewer>
+
+                        <!-- 长对话上翻时出现的回到底部浮动胶囊 -->
+                        <Border x:Name="ScrollToBottomHost" IsVisible="False"
+                                HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                                Margin="0,0,0,12" RenderTransformOrigin="50%,100%">
+                            <Button Classes="tonal" CornerRadius="99" Padding="11,5" FontSize="11"
+                                    Click="OnScrollToBottomClick"
+                                    ToolTip.Tip="跳回最新消息并恢复自动跟随"
+                                    AutomationProperties.Name="回到底部">
+                                <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                                    <Path Width="9" Height="9" Stretch="None" VerticalAlignment="Center"
+                                          Data="M 4.5,1 L 4.5,8 M 1.5,5 L 4.5,8 L 7.5,5"
+                                          Stroke="{StaticResource InkSoftBrush}" StrokeThickness="1.35"
+                                          StrokeLineCap="Round" StrokeJoin="Round" />
+                                    <TextBlock Text="回到底部" Foreground="{StaticResource InkSoftBrush}"
+                                               VerticalAlignment="Center" />
+                                </StackPanel>
+                            </Button>
+                        </Border>
                     </Panel>
 
                     <!-- Row 1：统一输入卡（首页与对话态共用同一控件实例） -->
@@ -1744,7 +1792,7 @@
                                             <DataTemplate x:DataType="agent:AgentQuickCommand">
                                                 <Button Classes="cmd" Content="{Binding Label}" Tag="{Binding}"
                                                         Click="OnQuickCommand" Margin="0,0,3,2"
-                                                        ToolTip.Tip="{Binding ExampleSentence}"
+                                                        ToolTip.Tip="{Binding DisplayExample}"
                                                         AutomationProperties.Name="{Binding Label}" />
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
@@ -1809,7 +1857,7 @@
                                                                     <Grid ColumnDefinitions="*,Auto">
                                                                         <TextBlock Text="模型列表" Classes="eyebrow" />
                                                                         <TextBlock Grid.Column="1" Text="悬停配置规格 · 点击切换"
-                                                                                   FontSize="9.5"
+                                                                                   FontSize="10"
                                                                                    Foreground="{StaticResource MutedBrush}" />
                                                                     </Grid>
 
@@ -1937,7 +1985,7 @@
                                                         <Border x:Name="HoverSpecCard" Grid.Column="2" Classes="flyout-card"
                                                                 RenderTransformOrigin="0%,50%"
                                                                 Width="248" VerticalAlignment="Top" Margin="0,34,0,0"
-                                                                IsVisible="{Binding HasHoveredQuickModel}"
+                                                                IsVisible="False"
                                                                 PointerEntered="OnHoverSpecPanelPointerEntered"
                                                                 PointerExited="OnFlyoutRootPointerExited"
                                                                 AutomationProperties.Name="悬停模型规格配置框">
@@ -1975,7 +2023,7 @@
                                                                         <TextBlock Text="思考程度" Classes="eyebrow" />
                                                                         <TextBlock Grid.Column="1" Text="{Binding ReasoningLabel}"
                                                                                    FontFamily="{StaticResource MonoFont}"
-                                                                                   FontSize="9.5"
+                                                                                   FontSize="10"
                                                                                    Foreground="{StaticResource AccentDeepBrush}" />
                                                                     </Grid>
                                                                     <ItemsControl ItemsSource="{Binding EffortChoices}"
@@ -2002,7 +2050,7 @@
                                                                         <TextBlock Text="上下文长度" Classes="eyebrow" />
                                                                         <TextBlock Grid.Column="1" Text="{Binding ContextLabel}"
                                                                                    FontFamily="{StaticResource MonoFont}"
-                                                                                   FontSize="9.5"
+                                                                                   FontSize="10"
                                                                                    Foreground="{StaticResource AccentDeepBrush}" />
                                                                     </Grid>
                                                                     <ItemsControl ItemsSource="{Binding ContextChoices}"
@@ -2028,7 +2076,7 @@
 
                                                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
                                                                     <TextBlock Text="修改即时保存到本机"
-                                                                               FontSize="9.5"
+                                                                               FontSize="10"
                                                                                Foreground="{StaticResource MutedBrush}"
                                                                                VerticalAlignment="Center" />
                                                                     <Button Grid.Column="1" Classes="link"
@@ -2137,7 +2185,7 @@
                                             <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Label}" FontSize="11.5" FontWeight="SemiBold"
                                                            Foreground="{StaticResource InkBrush}" />
-                                                <TextBlock Text="{Binding ExampleSentence}" FontSize="11"
+                                                <TextBlock Text="{Binding DisplayExample}" FontSize="11"
                                                            Foreground="{StaticResource MutedBrush}"
                                                            MaxLines="2" TextWrapping="Wrap"
                                                            TextTrimming="CharacterEllipsis" />
@@ -2155,10 +2203,10 @@
                                 <Path Data="{Binding HelpQuickCommand.IconPathData, Converter={x:Static conv:GeometryPathConverter.Instance}}"
                                       Stroke="{StaticResource MutedBrush}" StrokeThickness="1.4"
                                       StrokeLineCap="Round" StrokeJoin="Round"
-                                      Stretch="Uniform" Width="12" Height="12"
+                                      Stretch="Uniform" Width="7.5" Height="12"
                                       VerticalAlignment="Center" />
                                 <TextBlock Text="不确定怎么说？点此查看全部本地命令 (/帮助)" FontSize="11.5"
-                                           Foreground="{StaticResource MutedBrush}" />
+                                           Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </StackPanel>
@@ -2213,7 +2261,7 @@
                     </Border>
 
                     <!-- 内容区 -->
-                    <Panel Grid.Row="1">
+                    <Panel Grid.Row="1" ClipToBounds="True">
 
                         <!-- ===== 标签页 1：记忆库 ===== -->
                         <Grid x:Name="MemoryInspectorPanel" IsVisible="{Binding IsMemoryInspectorActive}"
@@ -2238,7 +2286,8 @@
                                         <TextBox x:Name="NewMemoryBox" Classes="field"
                                                  Text="{Binding NewMemoryText, Mode=TwoWay}"
                                                  AcceptsReturn="True" TextWrapping="Wrap" MinHeight="48" MaxHeight="100"
-                                                 PlaceholderText="要记住什么？可用 #标签"
+                                                 PlaceholderText="要记住什么？可用 #标签（Ctrl+Enter 添加，Esc 收起）"
+                                                 KeyDown="OnNewMemoryKeyDown"
                                                  AutomationProperties.Name="新记忆内容" />
                                         <TextBlock Text="标签（可选）" Classes="field-label" />
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
@@ -2298,7 +2347,8 @@
                                                                  AcceptsReturn="True" TextWrapping="Wrap" MinHeight="26"
                                                                  MaxHeight="110" Tag="{Binding}"
                                                                  LostFocus="OnMemoryEditCommit"
-                                                                 ToolTip.Tip="点击可直接修改，失焦自动保存"
+                                                                 KeyDown="OnMemoryEditKeyDown"
+                                                                 ToolTip.Tip="点击可直接修改；失焦或 Ctrl+Enter 保存，Esc 还原"
                                                                  AutomationProperties.Name="记忆内容" />
 
                                                         <ItemsControl ItemsSource="{Binding Tags}"
@@ -2322,7 +2372,7 @@
                                                                     Background="{StaticResource AccentWashBrush}"
                                                                     CornerRadius="4" Padding="5,1"
                                                                     VerticalAlignment="Center">
-                                                                <TextBlock Text="常驻" FontSize="9.5" FontWeight="SemiBold"
+                                                                <TextBlock Text="常驻" FontSize="10" FontWeight="SemiBold"
                                                                            Foreground="{StaticResource AccentDeepBrush}" />
                                                             </Border>
                                                             <TextBlock Grid.Column="1" Text="{Binding CreatedLabel}"
@@ -2425,18 +2475,19 @@
                             </Grid>
 
                             <!-- 最近运行状态与撤销卡片 -->
-                            <Border Grid.Row="1" Classes="notice" Padding="10,8"
-                                    IsVisible="{Binding HasRunHistory}">
-                                <StackPanel Spacing="6">
-                                    <TextBlock Text="{Binding LastRunText}" FontSize="11" LineHeight="16"
-                                               Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap"
-                                               AutomationProperties.Name="流程运行状态" />
-                                    <Button Classes="accent-outline top" Padding="9,4" FontSize="11"
-                                            Content="{Binding UndoWorkflowLabel}" Click="OnUndoWorkflowRun"
-                                            IsVisible="{Binding CanUndoWorkflow}" HorizontalAlignment="Left"
-                                            AutomationProperties.Name="撤销上次流程运行" />
-                                </StackPanel>
-                            </Border>
+                            <agent:AgentSectionReveal Grid.Row="1" IsExpanded="{Binding HasRunHistory}" SlideOffset="6">
+                                <Border Classes="notice" Padding="10,8">
+                                    <StackPanel Spacing="6">
+                                        <TextBlock Text="{Binding LastRunText}" FontSize="11" LineHeight="16"
+                                                   Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap"
+                                                   AutomationProperties.Name="流程运行状态" />
+                                        <Button Classes="accent-outline top" Padding="9,4" FontSize="11"
+                                                Content="{Binding UndoWorkflowLabel}" Click="OnUndoWorkflowRun"
+                                                IsVisible="{Binding CanUndoWorkflow}" HorizontalAlignment="Left"
+                                                AutomationProperties.Name="撤销上次流程运行" />
+                                    </StackPanel>
+                                </Border>
+                            </agent:AgentSectionReveal>
 
                             <Grid Grid.Row="2">
                                 <Border Classes="inspector-empty" VerticalAlignment="Top"
@@ -2458,7 +2509,7 @@
                                                 <Border Classes="workflow-card" Classes.selected="{Binding IsSelected}">
                                                     <StackPanel>
                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                            <Button Grid.Column="0" Classes="session-hit" Tag="{Binding}"
+                                                            <Button Grid.Column="0" Classes="session-select" Tag="{Binding}"
                                                                     Click="OnToggleWorkflow"
                                                                     AutomationProperties.Name="{Binding AccessibleName}" />
                                                             <StackPanel Grid.Column="0" Spacing="2" Margin="11,9,6,9"

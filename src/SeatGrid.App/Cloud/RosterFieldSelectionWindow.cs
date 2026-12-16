@@ -44,6 +44,7 @@ public sealed class RosterFieldSelectionWindow : Window
         MinHeight = 560;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         Background = Paper;
+        WindowMotion.Attach(this);
         Opened += (_, _) => WindowFit.Clamp(this);
 
         _name = new TextBox

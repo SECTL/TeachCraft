@@ -1,8 +1,11 @@
 using System;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using ClassBlock.Core;
 using ClassBlock.Core.Timetable;
 using TeachCraft.Shared;
@@ -25,9 +28,47 @@ public partial class TimetableTemplateEditorWindow : Window
     public TimetableTemplateEditorWindow(TimetableTemplate source, bool startAsCopy = false)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = new TimetableTemplateEditorViewModel(source, startAsCopy);
         ViewModel.ConfirmRemoveRow = ConfirmRemoveRowAsync;
         Opened += (_, _) => WindowFit.Clamp(this);
+    }
+
+    private void OnRowActionClick(object? sender, RoutedEventArgs e)
+    {
+        var selected = ViewModel.SelectedRow;
+        if (selected is null) return;
+
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (RowsListBox.ContainerFromItem(selected) is not Control container) return;
+
+            if (RowsListBox.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault() is { } scroller
+                && container.TranslatePoint(default, scroller) is { } topLeft)
+            {
+                var viewportH = scroller.Viewport.Height;
+                var rowH = container.Bounds.Height;
+                var rowTop = scroller.Offset.Y + topLeft.Y;
+                var rowBottom = rowTop + rowH;
+                if (rowTop < scroller.Offset.Y || rowBottom > scroller.Offset.Y + viewportH)
+                {
+                    var targetY = Math.Clamp(rowTop - (viewportH - rowH) * 0.5, 0, Math.Max(0, scroller.Extent.Height - viewportH));
+                    PaperEntrance.SmoothScrollTo(scroller, new Vector(scroller.Offset.X, targetY), responseSeconds: 0.16);
+                }
+            }
+
+            if (container.GetVisualDescendants().OfType<Border>().FirstOrDefault(b => b.Classes.Contains("row-card")) is { } card)
+            {
+                PaperEntrance.CancelHighlight(card);
+                PaperEntrance.PulseHighlight(
+                    card,
+                    Color.Parse("#FBEDE7"),
+                    settleFill: null,
+                    flashBorder: Color.Parse("#D97757"),
+                    settleBorder: null,
+                    durationMs: 420);
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     private TimetableTemplateEditorViewModel ViewModel => (TimetableTemplateEditorViewModel)DataContext!;

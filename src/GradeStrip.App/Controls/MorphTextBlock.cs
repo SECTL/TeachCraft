@@ -5,6 +5,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Threading;
+using TeachCraft.Shared;
 
 namespace GradeStrip.App.Controls;
 
@@ -73,12 +74,19 @@ public sealed class MorphTextBlock : Control
     private string? _currentText;
     private double _progress = 1.0;
     private Stopwatch? _stopwatch;
+    private DispatcherTimer? _timer;
     private bool _animating;
 
     static MorphTextBlock()
     {
         AffectsMeasure<MorphTextBlock>(TextProperty, FontSizeProperty, FontFamilyProperty, FontWeightProperty);
         AffectsRender<MorphTextBlock>(ForegroundProperty);
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
+    {
+        SnapMorphToFinal();
+        base.OnDetachedFromVisualTree(e);
     }
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
@@ -99,48 +107,62 @@ public sealed class MorphTextBlock : Control
             else
             {
                 _currentText = newVal;
-                _progress = 1.0;
-                _animating = false;
-                InvalidateMeasure();
-                InvalidateVisual();
+                SnapMorphToFinal();
             }
         }
     }
 
     private void StartMorphAnimation()
     {
-        _stopwatch = Stopwatch.StartNew();
+        if (MotionPreference.ReduceMotion || TopLevel.GetTopLevel(this) is null)
+        {
+            SnapMorphToFinal();
+            return;
+        }
+
+        _stopwatch ??= Stopwatch.StartNew();
+        _stopwatch.Restart();
         _animating = true;
         _progress = 0;
-        Dispatcher.UIThread.Post(TickAnimation, DispatcherPriority.Render);
+
+        if (_timer is null)
+        {
+            _timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
+            _timer.Tick += (_, _) => TickAnimation();
+        }
+        _timer.Start();
+    }
+
+    private void SnapMorphToFinal()
+    {
+        _animating = false;
+        _timer?.Stop();
+        _stopwatch?.Stop();
+        _progress = 1.0;
+        _oldText = null;
+        InvalidateMeasure();
+        InvalidateVisual();
     }
 
     private void TickAnimation()
     {
-        if (!_animating || _stopwatch is null) return;
+        if (!_animating || _stopwatch is null || MotionPreference.ReduceMotion || TopLevel.GetTopLevel(this) is null)
+        {
+            SnapMorphToFinal();
+            return;
+        }
 
-        const double durationMs = 240;
+        const double durationMs = 200;
         var elapsed = _stopwatch.Elapsed.TotalMilliseconds;
         var t = Math.Clamp(elapsed / durationMs, 0, 1);
 
-        // Apple / PPT 风格 CubicEaseOut 缓动
+        // CubicEaseOut 缓动
         _progress = 1 - Math.Pow(1 - t, 3);
         InvalidateMeasure();
         InvalidateVisual();
 
-        if (t < 1)
-        {
-            Dispatcher.UIThread.Post(TickAnimation, DispatcherPriority.Render);
-        }
-        else
-        {
-            _progress = 1.0;
-            _animating = false;
-            _stopwatch.Stop();
-            _oldText = null;
-            InvalidateMeasure();
-            InvalidateVisual();
-        }
+        if (t >= 1)
+            SnapMorphToFinal();
     }
 
     private FormattedText CreateFormattedText(string text)

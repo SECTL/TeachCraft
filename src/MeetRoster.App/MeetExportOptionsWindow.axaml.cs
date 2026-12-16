@@ -1,4 +1,5 @@
 using System;
+using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using Avalonia.Controls;
@@ -20,8 +21,10 @@ public partial class MeetExportOptionsWindow : Window
     public MeetExportOptionsWindow(MeetProject project, string? currentClass)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _viewModel = new MeetExportOptionsViewModel(project, currentClass);
         DataContext = _viewModel;
+        _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         Opened += (_, _) =>
         {
             WindowFit.Clamp(this);
@@ -30,7 +33,26 @@ public partial class MeetExportOptionsWindow : Window
         };
 
         // 关窗时取消在途渲染：否则后台任务完成后会往已销毁的窗口写位图。
-        Closed += (_, _) => _viewModel.CancelPendingPreview();
+        Closed += (_, _) =>
+        {
+            _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.CancelPendingPreview();
+        };
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(MeetExportOptionsViewModel.IsPreviewBusy))
+        {
+            if (_viewModel.IsPreviewBusy && _viewModel.PreviewImage is not null && !MotionPreference.ReduceMotion)
+                PreviewImage.Opacity = 0.52;
+            else if (!_viewModel.IsPreviewBusy && _viewModel.PreviewImage is not null)
+                PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: PreviewImage.Opacity, responseSeconds: 0.13);
+        }
+        else if (e.PropertyName == nameof(MeetExportOptionsViewModel.PreviewImage) && IsLoaded && _viewModel.PreviewImage is not null)
+        {
+            PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: 0.62, responseSeconds: 0.13);
+        }
     }
 
     private void OnExport(object? sender, RoutedEventArgs e)

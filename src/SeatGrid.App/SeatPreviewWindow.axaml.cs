@@ -24,6 +24,7 @@ public partial class SeatPreviewWindow : Window
     public SeatPreviewWindow(string imagePath, string title, string subtitle)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         _imagePath = imagePath;
         Title = $"打印预览 · {title}";
         Subtitle.Text = subtitle;
@@ -57,6 +58,7 @@ public partial class SeatPreviewWindow : Window
 
             (PreviewImage.Source as IDisposable)?.Dispose();
             PreviewImage.Source = bitmap;
+            PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: 0.72, responseSeconds: 0.13);
         }
         catch (Exception)
         {

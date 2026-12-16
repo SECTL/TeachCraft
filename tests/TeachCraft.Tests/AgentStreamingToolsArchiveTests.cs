@@ -590,4 +590,91 @@ public sealed class AgentStreamingToolsArchiveTests
         var overToolMsg = finalReq.Messages.Single(m => m.Role == "tool" && m.ToolCallId == "c_over").Content;
         Assert.Contains("配额", overToolMsg);
     }
+
+    [Fact]
+    public async Task ClearingOrDeletingSessionMidStream_DoesNotResurrectCancelledTurns()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new ScriptedStreamingClient();
+        client.Enqueue(async (_, onDelta, ct) =>
+        {
+            onDelta?.Invoke(new AgentStreamDelta(TextDelta: "半截内容"));
+            entered.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return AgentChatResult.Ok("不会到达");
+        });
+
+        var vm = CreateWithModelEnabled(client);
+        vm.Input = "请帮我写一份教学总结";
+        var task = vm.SendAsync();
+
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(vm.IsBusy);
+
+        // 流式进行中清空会话：完成后绝不能把被取消的提问/停止提示回写进刚清空的会话。
+        vm.ClearActiveSession();
+        await task.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.False(vm.IsBusy);
+        Assert.Single(vm.Turns);
+        Assert.DoesNotContain(vm.Turns, t => t.Text.Contains("教学总结") || t.Text.Contains("已停止生成"));
+
+        // 同样验证：流式进行中删除当前会话，绝不能复活已删会话或污染其他会话。
+        var entered2 = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.Enqueue(async (_, onDelta, ct) =>
+        {
+            onDelta?.Invoke(new AgentStreamDelta(TextDelta: "将删会话半截"));
+            entered2.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            return AgentChatResult.Ok("不会到达");
+        });
+
+        vm.NewSession();
+        var doomedSession = vm.Sessions.First(s => s.IsActive);
+        vm.Input = "这个会话马上会被删掉";
+        var task2 = vm.SendAsync();
+
+        await entered2.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        vm.DeleteSession(doomedSession);
+        await task2.WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.DoesNotContain(vm.Sessions, s => s.Id == doomedSession.Id);
+        Assert.DoesNotContain(vm.Turns, t => t.Text.Contains("这个会话马上会被删掉"));
+    }
+
+    [Fact]
+    public async Task ConfirmAllPendingActions_UndoesEntireBatchAtomicallyInOneStep()
+    {
+        var client = new ScriptedStreamingClient();
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok(
+            null,
+            [
+                new AgentToolCall("c_wf", "create_workflow_draft", """{"name":"周总结","steps":["新建任务 汇总材料"]}"""),
+                new AgentToolCall("c_mem", "remember", """{"content":"周五下午交教案"}"""),
+                new AgentToolCall("c_task", "add_task", """{"titles":["整理教案","提交总结"]}"""),
+            ])));
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok("已生成 3 项待确认建议。")));
+
+        var vm = CreateWithModelEnabled(client);
+        vm.Input = "/流程 新建 周总结：记住 旧内容";
+        await vm.SendAsync();
+        Assert.Contains("旧内容", vm.Workflows[0].PreviewLines[0].Display);
+
+        vm.Input = "请帮我更新周总结并记下任务";
+        await vm.SendAsync();
+
+        var turn = vm.Turns[^1];
+        vm.ConfirmAllPendingActions(turn);
+        Assert.Equal(1, vm.MemoryCount);
+        Assert.Equal(2, vm.OpenTaskCount);
+        Assert.Contains("汇总材料", vm.Workflows[0].PreviewLines[0].Display);
+
+        // 点一次「撤回」应把同一批确认的记忆、任务和流程覆盖一次性全部还原。
+        Assert.True(vm.CanUndoLastToolAction);
+        Assert.True(vm.UndoLastToolAction());
+        Assert.Equal(0, vm.MemoryCount);
+        Assert.Equal(0, vm.OpenTaskCount);
+        Assert.Contains("旧内容", vm.Workflows[0].PreviewLines[0].Display);
+        Assert.False(vm.CanUndoLastToolAction);
+    }
 }

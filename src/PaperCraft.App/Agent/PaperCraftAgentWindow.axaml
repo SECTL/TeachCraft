@@ -21,16 +21,12 @@
                 <Panel Margin="0,0,0,6">
                     <!-- 思考步骤：运行时流光标题 + 渐变流式输出；结束后自动收起为单行摘要 -->
                     <Border IsVisible="{Binding IsReasoning}"
+                            Classes="reasoning-rail"
                             Background="#F7F5EE"
                             BorderBrush="{Binding ReasoningRailBrush}"
                             BorderThickness="2.5,0,0,0"
                             CornerRadius="0,7,7,0"
                             Padding="10,6,10,6">
-                        <Border.Transitions>
-                            <Transitions>
-                                <BrushTransition Property="BorderBrush" Duration="0:0:0.20" />
-                            </Transitions>
-                        </Border.Transitions>
                         <StackPanel Spacing="0">
                             <Button Classes="step-row-trigger"
                                     Tag="{Binding}" Click="OnToggleStepDetails"
@@ -236,7 +232,14 @@
     </Window.Resources>
 
     <Window.Styles>
-        <Style Selector="Border.work-tool-card">
+        <Style Selector="Window.allow-motion Border.reasoning-rail">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.20" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion Border.work-tool-card">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.18" />
@@ -244,7 +247,7 @@
                 </Transitions>
             </Setter>
         </Style>
-        <Style Selector="Border.turn-card">
+        <Style Selector="Window.allow-motion Border.turn-card">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="BorderBrush" Duration="0:0:0.20" />
@@ -254,6 +257,8 @@
         <Style Selector="Path.work-chevron">
             <Setter Property="RenderTransform" Value="rotate(0deg)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Path.work-chevron">
             <Setter Property="Transitions">
                 <Transitions>
                     <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.20" Easing="CubicEaseOut" />
@@ -287,6 +292,8 @@
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.model-chip">
             <Setter Property="Transitions">
                 <Transitions>
                     <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.11" Easing="CubicEaseOut" />
@@ -318,6 +325,8 @@
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.starter-card">
             <Setter Property="Transitions">
                 <Transitions>
                     <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.12" Easing="CubicEaseOut" />
@@ -329,6 +338,8 @@
             <Setter Property="BorderBrush" Value="#E5E0D5" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="11" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.starter-card /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.15" />
@@ -367,6 +378,8 @@
             <Setter Property="BorderBrush" Value="#DCD5C6" />
             <Setter Property="BorderThickness" Value="1.2" />
             <Setter Property="CornerRadius" Value="13" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.composer-shell">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
@@ -406,6 +419,8 @@
             <Setter Property="Cursor" Value="Hand" />
             <Setter Property="RenderTransform" Value="scale(1)" />
             <Setter Property="RenderTransformOrigin" Value="50%,50%" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.ai-primary">
             <Setter Property="Transitions">
                 <Transitions>
                     <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.11" Easing="CubicEaseOut" />
@@ -416,6 +431,8 @@
             <Setter Property="Background" Value="#1C1B18" />
             <Setter Property="BorderBrush" Value="#1C1B18" />
             <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="Window.allow-motion Button.ai-primary /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.14" />
@@ -456,7 +473,7 @@
             <Setter Property="BorderBrush" Value="#D97757" />
         </Style>
         <!-- 操作结果徽章 -->
-        <Style Selector="Border.action-chip">
+        <Style Selector="Window.allow-motion Border.action-chip">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="BorderBrush" Duration="0:0:0.14" />

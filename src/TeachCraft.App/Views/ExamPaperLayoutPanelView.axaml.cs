@@ -108,6 +108,7 @@ public partial class ExamPaperLayoutPanelView : UserControl
 
             using var stream = new MemoryStream(preview.Png);
             tool.ExamPaperPreviewImage = new Avalonia.Media.Imaging.Bitmap(stream);
+            PaperEntrance.RunSoftFade(PreviewImage, fromOpacity: 0.72, responseSeconds: 0.13);
             tool.ExamPaperPreviewCaption = preview.Caption;
             tool.ExamPaperPreviewDetail = preview.Detail;
             tool.ExamPaperPreviewEmptyText = "预览完成";

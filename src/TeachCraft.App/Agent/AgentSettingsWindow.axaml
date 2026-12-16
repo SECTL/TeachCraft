@@ -173,6 +173,14 @@
             <Setter Property="Padding" Value="10,6" />
             <Setter Property="Margin" Value="0,0,0,5" />
         </Style>
+        <Style Selector="Window.allow-motion Border.model-row">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Button.role-pill">
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
@@ -213,6 +221,14 @@
             <Setter Property="MinHeight" Value="24" />
             <Setter Property="Height" Value="24" />
         </Style>
+        <Style Selector="Window.allow-motion TextBox.note-input">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
 
         <Style Selector="ComboBox.spec-combo">
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
@@ -224,6 +240,37 @@
             <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
             <Setter Property="MinHeight" Value="24" />
             <Setter Property="Height" Value="24" />
+        </Style>
+        <Style Selector="Window.allow-motion ComboBox.spec-combo">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+
+        <Style Selector="Window.allow-motion Border#LatencyBadge">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.16" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.16" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion Ellipse#LatencyDot">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Fill" Duration="0:0:0.16" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion TextBlock#LatencyText">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Foreground" Duration="0:0:0.16" />
+                </Transitions>
+            </Setter>
         </Style>
 
         <!-- 流程列表项 -->
@@ -415,7 +462,7 @@
 
                 <!-- 右侧详情编辑区 -->
                 <ScrollViewer x:Name="ModelDetailScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" Padding="20,14">
-                    <StackPanel Spacing="13" IsVisible="{Binding HasSelectedProfile}">
+                    <StackPanel x:Name="ModelDetailContent" Spacing="13" IsVisible="{Binding HasSelectedProfile}">
 
                         <!-- 顶部实时摘要与错误提示 -->
                         <Border Classes="settings-banner">

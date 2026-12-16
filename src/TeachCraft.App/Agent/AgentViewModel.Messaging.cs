@@ -44,6 +44,8 @@ public sealed partial class AgentViewModel
         // 「清空」要在追加本条命令之前生效，并顺带按当前常驻记忆刷新该会话快照。
         if (intent.Kind == AgentCommandKind.SessionCleared)
         {
+            CancelRenameSession();
+            BumpSessionClearVersion(session.Id);
             var refreshedPinnedIds = _workspace.PinnedMemories.Select(m => m.Id).ToArray();
             session = session with
             {

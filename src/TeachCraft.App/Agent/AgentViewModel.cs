@@ -21,7 +21,13 @@ public sealed record AgentQuickCommand(
     string? ExampleSentence = null,
     string? IconPathData = null,
     string? AiInsertText = null,
-    string? AiExampleSentence = null);
+    string? AiExampleSentence = null,
+    string? ActiveExample = null)
+{
+    public string DisplayExample => !string.IsNullOrEmpty(ActiveExample)
+        ? ActiveExample
+        : ExampleSentence ?? string.Empty;
+}
 
 /// <summary>
 /// 主界面「知微 Agent」工作台的视图模型：会话、记忆库、任务清单与流程编排。
@@ -148,7 +154,7 @@ public sealed partial class AgentViewModel : ObservableObject
 
     public event Action? StreamingUpdated;
 
-    public IReadOnlyList<AgentQuickCommand> QuickCommands { get; } =
+    private static readonly IReadOnlyList<AgentQuickCommand> QuickCommandTemplates =
     [
         new("记住", "/记住 ", "记住 周三下午不排公开课",
             "M6,3.3 H12 Q14.2,3.3 14.2,5.5 V13.9 Q14.2,15.1 13.2,14.5 L9.7,12.4 Q9,12 8.3,12.4 L4.8,14.5 Q3.8,15.1 3.8,13.9 V5.5 Q3.8,3.3 6,3.3 Z",
@@ -180,8 +186,29 @@ public sealed partial class AgentViewModel : ObservableObject
             AiExampleSentence: "查看当前模型状态与协同能力"),
     ];
 
-    public IReadOnlyList<AgentQuickCommand> HomeQuickCommands => field ??= QuickCommands.Take(6).ToArray();
-    public AgentQuickCommand HelpQuickCommand => QuickCommands[^1];
+    private IReadOnlyList<AgentQuickCommand> _quickCommands = QuickCommandTemplates;
+    private IReadOnlyList<AgentQuickCommand> _homeQuickCommands = QuickCommandTemplates.Take(6).ToArray();
+
+    public IReadOnlyList<AgentQuickCommand> QuickCommands => _quickCommands;
+    public IReadOnlyList<AgentQuickCommand> HomeQuickCommands => _homeQuickCommands;
+    public AgentQuickCommand HelpQuickCommand => _quickCommands[^1];
+
+    private void RefreshQuickCommands()
+    {
+        var aiActive = IsModelActive;
+        _quickCommands = QuickCommandTemplates
+            .Select(cmd => cmd with
+            {
+                ActiveExample = aiActive && !string.IsNullOrEmpty(cmd.AiExampleSentence)
+                    ? cmd.AiExampleSentence
+                    : cmd.ExampleSentence,
+            })
+            .ToArray();
+        _homeQuickCommands = _quickCommands.Take(6).ToArray();
+        OnPropertyChanged(nameof(QuickCommands));
+        OnPropertyChanged(nameof(HomeQuickCommands));
+        OnPropertyChanged(nameof(HelpQuickCommand));
+    }
 
     public string ActiveSessionTitle => _workspace.ActiveSession?.Title ?? "未命名会话";
     public bool HasTurns => Turns.Count > 0;
@@ -209,6 +236,8 @@ public sealed partial class AgentViewModel : ObservableObject
     public string ArchivedCountText => $"已归档 ({ArchivedSessions.Count})";
     public bool ShowSessionFilter => _workspace.Sessions.Count >= 3 || HasArchivedSessions || !string.IsNullOrWhiteSpace(SessionSearch);
     public bool HasSessionSearch => !string.IsNullOrWhiteSpace(SessionSearch);
+    public bool ShowSessionNoMatch => HasSessionSearch && Sessions.Count == 0 && ArchivedSessions.Count == 0;
+    public bool ShowArchivedSection => HasSessionSearch ? ArchivedSessions.Count > 0 : HasArchivedSessions;
 
     private string _sessionSearch = string.Empty;
     public string SessionSearch
@@ -264,8 +293,8 @@ public sealed partial class AgentViewModel : ObservableObject
     public bool HasHoveredQuickModel => HoveredQuickModel is not null;
 
     public string ComposerModeHintText => IsModelActive
-        ? "本地命令优先 · 自然对话将由已配置的模型协同（改动先确认，Enter 发送 / Ctrl+Enter 换行）"
-        : "本机命令模式 · 不发起网络请求（Enter 发送 / Ctrl+Enter 换行）";
+        ? "本地命令优先 · 自然对话将由已配置的模型协同（改动先确认，Ctrl+Enter 发送 / Enter 换行）"
+        : "本机命令模式 · 不发起网络请求（Ctrl+Enter 发送 / Enter 换行）";
 
     public string MemoryCountText => PinnedCount > 0
         ? $"{MemoryCount} 条记忆 · {PinnedCount} 条常驻"
@@ -510,6 +539,8 @@ public sealed partial class AgentViewModel : ObservableObject
         OnPropertyChanged(nameof(SessionCount));
         OnPropertyChanged(nameof(ArchivedCount));
         OnPropertyChanged(nameof(HasArchivedSessions));
+        OnPropertyChanged(nameof(ShowArchivedSection));
+        OnPropertyChanged(nameof(ShowSessionNoMatch));
         OnPropertyChanged(nameof(ShowSessionFilter));
         OnPropertyChanged(nameof(MemoryCount));
         OnPropertyChanged(nameof(PinnedCount));

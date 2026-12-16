@@ -3,6 +3,7 @@
         xmlns:app="using:PaperCraft.App"
         xmlns:core="using:PaperCraft.Core"
         xmlns:hwc="using:Homework.App.Controls"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="PaperCraft.App.PaperCraftWindow"
         x:DataType="app:PaperCraftViewModel"
         Title="成卷 · PaperCraft（组卷衔接与专业排版）"
@@ -295,20 +296,22 @@
                                         </DataTemplate>
                                     </ComboBox.ItemTemplate>
                                 </ComboBox>
-                                <ComboBox Classes="field" HorizontalAlignment="Stretch"
-                                          IsVisible="{Binding IsPostLayoutActive}"
-                                          ItemsSource="{Binding BlankPlacementOptions}"
-                                          SelectedItem="{Binding SelectedBlankPlacementOption, Mode=TwoWay}"
-                                          AutomationProperties.Name="拼版补白位置">
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate x:DataType="app:BlankPlacementOption">
-                                            <TextBlock Text="{Binding Label}" FontSize="11.5" />
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                </ComboBox>
-                                <TextBlock Text="{Binding PostLayoutBlankHintText}"
-                                           IsVisible="{Binding HasPostLayoutBlankHint}"
-                                           Classes="helper" TextWrapping="Wrap" FontSize="10.5" />
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsPostLayoutActive}" ResponseSeconds="0.16">
+                                    <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                              ItemsSource="{Binding BlankPlacementOptions}"
+                                              SelectedItem="{Binding SelectedBlankPlacementOption, Mode=TwoWay}"
+                                              AutomationProperties.Name="拼版补白位置">
+                                        <ComboBox.ItemTemplate>
+                                            <DataTemplate x:DataType="app:BlankPlacementOption">
+                                                <TextBlock Text="{Binding Label}" FontSize="11.5" />
+                                            </DataTemplate>
+                                        </ComboBox.ItemTemplate>
+                                    </ComboBox>
+                                </shared:PaperSectionReveal>
+                                <shared:PaperSectionReveal IsExpanded="{Binding HasPostLayoutBlankHint}" ResponseSeconds="0.16">
+                                    <TextBlock Text="{Binding PostLayoutBlankHintText}"
+                                               Classes="helper" TextWrapping="Wrap" FontSize="10.5" />
+                                </shared:PaperSectionReveal>
                             </StackPanel>
 
                             <StackPanel Spacing="3">
@@ -502,57 +505,58 @@
                                 </ComboBox>
 
                                 <!-- 智学网样式专属选项 -->
-                                <Border Classes="chart-card" Padding="8,7" Margin="0,4,0,0"
-                                        IsVisible="{Binding IsAnswerCardZhixueStyle}">
-                                    <StackPanel Spacing="6">
-                                        <TextBlock Text="智学网答题卡选项" Classes="field-label" FontWeight="SemiBold" />
-                                        <StackPanel Spacing="2">
-                                            <TextBlock Text="答题卡布局" Classes="field-label" />
-                                            <ComboBox Classes="field" HorizontalAlignment="Stretch"
-                                                      ItemsSource="{Binding ZhixueLayoutOptions}"
-                                                      SelectedItem="{Binding SelectedZhixueLayoutOption, Mode=TwoWay}"
-                                                      AutomationProperties.Name="智学网答题卡布局">
-                                                <ComboBox.ItemTemplate>
-                                                    <DataTemplate x:DataType="app:ZhixueLayoutOption">
-                                                        <TextBlock Text="{Binding Label}" FontSize="11" />
-                                                    </DataTemplate>
-                                                </ComboBox.ItemTemplate>
-                                            </ComboBox>
-                                        </StackPanel>
-                                        <Grid ColumnDefinitions="*,84" ColumnSpacing="6">
-                                            <StackPanel Grid.Column="0" Spacing="2">
-                                                <TextBlock Text="考号版式" Classes="field-label" />
+                                <shared:PaperSectionReveal IsExpanded="{Binding IsAnswerCardZhixueStyle}" ResponseSeconds="0.18">
+                                    <Border Classes="chart-card" Padding="8,7" Margin="0,4,0,0">
+                                        <StackPanel Spacing="6">
+                                            <TextBlock Text="智学网答题卡选项" Classes="field-label" FontWeight="SemiBold" />
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="答题卡布局" Classes="field-label" />
                                                 <ComboBox Classes="field" HorizontalAlignment="Stretch"
-                                                          ItemsSource="{Binding ZhixueExamIdModeOptions}"
-                                                          SelectedItem="{Binding SelectedZhixueExamIdModeOption, Mode=TwoWay}"
-                                                          AutomationProperties.Name="智学网考号版式">
+                                                          ItemsSource="{Binding ZhixueLayoutOptions}"
+                                                          SelectedItem="{Binding SelectedZhixueLayoutOption, Mode=TwoWay}"
+                                                          AutomationProperties.Name="智学网答题卡布局">
                                                     <ComboBox.ItemTemplate>
-                                                        <DataTemplate x:DataType="app:ZhixueExamIdModeOption">
+                                                        <DataTemplate x:DataType="app:ZhixueLayoutOption">
                                                             <TextBlock Text="{Binding Label}" FontSize="11" />
                                                         </DataTemplate>
                                                     </ComboBox.ItemTemplate>
                                                 </ComboBox>
                                             </StackPanel>
-                                            <StackPanel Grid.Column="1" Spacing="2" IsEnabled="{Binding IsZhixueFillInIdMode}">
-                                                <TextBlock Text="考号位数" Classes="field-label" />
-                                                <NumericUpDown Classes="field" Minimum="4" Maximum="12" Increment="1"
-                                                               ShowButtonSpinner="False" FormatString="0"
-                                                               Value="{Binding ZhixueExamIdDigits, Mode=TwoWay}" />
-                                            </StackPanel>
-                                        </Grid>
-                                        <CheckBox IsChecked="{Binding ZhixueEnableForbiddenZone, Mode=TwoWay}"
-                                                  Content="启用禁止作答区（请勿在此区域作答）" FontSize="11.5" />
-                                        <CheckBox IsChecked="{Binding ZhixueShowTopReportBannerAndQr, Mode=TwoWay}"
-                                                  Content="显示顶部报告查询栏与二维码" FontSize="11.5" />
-                                        <CheckBox IsChecked="{Binding ZhixueShowPageFooter, Mode=TwoWay}"
-                                                  Content="显示底部页码与识别方块" FontSize="11.5" />
-                                        <CheckBox IsChecked="{Binding ZhixueSplitSingleAndMultipleChoice, Mode=TwoWay}"
-                                                  Content="拆分单选题与多选题区块" FontSize="11.5" />
-                                        <CheckBox IsChecked="{Binding ZhixueSyncExamIdGridToHomework, Mode=TwoWay}"
-                                                  IsEnabled="{Binding IsZhixueFillInIdMode}"
-                                                  Content="同步到辑册时记录准考证号填涂区" FontSize="11.5" />
-                                    </StackPanel>
-                                </Border>
+                                            <Grid ColumnDefinitions="*,84" ColumnSpacing="6">
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock Text="考号版式" Classes="field-label" />
+                                                    <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                                              ItemsSource="{Binding ZhixueExamIdModeOptions}"
+                                                              SelectedItem="{Binding SelectedZhixueExamIdModeOption, Mode=TwoWay}"
+                                                              AutomationProperties.Name="智学网考号版式">
+                                                        <ComboBox.ItemTemplate>
+                                                            <DataTemplate x:DataType="app:ZhixueExamIdModeOption">
+                                                                <TextBlock Text="{Binding Label}" FontSize="11" />
+                                                            </DataTemplate>
+                                                        </ComboBox.ItemTemplate>
+                                                    </ComboBox>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Spacing="2" IsEnabled="{Binding IsZhixueFillInIdMode}">
+                                                    <TextBlock Text="考号位数" Classes="field-label" />
+                                                    <NumericUpDown Classes="field" Minimum="4" Maximum="12" Increment="1"
+                                                                   ShowButtonSpinner="False" FormatString="0"
+                                                                   Value="{Binding ZhixueExamIdDigits, Mode=TwoWay}" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <CheckBox IsChecked="{Binding ZhixueEnableForbiddenZone, Mode=TwoWay}"
+                                                      Content="启用禁止作答区（请勿在此区域作答）" FontSize="11.5" />
+                                            <CheckBox IsChecked="{Binding ZhixueShowTopReportBannerAndQr, Mode=TwoWay}"
+                                                      Content="显示顶部报告查询栏与二维码" FontSize="11.5" />
+                                            <CheckBox IsChecked="{Binding ZhixueShowPageFooter, Mode=TwoWay}"
+                                                      Content="显示底部页码与识别方块" FontSize="11.5" />
+                                            <CheckBox IsChecked="{Binding ZhixueSplitSingleAndMultipleChoice, Mode=TwoWay}"
+                                                      Content="拆分单选题与多选题区块" FontSize="11.5" />
+                                            <CheckBox IsChecked="{Binding ZhixueSyncExamIdGridToHomework, Mode=TwoWay}"
+                                                      IsEnabled="{Binding IsZhixueFillInIdMode}"
+                                                      Content="同步到辑册时记录准考证号填涂区" FontSize="11.5" />
+                                        </StackPanel>
+                                    </Border>
+                                </shared:PaperSectionReveal>
                             </StackPanel>
                             <CheckBox IsChecked="{Binding SyncAsAnswerCardMode, Mode=TwoWay}" Content="同步到辑册时默认采用「答题卡判卡模式」" />
                         </StackPanel>

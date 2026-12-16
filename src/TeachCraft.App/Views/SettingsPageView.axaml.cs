@@ -1,9 +1,11 @@
 using System;
+using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using TeachCraft.App.GlobalSummon;
 using TeachCraft.App.ViewModels;
+using TeachCraft.Shared;
 
 namespace TeachCraft.App.Views;
 
@@ -17,6 +19,9 @@ public partial class SettingsPageView : UserControl
     /// <summary>内容区宽度低于这个值时，分类导航改为顶部横向一排。</summary>
     private const double CompactThreshold = 900;
 
+    private SettingsViewModel? _hookedSettings;
+    private SettingsSection _lastSection = SettingsSection.General;
+
     public SettingsPageView()
     {
         InitializeComponent();
@@ -29,6 +34,8 @@ public partial class SettingsPageView : UserControl
         UpdatePanel.IsEmbeddedInSettings = true;
 
         SizeChanged += OnSelfSizeChanged;
+        DataContextChanged += (_, _) => HookSettings();
+        DetachedFromVisualTree += (_, _) => UnhookSettings();
         ApplyCompactLayout(Bounds.Width);
     }
 
@@ -95,6 +102,74 @@ public partial class SettingsPageView : UserControl
     }
 
     private MainViewModel? ViewModel => DataContext as MainViewModel;
+
+    private void HookSettings()
+    {
+        UnhookSettings();
+        _hookedSettings = ViewModel?.Settings;
+        if (_hookedSettings is not null)
+        {
+            _hookedSettings.PropertyChanged += OnSettingsPropertyChanged;
+            _lastSection = _hookedSettings.CurrentSection;
+        }
+    }
+
+    private void UnhookSettings()
+    {
+        if (_hookedSettings is not null)
+        {
+            _hookedSettings.PropertyChanged -= OnSettingsPropertyChanged;
+            _hookedSettings = null;
+        }
+    }
+
+    /// <summary>设置页打开时执行左侧分类栏与当前内容区的交错级联滑入（1:1 对齐 Luminalium）。</summary>
+    internal void PlayOpenCascade()
+    {
+        if (!IsLoaded) return;
+        if (SideNav.IsVisible)
+            PaperEntrance.RunStaggeredCascade(SideNavItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+
+        if (SectionPanelFor(_hookedSettings?.CurrentSection ?? _lastSection) is { } panel)
+            PaperEntrance.RunStaggeredCascade(panel, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+    }
+
+    private void OnSettingsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(SettingsViewModel.CurrentSection) || _hookedSettings is null)
+            return;
+
+        var next = _hookedSettings.CurrentSection;
+        var prev = _lastSection;
+        _lastSection = next;
+
+        if (!IsLoaded || !_hookedSettings.IsOpen)
+            return;
+
+        PaperEntrance.CancelCascade(SectionPanelFor(prev));
+        if (SectionPanelFor(next) is { } panel)
+        {
+            PaperEntrance.RunStaggeredCascade(
+                panel,
+                fromX: -20,
+                fromY: 0,
+                staggerMs: 40,
+                durationMs: 500,
+                maxStaggerItems: 15);
+        }
+    }
+
+    private StackPanel? SectionPanelFor(SettingsSection section) => section switch
+    {
+        SettingsSection.General => GeneralSectionPanel,
+        SettingsSection.LocalData => LocalDataSectionPanel,
+        SettingsSection.AccountSync => AccountSectionPanel,
+        SettingsSection.ControlDevice => ControlSectionPanel,
+        SettingsSection.Collaboration => CollaborationSectionPanel,
+        SettingsSection.SecurityPrivacy => SecuritySectionPanel,
+        SettingsSection.UpdateAbout => UpdateSectionPanel,
+        _ => null,
+    };
 
     private void OnSectionClick(object? sender, RoutedEventArgs e)
     {

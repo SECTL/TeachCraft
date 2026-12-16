@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:ClassBlock.App"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="ClassBlock.App.TimetableTemplateEditorWindow"
         x:DataType="app:TimetableTemplateEditorViewModel"
         Title="作息模板编辑器"
@@ -16,6 +17,8 @@
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="12,10" />
+        </Style>
+        <Style Selector="Window.allow-motion Border.row-card">
             <Setter Property="Transitions">
                 <Transitions>
                     <BrushTransition Property="Background" Duration="0:0:0.12" />
@@ -69,13 +72,15 @@
                     <TextBox Grid.Column="1" Classes="field" Text="{Binding TemplateName, Mode=TwoWay}"
                              IsEnabled="{Binding CanEdit}" PlaceholderText="例如：八年级作息（自定义）" />
                 </Grid>
-                <TextBlock Classes="hint" IsVisible="{Binding IsBuiltin}"
-                           Text="内置预设不可修改。点「复制为自定义」后即可编辑并另存。" />
+                <shared:PaperSectionReveal IsExpanded="{Binding IsBuiltin}" ResponseSeconds="0.17" SlideOffset="4">
+                    <TextBlock Classes="hint"
+                               Text="内置预设不可修改。点「复制为自定义」后即可编辑并另存。" />
+                </shared:PaperSectionReveal>
             </StackPanel>
         </Border>
 
         <!-- 行编辑区 -->
-        <ListBox Grid.Row="1" Margin="16,12" Classes="rows" ItemsSource="{Binding Rows}"
+        <ListBox x:Name="RowsListBox" Grid.Row="1" Margin="16,12" Classes="rows" ItemsSource="{Binding Rows}"
                  SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                  ScrollViewer.HorizontalScrollBarVisibility="Disabled">
@@ -130,9 +135,9 @@
                 <TextBlock x:Name="EditorStatus" Classes="hint" Text="" />
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
                     <WrapPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button Classes="ghost top" Content="添加一行" Command="{Binding AddRowCommand}" Margin="0,2,6,2" />
-                        <Button Classes="ghost top" Content="上移" Command="{Binding MoveUpCommand}" Margin="0,2,6,2" />
-                        <Button Classes="ghost top" Content="下移" Command="{Binding MoveDownCommand}" Margin="0,2,6,2" />
+                        <Button Classes="ghost top" Content="添加一行" Command="{Binding AddRowCommand}" Click="OnRowActionClick" Margin="0,2,6,2" />
+                        <Button Classes="ghost top" Content="上移" Command="{Binding MoveUpCommand}" Click="OnRowActionClick" Margin="0,2,6,2" />
+                        <Button Classes="ghost top" Content="下移" Command="{Binding MoveDownCommand}" Click="OnRowActionClick" Margin="0,2,6,2" />
                         <Button Classes="ghost top" Content="删除行" Click="OnRemoveRow" Margin="0,2,6,2" />
                     </WrapPanel>
                     <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">

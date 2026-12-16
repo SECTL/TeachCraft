@@ -1,6 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:app="using:MeetRoster.App"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
         x:Class="MeetRoster.App.MeetRosterWindow"
         x:DataType="app:MeetRosterViewModel"
         Title="竞名 · MeetRoster"
@@ -241,6 +242,33 @@
             <Setter Property="BorderBrush" Value="{StaticResource HighlightLineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
+        <Style Selector="Window.allow-motion.highlight-transition Border.slot-row,
+                         Window.allow-motion.highlight-transition Border.entry-chip">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.18" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.18" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion ListBox.classes ListBoxItem /template/ ContentPresenter#PART_ContentPresenter,
+                         Window.allow-motion Button.day-card /template/ ContentPresenter#PART_ContentPresenter,
+                         Window.allow-motion Button.filter-chip /template/ ContentPresenter#PART_ContentPresenter,
+                         Window.allow-motion Button.segment /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.12" />
+                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="Window.allow-motion Border.athlete-row">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.11" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Border.entry-chip">
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
@@ -403,7 +431,7 @@
 
         <!-- ==================== 主体 ==================== -->
         <Grid Grid.Row="2">
-            <Grid IsVisible="{Binding IsRegistrationView}" ColumnDefinitions="236,*,Auto"
+            <Grid x:Name="RegistrationViewPanel" IsVisible="{Binding IsRegistrationView}" ColumnDefinitions="236,*,Auto"
                   ColumnSpacing="14" Margin="16,14">
             <!-- 班级列表 -->
             <Border Grid.Column="0" Classes="workspace-panel" Padding="14">
@@ -849,28 +877,32 @@
                         </Border>
 
                         <!-- 导入提示独立成卡语义保持 -->
-                        <Border Classes="inspector-divider" IsVisible="{Binding HasImportNotices}" />
+                        <shared:PaperSectionReveal IsExpanded="{Binding HasImportNotices}" ResponseSeconds="0.17" SlideOffset="4">
+                            <StackPanel Spacing="0">
+                                <Border Classes="inspector-divider" />
 
-                        <Border Classes="inspector-section" IsVisible="{Binding HasImportNotices}">
-                            <StackPanel Spacing="5">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="{Binding ImportNoticeSummary}" Classes="field-label"
-                                               VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Classes="link" Content="知道了"
-                                            Click="OnDismissImportNotices" FontSize="10"
-                                            AutomationProperties.Name="收起导入提示" />
-                                </Grid>
-                                <ItemsControl ItemsSource="{Binding ImportNotices}">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate x:DataType="app:ValidationIssueItem">
-                                            <TextBlock Text="{Binding Message}" FontSize="10"
-                                                       LineHeight="15" TextWrapping="Wrap"
-                                                       Foreground="{Binding Brush}" Margin="0,0,0,2" />
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
+                                <Border Classes="inspector-section">
+                                    <StackPanel Spacing="5">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="{Binding ImportNoticeSummary}" Classes="field-label"
+                                                       VerticalAlignment="Center" />
+                                            <Button Grid.Column="1" Classes="link" Content="知道了"
+                                                    Click="OnDismissImportNotices" FontSize="10"
+                                                    AutomationProperties.Name="收起导入提示" />
+                                        </Grid>
+                                        <ItemsControl ItemsSource="{Binding ImportNotices}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="app:ValidationIssueItem">
+                                                    <TextBlock Text="{Binding Message}" FontSize="10"
+                                                               LineHeight="15" TextWrapping="Wrap"
+                                                               Foreground="{Binding Brush}" Margin="0,0,0,2" />
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </StackPanel>
+                                </Border>
                             </StackPanel>
-                        </Border>
+                        </shared:PaperSectionReveal>
 
                         <Border Classes="inspector-divider" IsVisible="{Binding HasSelectedClass}" />
 
@@ -950,7 +982,7 @@
             </Grid>
 
             <!-- ==================== 赛程视图 ==================== -->
-            <Grid IsVisible="{Binding IsScheduleView}" ColumnDefinitions="236,*,Auto"
+            <Grid x:Name="ScheduleViewPanel" IsVisible="{Binding IsScheduleView}" ColumnDefinitions="236,*,Auto"
                   ColumnSpacing="14" Margin="16,14">
                 <!-- 日期与筛选 -->
                 <Border Grid.Column="0" Classes="workspace-panel" Padding="14">
@@ -1119,7 +1151,7 @@
                             </StackPanel>
                         </Grid>
 
-                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                        <ScrollViewer x:Name="ScheduleScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled" Padding="18,0,18,14">
                             <StackPanel Spacing="8">
                                 <!-- 外层改成虚拟化 ListBox：「全部」视图下 3 天 × 60 个时段 =
@@ -1445,9 +1477,12 @@
              老师会以为程序卡死并强关（强关会丢掉正在写的文件）。 -->
         <Border Grid.Row="0" Grid.RowSpan="4" IsVisible="{Binding ShowBusyOverlay}"
                 Classes="busy-overlay" ZIndex="60">
-            <Border Classes="busy-card"
+            <Border Classes="busy-card" Classes.busy-in="{Binding ShowBusyOverlay}"
                     HorizontalAlignment="Center" VerticalAlignment="Center"
                     MaxWidth="420">
+                <Border.RenderTransform>
+                    <ScaleTransform ScaleX="1" ScaleY="1" />
+                </Border.RenderTransform>
                 <StackPanel Spacing="12">
                     <TextBlock Text="{Binding BusyTitle}" FontFamily="{StaticResource SerifFont}"
                                FontSize="17" Foreground="{StaticResource InkBrush}"

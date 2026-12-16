@@ -24,6 +24,7 @@ public sealed partial class SharedRosterPickerWindow : Window
     public SharedRosterPickerWindow(HomeworkRosterPickerViewModel viewModel, bool refreshOnOpen = false)
     {
         InitializeComponent();
+        WindowMotion.Attach(this);
         DataContext = viewModel;
         Opened += (_, _) =>
         {

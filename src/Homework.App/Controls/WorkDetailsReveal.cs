@@ -180,6 +180,7 @@ public sealed class WorkDetailsReveal : Decorator
     {
         Opacity = Math.Clamp(_progress, 0, 1);
         IsHitTestVisible = _progress > 0.001;
+        IsEnabled = _progress > 0.001 || IsExpanded;
         InvalidateMeasure();
     }
 

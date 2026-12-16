@@ -259,26 +259,42 @@ public partial class WindowLockOverlay : UserControl
         PrivacyCard.BorderBrush = HighlightBorder;
 
         StopFeedbackTimer();
+        _pillTransform.X = 0;
+        _privacyCardTransform.X = 0;
+
+        if (MotionPreference.ReduceMotion)
+        {
+            ScheduleFeedbackReset(950);
+            return;
+        }
+
         _feedbackClock = Stopwatch.StartNew();
         _feedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(16) };
         _feedbackTimer.Tick += (_, _) =>
         {
             var elapsed = _feedbackClock.Elapsed.TotalMilliseconds;
-            if (!MotionPreference.ReduceMotion && elapsed <= ShakeMs)
+            if (elapsed <= ShakeMs)
             {
                 var p = elapsed / ShakeMs;
                 var offset = Math.Sin(p * Math.PI * 4) * 4.5 * (1 - p);
                 _pillTransform.X = offset;
                 _privacyCardTransform.X = offset;
-            }
-            else
-            {
-                _pillTransform.X = 0;
-                _privacyCardTransform.X = 0;
+                return;
             }
 
-            if (elapsed < 950) return;
+            _pillTransform.X = 0;
+            _privacyCardTransform.X = 0;
+            ScheduleFeedbackReset(Math.Max(16, 950 - elapsed));
+        };
+        _feedbackTimer.Start();
+    }
 
+    private void ScheduleFeedbackReset(double delayMs)
+    {
+        StopFeedbackTimer();
+        _feedbackTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(delayMs) };
+        _feedbackTimer.Tick += (_, _) =>
+        {
             StopFeedbackTimer();
             _pillTransform.X = 0;
             _privacyCardTransform.X = 0;
