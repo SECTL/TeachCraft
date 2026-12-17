@@ -89,6 +89,42 @@ public sealed class SeatChartCanvas
 
     public SeatChartCanvas WithDoors(ImmutableArray<RoomDoor> doors) => With(Doors: doors);
 
+    /// <summary>过道格与排间走廊跟随整排移动；列、组、门窗位置不变。</summary>
+    public SeatChartCanvas MoveRow(int fromRow, int toRow)
+    {
+        if (fromRow == toRow || fromRow < 0 || toRow < 0 || IsEmpty) return this;
+
+        var seats = DisabledSeats
+            .Select(p => p with { Row = SeatChartLayout.RemapMovedIndex(p.Row, fromRow, toRow) })
+            .ToFrozenSet();
+        var corridors = MoveEntry(RowCorridors, fromRow, toRow);
+        if (seats.SetEquals(DisabledSeats) && corridors.SequenceEqual(RowCorridors)) return this;
+        return With(DisabledSeats: seats, RowCorridors: corridors);
+    }
+
+    /// <summary>
+    /// 列按「组 × 列」拉平后的槽位移动：列条带带着过道格一起走，
+    /// 列间走廊按列下标移动；组间走廊与门窗不动。
+    /// </summary>
+    public SeatChartCanvas MoveColumn(int fromGroup, int fromColumn, int toGroup, int toColumn, int columns)
+    {
+        if (fromGroup == toGroup && fromColumn == toColumn) return this;
+        if (columns <= 0 || fromGroup < 0 || toGroup < 0 ||
+            fromColumn < 0 || toColumn < 0 || fromColumn >= columns || toColumn >= columns || IsEmpty)
+            return this;
+
+        var fromSlot = fromGroup * columns + fromColumn;
+        var toSlot = toGroup * columns + toColumn;
+        var seats = DisabledSeats.Select(p =>
+        {
+            var slot = SeatChartLayout.RemapMovedIndex(p.Group * columns + p.Column, fromSlot, toSlot);
+            return new SeatPosition(slot / columns, p.Row, slot % columns);
+        }).ToFrozenSet();
+        var corridors = MoveEntry(ColumnCorridors, fromColumn, toColumn);
+        if (seats.SetEquals(DisabledSeats) && corridors.SequenceEqual(ColumnCorridors)) return this;
+        return With(DisabledSeats: seats, ColumnCorridors: corridors);
+    }
+
     /// <summary>按新布局裁剪：越界的禁用格与走廊丢掉，门窗比例夹紧到 0–1。</summary>
     public SeatChartCanvas Normalize(SeatChartLayout layout)
     {
@@ -159,6 +195,19 @@ public sealed class SeatChartCanvas
         GroupCorridors = GroupCorridors ?? this.GroupCorridors,
         Doors = Doors ?? this.Doors,
     };
+
+    private static ImmutableArray<float> MoveEntry(ImmutableArray<float> source, int from, int to)
+    {
+        if (source.IsDefaultOrEmpty || from == to || from < 0 || to < 0) return source;
+
+        // 走廊数组只存到最后一个已设置的下标（其余视为 0）；移动目标超出当前长度时
+        // 按隐含的 0 补足，否则把前面的走廊移到后面会静默丢失。
+        var length = Math.Max(source.Length, Math.Max(from, to) + 1);
+        var buffer = new float[length];
+        for (var i = 0; i < source.Length; i++)
+            buffer[SeatChartLayout.RemapMovedIndex(i, from, to)] = source[i];
+        return ImmutableArray.Create(buffer);
+    }
 
     private static float ClampCorridor(float cells) => Math.Clamp(cells, 0f, 2f);
 

@@ -1628,11 +1628,45 @@ public partial class SeatGridViewModel : ObservableObject
 
     // ----------------------------- 末尾增删 -----------------------------
 
-    public void AppendRow() => ResizeLayout(CurrentLayout.AppendRow(), "已在末尾追加一排。");
+    public void AppendRow()
+    {
+        if (RefuseLayoutEdit("调整行列")) return;
+        if (CurrentLayout.Rows >= 10)
+        {
+            SetStatus("排数已达上限（10 排）。", true);
+            return;
+        }
+        ResizeLayout(CurrentLayout.AppendRow(), "已在末尾追加一排。");
+    }
 
-    public void AppendColumn() => ResizeLayout(CurrentLayout.AppendColumn(), "已在末尾追加一列。");
+    public void AppendColumn()
+    {
+        if (RefuseLayoutEdit("调整行列")) return;
+        if (CurrentLayout.Columns >= 4)
+        {
+            SetStatus("列数已达上限（4 列）。", true);
+            return;
+        }
+        ResizeLayout(CurrentLayout.AppendColumn(), "已在末尾追加一列。");
+    }
 
-    public void AppendGroup() => ResizeLayout(CurrentLayout.AppendGroup(), "已在末尾追加一组。");
+    public void AppendGroup()
+    {
+        if (RefuseLayoutEdit("调整行列")) return;
+        if (CurrentLayout.Groups >= 8)
+        {
+            SetStatus("小组数已达上限（8 组）。", true);
+            return;
+        }
+        ResizeLayout(CurrentLayout.AppendGroup(), "已在末尾追加一组。");
+    }
+
+    private bool RefuseLayoutEdit(string action)
+    {
+        if (!IsExamMode) return false;
+        SetStatus($"考场视图下不能{action}。", true);
+        return true;
+    }
 
     public void RemoveLastRow() => RemoveTail(CurrentLayout.RemoveLastRow(), "末排");
 
@@ -2343,64 +2377,90 @@ public partial class SeatGridViewModel : ObservableObject
         });
     }
 
-    /// <summary>整排对调：两排在所有小组、所有列上互换学生。</summary>
-    public void SwapRows(int rowA, int rowB)
+    /// <summary>移动整排：学生、过道格与排间走廊跟着排号一起移动到目标排。</summary>
+    public void MoveRow(int fromRow, int toRow)
     {
         var layout = CurrentLayout;
-        if (rowA == rowB || rowA < 0 || rowB < 0 || rowA >= layout.Rows || rowB >= layout.Rows) return;
-        if (_assignments.Count == 0)
+        if (fromRow == toRow)
         {
-            SetStatus("还没有已安排的座位。", true);
+            SetStatus("已取消整排移动。");
             return;
         }
+        if (fromRow < 0 || toRow < 0 || fromRow >= layout.Rows || toRow >= layout.Rows) return;
+        if (RefuseLayoutEdit("移动整排")) return;
 
-        if (RefuseIfPinned(_assignments.Values, "整排对调")) return;
+        var start = Math.Min(fromRow, toRow);
+        var end = Math.Max(fromRow, toRow);
+        var affected = _assignments
+            .Where(kv => kv.Key.Row >= start && kv.Key.Row <= end)
+            .Select(kv => kv.Value);
+        if (RefuseIfPinned(affected, "移动整排")) return;
 
-        RecordChange("整排对调", () =>
+        RecordChange("移动整排", () =>
         {
-            for (var group = 0; group < layout.Groups; group++)
-                for (var column = 0; column < layout.Columns; column++)
-                    SwapAssignments(new SeatPosition(group, rowA, column), new SeatPosition(group, rowB, column));
+            var moved = new Dictionary<SeatPosition, StudentViewModel>(_assignments.Count);
+            foreach (var (position, student) in _assignments)
+            {
+                var next = position with { Row = SeatChartLayout.RemapMovedIndex(position.Row, fromRow, toRow) };
+                moved[next] = student;
+            }
 
-            RefreshSeatVisuals();
-            SetStatus($"已把第 {Math.Min(rowA, rowB) + 1} 排与第 {Math.Max(rowA, rowB) + 1} 排整排对调。");
+            _assignments.Clear();
+            foreach (var (position, student) in moved) _assignments[position] = student;
+
+            Canvas = layout.MoveRow(fromRow, toRow).Surface;
+            BuildGrid();
+            SetStatus($"已把第 {fromRow + 1} 排移到第 {toRow + 1} 排。");
         });
     }
 
-    /// <summary>整列对调：两列在所有排上互换学生，可以跨小组。</summary>
-    public void SwapColumns(int groupA, int columnA, int groupB, int columnB)
+    /// <summary>移动整列：列按组优先拉平后移动，学生、过道格与列间走廊一起随列走。</summary>
+    public void MoveColumn(int fromGroup, int fromColumn, int toGroup, int toColumn)
     {
         var layout = CurrentLayout;
-        if (groupA == groupB && columnA == columnB) return;
-        if (groupA < 0 || groupB < 0 || groupA >= layout.Groups || groupB >= layout.Groups ||
-            columnA < 0 || columnB < 0 || columnA >= layout.Columns || columnB >= layout.Columns) return;
-        if (_assignments.Count == 0)
+        if (fromGroup == toGroup && fromColumn == toColumn)
         {
-            SetStatus("还没有已安排的座位。", true);
+            SetStatus("已取消整列移动。");
             return;
         }
+        if (fromGroup < 0 || toGroup < 0 || fromGroup >= layout.Groups || toGroup >= layout.Groups ||
+            fromColumn < 0 || toColumn < 0 || fromColumn >= layout.Columns || toColumn >= layout.Columns)
+            return;
+        if (RefuseLayoutEdit("移动整列")) return;
 
-        if (RefuseIfPinned(_assignments.Values, "整列对调")) return;
+        var columns = layout.Columns;
+        var fromSlot = fromGroup * columns + fromColumn;
+        var toSlot = toGroup * columns + toColumn;
+        var start = Math.Min(fromSlot, toSlot);
+        var end = Math.Max(fromSlot, toSlot);
+        var affected = _assignments
+            .Where(kv =>
+            {
+                var slot = kv.Key.Group * columns + kv.Key.Column;
+                return slot >= start && slot <= end;
+            })
+            .Select(kv => kv.Value);
+        if (RefuseIfPinned(affected, "移动整列")) return;
 
-        RecordChange("整列对调", () =>
+        RecordChange("移动整列", () =>
         {
-            for (var row = 0; row < layout.Rows; row++)
-                SwapAssignments(new SeatPosition(groupA, row, columnA), new SeatPosition(groupB, row, columnB));
+            var moved = new Dictionary<SeatPosition, StudentViewModel>(_assignments.Count);
+            foreach (var (position, student) in _assignments)
+            {
+                var slot = SeatChartLayout.RemapMovedIndex(position.Group * columns + position.Column, fromSlot, toSlot);
+                var next = new SeatPosition(slot / columns, position.Row, slot % columns);
+                moved[next] = student;
+            }
 
-            RefreshSeatVisuals();
-            SetStatus(columnA == columnB
-                ? $"已把第 {Math.Min(groupA, groupB) + 1} 组与第 {Math.Max(groupA, groupB) + 1} 组的第 {columnA + 1} 列整列对调。"
-                : $"已把第 {groupA + 1} 组第 {columnA + 1} 列与第 {groupB + 1} 组第 {columnB + 1} 列整列对调。");
+            _assignments.Clear();
+            foreach (var (position, student) in moved) _assignments[position] = student;
+
+            Canvas = layout.MoveColumn(fromGroup, fromColumn, toGroup, toColumn).Surface;
+            BuildGrid();
+            SetStatus(fromGroup == toGroup
+                ? $"已把第 {fromGroup + 1} 组第 {fromColumn + 1} 列移到第 {toColumn + 1} 列。"
+                : $"已把第 {fromGroup + 1} 组第 {fromColumn + 1} 列移到第 {toGroup + 1} 组第 {toColumn + 1} 列。");
         });
-    }
-
-    private void SwapAssignments(SeatPosition a, SeatPosition b)
-    {
-        _assignments.TryGetValue(a, out var studentA);
-        _assignments.TryGetValue(b, out var studentB);
-
-        if (studentB is not null) _assignments[a] = studentB; else _assignments.Remove(a);
-        if (studentA is not null) _assignments[b] = studentA; else _assignments.Remove(b);
     }
 
     public bool HasSelectedStudent => SelectedStudent is not null;

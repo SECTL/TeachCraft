@@ -126,6 +126,41 @@ public sealed record SeatChartLayout(int Groups, int Rows, int Columns, SeatChar
 
     public SeatChartLayout AppendColumn() => Resize(Groups, Rows, Columns + 1);
 
+    // ----------------------------- 移动排 / 列 -----------------------------
+
+    /// <summary>
+    /// 把一条索引从 from 移到 to：目标位及其与源位之间的索引整体让位。
+    /// 行号重映射、列槽重映射与画布走廊重排共用这一条规则。
+    /// </summary>
+    public static int RemapMovedIndex(int index, int from, int to)
+    {
+        if (from == to) return index;
+        if (index == from) return to;
+        if (from < to)
+            return index > from && index <= to ? index - 1 : index;
+        return index >= to && index < from ? index + 1 : index;
+    }
+
+    /// <summary>移动整排（保持排数与所有列不变），画布里的过道格与排间走廊随排一起走。</summary>
+    public SeatChartLayout MoveRow(int fromRow, int toRow)
+    {
+        if (fromRow == toRow || fromRow < 0 || toRow < 0 || fromRow >= Rows || toRow >= Rows) return this;
+        return this with { Canvas = Surface.MoveRow(fromRow, toRow) };
+    }
+
+    /// <summary>
+    /// 移动整列。列在物理顺序里按「组优先、组内列次之」拉平后搬家，
+    /// 因此允许跨小组落点；列间走廊按列下标移动，组间走廊不动。
+    /// </summary>
+    public SeatChartLayout MoveColumn(int fromGroup, int fromColumn, int toGroup, int toColumn)
+    {
+        if (fromGroup == toGroup && fromColumn == toColumn) return this;
+        if (fromGroup < 0 || toGroup < 0 || fromGroup >= Groups || toGroup >= Groups ||
+            fromColumn < 0 || toColumn < 0 || fromColumn >= Columns || toColumn >= Columns)
+            return this;
+        return this with { Canvas = Surface.MoveColumn(fromGroup, fromColumn, toGroup, toColumn, Columns) };
+    }
+
     /// <summary>
     /// 删除末排。返回被挤掉的座位坐标，由调用方把那些人退回未排并报数。
     /// 只允许删末尾：删中间排要重新编号，而 Row=0 是物理不变量，重编号会让所有

@@ -701,13 +701,10 @@ public partial class SeatGridWindow : Window
         switch (mode)
         {
             case DragMode.Row when ProjectedRowTarget(bounds, releasePoint, velocity) is int targetRow:
-                if (targetRow != sourceRow) ViewModel.SwapRows(sourceRow, targetRow);
-                else ViewModel.SetStatus("已取消整排调整。");
+                ViewModel.MoveRow(sourceRow, targetRow);
                 break;
             case DragMode.Column when ProjectedColumnTarget(bounds, releasePoint, velocity) is (int group, int column):
-                if (group != sourceGroup || column != sourceColumn)
-                    ViewModel.SwapColumns(sourceGroup, sourceColumn, group, column);
-                else ViewModel.SetStatus("已取消整列调整。");
+                ViewModel.MoveColumn(sourceGroup, sourceColumn, group, column);
                 break;
             case DragMode.Seat:
                 BeginSeatDropFlight(sourceSeat, releasePoint, velocity, bounds);
@@ -724,6 +721,25 @@ public partial class SeatGridWindow : Window
     }
 
     private void OnSeatPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e) => CancelDrag();
+
+    private void OnLineHandleClick(object? sender, RoutedEventArgs e)
+    {
+        if (_suppressSeatClick)
+        {
+            _suppressSeatClick = false;
+            return;
+        }
+
+        switch ((sender as Button)?.Tag)
+        {
+            case RowViewModel:
+                ViewModel.AppendRow();
+                break;
+            case ColumnHandleViewModel:
+                ViewModel.AppendColumn();
+                break;
+        }
+    }
 
     private void OnLayoutSliderPointerPressed(object? sender, PointerPressedEventArgs e)
     {

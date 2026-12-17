@@ -82,6 +82,27 @@ public sealed class SeatGridExamModeTests
     // ----------------------------- 考场锁定语义（调研 P1-5） -----------------------------
 
     [Fact]
+    public void ExamMode_RowAndColumnLayoutEditsAreRefused()
+    {
+        var vm = NewExamViewModel(16);
+        var beforeLayout = vm.CurrentLayoutPublic;
+        var before = vm.Seats.Where(s => !s.IsEmpty)
+            .ToDictionary(s => s.DisplayName, s => s.Position);
+        var undoBefore = vm.UndoCount;
+
+        vm.AppendRow();
+        vm.AppendColumn();
+        vm.MoveRow(0, 1);
+        vm.MoveColumn(0, 0, 0, 1);
+
+        Assert.Equal(beforeLayout, vm.CurrentLayoutPublic);
+        Assert.Equal(before, vm.Seats.Where(s => !s.IsEmpty)
+            .ToDictionary(s => s.DisplayName, s => s.Position));
+        Assert.Equal(undoBefore, vm.UndoCount);
+        Assert.Contains("考场视图下不能", vm.StatusText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void ExamMode_PinnedStudentCanStillMove()
     {
         // 考场下锁定不生效（AGENTS 第六节）。修复前 RefuseIfPinned 会拒绝移动，

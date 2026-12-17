@@ -1203,6 +1203,36 @@ public sealed class SeatGridTests : IDisposable
     }
 
     [Fact]
+    public void Layout_RemapMovedIndex_ShiftsInterveningItems()
+    {
+        Assert.Equal([2, 0, 1, 3], Enumerable.Range(0, 4).Select(i => SeatChartLayout.RemapMovedIndex(i, 0, 2)));
+        Assert.Equal([1, 2, 0, 3], Enumerable.Range(0, 4).Select(i => SeatChartLayout.RemapMovedIndex(i, 2, 0)));
+        Assert.Equal([0, 1, 2], Enumerable.Range(0, 3).Select(i => SeatChartLayout.RemapMovedIndex(i, 1, 1)));
+    }
+
+    [Fact]
+    public void Layout_MoveRowAndColumn_MoveCanvasAlong()
+    {
+        var canvas = SeatChartCanvas.Empty
+            .WithDisabled(new SeatPosition(0, 0, 1), true)
+            .WithRowCorridor(0, 0.5f)
+            .WithColumnCorridor(0, 0.25f);
+        var layout = new SeatChartLayout(2, 3, 2, canvas);
+
+        var rowMoved = layout.MoveRow(0, 2);
+        Assert.NotNull(rowMoved.Canvas);
+        Assert.True(rowMoved.Canvas!.IsDisabled(new SeatPosition(0, 2, 1)));
+        Assert.Equal(0.5f, rowMoved.Canvas.RowCorridor(2));
+        Assert.Same(layout, layout.MoveRow(0, 0));
+
+        var columnMoved = layout.MoveColumn(0, 0, 1, 1);
+        Assert.NotNull(columnMoved.Canvas);
+        Assert.True(columnMoved.Canvas!.IsDisabled(new SeatPosition(0, 0, 0)));
+        Assert.Equal(0.25f, columnMoved.Canvas.ColumnCorridor(1));
+        Assert.Same(layout, layout.MoveColumn(0, 0, 0, 0));
+    }
+
+    [Fact]
     public void Settings_CloneDoesNotAliasCanvas()
     {
         var settings = new SeatChartSettings();

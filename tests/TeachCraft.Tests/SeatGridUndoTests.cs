@@ -694,6 +694,33 @@ public sealed class SeatGridUndoTests
 
     // ----------------------------- 夹具 -----------------------------
 
+    private static Dictionary<string, SeatPosition> PositionsByName(SeatGridViewModel vm) =>
+        vm.Seats
+            .Where(s => !s.IsEmpty)
+            .ToDictionary(s => s.DisplayName, s => s.Position);
+
+    [Fact]
+    public void Vm_AppendRowAndColumnAtLimit_AreRefusedWithoutUndoStep()
+    {
+        var vm = new SeatGridViewModel { GroupCount = 1, RowCount = 6, ColumnCount = 2 };
+        vm.LoadRoster(Roster(12));
+        vm.RowCount = 10;
+        vm.ColumnCount = 4;
+        vm.LoadRoster(Roster(12));
+        var before = vm.CurrentLayoutPublic;
+
+        vm.AppendRow();
+        Assert.Equal(10, vm.RowCount);
+        Assert.Contains("上限", vm.StatusText, StringComparison.Ordinal);
+
+        vm.AppendColumn();
+        Assert.Equal(4, vm.ColumnCount);
+        Assert.Contains("上限", vm.StatusText, StringComparison.Ordinal);
+
+        Assert.Equal(before, vm.CurrentLayoutPublic);
+        Assert.Equal(0, vm.UndoCount);
+    }
+
     private static SeatGridViewModel NewViewModel(int count)
     {
         var vm = new SeatGridViewModel();
@@ -849,5 +876,100 @@ public sealed class SeatGridUndoTests
         vm.Undo();
         Assert.Equal(rowsBefore, vm.RowCount);
         Assert.Equal(initial, Positions());
+    }
+
+    [Fact]
+    public void Vm_MoveRow_ReordersStudentsAndCanvas_AndIsUndoable()
+    {
+        var vm = new SeatGridViewModel { GroupCount = 2, RowCount = 3, ColumnCount = 2 };
+        vm.LoadRoster(Roster(12));
+        var canvas = SeatChartCanvas.Empty
+            .WithDisabled(new SeatPosition(0, 0, 1), true)
+            .WithRowCorridor(0, 0.6f)
+            .WithRowCorridor(2, 0.3f);
+        vm.ApplyCanvas(canvas, "测试画布");
+        var before = PositionsByName(vm);
+        var undoBeforeMove = vm.UndoCount;
+
+        vm.MoveRow(0, 2);
+
+        Assert.Equal(undoBeforeMove + 1, vm.UndoCount);
+        var after = PositionsByName(vm);
+        Assert.Equal(before.Count, after.Count);
+        foreach (var (name, position) in before)
+            Assert.Equal(position with { Row = SeatChartLayout.RemapMovedIndex(position.Row, 0, 2) }, after[name]);
+        Assert.True(vm.CurrentCanvas.IsDisabled(new SeatPosition(0, 2, 1)));
+        Assert.Equal(0.6f, vm.CurrentCanvas.RowCorridor(2));
+        Assert.Equal(0.3f, vm.CurrentCanvas.RowCorridor(1));
+
+        vm.Undo();
+        Assert.Equal(before, PositionsByName(vm));
+        Assert.True(vm.CurrentCanvas.IsDisabled(new SeatPosition(0, 0, 1)));
+        Assert.Equal(0.6f, vm.CurrentCanvas.RowCorridor(0));
+
+        vm.Redo();
+        Assert.Equal(after, PositionsByName(vm));
+        Assert.True(vm.CurrentCanvas.IsDisabled(new SeatPosition(0, 2, 1)));
+    }
+
+    [Fact]
+    public void Vm_MoveColumn_AcrossGroups_ReordersStudentsAndCanvas_AndIsUndoable()
+    {
+        var vm = new SeatGridViewModel { GroupCount = 2, RowCount = 2, ColumnCount = 3 };
+        vm.LoadRoster(Roster(12));
+        var canvas = SeatChartCanvas.Empty
+            .WithDisabled(new SeatPosition(0, 0, 1), true)
+            .WithColumnCorridor(0, 0.4f);
+        vm.ApplyCanvas(canvas, "测试画布");
+        var before = PositionsByName(vm);
+        var undoBeforeMove = vm.UndoCount;
+
+        vm.MoveColumn(0, 0, 1, 1);
+
+        Assert.Equal(undoBeforeMove + 1, vm.UndoCount);
+        var after = PositionsByName(vm);
+        const int columns = 3;
+        foreach (var (name, position) in before)
+        {
+            var slot = SeatChartLayout.RemapMovedIndex(position.Group * columns + position.Column, 0, 4);
+            Assert.Equal(new SeatPosition(slot / columns, position.Row, slot % columns), after[name]);
+        }
+        Assert.True(vm.CurrentCanvas.IsDisabled(new SeatPosition(0, 0, 0)));
+        Assert.Equal(0.4f, vm.CurrentCanvas.ColumnCorridor(1));
+
+        vm.Undo();
+        Assert.Equal(before, PositionsByName(vm));
+        Assert.True(vm.CurrentCanvas.IsDisabled(new SeatPosition(0, 0, 1)));
+        Assert.Equal(0.4f, vm.CurrentCanvas.ColumnCorridor(0));
+
+        vm.Redo();
+        Assert.Equal(after, PositionsByName(vm));
+        Assert.True(vm.CurrentCanvas.IsDisabled(new SeatPosition(0, 0, 0)));
+    }
+
+    [Fact]
+    public void Vm_MoveRow_RefusesOnlyWhenPinnedStudentIsInAffectedRows()
+    {
+        var vm = new SeatGridViewModel { GroupCount = 1, RowCount = 3, ColumnCount = 2 };
+        vm.LoadRoster(Roster(6));
+        var before = PositionsByName(vm);
+        var undoBefore = vm.UndoCount;
+        var pinnedStudent = vm.AllStudents.First(s => before[s.Name].Row == 0);
+        vm.Constraints.TogglePin(pinnedStudent, before[pinnedStudent.Name]);
+
+        vm.MoveRow(0, 1);
+
+        Assert.Equal(before, PositionsByName(vm));
+        Assert.Equal(undoBefore, vm.UndoCount);
+        Assert.Contains("已锁定", vm.StatusText, StringComparison.Ordinal);
+
+        var outside = vm.AllStudents.First(s => before[s.Name].Row == 2);
+        vm.Constraints.TogglePin(pinnedStudent, before[pinnedStudent.Name]); // 解除第 0 排的锁
+        vm.Constraints.TogglePin(outside, before[outside.Name]);
+
+        vm.MoveRow(0, 1);
+
+        Assert.Equal(before[outside.Name], PositionsByName(vm)[outside.Name]);
+        Assert.True(vm.UndoCount > undoBefore);
     }
 }

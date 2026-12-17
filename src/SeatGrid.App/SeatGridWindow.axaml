@@ -575,7 +575,7 @@
                         <Button Classes="mode" Classes.active="{Binding IsStudentView}"
                                 Content="学生视角" Click="OnStudentView" />
                     </StackPanel>
-                    <TextBlock Grid.Column="1" Text="按住学生卡片拖到另一座位即交换（空位则移动）；行首、列尾把手可整排整列对调。"
+                    <TextBlock Grid.Column="1" Text="按住学生卡片拖到另一座位即交换（空位则移动）；行首、列尾把手单击新增一排 / 一列，按住拖动移动行列位置。"
                                FontSize="9.5" Foreground="{StaticResource MutedBrush}"
                                VerticalAlignment="Center" HorizontalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
@@ -652,7 +652,8 @@
                                                                             VerticalAlignment="Center"
                                                                             Content="{Binding Number}"
                                                                             FontFamily="{StaticResource MonoFont}"
-                                                                            ToolTip.Tip="按住拖动：与目标排整排对调"
+                                                                            Click="OnLineHandleClick"
+                                                                            ToolTip.Tip="单击新增一排；按住拖动移动整排位置"
                                                                             AutomationProperties.Name="{Binding AutomationName}" />
                                                                 </Border>
                                                                 <ItemsControl ItemsSource="{Binding Seats}">
@@ -725,7 +726,8 @@
                                                                         Width="{Binding Width}" Height="16"
                                                                         CornerRadius="4" FontSize="10"
                                                                         Content="⠿"
-                                                                        ToolTip.Tip="按住拖动：与目标列整列对调"
+                                                                        Click="OnLineHandleClick"
+                                                                        ToolTip.Tip="单击新增一列；按住拖动移动整列位置"
                                                                         AutomationProperties.Name="{Binding AutomationName}" />
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
@@ -1140,7 +1142,7 @@
                                     </Grid>
                                 </StackPanel>
                                 <TextBlock Classes="helper"
-                                           Text="方向按当前视角计算，超出边缘自动绕回。行首排号与列尾 ⠿ 把手可按住拖动，与目标整排 / 整列对调；双击有人的座位可按姓名或拼音快速换人。" />
+                                           Text="方向按当前视角计算，超出边缘自动绕回。行首排号与列尾 ⠿ 把手单击新增一排 / 一列，按住拖动可移动整排 / 整列位置；双击有人的座位可按姓名或拼音快速换人。" />
                                 <StackPanel Spacing="6">
                                     <TextBlock Classes="field-label" Text="周轮转（只换组，行列不动）" />
                                     <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
@@ -1247,7 +1249,7 @@
                                         <TextBlock Classes="helper toggle-note" Text="未安排学生的座位不再画虚线框。" />
                                         <CheckBox IsChecked="{Binding ShowGroupRowHints, Mode=TwoWay}" Content="显示组排提示" />
                                         <TextBlock Classes="helper toggle-note"
-                                                   Text="关闭后隐藏「第几组」标题；行首排号把手仍保留，用于拖动整排。" />
+                                                   Text="关闭后隐藏「第几组」标题；行首排号把手仍保留，用于单击新增一排或拖动移动整排。" />
                                     </StackPanel>
                                     <StackPanel Spacing="3">
                                         <Grid ColumnDefinitions="*,Auto">
