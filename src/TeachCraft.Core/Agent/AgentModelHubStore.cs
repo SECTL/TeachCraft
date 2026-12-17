@@ -339,7 +339,8 @@ internal static class AgentModelHubJson
         int SubagentConcurrencyLimit,
         int ContextTurnLimit,
         double? Temperature,
-        string SystemPromptAppendix);
+        string SystemPromptAppendix,
+        bool? ShareAppSummaries = null);
 
     public static string Serialize(AgentModelHubConfig config) => JsonSerializer.Serialize(
         new HubFile(
@@ -365,7 +366,8 @@ internal static class AgentModelHubJson
             config.SubagentConcurrencyLimit,
             config.ContextTurnLimit,
             config.Temperature,
-            config.SystemPromptAppendix),
+            config.SystemPromptAppendix,
+            config.ShareAppSummaries),
         Options);
 
     public static bool TryDeserialize(string json, out AgentModelHubConfig config)
@@ -427,7 +429,9 @@ internal static class AgentModelHubJson
                 ? AgentModelHubConfig.DefaultContextTurnLimit
                 : file.ContextTurnLimit,
             file.Temperature,
-            file.SystemPromptAppendix ?? string.Empty).Normalized();
+            file.SystemPromptAppendix ?? string.Empty,
+            // 旧文件没有这个字段：按 false 读入，不升 SchemaVersion。
+            file.ShareAppSummaries ?? false).Normalized();
         return true;
     }
 }

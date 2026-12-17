@@ -43,6 +43,12 @@ public partial class RosterLibraryWindow : Window
     {
     }
 
+    /// <summary>知微 Agent 只读摘要：只返回名单数量，绝不读名单名称或学生内容。</summary>
+    public IReadOnlyDictionary<string, object?> ReadAgentCounts() => new Dictionary<string, object?>
+    {
+        ["rosterCount"] = _viewModel.Rosters.Count,
+    };
+
     /// <summary>走查取证用的一行状态（含窗口尺寸）。</summary>
     public string DescribeState() =>
         $"rosters={_viewModel.Rosters.Count}; revisions={_viewModel.Revisions.Count}; "

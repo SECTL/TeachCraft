@@ -120,6 +120,13 @@ public sealed partial class PaperCraftWindow : Window
 
     public PaperCraftViewModel ViewModel { get; }
 
+    /// <summary>知微 Agent 只读摘要：只返回题目数与预览页数，不含试卷文字。</summary>
+    public IReadOnlyDictionary<string, object?> ReadAgentCounts() => new Dictionary<string, object?>
+    {
+        ["questionCount"] = ViewModel.Questions.Count,
+        ["previewPageCount"] = ViewModel.PreviewPageCount,
+    };
+
     private void OnDownloadedPaperArrived(string path)
     {
         Dispatcher.UIThread.Post(() =>

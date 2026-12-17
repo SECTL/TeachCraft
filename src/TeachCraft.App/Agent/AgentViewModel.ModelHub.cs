@@ -634,6 +634,59 @@ public sealed partial class AgentViewModel
         return true;
     }
 
+    /// <summary>
+    /// 获取设置窗口草稿里选中供应商的可用模型列表（GET /models）。
+    /// 只有老师显式点击「获取模型列表」时才会调用；不要求「启用模型连接」开关打开，但需要接口地址与密钥齐全。
+    /// </summary>
+    public Task<AgentModelListResult> FetchDraftModelListAsync(
+        AgentSettingsDraft draft,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(draft);
+        var row = draft.SelectedProfile ?? draft.Profiles.FirstOrDefault(p => p.IsActiveProfile) ?? draft.Profiles.FirstOrDefault();
+        if (row is null)
+            return Task.FromResult(AgentModelListResult.Fail("请先选择一个供应商配置。"));
+
+        var baseUrl = (row.BaseUrl ?? string.Empty).Trim();
+        if (baseUrl.Length == 0)
+            return Task.FromResult(AgentModelListResult.Fail("请先填写接口地址（Base URL）。"));
+
+        if (!AgentEndpointPolicy.TryValidateBaseUrl(baseUrl, out _, out var urlError))
+            return Task.FromResult(AgentModelListResult.Fail(urlError!));
+
+        string? key = !string.IsNullOrWhiteSpace(row.PendingNewKey)
+            ? row.PendingNewKey.Trim()
+            : (!row.ClearSavedKey ? GetProfileSavedKeyForTest(row.Id) : null);
+        if (string.IsNullOrWhiteSpace(key))
+            return Task.FromResult(AgentModelListResult.Fail("请先填写或保存 API Key。"));
+
+        var timeoutSeconds = Math.Clamp(row.TimeoutSeconds <= 0 ? 30 : row.TimeoutSeconds, 5, 30);
+        return FetchModelListCoreAsync(baseUrl, key, timeoutSeconds, cancellationToken);
+    }
+
+    private async Task<AgentModelListResult> FetchModelListCoreAsync(
+        string baseUrl,
+        string apiKey,
+        int timeoutSeconds,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var result = await _modelClient.ListModelsAsync(
+                new AgentModelListRequest(baseUrl, apiKey, TimeSpan.FromSeconds(timeoutSeconds)),
+                cancellationToken).ConfigureAwait(false);
+            return result;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            return AgentModelListResult.Fail("获取模型列表时出错，请检查接口地址与网络后重试。");
+        }
+    }
+
     /// <summary>测试当前设置窗口草稿里选中的供应商档案（无需先保存，且要求开关处于启用状态）。</summary>
     public Task<(AgentChatResult Result, long LatencyMs)> TestDraftConnectionAsync(
         AgentSettingsDraft draft,

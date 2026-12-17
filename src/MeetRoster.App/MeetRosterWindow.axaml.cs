@@ -124,6 +124,20 @@ public partial class MeetRosterWindow : Window
 
     private MeetRosterViewModel ViewModel => (MeetRosterViewModel)DataContext!;
 
+    /// <summary>知微 Agent 只读摘要：只返回数量（班级 / 运动员 / 报名项次 / 比赛日 / 时段），不含姓名。</summary>
+    public IReadOnlyDictionary<string, object?> ReadAgentCounts()
+    {
+        var days = ViewModel.ScheduleDays.Where(d => !d.IsAllDays).ToArray();
+        return new Dictionary<string, object?>
+        {
+            ["classCount"] = ViewModel.AllClasses.Count,
+            ["athleteCount"] = ViewModel.AllClasses.Sum(c => c.AthleteCount),
+            ["entryCount"] = ViewModel.AllClasses.Sum(c => c.EntryTotal),
+            ["scheduleDayCount"] = days.Length,
+            ["scheduleSlotCount"] = days.Sum(d => d.Source.Slots.Count),
+        };
+    }
+
     /// <summary>窗口收窄到 1240 以下时隐藏右侧概览，避免报名表被挤成多行。</summary>
     private void UpdateCompact() => ViewModel.IsCompact = Bounds.Width < 1240;
 

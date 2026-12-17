@@ -192,6 +192,95 @@ public sealed class AgentViewModelTests
         Assert.Contains("窗口被占用", vm.Turns[^1].Text);
     }
 
+    // ----------------------------- /概况（1.55.0） -----------------------------
+
+    [Fact]
+    public void AppSummaryCommand_UsesHostCallback_WritesOneTurn_AndDoesNotSendToModel()
+    {
+        var asked = new List<string>();
+        var client = new FakeModelClient();
+        var vm = new AgentViewModel(
+            new InMemoryAgentWorkspaceStore(),
+            () => Now,
+            openApp: null,
+            modelSettingsStore: new InMemoryAgentModelSettingsStore(),
+            secretStore: new InMemoryAgentSecretStore(),
+            modelClient: client,
+            readAppSummary: key =>
+            {
+                asked.Add(key);
+                return key == "homework"
+                    ? new AgentAppSummary("homework", AgentAppSummaryCatalog.AppNameOf("homework"), true,
+                        new Dictionary<string, object?>
+                        {
+                            ["hasBatch"] = true,
+                            ["studentCount"] = 40,
+                            ["pendingPages"] = 2,
+                            ["unmatchedStudents"] = 0,
+                            ["incompleteStudents"] = 1,
+                            ["missingPages"] = 1,
+                        })
+                    : null;
+            });
+
+        // 模型开着也一样：/概况 永远本机执行。
+        Assert.True(vm.SaveModelSettings(Enabled(), "sk-synthetic-1234", false, out _));
+        Assert.True(vm.IsModelActive);
+
+        var turnsBefore = vm.Turns.Count;
+        vm.Input = "/概况 辑册";
+        vm.Send();
+
+        Assert.Equal(turnsBefore + 2, vm.Turns.Count);
+        Assert.Empty(client.Requests);
+        Assert.Equal(["homework"], asked);
+        Assert.Contains("studentCount=40", vm.Turns[^1].Text);
+        Assert.Contains("missingPages=1", vm.Turns[^1].Text);
+        Assert.Equal(string.Empty, vm.Input);
+    }
+
+    [Fact]
+    public void AppSummaryCommand_WithoutCallback_ReportsAllNotOpen()
+    {
+        var vm = NewVm();
+
+        vm.Input = "/概况";
+        vm.Send();
+
+        var text = vm.Turns[^1].Text;
+        Assert.Contains("各应用当前状态", text);
+        Assert.Equal(9, text.Split("未打开").Length - 1);
+    }
+
+    [Fact]
+    public void AppSummaryCommand_UnknownApp_ListsAvailableApps()
+    {
+        var vm = NewVm();
+
+        vm.Input = "/概况 不存在的应用";
+        vm.Send();
+
+        Assert.Contains("没有找到应用", vm.Turns[^1].Text);
+        Assert.Contains("分晓", vm.Turns[^1].Text);
+        Assert.Contains("名单库", vm.Turns[^1].Text);
+    }
+
+    [Fact]
+    public void AppSummaryCommand_NeverLeaksSyntheticNames_EvenIfCallbackReturnsUnsafeCounts()
+    {
+        var vm = new AgentViewModel(
+            new InMemoryAgentWorkspaceStore(),
+            () => Now,
+            openApp: null,
+            readAppSummary: _ => new AgentAppSummary("seatgrid", AgentAppSummaryCatalog.AppNameOf("seatgrid"), true,
+                new Dictionary<string, object?> { ["studentName"] = "苏晚晴", ["studentCount"] = 3 }));
+
+        vm.Input = "/概况 归位";
+        vm.Send();
+
+        Assert.DoesNotContain("苏晚晴", vm.Turns[^1].Text);
+    }
+
     [Fact]
     public void ClearCommand_KeepsMemoriesAndTasks()
     {

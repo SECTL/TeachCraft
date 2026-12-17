@@ -51,9 +51,12 @@ public sealed class AgentToolExecutor
     }
 
     public IReadOnlyList<AgentToolDefinition> BuildToolDefinitions() =>
-        BuildToolDefinitions(_vm.ModelSettings.SendContext);
+        BuildToolDefinitions(_vm.ModelSettings.SendContext, _vm.ModelHub.ShareAppSummaries);
 
-    public IReadOnlyList<AgentToolDefinition> BuildToolDefinitions(bool sendContext)
+    public IReadOnlyList<AgentToolDefinition> BuildToolDefinitions(bool sendContext) =>
+        BuildToolDefinitions(sendContext, _vm.ModelHub.ShareAppSummaries);
+
+    public IReadOnlyList<AgentToolDefinition> BuildToolDefinitions(bool sendContext, bool shareAppSummaries)
     {
         var tools = new List<AgentToolDefinition>
         {
@@ -71,6 +74,14 @@ public sealed class AgentToolExecutor
                 "list_memories",
                 "按可选关键词或标签查询本机长期记忆库。",
                 """{"type":"object","properties":{"query":{"type":"string","description":"筛选关键词，留空返回全部记忆"}},"additionalProperties":false}"""));
+        }
+
+        if (shareAppSummaries)
+        {
+            tools.Add(new(
+                "read_app_summary",
+                "只读各应用的计数与状态摘要（如冲突数、缺页数），不含姓名、学号、成绩或文件路径；未打开的应用只报「未打开」，不会打开窗口。",
+                """{"type":"object","properties":{"app":{"type":"string","description":"可选，应用 key：gradestrip/seatgrid/classblock/gradeweave/meetroster/homework/papercraft/formledger/rosters；省略返回全部"}},"additionalProperties":false}"""));
         }
 
         tools.Add(new(
@@ -127,6 +138,7 @@ public sealed class AgentToolExecutor
     public static string DescribeToolTitle(string toolName) => toolName switch
     {
         "get_workspace_overview" => "读取工作台概览",
+        "read_app_summary" => "读取各应用只读摘要",
         "list_memories" => "检索本机记忆",
         "remember" => "提议写入记忆",
         "forget_memory" => "提议删除记忆",
@@ -187,6 +199,7 @@ public sealed class AgentToolExecutor
             AgentToolExecutionOutcome outcome = call.Name switch
             {
                 "get_workspace_overview" => await RunUi(() => ExecuteOverview(root, watch), runOnUiAsync).ConfigureAwait(false),
+                "read_app_summary" => await RunUi(() => ExecuteReadAppSummary(root, watch), runOnUiAsync).ConfigureAwait(false),
                 "list_memories" => await RunUi(() => ExecuteListMemories(root, watch), runOnUiAsync).ConfigureAwait(false),
                 "remember" => await RunUi(() => ExecuteRemember(call.CallId, root, watch), runOnUiAsync).ConfigureAwait(false),
                 "forget_memory" => await RunUi(() => ExecuteForgetMemory(call.CallId, root, watch), runOnUiAsync).ConfigureAwait(false),
@@ -233,6 +246,41 @@ public sealed class AgentToolExecutor
             DescribeToolTitle("get_workspace_overview"),
             summary,
             SerializeCapped(data),
+            "neutral",
+            watch.ElapsedMilliseconds);
+    }
+
+    private AgentToolExecutionOutcome ExecuteReadAppSummary(JsonElement root, Stopwatch watch)
+    {
+        if (!_vm.ModelHub.ShareAppSummaries)
+        {
+            watch.Stop();
+            return FailOutcome(
+                "read_app_summary",
+                DescribeToolTitle("read_app_summary"),
+                "当前未开启「允许模型读取各应用只读摘要」，已阻止向模型提供应用状态。",
+                watch.ElapsedMilliseconds);
+        }
+
+        var app = GetString(root, "app");
+        var summaries = _vm.ReadAppSummaries(app);
+        watch.Stop();
+        if (!string.IsNullOrWhiteSpace(app) && summaries.Count == 0)
+        {
+            return FailOutcome(
+                "read_app_summary",
+                DescribeToolTitle("read_app_summary"),
+                $"没有找到应用「{app.Trim()}」。可用：{string.Join(" / ", AgentAppSummaryCatalog.Keys)}。",
+                watch.ElapsedMilliseconds);
+        }
+
+        var safe = AgentAppSummaryCatalog.FilterPiiFree(summaries);
+        var openCount = safe.Count(s => s.IsOpen);
+        return SuccessOutcome(
+            "read_app_summary",
+            DescribeToolTitle("read_app_summary"),
+            $"{safe.Count} 个应用 · {openCount} 个已打开",
+            AgentAppSummaryCatalog.FormatForModelSafe(summaries),
             "neutral",
             watch.ElapsedMilliseconds);
     }

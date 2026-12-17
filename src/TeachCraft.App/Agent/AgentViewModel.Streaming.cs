@@ -121,7 +121,7 @@ public sealed partial class AgentViewModel
         }).ConfigureAwait(false);
 
         var conversation = BuildModelMessages(baseSession, text).ToList();
-        var tools = _toolExecutor.BuildToolDefinitions(settings.SendContext);
+        var tools = _toolExecutor.BuildToolDefinitions(settings.SendContext, hub.ShareAppSummaries);
         var collectedActions = new List<AgentActionChip>();
         var collectedPending = new List<AgentPendingToolAction>();
         var overallWatch = Stopwatch.StartNew();

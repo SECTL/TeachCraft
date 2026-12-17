@@ -677,4 +677,307 @@ public sealed class AgentStreamingToolsArchiveTests
         Assert.Contains("旧内容", vm.Workflows[0].PreviewLines[0].Display);
         Assert.False(vm.CanUndoLastToolAction);
     }
+
+    // ----------------------------- read_app_summary（1.55.0） -----------------------------
+
+    private static AgentViewModel CreateWithShareAppSummaries(
+        IAgentModelClient client,
+        bool shareAppSummaries,
+        Func<string, AgentAppSummary?>? readAppSummary = null)
+    {
+        var profile = AgentProviderProfile.Create(
+            "DeepSeek", "deepseek", "https://ds.invalid/v1",
+            ["deepseek-chat"], "deepseek-chat", "", now: Now);
+        var hub = AgentModelHubConfig.CreateDefault(Now) with
+        {
+            Enabled = true,
+            SendContext = true,
+            ShareAppSummaries = shareAppSummaries,
+            ActiveProfileId = profile.Id,
+            Profiles = [profile],
+        };
+        var secrets = new InMemoryAgentProfileSecretStore();
+        secrets.Save(profile.Id, "sk-synthetic-summary-001");
+
+        return new AgentViewModel(
+            new InMemoryAgentWorkspaceStore(),
+            () => Now,
+            openApp: null,
+            new InMemoryAgentModelSettingsStore(hub.ToLegacySettings()),
+            new InMemoryAgentSecretStore("sk-synthetic-summary-001"),
+            client,
+            new InMemoryAgentModelHubStore(hub),
+            secrets,
+            readAppSummary: readAppSummary);
+    }
+
+    private static AgentAppSummary HomeworkSummary(int studentCount) => new(
+        "homework",
+        AgentAppSummaryCatalog.AppNameOf("homework"),
+        true,
+        new Dictionary<string, object?>
+        {
+            ["hasBatch"] = true,
+            ["studentCount"] = studentCount,
+            ["pendingPages"] = 2,
+            ["unmatchedStudents"] = 0,
+            ["incompleteStudents"] = 1,
+            ["missingPages"] = 1,
+        });
+
+    [Fact]
+    public async Task ShareAppSummariesFalse_OmitsTool_AndBlocksForcedCall()
+    {
+        var client = new ScriptedStreamingClient();
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok(
+            null,
+            [new AgentToolCall("call_summary", "read_app_summary", "{}")])));
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok("已收到受限答复。")));
+
+        var vm = CreateWithShareAppSummaries(client, shareAppSummaries: false, readAppSummary: key =>
+            key == "homework" ? HomeworkSummary(40) : null);
+
+        vm.Input = "请帮我分析一下这个班的情况";
+        await vm.SendAsync();
+
+        Assert.Equal(2, client.Requests.Count);
+        var offeredTools = client.Requests[0].Tools!.Select(t => t.Name).ToList();
+        Assert.DoesNotContain("read_app_summary", offeredTools);
+        Assert.Contains("get_workspace_overview", offeredTools);
+
+        var toolReply = client.Requests[1].Messages.Single(m => m.Role == "tool" && m.ToolCallId == "call_summary").Content;
+        Assert.Contains("\"success\":false", toolReply);
+        Assert.Contains("未开启", toolReply);
+        Assert.DoesNotContain("studentCount", toolReply);
+    }
+
+    [Fact]
+    public async Task ShareAppSummariesFalse_DirectExecuteIsRejectedWithGateMessage()
+    {
+        var vm = CreateWithShareAppSummaries(new ScriptedStreamingClient(), shareAppSummaries: false);
+        var executor = new AgentToolExecutor(vm);
+
+        var outcome = await executor.ExecuteAsync(
+            new AgentToolCall("call_direct", "read_app_summary", "{}"),
+            action =>
+            {
+                action();
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Contains("未开启", outcome.Summary);
+        Assert.Contains("\"success\":false", outcome.ResultJson);
+        Assert.Null(outcome.PendingAction);
+    }
+
+    [Fact]
+    public async Task ShareAppSummariesTrue_OffersTool_ReturnsCountsJson_NoPendingAction_NoUndo()
+    {
+        var client = new ScriptedStreamingClient();
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok(
+            null,
+            [new AgentToolCall("call_summary", "read_app_summary", """{"app":"homework"}""")])));
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok("辑册还有 1 人缺 1 页。")));
+
+        var vm = CreateWithShareAppSummaries(client, shareAppSummaries: true, readAppSummary: key =>
+            key == "homework" ? HomeworkSummary(40) : null);
+
+        vm.Input = "请帮我看看这个班还缺哪些页";
+        await vm.SendAsync();
+
+        Assert.Equal(2, client.Requests.Count);
+        var offeredTools = client.Requests[0].Tools!.Select(t => t.Name).ToList();
+        Assert.Contains("read_app_summary", offeredTools);
+
+        var toolReply = client.Requests[1].Messages.Single(m => m.Role == "tool" && m.ToolCallId == "call_summary").Content;
+        Assert.Contains("\"appKey\":\"homework\"", toolReply);
+        Assert.Contains("\"studentCount\":40", toolReply);
+        Assert.Contains("\"missingPages\":1", toolReply);
+        Assert.DoesNotContain("苏晚晴", toolReply);
+        Assert.DoesNotContain("陈屿", toolReply);
+
+        var turn = vm.Turns[^1];
+        Assert.Empty(turn.PendingActions);
+        Assert.False(vm.CanUndoLastToolAction);
+        Assert.Equal(0, vm.MemoryCount);
+        Assert.Equal(0, vm.OpenTaskCount);
+    }
+
+    [Fact]
+    public async Task ShareAppSummariesTrue_AllApps_ReportsNotOpenForClosedOnes_AndNeverCallsOpenApp()
+    {
+        var opened = new List<string>();
+        var client = new ScriptedStreamingClient();
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok(
+            null,
+            [new AgentToolCall("call_all", "read_app_summary", "{}")])));
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok("已读取。")));
+
+        var profile = AgentProviderProfile.Create(
+            "DeepSeek", "deepseek", "https://ds.invalid/v1",
+            ["deepseek-chat"], "deepseek-chat", "", now: Now);
+        var hub = AgentModelHubConfig.CreateDefault(Now) with
+        {
+            Enabled = true,
+            SendContext = true,
+            ShareAppSummaries = true,
+            ActiveProfileId = profile.Id,
+            Profiles = [profile],
+        };
+        var secrets = new InMemoryAgentProfileSecretStore();
+        secrets.Save(profile.Id, "sk-synthetic-summary-002");
+
+        var vm = new AgentViewModel(
+            new InMemoryAgentWorkspaceStore(),
+            () => Now,
+            openApp: key =>
+            {
+                opened.Add(key);
+                return null;
+            },
+            new InMemoryAgentModelSettingsStore(hub.ToLegacySettings()),
+            new InMemoryAgentSecretStore("sk-synthetic-summary-002"),
+            client,
+            new InMemoryAgentModelHubStore(hub),
+            secrets,
+            readAppSummary: key => key == "seatgrid"
+                ? new AgentAppSummary("seatgrid", AgentAppSummaryCatalog.AppNameOf("seatgrid"), true,
+                    new Dictionary<string, object?> { ["studentCount"] = 12, ["view"] = "teacher" })
+                : null);
+
+        vm.Input = "请帮我汇总当前的工作情况";
+        await vm.SendAsync();
+
+        Assert.Empty(opened);
+        var toolReply = client.Requests[1].Messages.Single(m => m.Role == "tool" && m.ToolCallId == "call_all").Content;
+        Assert.Contains("\"count\":9", toolReply);
+        Assert.Contains("\"appKey\":\"seatgrid\"", toolReply);
+        Assert.Contains("\"studentCount\":12", toolReply);
+        Assert.Contains("\"isOpen\":false", toolReply);
+    }
+
+    [Fact]
+    public async Task ShareAppSummariesTrue_WithSendContextFalse_OffersOnlyAppSummaryTool()
+    {
+        var client = new ScriptedStreamingClient();
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok(
+            null,
+            [new AgentToolCall("call_summary", "read_app_summary", "{}")])));
+        client.Enqueue((_, _, _) => Task.FromResult(AgentChatResult.Ok("已读取。")));
+
+        var profile = AgentProviderProfile.Create(
+            "DeepSeek", "deepseek", "https://ds.invalid/v1",
+            ["deepseek-chat"], "deepseek-chat", "", now: Now);
+        var hub = AgentModelHubConfig.CreateDefault(Now) with
+        {
+            Enabled = true,
+            SendContext = false,
+            ShareAppSummaries = true,
+            ActiveProfileId = profile.Id,
+            Profiles = [profile],
+        };
+        var secrets = new InMemoryAgentProfileSecretStore();
+        secrets.Save(profile.Id, "sk-synthetic-summary-003");
+
+        var vm = new AgentViewModel(
+            new InMemoryAgentWorkspaceStore(),
+            () => Now,
+            openApp: null,
+            new InMemoryAgentModelSettingsStore(hub.ToLegacySettings()),
+            new InMemoryAgentSecretStore("sk-synthetic-summary-003"),
+            client,
+            new InMemoryAgentModelHubStore(hub),
+            secrets,
+            readAppSummary: key => key == "papercraft"
+                ? new AgentAppSummary("papercraft", AgentAppSummaryCatalog.AppNameOf("papercraft"), true,
+                    new Dictionary<string, object?> { ["questionCount"] = 5 })
+                : null);
+
+        vm.Input = "请帮我分析一下当前的安排";
+        await vm.SendAsync();
+
+        var offeredTools = client.Requests[0].Tools!.Select(t => t.Name).ToList();
+        Assert.Contains("read_app_summary", offeredTools);
+        Assert.DoesNotContain("list_memories", offeredTools);
+        Assert.DoesNotContain("list_tasks", offeredTools);
+
+        var toolReply = client.Requests[1].Messages.Single(m => m.Role == "tool" && m.ToolCallId == "call_summary").Content;
+        Assert.Contains("\"questionCount\":5", toolReply);
+    }
+
+    [Fact]
+    public async Task ShareAppSummariesTrue_UnknownAppKey_ReturnsFailureReceiptWithAvailableKeys()
+    {
+        var vm = CreateWithShareAppSummaries(new ScriptedStreamingClient(), shareAppSummaries: true);
+        var executor = new AgentToolExecutor(vm);
+
+        var outcome = await executor.ExecuteAsync(
+            new AgentToolCall("call_bad", "read_app_summary", """{"app":"not-an-app"}"""),
+            action =>
+            {
+                action();
+                return Task.CompletedTask;
+            },
+            CancellationToken.None);
+
+        Assert.False(outcome.Success);
+        Assert.Contains("没有找到应用", outcome.Summary);
+        Assert.Contains("gradeweave", outcome.Summary);
+        Assert.Null(outcome.PendingAction);
+    }
+
+    [Fact]
+    public async Task LocalAppSummaryCommand_StaysOfflineEvenWhenModelIsActive()
+    {
+        var client = new ScriptedStreamingClient();
+        var vm = CreateWithShareAppSummaries(client, shareAppSummaries: true, readAppSummary: key =>
+            key == "gradeweave"
+                ? new AgentAppSummary("gradeweave", AgentAppSummaryCatalog.AppNameOf("gradeweave"), true,
+                    new Dictionary<string, object?> { ["hasProject"] = true, ["conflictTotal"] = 4 })
+                : null);
+
+        vm.Input = "/概况 织序";
+        await vm.SendAsync();
+
+        Assert.Empty(client.Requests);
+        Assert.Contains("conflictTotal=4", vm.Turns[^1].Text);
+        Assert.Contains("织序", vm.Turns[^1].Text);
+
+        vm.Input = "概况";
+        await vm.SendAsync();
+        Assert.Empty(client.Requests);
+        Assert.Contains("未打开", vm.Turns[^1].Text);
+        Assert.Contains("各应用当前状态", vm.Turns[^1].Text);
+
+        vm.Input = "/概况 不存在的应用";
+        await vm.SendAsync();
+        Assert.Empty(client.Requests);
+        Assert.Contains("没有找到应用", vm.Turns[^1].Text);
+        Assert.Contains("归位", vm.Turns[^1].Text);
+    }
+
+    [Fact]
+    public async Task LocalAppSummaryCommand_WithModelOff_StillWorksLocally()
+    {
+        var client = new ScriptedStreamingClient();
+        var vm = new AgentViewModel(
+            new InMemoryAgentWorkspaceStore(),
+            () => Now,
+            openApp: null,
+            modelClient: client,
+            readAppSummary: key => key == "papercraft"
+                ? new AgentAppSummary("papercraft", AgentAppSummaryCatalog.AppNameOf("papercraft"), true,
+                    new Dictionary<string, object?> { ["questionCount"] = 7, ["previewPageCount"] = 3 })
+                : null);
+
+        Assert.False(vm.IsModelActive);
+        vm.Input = "成卷现在怎么样";
+        await vm.SendAsync();
+
+        Assert.Empty(client.Requests);
+        Assert.Contains("questionCount=7", vm.Turns[^1].Text);
+        Assert.Contains("previewPageCount=3", vm.Turns[^1].Text);
+    }
 }

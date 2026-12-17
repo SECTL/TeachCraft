@@ -13,6 +13,7 @@ public enum AgentCommandKind
     TaskList,
     TaskCompleted,
     Summary,
+    AppSummary,
     SessionCleared,
     OpenApp,
     WorkflowList,
@@ -105,6 +106,7 @@ public static class AgentCommandEngine
         ("/任务 [标题]", "不带标题时列出任务，带标题时新建任务"),
         ("/完成 关键词", "把命中的第一条任务标记为完成"),
         ("/总结", "生成本会话的本地摘要"),
+        ("/概况 [应用名]", "查看各应用当前状态的计数摘要（只在本机计算，不含姓名 / 成绩）"),
         ("/打开 应用名", "打开本机应用（分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式 / 名单库）"),
         ("/清空", "清空当前会话的对话记录，记忆与任务保留"),
         ("/流程 列表", "列出已保存的流程"),
@@ -189,6 +191,16 @@ public static class AgentCommandEngine
         if (text is "总结" or "总结一下" or "汇总")
             return new AgentIntent(AgentCommandKind.Summary);
 
+        // 「概况」永远在本机计算：只给各应用的计数与布尔状态，不发给模型。
+        if (text is "概况" or "应用概况" or "各应用状态" or "应用状态")
+            return new AgentIntent(AgentCommandKind.AppSummary);
+
+        if (TryStripPrefix(text, out var summaryFilter, "应用概况", "各应用状态", "概况"))
+            return BuildAppSummary(summaryFilter);
+
+        if (TryMatchAppStatusQuestion(text, out var appKey))
+            return new AgentIntent(AgentCommandKind.AppSummary, AgentAppSummaryCatalog.AppNameOf(appKey), AppKey: appKey);
+
         if (text is "帮助" or "怎么用" or "能做什么")
             return new AgentIntent(AgentCommandKind.Help);
 
@@ -206,6 +218,7 @@ public static class AgentCommandEngine
             : new AgentIntent(AgentCommandKind.TaskAdded, tail),
         "完成" or "完成任务" => new AgentIntent(AgentCommandKind.TaskCompleted, tail),
         "总结" or "summary" => new AgentIntent(AgentCommandKind.Summary),
+        "概况" or "overview" or "appsummary" => BuildAppSummary(tail),
         "清空" or "clear" => new AgentIntent(AgentCommandKind.SessionCleared),
         "打开" or "open" => BuildOpenApp(tail),
         "流程" or "workflow" => ParseWorkflow(tail),
@@ -344,6 +357,41 @@ public static class AgentCommandEngine
             ? new AgentIntent(AgentCommandKind.OpenApp, text)
             : new AgentIntent(AgentCommandKind.OpenApp, target.Name, AppKey: target.Key);
     }
+
+    /// <summary>/概况 [应用名]：带应用名时解析为应用 key（认不出保留原文，由调用方列出可用应用名）。</summary>
+    private static AgentIntent BuildAppSummary(string text)
+    {
+        var raw = (text ?? string.Empty).Trim();
+        if (raw.Length == 0) return new AgentIntent(AgentCommandKind.AppSummary);
+
+        var target = AgentAppCatalog.Match(raw)
+            ?? AgentAppCatalog.All.FirstOrDefault(a => string.Equals(a.Key, raw, StringComparison.OrdinalIgnoreCase));
+        return target is null
+            ? new AgentIntent(AgentCommandKind.AppSummary, raw)
+            : new AgentIntent(AgentCommandKind.AppSummary, target.Name, AppKey: target.Key);
+    }
+
+    /// <summary>自然语言问某个应用的状态：「织序现在怎么样」「归位状态」「织序怎么样了」。</summary>
+    private static bool TryMatchAppStatusQuestion(string text, out string appKey)
+    {
+        appKey = string.Empty;
+        foreach (var suffix in AppStatusSuffixes)
+        {
+            if (!text.EndsWith(suffix, StringComparison.Ordinal)) continue;
+            var prefix = text[..^suffix.Length].Trim();
+            var target = AgentAppCatalog.Match(prefix);
+            if (target is null) continue;
+            appKey = target.Key;
+            return true;
+        }
+
+        return false;
+    }
+
+    private static readonly string[] AppStatusSuffixes =
+    [
+        "现在怎么样", "现在什么情况", "现在什么状态", "状态怎么样", "怎么样了", "怎么样", "状态",
+    ];
 
     private static AgentIntent BuildMemoryAdded(string text)
     {

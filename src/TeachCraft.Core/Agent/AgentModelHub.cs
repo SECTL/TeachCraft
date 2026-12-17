@@ -40,22 +40,26 @@ public static class AgentReasoningEfforts
     public static IReadOnlyList<AgentReasoningEffortOption> All { get; } =
     [
         new("", "默认"),
-        new("minimal", "极简"),
         new("low", "低"),
         new("medium", "中"),
         new("high", "高"),
+        new("xhigh", "超高"),
+        new("max", "极限"),
     ];
 
     public static string Format(string? key)
     {
-        var clean = (key ?? string.Empty).Trim().ToLowerInvariant();
-        return All.FirstOrDefault(o => string.Equals(o.Key, clean, StringComparison.Ordinal))?.Label
-            ?? (clean.Length == 0 ? "默认" : clean);
+        var clean = NormalizeKey(key);
+        if (clean.Length == 0)
+            return string.IsNullOrWhiteSpace(key) ? "默认" : (key ?? string.Empty).Trim().ToLowerInvariant();
+        return All.FirstOrDefault(o => string.Equals(o.Key, clean, StringComparison.Ordinal))?.Label ?? clean;
     }
 
     public static string NormalizeKey(string? key)
     {
         var clean = (key ?? string.Empty).Trim().ToLowerInvariant();
+        // 旧档位 minimal 已下线：老 model-hub.json 里存的值按最低一档「低」读入，不静默退回默认。
+        if (clean == "minimal") return "low";
         return All.Any(o => string.Equals(o.Key, clean, StringComparison.Ordinal)) ? clean : string.Empty;
     }
 }
@@ -259,7 +263,8 @@ public sealed record AgentModelHubConfig(
     int SubagentConcurrencyLimit,
     int ContextTurnLimit,
     double? Temperature,
-    string SystemPromptAppendix)
+    string SystemPromptAppendix,
+    bool ShareAppSummaries = false)
 {
     public const int CurrentSchemaVersion = 1;
     public const int DefaultSubagentConcurrency = 3;
@@ -288,7 +293,8 @@ public sealed record AgentModelHubConfig(
             SubagentConcurrencyLimit: DefaultSubagentConcurrency,
             ContextTurnLimit: DefaultContextTurnLimit,
             Temperature: null,
-            SystemPromptAppendix: string.Empty);
+            SystemPromptAppendix: string.Empty,
+            ShareAppSummaries: false);
     }
 
     public AgentProviderProfile? ActiveProfile =>
@@ -367,7 +373,8 @@ public sealed record AgentModelHubConfig(
             DefaultSubagentConcurrency,
             DefaultContextTurnLimit,
             Temperature: null,
-            SystemPromptAppendix: string.Empty).Normalized();
+            SystemPromptAppendix: string.Empty,
+            ShareAppSummaries: false).Normalized();
     }
 
     private static string DetectPresetKey(string baseUrl)

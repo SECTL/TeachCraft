@@ -189,6 +189,14 @@ public partial class MainWindow : Window
 
     private MainViewModel ViewModel => (MainViewModel)DataContext!;
 
+    /// <summary>知微 Agent 只读摘要：只返回学生数、学科数与考试场次，不含姓名与成绩。</summary>
+    public IReadOnlyDictionary<string, object?> ReadAgentCounts() => new Dictionary<string, object?>
+    {
+        ["studentCount"] = ViewModel.StudentCount,
+        ["subjectCount"] = ViewModel.SubjectCount,
+        ["examSessionCount"] = ViewModel.ExamSessionCount,
+    };
+
     private async void OnPickFile(object? sender, RoutedEventArgs e)
     {
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions

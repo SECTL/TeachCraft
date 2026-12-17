@@ -1,6 +1,6 @@
 # 20 · 主界面 Agent（本机工作台）
 
-> 状态：**1.54.0 已持续加固**（1.52.0 首版，1.53.0 增设流程执行器与模型中心，1.54.0 增设本机名单库入口与安全/确认/无障碍/事务一致性加固）。应用 key 不新增——它是工具箱外壳自己的工作台，不是第 9 件常备应用。
+> 状态：**1.55.0 已持续加固**（1.52.0 首版，1.53.0 增设流程执行器与模型中心，1.54.0 增设本机名单库入口与安全/确认/无障碍/事务一致性加固，1.55.0 增设跨应用只读摘要）。应用 key 不新增——它是工具箱外壳自己的工作台，不是第 9 件常备应用。
 
 1.54.0 起应用目录多一项「本机班级名单库」（key `rosters`）：`/打开 名单库` 只经宿主 `OpenAppByKey` 打开名单库窗口，
 **不读任何学生内容**——名单不进会话、不进记忆、不发给模型。名单库本身见 `22-本机名单库.md`。
@@ -54,11 +54,12 @@
 4. **任务清单**：新增、勾选完成 / 恢复、删除；顶部显示未完成数。
 5. **本地命令**（`AgentCommandEngine`，纯函数）：
    `/记住 内容 #标签`、`/记忆 [关键词]`、`/忘掉 关键词`、`/任务 [标题]`、`/完成 关键词`、
-   `/总结`、`/打开 应用名`、`/清空`、`/帮助`；同时接受「记住 ……」「新建任务 ……」「打开归位」等自然说法。
-6. **打开应用**：经宿主回调接到既有单实例入口（分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式），不启动外部 exe。
-7. **总结**：只统计已有数据（轮数、最近话题、常驻记忆、未完成任务），不推断、不臆造。
-8. **复制对话**：把当前会话按 `[HH:mm] 角色：正文` 写入剪贴板。
-9. **界面状态**：窗口打开即聚焦输入框；点快捷命令后光标落在输入框末尾；会话改名为标题行内的就地输入（Enter 保存、Esc 取消）；记忆表单在内容为空被拒时保持展开并保留已输入内容。
+   `/总结`、`/概况 [应用名]`、`/打开 应用名`、`/清空`、`/帮助`；流程六条 `/流程 列表 | 新建 | 预览 | 运行 | 撤销 | 删除`；同时接受「记住 ……」「新建任务 ……」「打开归位」「织序现在怎么样」等自然说法。
+6. **打开应用**：经宿主回调接到既有单实例入口（分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式 / 名单库），不启动外部 exe。
+7. **只读应用摘要（1.55.0）**：`/概况 [应用名]` 或自然语言「概况」「各应用状态」「织序现在怎么样」在本机给出 9 个应用的计数与布尔状态；模型侧只读工具 `read_app_summary` 受「允许模型读取各应用只读摘要」开关（默认关闭）门禁。见第十节。
+8. **总结**：只统计已有数据（轮数、最近话题、常驻记忆、未完成任务），不推断、不臆造。
+9. **复制对话**：把当前会话按 `[HH:mm] 角色：正文` 写入剪贴板。
+10. **界面状态**：窗口打开即聚焦输入框；点快捷命令后光标落在输入框末尾；会话改名为标题行内的就地输入（Enter 保存、Esc 取消）；记忆表单在内容为空被拒时保持展开并保留已输入内容。
 
 ## 四、不变量
 
@@ -108,7 +109,7 @@
 
 ## 八、相关
 
-- 入口样式沿用系统坞的 `Button.wb-tile`；会话行改为自绘 `Button.session-hit`，避免 Fluent `ListBoxItem` 选中态盖掉自定义底色。
+- 入口样式沿用系统坞的 `Button.wb-tile`；会话行改为自绘 `Button.session-select`，避免 Fluent `ListBoxItem` 选中态盖掉自定义底色。
 - 「Agent 模型连接」就是第五处联网：默认关闭、由用户显式开启，不复用辑册的 AI 批改通道。
 
 ## 九、流程执行器（1.53.0）
@@ -149,7 +150,7 @@
 ### 5. 界面
 
 - 主窗口右栏（工作区面板）新增「流程」：列表（点一行展开运行预览）、每行「运行」（未通过校验禁用、含不可逆步骤弹确认）、运行状态行、「撤销上次运行」（只在有可撤销的运行时出现）；「管理流程」打开设置页的流程页。
-- 设置页新增「流程」页（分段切换）：左侧是已保存的流程与「新建流程」，右侧是编辑器（名称、说明、步骤的启用 / 参数 / 上移 / 下移 / 删除、添加步骤）与运行预览；「保存流程」把 `OpenApp` 挪到最后；「运行这个流程」只在草稿已保存且没有未保存改动时可用。
+- 设置页新增「流程」页（分段切换）：左侧是已保存的流程与「新建流程」，右侧是编辑器（名称、说明、步骤的启用 / 参数 / 上移 / 下移 / 删除、添加步骤）与运行预览；「保存流程」把 `OpenApp` 挪到最后；「运行这个流程」只在草稿已保存且没有未保存改动时可用。编辑器打开与关闭对称动画：`PlayWorkflowEditorReveal()` = `AgentEntranceMotion.RunDirectionalReveal(WorkflowEditorGrid, 1, …)`；「取消编辑」「删除流程」及删除当前编辑项走 `PlayWorkflowEditorDismiss()` = `AgentEntranceMotion.RunDirectionalDismiss(WorkflowEditorGrid, 1, …)`（先 `WorkflowEditorGrid.IsVisible = true` 占住本地值、隐藏占位提示，淡出完成后 `ClearValue(IsVisibleProperty)` 让 `IsWorkflowEditorOpen` 绑定接管）；`ReduceMotion` 直接落位。
 
 ### 6. 验证
 
@@ -163,8 +164,8 @@
 ### 1. CC Switch 多供应商与单模型规格（`TeachCraft.Core.Agent` / `TeachCraft.App.Agent`）
 
 - `AgentModelHubConfig`（`model-hub.json`，按供应商 Id 分开存储加密 API Key）与 `AgentSettingsDraft` 支持多供应商预设（DeepSeek / OpenAI / 通义千问 / 智谱 / Moonshot / Ollama / 自定义）、模型列表管理（主模型 / 子代理模型 / 备注）、子代理并发上限（1–12）、上下文消息预算（2–30）、自定义温度与附加系统提示词。
-- `AgentConfiguredModel` 新增每模型独立 `ReasoningEffort`（`""` 默认 / `minimal` / `low` / `medium` / `high`）、`ContextLengthTokens`（`null` 默认 / `64k` / `128k` / `256k` / `512k` / `1M` / `2M`）与可选 `MaxOutputTokens`；通过 `AgentModelHubStore` 序列化到 `model-hub.json`（旧版不含新字段的文件向后兼容），请求时仅当非空才在 `/chat/completions` JSON 顶层附带 `"reasoning_effort"` / `"max_tokens"`。
-- 会话内 `ModelSwitcherButton` 弹出卡片采用无框透明宿主 + 双卡片结构（左卡切换模型与供应商，鼠标悬停模型行或键盘聚焦时右侧弹出规格浮窗，可即时点击调整该模型的思考程度与上下文长度并写回本机）。
+- `AgentConfiguredModel` 新增每模型独立 `ReasoningEffort`（`""` 默认 / `low` 低 / `medium` 中 / `high` 高 / `xhigh` 超高 / `max` 极限；1.55.0 起取代旧 `minimal` 极简，旧 `model-hub.json` 里的 `minimal` 读入时映射为 `low`）、`ContextLengthTokens`（`null` 默认 / `64k` / `128k` / `256k` / `512k` / `1M` / `2M`）与可选 `MaxOutputTokens`；通过 `AgentModelHubStore` 序列化到 `model-hub.json`（旧版不含新字段的文件向后兼容），请求时仅当非空才在 `/chat/completions` JSON 顶层附带 `"reasoning_effort"` / `"max_tokens"`。
+- 会话内 `ModelSwitcherButton` 弹出卡片采用无框透明宿主 + 双卡片结构（左卡切换模型与供应商，鼠标悬停模型行或键盘聚焦时右侧显示规格卡，可即时点击调整该模型的思考程度与上下文长度并写回本机）。浮窗根网格三列宽度固定（`306,8,248`）：右侧规格卡**常驻占位**，显隐只切 `Opacity` / `IsHitTestVisible`（`ShowHoverSpecCard` / `HideHoverSpecCard` / `ResetHoverSpecCard`），**不得**用 `IsVisible` 或逐帧改根网格 `Height` 做伸缩——否则悬停在模型行之间移动时整个浮窗会上下「一抽一抽」；规格卡内容经 `SyncHoverSpecContent()` 跟随最近悬停的模型，`HoveredQuickModel` 置空时保留上次内容不塌缩；浮窗打开时先用主模型（或首个模型）填好规格卡，初始尺寸即稳定。`AgentMotionTests.ModelFlyout_HoverSpecCard_NeverResizesFlyout_OnlyTogglesOpacityAndHitTest` 守门。
 
 ### 2. 实时 Markdown 流式输出与交互式工作过程回看
 
@@ -173,3 +174,64 @@
 - 回复结束后工作过程抽屉保持交互可用，支持整栏展开/收起、「全部展开 / 全部收起」一键切换，以及点击任意单个步骤独立展开或收起。
 - 输入区底部的 `ComposerModeHintText` 移至输入卡外下方居中，保持输入卡底部快捷命令胶囊与模型状态胶囊对称整洁。
 - 回归测试补充于 `AgentModelClientTests`、`AgentModelHubTests` 与 `AgentStreamingToolsArchiveTests`。
+
+---
+
+## 十、只读应用摘要（1.55.0）
+
+> 让 Agent 能在本机回答「织序这版还有几个冲突」「辑册这个班还缺几页」，但只给**计数与布尔状态**，绝不含任何学生 / 教师姓名、学号、成绩、文件路径。
+
+### 1. 契约（`src/TeachCraft.Core/Agent/AgentAppSummary.cs`）
+
+- `AgentAppSummary(AppKey, AppName, IsOpen, Counts, Note)`；`Counts` 只允许 `int` / `long` / `bool` 与白名单字符串键（`view` / `selectedClass` / `templateId`，来自固定枚举或目录）。
+- `AgentAppSummaryCatalog`：`Keys`（与 `AgentAppCatalog` 同 9 个 key）、`AppNameOf`、`FormatForCommand`（本地命令用中文多行）、`FormatForModel` / `FormatForModelSafe`（模型回执 JSON，超 `AgentContextBudget.DefaultMaxToolOutputCharsForModel` 截断后仍是合法 JSON）、`IsPiiFree`（白名单校验，源码闸门与运行时防御共用）、`FilterPiiFree`、`NotOpen`。
+- 各应用 `Counts` 键：`seatgrid`（studentCount/assignedCount/seatCount/groups/rows/columns/isExam/view/projecting）、`classblock`（hasMaster/classCount/selectedClass）、`gradeweave`（hasProject/classCount/conflictTotal/teacherClash/classClash/teacherUnavailable/layeredClash/missingTeacher/periodMismatch/unplaced）、`homework`（hasBatch/studentCount/pendingPages/unmatchedStudents/incompleteStudents/missingPages）、`formledger`（hasRoster/studentCount/hasSheet/rowCount/columnCount/pageCount/templateId）、`meetroster`（classCount/athleteCount/entryCount/scheduleDayCount/scheduleSlotCount；`scheduleDayCount` 排除合成的「全部」项）、`papercraft`（questionCount/previewPageCount）、`gradestrip`（studentCount/subjectCount/examSessionCount）、`rosters`（rosterCount，不列名单名称）。
+
+### 2. 采集与接线
+
+- `AgentAppSummaryReader`（`src/TeachCraft.App/Agent/AgentAppSummaryReader.cs`）只问宿主回调 `Func<string, AgentAppSummary?>`，未注入回调时 9 个应用全部 `IsOpen=false`；回调抛异常也只回落未打开，不把异常文本塞进摘要。
+- 宿主回调 `MainWindow.ReadAppSummaryForAgent(key)` 只读已打开窗口的 `Active*Window`（新增 6 个 internal getter：MeetRoster / Homework / PaperCraft / FormLedger / GradeStrip / RosterLibrary），**不调用任何 `Ensure*WindowOpen`、不读归档 / 快照文件**。归位 / 时序 / 织序复用 `ReadRemoteSummary()`；其余 6 个窗口各加 `ReadAgentCounts()`。
+- `AgentViewModel` 构造函数末尾新增可选参数 `readAppSummary`（带默认值，不破坏位置参数调用）；`ReadAppSummaries(appKey)` 走注入回调。
+
+### 3. 命令与工具门禁
+
+- `/概况 [应用名]`（`AgentCommandKind.AppSummary`）与自然语言「概况」「应用概况」「各应用状态」「织序现在怎么样」永远本机执行，模型开着也零请求。
+- `read_app_summary` 只读工具：仅当 `AgentModelHubConfig.ShareAppSummaries == true` 时进入工具目录（`BuildToolDefinitions(sendContext, shareAppSummaries)`），运行时 `AgentToolExecutor.ExecuteReadAppSummary` 再读 `_vm.ModelHub.ShareAppSummaries` 二次门禁；成功回执是计数 JSON、**不**产生 `AgentPendingToolAction`、**不**入撤销栈。
+- `ShareAppSummaries`（默认 `false`）只存在 hub 配置里，不进 legacy `AgentModelSettings`；`model-hub.json` 的 `HubFile.ShareAppSummaries` 可空，旧文件缺字段按 `false` 读入，**不升 `CurrentSchemaVersion`**。
+
+### 4. 设置页与不变量
+
+- `AgentSettingsWindow` 的「连同常驻记忆与未完成任务一起发送」下方新增「允许模型读取各应用只读摘要」复选框（`ShareAppSummariesCheck`），helper 写明「只包含数量与状态…不包含学生姓名、学号、成绩或文件路径」；`DescribeState()` 含 `share-app-summaries=`。
+- 不变量：默认关闭 + 双保险；`/概况` 永不联网；不新增联网入口、不做写操作工具；未打开的应用不开窗、不读盘；`src/TeachCraft.App/Agent/` 的 `.cs` 文件不得出现 `HttpClient` / `WebRequest` / `Socket` / `http(s)://`（`LocalFirstCopyTests.AgentCsFiles_ContainNoNetworkPrimitives_AndNoAbsoluteNetworkClaims`）。
+
+### 5. 验证
+
+- 测试：`AgentAppSummaryTests`（白名单 / PII 防护 / 格式化 / 截断 / Reader / 源码闸门）、`AgentCommandEngineTests`（/概况 与自然语言）、`AgentModelHubTests`（ShareAppSummaries 往返 / 旧 JSON / 草稿）、`AgentStreamingToolsArchiveTests`（默认关闭不下发且运行时拒绝、开启后回执为计数 JSON 无确认卡无撤销、本地命令零请求）、`AgentViewModelTests`（/概况 走 Apply）、`LocalFirstCopyTests`（Agent `.cs` 无网络原语、设置页 helper 文案）。
+- 走查：`--agent-settings-shot <png> --agent-settings-demo` 的 `.state.txt` 含 `share-app-summaries=False`；加 `--agent-settings-share-summaries` 演示开启态。
+
+---
+
+## 十一、获取模型列表（1.55.0 同轮）
+
+> 设置页「02 模型列表」新增「获取模型列表」按钮：按当前草稿选中供应商的接口地址与密钥向 `GET /models` 请求一次可用模型，弹出「选择模型」窗口勾选后写回草稿（交互参考 CC Switch）。
+
+### 1. Core 契约
+
+- `AgentModelListRequest(BaseUrl, ApiKey, Timeout)`、`AgentModelListResult(Success, ModelIds, Error)`（`src/TeachCraft.Core/Agent/AgentModelSettings.cs`）。
+- `IAgentModelClient.ListModelsAsync(request, ct)`：默认实现返回 `当前模型客户端不支持获取模型列表。`，只实现 `CompleteAsync` 的替身客户端无需改动。
+- `OpenAiCompatibleAgentModelClient.ListModelsAsync`：`GET {BaseUrl}/models`（若地址指向 `/chat/completions` 先剥掉再拼 `/models`），带 `Bearer` 密钥、`Accept: application/json`，不发送任何对话内容；同样经 `AgentEndpointPolicy` 校验（只允许 `https://` 或本机回环 `http://`）、走 `SharedHandlers.NoRedirect` 禁重定向、按超时秒数计时、响应体 4 MB 上限、错误映射复用 `MapHttpError`（固定中文，不拼异常原文或密钥）。
+- 解析：标准 `{"data":[{"id":"..."}]}`；也兼容顶层数组、`{"models":[...]}`、条目为字符串或 `name` / `model` 字段；保持顺序去重，最多 2000 个。
+
+### 2. App 层
+
+- `AgentViewModel.FetchDraftModelListAsync(draft, ct)`（`AgentViewModel.ModelHub.cs`）：取草稿选中供应商的接口地址 / 密钥（草稿里填了新密钥优先，其次已保存密钥）与超时（5–30 秒夹取）；不要求「启用模型连接」打开，但地址或密钥缺失 / 地址非法时不发请求并返回固定中文原因。
+- `AgentSettingsDraft.ApplyModelSelection(availableIds, selectedIds)`：接口返回列表里被取消勾选的现有模型移除；勾选但尚未在列表的按接口顺序追加；**不在接口返回列表里的现有模型原样保留**（不因接口没列出就删掉）；已有行保留备注、思考程度与上下文长度。
+- `AgentModelPickerViewModel`（`AgentModelPickerViewModel.cs`）：可用模型、勾选、搜索过滤（ID 包含）、只看已选、全选 / 全不选当前可见、`已选 N / 共 M` 计数、`ReplaceAvailable`（刷新后仍存在的保留勾选，新出现的不勾选）。
+- `AgentModelPickerWindow.axaml(.cs)`：纸墨弹窗 560×620，「选择模型」标题 + 说明「勾选的模型会加入列表，取消勾选会从列表中移除。」、搜索框 + 全选 / 全不选、计数 + 只看已选、可滚动复选列表（等宽字体）、底部「重新获取 / 取消 / 应用」；点「应用」返回选中 ID，取消 / 关闭返回 null；「重新获取」经同一接口地址与密钥再请求一次并 `ReplaceAvailable`。
+- 设置页：`AgentSettingsWindow.axaml`「02 模型列表」标题行在「填入预设推荐」右侧新增「获取模型列表」按钮（`FetchModelsButton`）；`OnFetchModelList` 先请求再 `ShowDialog`，应用后 `ShowFeedback("已应用模型列表：新增 N 个、移除 M 个，共 K 个模型。")`；失败 / 空列表 / 取消都在底部反馈区如实说明。
+- 联网边界：`GET /models` 只在老师显式点击「获取模型列表」或弹窗「重新获取」时发出，属于第五处「Agent 模型连接」的同一用户显式触发；不新增联网入口，不发送任何对话 / 记忆 / 名单内容。
+
+### 3. 走查与验证
+
+- 走查：`--agent-model-picker-shot <png>`（合成 13 个模型、已选 6 个，不联网）；`--agent-model-picker-search`（搜索 `glm`）、`--agent-model-picker-only-selected`（只看已选）。
+- 测试：`AgentModelClientTests.ListModelsAsync_*`（请求形状 / 地址拼接 / 兼容形状 / 错误映射 / 非法配置不发请求）、`AgentModelHubTests.ModelPicker_*`（草稿套用勾选、未列出的保留、行规格保留）、`ModelPickerViewModel_*`（搜索 / 只看已选 / 全选 / 刷新）、`FetchDraftModelListAsync_*`（草稿目标、草稿密钥优先、非法地址 / 缺密钥不发请求）。

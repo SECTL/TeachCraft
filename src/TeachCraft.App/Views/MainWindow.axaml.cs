@@ -1554,6 +1554,12 @@ public partial class MainWindow : Window
     internal SeatGridWindow? ActiveSeatGridWindow => _seatGridWindow is { IsVisible: true } ? _seatGridWindow : null;
     internal ClassBlockWindow? ActiveClassBlockWindow => _classBlockWindow is { IsVisible: true } ? _classBlockWindow : null;
     internal GradeWeave.App.GradeWeaveWindow? ActiveGradeWeaveWindow => _gradeWeaveWindow is { IsVisible: true } ? _gradeWeaveWindow : null;
+    internal MeetRoster.App.MeetRosterWindow? ActiveMeetRosterWindow => _meetRosterWindow is { IsVisible: true } ? _meetRosterWindow : null;
+    internal Homework.App.HomeworkWindow? ActiveHomeworkWindow => _homeworkWindow is { IsVisible: true } ? _homeworkWindow : null;
+    internal PaperCraft.App.PaperCraftWindow? ActivePaperCraftWindow => _paperCraftWindow is { IsVisible: true } ? _paperCraftWindow : null;
+    internal FormLedger.App.FormLedgerWindow? ActiveFormLedgerWindow => _formLedgerWindow is { IsVisible: true } ? _formLedgerWindow : null;
+    internal GradeStrip.App.Views.MainWindow? ActiveGradeStripWindow => _gradeStripWindow is { IsVisible: true } ? _gradeStripWindow : null;
+    internal TeachCraft.Roster.App.RosterLibraryWindow? ActiveRosterLibraryWindow => _rosterLibraryWindow is { IsVisible: true } ? _rosterLibraryWindow : null;
 
     internal SeatGridWindow EnsureSeatGridWindowOpen()
     {
@@ -1881,7 +1887,9 @@ public partial class MainWindow : Window
         }
 
         var created = new TeachCraft.App.Agent.AgentWindow(
-            viewModel ?? new TeachCraft.App.Agent.AgentViewModel(openApp: OpenAppByKey));
+            viewModel ?? new TeachCraft.App.Agent.AgentViewModel(
+                openApp: OpenAppByKey,
+                readAppSummary: ReadAppSummaryForAgent));
         created.Closed += (_, _) =>
         {
             if (ReferenceEquals(_agentWindow, created)) _agentWindow = null;
@@ -1939,6 +1947,105 @@ public partial class MainWindow : Window
         {
             return ErrorText.Describe(ex, "打开应用");
         }
+    }
+
+    /// <summary>
+    /// Agent 的「只读摘要」出口：只读已打开窗口的计数与布尔状态，**不**调用任何 Ensure*WindowOpen、
+    /// 不读归档 / 快照文件；未打开的应用返回 IsOpen=false。异常只回落成未打开，绝不把异常文本塞进摘要。
+    /// 必须在 UI 线程调用（工具执行器与本地命令都已包在 UI 线程上）。
+    /// </summary>
+    private TeachCraft.Core.Agent.AgentAppSummary? ReadAppSummaryForAgent(string key)
+    {
+        try
+        {
+            switch (key)
+            {
+                case "seatgrid":
+                    if (ActiveSeatGridWindow is not { } seatGrid)
+                        return TeachCraft.App.Agent.AgentAppSummaryReader.NotOpen(key);
+                    var s = seatGrid.ReadRemoteSummary();
+                    return new TeachCraft.Core.Agent.AgentAppSummary(
+                        key,
+                        TeachCraft.Core.Agent.AgentAppSummaryCatalog.AppNameOf(key),
+                        true,
+                        new Dictionary<string, object?>
+                        {
+                            ["studentCount"] = s.StudentCount,
+                            ["assignedCount"] = s.AssignedCount,
+                            ["seatCount"] = s.SeatCount,
+                            ["groups"] = s.Groups,
+                            ["rows"] = s.Rows,
+                            ["columns"] = s.Columns,
+                            ["isExam"] = s.IsExam,
+                            ["view"] = s.View,
+                            ["projecting"] = s.Projecting,
+                        });
+                case "classblock":
+                    if (ActiveClassBlockWindow is not { } classBlock)
+                        return TeachCraft.App.Agent.AgentAppSummaryReader.NotOpen(key);
+                    var cb = classBlock.ReadRemoteSummary();
+                    return new TeachCraft.Core.Agent.AgentAppSummary(
+                        key,
+                        TeachCraft.Core.Agent.AgentAppSummaryCatalog.AppNameOf(key),
+                        true,
+                        new Dictionary<string, object?>
+                        {
+                            ["hasMaster"] = cb.HasMaster,
+                            ["classCount"] = cb.Classes.Count,
+                            ["selectedClass"] = cb.SelectedClass,
+                        });
+                case "gradeweave":
+                    if (ActiveGradeWeaveWindow is not { } weave)
+                        return TeachCraft.App.Agent.AgentAppSummaryReader.NotOpen(key);
+                    var gw = weave.ReadRemoteSummary();
+                    return new TeachCraft.Core.Agent.AgentAppSummary(
+                        key,
+                        TeachCraft.Core.Agent.AgentAppSummaryCatalog.AppNameOf(key),
+                        true,
+                        new Dictionary<string, object?>
+                        {
+                            ["hasProject"] = gw.HasProject,
+                            ["classCount"] = gw.Classes.Count,
+                            ["conflictTotal"] = gw.ConflictTotal,
+                            ["teacherClash"] = gw.TeacherClash,
+                            ["classClash"] = gw.ClassClash,
+                            ["teacherUnavailable"] = gw.TeacherUnavailable,
+                            ["layeredClash"] = gw.LayeredClash,
+                            ["missingTeacher"] = gw.MissingTeacher,
+                            ["periodMismatch"] = gw.PeriodMismatch,
+                            ["unplaced"] = gw.Unplaced,
+                        });
+                case "meetroster":
+                    return FromWindow(key, ActiveMeetRosterWindow?.ReadAgentCounts());
+                case "homework":
+                    return FromWindow(key, ActiveHomeworkWindow?.ReadAgentCounts());
+                case "papercraft":
+                    return FromWindow(key, ActivePaperCraftWindow?.ReadAgentCounts());
+                case "formledger":
+                    return FromWindow(key, ActiveFormLedgerWindow?.ReadAgentCounts());
+                case "gradestrip":
+                    return FromWindow(key, ActiveGradeStripWindow?.ReadAgentCounts());
+                case "rosters":
+                    return FromWindow(key, ActiveRosterLibraryWindow?.ReadAgentCounts());
+                default:
+                    return TeachCraft.App.Agent.AgentAppSummaryReader.NotOpen(key);
+            }
+        }
+        catch (Exception)
+        {
+            return TeachCraft.App.Agent.AgentAppSummaryReader.NotOpen(key);
+        }
+
+        static TeachCraft.Core.Agent.AgentAppSummary FromWindow(
+            string appKey,
+            IReadOnlyDictionary<string, object?>? counts) =>
+            counts is null
+                ? TeachCraft.App.Agent.AgentAppSummaryReader.NotOpen(appKey)
+                : new TeachCraft.Core.Agent.AgentAppSummary(
+                    appKey,
+                    TeachCraft.Core.Agent.AgentAppSummaryCatalog.AppNameOf(appKey),
+                    true,
+                    counts);
     }
 
     private void OnAgentClick(object? sender, RoutedEventArgs e)

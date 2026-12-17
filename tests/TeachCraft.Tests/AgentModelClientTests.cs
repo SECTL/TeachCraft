@@ -367,6 +367,73 @@ public sealed class AgentModelClientTests
         Assert.False(effortDoc.RootElement.TryGetProperty("effort", out _));
     }
 
+    [Fact]
+    public async Task ListModelsAsync_GetsModelsEndpointWithBearer_AndParsesDataArray()
+    {
+        var handler = new FakeModelHandler(Json(HttpStatusCode.OK,
+            """{"object":"list","data":[{"id":"cn:deepseek-v4.1-flash","object":"model"},{"id":"cn:glm-5.3-flash"},{"id":"cn:deepseek-v4.1-flash"}]}"""));
+        var client = new OpenAiCompatibleAgentModelClient(handler);
+
+        var result = await client.ListModelsAsync(new AgentModelListRequest(BaseUrl, ApiKey, TimeSpan.FromSeconds(20)));
+
+        Assert.True(result.Success);
+        Assert.Null(result.Error);
+        Assert.Equal(["cn:deepseek-v4.1-flash", "cn:glm-5.3-flash"], result.ModelIds); // 去重且保持顺序
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Get, request.Method);
+        Assert.Equal("https://model.invalid/v1/models", request.Uri);
+        Assert.Equal($"Bearer {ApiKey}", request.Authorization);
+        Assert.Equal("application/json", request.Accept);
+        Assert.Equal(string.Empty, request.Body);
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_StripsChatCompletionsSuffix_AndToleratesAlternativeShapes()
+    {
+        var handler = new FakeModelHandler(
+            Json(HttpStatusCode.OK, """["alpha","beta"]"""),
+            Json(HttpStatusCode.OK, """{"models":[{"name":"gamma"},{"model":"delta"},{"id":"alpha"}]}"""));
+        var client = new OpenAiCompatibleAgentModelClient(handler);
+
+        var arrayShape = await client.ListModelsAsync(new AgentModelListRequest(BaseUrl + "/chat/completions", ApiKey, TimeSpan.FromSeconds(20)));
+        var modelsShape = await client.ListModelsAsync(new AgentModelListRequest(BaseUrl + "/", ApiKey, TimeSpan.FromSeconds(20)));
+
+        Assert.True(arrayShape.Success);
+        Assert.Equal(["alpha", "beta"], arrayShape.ModelIds);
+        Assert.True(modelsShape.Success);
+        Assert.Equal(["gamma", "delta", "alpha"], modelsShape.ModelIds);
+        Assert.Equal("https://model.invalid/v1/models", handler.Requests[0].Uri);
+        Assert.Equal("https://model.invalid/v1/models", handler.Requests[1].Uri);
+    }
+
+    [Fact]
+    public async Task ListModelsAsync_MapsFailuresToFixedChineseMessages_WithoutSendingOnBadConfig()
+    {
+        var badConfigHandler = new FakeModelHandler(Array.Empty<HttpResponseMessage>());
+        var badConfigClient = new OpenAiCompatibleAgentModelClient(badConfigHandler);
+        var missing = await badConfigClient.ListModelsAsync(new AgentModelListRequest(BaseUrl, "", TimeSpan.FromSeconds(20)));
+        Assert.False(missing.Success);
+        Assert.Equal("接口地址或密钥为空。", missing.Error);
+        Assert.Empty(badConfigHandler.Requests);
+
+        var insecure = await badConfigClient.ListModelsAsync(new AgentModelListRequest("http://remote.invalid/v1", ApiKey, TimeSpan.FromSeconds(20)));
+        Assert.False(insecure.Success);
+        Assert.Contains("https://", insecure.Error);
+        Assert.Empty(badConfigHandler.Requests);
+
+        var authHandler = new FakeModelHandler(Json(HttpStatusCode.Unauthorized, "{}"));
+        var auth = await new OpenAiCompatibleAgentModelClient(authHandler)
+            .ListModelsAsync(new AgentModelListRequest(BaseUrl, ApiKey, TimeSpan.FromSeconds(20)));
+        Assert.False(auth.Success);
+        Assert.Equal("接口拒绝了请求，请检查 API Key 是否正确。", auth.Error);
+
+        var garbageHandler = new FakeModelHandler(Json(HttpStatusCode.OK, "not json"));
+        var garbage = await new OpenAiCompatibleAgentModelClient(garbageHandler)
+            .ListModelsAsync(new AgentModelListRequest(BaseUrl, ApiKey, TimeSpan.FromSeconds(20)));
+        Assert.False(garbage.Success);
+        Assert.Equal("模型返回的内容无法识别。", garbage.Error);
+    }
+
     private sealed record RecordedRequest(
         HttpMethod Method,
         string? Uri,

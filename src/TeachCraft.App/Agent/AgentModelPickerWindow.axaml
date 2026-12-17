@@ -1,0 +1,117 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:agent="using:TeachCraft.App.Agent"
+        x:Class="TeachCraft.App.Agent.AgentModelPickerWindow"
+        x:DataType="agent:AgentModelPickerViewModel"
+        Title="选择模型"
+        Icon="avares://TeachCraft/Assets/teachcraft.ico"
+        Width="560" Height="620"
+        MinWidth="420" MinHeight="420"
+        CanResize="True"
+        ShowInTaskbar="False"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+
+    <Window.Styles>
+        <Style Selector="Border.picker-row">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="8,5" />
+        </Style>
+        <Style Selector="Border.picker-row:pointerover">
+            <Setter Property="Background" Value="{StaticResource WashDeepBrush}" />
+        </Style>
+        <Style Selector="Border.picker-row CheckBox">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="TextBlock.picker-id">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+            <Setter Property="TextTrimming" Value="CharacterEllipsis" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" Margin="22,18,22,16" RowSpacing="10">
+
+        <!-- 标题与说明 -->
+        <StackPanel Grid.Row="0" Spacing="3">
+            <TextBlock Text="选择模型" Classes="section-title" FontSize="18" />
+            <TextBlock Text="勾选的模型会加入列表，取消勾选会从列表中移除。" Classes="helper" />
+        </StackPanel>
+
+        <!-- 搜索 + 全选 / 全不选 -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+            <TextBox x:Name="SearchBox" Grid.Column="0" Classes="field"
+                     Text="{Binding SearchText, Mode=TwoWay}"
+                     PlaceholderText="搜索模型…"
+                     AutomationProperties.Name="搜索模型" />
+            <Button Grid.Column="1" Classes="quiet" Content="全选" Click="OnSelectAll"
+                    AutomationProperties.Name="全选当前可见模型" />
+            <Button Grid.Column="2" Classes="quiet" Content="全不选" Click="OnClearSelection"
+                    AutomationProperties.Name="取消勾选当前可见模型" />
+        </Grid>
+
+        <!-- 计数 + 只看已选 -->
+        <Grid Grid.Row="2" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+            <TextBlock x:Name="SelectedSummaryText" Grid.Column="0"
+                       Text="{Binding SelectedSummary}"
+                       FontSize="11" Foreground="{StaticResource MutedBrush}"
+                       VerticalAlignment="Center"
+                       AutomationProperties.Name="已选模型计数" />
+            <CheckBox Grid.Column="1" Content="只看已选"
+                      IsChecked="{Binding OnlySelected, Mode=TwoWay}"
+                      AutomationProperties.Name="只看已选模型" />
+        </Grid>
+
+        <!-- 模型列表 -->
+        <Border Grid.Row="3" Background="{StaticResource CardBrush}"
+                BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                CornerRadius="9" Padding="6">
+            <Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2">
+                    <ItemsControl ItemsSource="{Binding VisibleRows}"
+                                  AutomationProperties.Name="可用模型列表">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="agent:AgentModelPickerRow">
+                                <Border Classes="picker-row">
+                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                              Content="{Binding Id}"
+                                              AutomationProperties.Name="{Binding Id}">
+                                        <CheckBox.ContentTemplate>
+                                            <DataTemplate x:DataType="x:String">
+                                                <TextBlock Classes="picker-id" Text="{Binding}" />
+                                            </DataTemplate>
+                                        </CheckBox.ContentTemplate>
+                                    </CheckBox>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+
+                <TextBlock x:Name="EmptyText" Text="没有匹配的模型。"
+                           Classes="helper" HorizontalAlignment="Center" VerticalAlignment="Center"
+                           IsVisible="{Binding IsEmpty}" />
+            </Grid>
+        </Border>
+
+        <!-- 底部动作 -->
+        <Grid Grid.Row="4" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
+            <Button x:Name="RefreshButton" Grid.Column="0" Classes="ghost" Content="重新获取"
+                    Click="OnRefresh"
+                    ToolTip.Tip="按当前接口地址与密钥重新请求模型列表"
+                    AutomationProperties.Name="重新获取模型列表" />
+            <TextBlock x:Name="RefreshStatusText" Grid.Column="1" FontSize="10.5"
+                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                       TextTrimming="CharacterEllipsis" />
+            <Button Grid.Column="2" Classes="ghost" Content="取消" Click="OnCancel"
+                    AutomationProperties.Name="取消选择模型" />
+            <Button x:Name="ApplyButton" Grid.Column="3" Classes="primary" Content="应用"
+                    Click="OnApply" IsDefault="True"
+                    AutomationProperties.Name="应用所选模型" />
+        </Grid>
+    </Grid>
+</Window>

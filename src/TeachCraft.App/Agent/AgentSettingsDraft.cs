@@ -45,6 +45,7 @@ public sealed partial class AgentSettingsDraft : ObservableObject
 
     [ObservableProperty] private bool _enabled;
     [ObservableProperty] private bool _sendContext;
+    [ObservableProperty] private bool _shareAppSummaries;
     [ObservableProperty] private int _subagentConcurrencyLimit;
     [ObservableProperty] private int _contextTurnLimit;
     [ObservableProperty] private bool _useCustomTemperature;
@@ -108,6 +109,7 @@ public sealed partial class AgentSettingsDraft : ObservableObject
             var normalized = hub.Normalized();
             Enabled = normalized.Enabled;
             SendContext = normalized.SendContext;
+            ShareAppSummaries = normalized.ShareAppSummaries;
             SubagentConcurrencyLimit = normalized.SubagentConcurrencyLimit;
             ContextTurnLimit = normalized.ContextTurnLimit;
             UseCustomTemperature = normalized.Temperature.HasValue;
@@ -320,6 +322,43 @@ public sealed partial class AgentSettingsDraft : ObservableObject
         return AddModels(preset.SuggestedModels);
     }
 
+    /// <summary>
+    /// 把「获取模型列表」弹窗的勾选结果套用到当前档案草稿：
+    /// 在接口返回列表里被取消勾选的现有模型移除；勾选但尚未在列表里的模型按接口顺序追加（保留已有行的备注与规格）；
+    /// 不在接口返回列表里的现有模型原样保留，不因为接口没列出就被删掉。
+    /// </summary>
+    public (int Added, int Removed) ApplyModelSelection(IReadOnlyList<string> availableIds, IReadOnlyList<string> selectedIds)
+    {
+        if (SelectedProfile is null) return (0, 0);
+
+        var available = new HashSet<string>(
+            (availableIds ?? Array.Empty<string>()).Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+        var selected = new HashSet<string>(
+            (selectedIds ?? Array.Empty<string>()).Where(id => !string.IsNullOrWhiteSpace(id)).Select(id => id.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var removed = 0;
+        foreach (var row in SelectedProfile.Models.Where(m => available.Contains(m.Id) && !selected.Contains(m.Id)).ToArray())
+        {
+            RemoveModel(row);
+            removed++;
+        }
+
+        var toAdd = new List<string>();
+        foreach (var raw in selectedIds ?? Array.Empty<string>())
+        {
+            var id = (raw ?? string.Empty).Trim();
+            if (id.Length == 0) continue;
+            if (toAdd.Contains(id, StringComparer.OrdinalIgnoreCase)) continue;
+            if (SelectedProfile.Models.Any(m => string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase))) continue;
+            toAdd.Add(id);
+        }
+
+        var added = AddModels(toAdd);
+        return (added, removed);
+    }
+
     private int AddModels(IEnumerable<string> modelIds)
     {
         if (SelectedProfile is null) return 0;
@@ -468,7 +507,8 @@ public sealed partial class AgentSettingsDraft : ObservableObject
             SubagentConcurrencyLimit,
             ContextTurnLimit,
             UseCustomTemperature ? Temperature : null,
-            SystemPromptAppendix).Normalized();
+            SystemPromptAppendix,
+            ShareAppSummaries).Normalized();
 
         return (config, newKeys, clearedKeys);
     }
@@ -478,6 +518,7 @@ public sealed partial class AgentSettingsDraft : ObservableObject
         if (_suppressDirtyRefresh || string.IsNullOrEmpty(e.PropertyName)) return;
         if (e.PropertyName is nameof(Enabled)
             or nameof(SendContext)
+            or nameof(ShareAppSummaries)
             or nameof(SubagentConcurrencyLimit)
             or nameof(ContextTurnLimit)
             or nameof(UseCustomTemperature)
@@ -578,6 +619,7 @@ public sealed partial class AgentSettingsDraft : ObservableObject
         var sb = new StringBuilder();
         sb.Append(Enabled).Append('|')
             .Append(SendContext).Append('|')
+            .Append(ShareAppSummaries).Append('|')
             .Append(SubagentConcurrencyLimit).Append('|')
             .Append(ContextTurnLimit).Append('|')
             .Append(UseCustomTemperature).Append('|')

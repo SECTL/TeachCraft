@@ -139,6 +139,23 @@ public sealed record AgentChatResult(
     public static AgentChatResult Fail(string error) => new(false, null, error);
 }
 
+/// <summary>获取可用模型列表的请求：GET {BaseUrl}/models，只带 Bearer 密钥，不发送任何对话内容。</summary>
+public sealed record AgentModelListRequest(
+    string BaseUrl,
+    string ApiKey,
+    TimeSpan Timeout);
+
+/// <summary>模型列表结果：成功带模型 ID 列表（保持接口返回顺序、已去重），失败带一句可读中文。</summary>
+public sealed record AgentModelListResult(
+    bool Success,
+    IReadOnlyList<string> ModelIds,
+    string? Error)
+{
+    public static AgentModelListResult Ok(IReadOnlyList<string> modelIds) => new(true, modelIds, null);
+
+    public static AgentModelListResult Fail(string error) => new(false, Array.Empty<string>(), error);
+}
+
 /// <summary>
 /// 模型客户端。只有设置里开关打开、地址与密钥齐全时才会被调用；
 /// 关闭时不得构造请求、不得建立连接。
@@ -146,6 +163,14 @@ public sealed record AgentChatResult(
 public interface IAgentModelClient
 {
     Task<AgentChatResult> CompleteAsync(AgentChatRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 获取该接口可用的模型 ID 列表（GET /models）。默认实现返回不支持，自动兼容只实现补全的替身客户端。
+    /// </summary>
+    Task<AgentModelListResult> ListModelsAsync(
+        AgentModelListRequest request,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult(AgentModelListResult.Fail("当前模型客户端不支持获取模型列表。"));
 
     /// <summary>
     /// 流式补全：默认实现自动兼容只实现 <see cref="CompleteAsync"/> 的替身客户端。

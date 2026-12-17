@@ -41,6 +41,7 @@ public sealed partial class AgentViewModel : ObservableObject
     private readonly IAgentWorkspaceStore _store;
     private readonly Func<DateTimeOffset> _now;
     private readonly Func<string, string?>? _openApp;
+    private readonly Func<string, AgentAppSummary?>? _readAppSummary;
     private readonly IAgentModelSettingsStore _modelSettingsStore;
     private readonly IAgentSecretStore _secretStore;
     private readonly IAgentModelClient _modelClient;
@@ -77,11 +78,13 @@ public sealed partial class AgentViewModel : ObservableObject
         IAgentProfileSecretStore? profileSecretStore = null,
         Func<Action, Task>? runOnUiAsync = null,
         Action<Action>? runOnUiPost = null,
-        Func<AgentToolConfirmationRequest, Task<bool>>? confirmToolAsync = null)
+        Func<AgentToolConfirmationRequest, Task<bool>>? confirmToolAsync = null,
+        Func<string, AgentAppSummary?>? readAppSummary = null)
     {
         _store = store ?? new FileAgentWorkspaceStore();
         _now = now ?? (() => DateTimeOffset.Now);
         _openApp = openApp;
+        _readAppSummary = readAppSummary;
         _customRunOnUiAsync = runOnUiAsync;
         _customRunOnUiPost = runOnUiPost;
         _confirmToolAsync = confirmToolAsync;

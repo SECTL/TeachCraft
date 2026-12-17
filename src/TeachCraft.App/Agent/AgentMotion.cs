@@ -407,6 +407,65 @@ public static class AgentEntranceMotion
         RunCompositeEntrance(target, sign * distance, 1.0, responseSeconds);
     }
 
+    /// <summary>
+    /// 与 <see cref="RunDirectionalReveal"/> 对称的方向性退场：向方位 sign * distance 滑出并淡出，
+    /// 完成后回调 <paramref name="onCompleted"/>（用于把已淡出的控件收起为不可见）。
+    /// 中途若再次调用入场会顺滑打断反向。
+    /// </summary>
+    public static void RunDirectionalDismiss(
+        Control? target,
+        int direction,
+        double distance = 8.0,
+        double responseSeconds = 0.15,
+        Action? onCompleted = null)
+    {
+        if (target is null)
+        {
+            onCompleted?.Invoke();
+            return;
+        }
+
+        var sign = direction >= 0 ? 1.0 : -1.0;
+        RunCompositeExit(target, sign * distance, responseSeconds, onCompleted);
+    }
+
+    private static void RunCompositeExit(
+        Control target,
+        double toOffsetX,
+        double responseSeconds,
+        Action? onCompleted)
+    {
+        var state = States.GetOrCreateValue(target);
+        EnsureDetachedHook(target, state);
+
+        if (MotionPreference.ReduceMotion || TopLevel.GetTopLevel(target) is null)
+        {
+            state.Timer?.Stop();
+            state.ExitCompleted = null;
+            SnapRest(target, state);
+            onCompleted?.Invoke();
+            return;
+        }
+
+        state.ResponseSeconds = Math.Max(0.05, responseSeconds);
+        state.ExitCompleted = onCompleted;
+
+        var isIdle = state.Timer?.IsEnabled != true;
+        if (isIdle)
+        {
+            state.OpacitySpring = new AgentSpring1D(Math.Clamp(target.Opacity, 0, 1));
+            state.OffsetXSpring = new AgentSpring1D(state.Translate.X);
+            state.ScaleSpring = new AgentSpring1D(1.0);
+        }
+
+        state.OpacitySpring.Target = 0.0;
+        state.OffsetXSpring.Target = toOffsetX;
+        state.ScaleSpring.Target = 1.0;
+
+        ApplyToTarget(target, state, attachTransform: true);
+        StartTimer(target, state);
+    }
+
     /// <summary>悬停浮窗卡或状态切换锚点宿主轻弹入场（临界阻尼无过冲）。</summary>
     public static void RunPopIn(
         Control? target,

@@ -91,6 +91,7 @@ public partial class AgentSettingsWindow : Window
         $"base-url-filled={!string.IsNullOrWhiteSpace(_draft.SelectedProfile?.BaseUrl)}; " +
         $"model-filled={!string.IsNullOrWhiteSpace(_draft.SelectedProfile?.ActiveModel)}; " +
         $"send-context={_draft.SendContext}; " +
+        $"share-app-summaries={_draft.ShareAppSummaries}; " +
         $"timeout={_draft.SelectedProfile?.TimeoutSeconds ?? AgentModelSettings.DefaultTimeoutSeconds}; " +
         $"key-box-empty={string.IsNullOrEmpty(ApiKeyBox.Text)}; " +
         $"clear-key={_draft.SelectedProfile?.ClearSavedKey == true}; " +
@@ -330,6 +331,68 @@ public partial class AgentSettingsWindow : Window
     private void OnAddModels(object? sender, RoutedEventArgs e) =>
         _draft.AddModelsFromInput();
 
+    /// <summary>
+    /// 获取模型列表：按当前草稿选中供应商的接口地址与密钥向 GET /models 请求一次（只有点这个按钮才会请求），
+    /// 拿到后弹出「选择模型」弹窗，勾选结果点「应用」才写回草稿。失败时在底部反馈区如实说明。
+    /// </summary>
+    private async void OnFetchModelList(object? sender, RoutedEventArgs e)
+    {
+        if (_busy) return;
+        if (_draft.SelectedProfile is null) return;
+
+        _busy = true;
+        FetchModelsButton.IsEnabled = false;
+        SaveButton.IsEnabled = false;
+        ShowFeedback("正在获取模型列表…", isError: false);
+        try
+        {
+            var result = await _viewModel.FetchDraftModelListAsync(_draft);
+            if (_isClosed) return;
+
+            if (!result.Success)
+            {
+                ShowFeedback(result.Error ?? "获取模型列表失败。", isError: true);
+                return;
+            }
+
+            if (result.ModelIds.Count == 0)
+            {
+                ShowFeedback("接口返回了空的模型列表。", isError: true);
+                return;
+            }
+
+            var currentIds = _draft.SelectedProfile.Models.Select(m => m.Id).ToArray();
+            var pickerVm = new AgentModelPickerViewModel(result.ModelIds, currentIds);
+            var picker = new AgentModelPickerWindow(
+                pickerVm,
+                ct => _viewModel.FetchDraftModelListAsync(_draft, ct));
+            var picked = await picker.ShowDialog<IReadOnlyList<string>?>(this);
+            if (_isClosed) return;
+
+            if (picked is null)
+            {
+                ShowFeedback("已取消选择模型。", isError: false);
+                return;
+            }
+
+            var (added, removed) = _draft.ApplyModelSelection(pickerVm.AvailableIds, picked);
+            ShowFeedback($"已应用模型列表：新增 {added} 个、移除 {removed} 个，共 {_draft.SelectedProfile.Models.Count} 个模型。", isError: false);
+        }
+        catch (OperationCanceledException)
+        {
+            // 窗口关闭时已取消，无需回写界面
+        }
+        finally
+        {
+            if (!_isClosed)
+            {
+                _busy = false;
+                FetchModelsButton.IsEnabled = true;
+                SaveButton.IsEnabled = true;
+            }
+        }
+    }
+
     private void OnNewModelKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Key != Key.Enter) return;
@@ -482,7 +545,7 @@ public partial class AgentSettingsWindow : Window
         if (!await ConfirmDiscardWorkflowDraftIfNeededAsync()) return;
         _viewModel.BeginNewWorkflow();
         ShowWorkflowFeedback(string.Empty, isError: false);
-        AgentEntranceMotion.RunDirectionalReveal(WorkflowEditorGrid, 1, distance: 8, responseSeconds: 0.15);
+        PlayWorkflowEditorReveal();
     }
 
     private async void OnEditWorkflow(object? sender, RoutedEventArgs e)
@@ -493,6 +556,14 @@ public partial class AgentSettingsWindow : Window
 
         _viewModel.EditWorkflow(row);
         ShowWorkflowFeedback(string.Empty, isError: false);
+        PlayWorkflowEditorReveal();
+    }
+
+    /// <summary>编辑器打开的入场动画；若上一次退场动画还占着本地 IsVisible 值，先清掉让绑定接管再入场。</summary>
+    private void PlayWorkflowEditorReveal()
+    {
+        WorkflowEditorGrid.ClearValue(IsVisibleProperty);
+        WorkflowEditorPlaceholder.ClearValue(IsVisibleProperty);
         AgentEntranceMotion.RunDirectionalReveal(WorkflowEditorGrid, 1, distance: 8, responseSeconds: 0.15);
     }
 
@@ -541,6 +612,33 @@ public partial class AgentSettingsWindow : Window
         if (!await ConfirmDiscardWorkflowDraftIfNeededAsync()) return;
         _viewModel.CancelWorkflowEdit();
         ShowWorkflowFeedback(string.Empty, isError: false);
+        PlayWorkflowEditorDismiss();
+    }
+
+    /// <summary>
+    /// 编辑器关闭时的退场动画，与打开时的 <see cref="AgentEntranceMotion.RunDirectionalReveal"/> 对称。
+    /// 视图模型已把 IsWorkflowEditorOpen 置为 false（绑定会把 Grid 收起），这里先用本地值把 Grid 撑住，
+    /// 播完方向性淡出后再清掉本地值让绑定接管；占位提示等淡出结束再出现，避免与退场内容重影。
+    /// </summary>
+    private void PlayWorkflowEditorDismiss()
+    {
+        if (MotionPreference.ReduceMotion || _isClosed || TopLevel.GetTopLevel(this) is null)
+            return;
+
+        WorkflowEditorGrid.IsVisible = true;
+        WorkflowEditorPlaceholder.IsVisible = false;
+        AgentEntranceMotion.RunDirectionalDismiss(
+            WorkflowEditorGrid,
+            1,
+            distance: 8,
+            responseSeconds: 0.15,
+            onCompleted: () =>
+            {
+                if (_isClosed) return;
+                if (!_viewModel.IsWorkflowEditorOpen)
+                    WorkflowEditorGrid.ClearValue(IsVisibleProperty);
+                WorkflowEditorPlaceholder.ClearValue(IsVisibleProperty);
+            });
     }
 
     private async void OnDeleteEditedWorkflow(object? sender, RoutedEventArgs e)
@@ -555,7 +653,14 @@ public partial class AgentSettingsWindow : Window
             danger: true);
         if (!confirmed) return;
 
-        _viewModel.DeleteEditedWorkflow();
+        var wasOpen = _viewModel.IsWorkflowEditorOpen;
+        if (_viewModel.DeleteEditedWorkflow() && wasOpen)
+        {
+            ShowWorkflowFeedback(_viewModel.StatusText, _viewModel.StatusIsError);
+            PlayWorkflowEditorDismiss();
+            return;
+        }
+
         ShowWorkflowFeedback(_viewModel.StatusText, _viewModel.StatusIsError);
     }
 

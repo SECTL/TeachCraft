@@ -130,6 +130,7 @@ public sealed partial class AgentViewModel
         AgentCommandKind.TaskList => AgentCommandEngine.FormatTaskList(_workspace.Tasks),
         AgentCommandKind.TaskCompleted => ApplyTaskCompleted(intent),
         AgentCommandKind.Summary => AgentCommandEngine.Summarize(session, _workspace.PinnedMemories, _workspace.Tasks),
+        AgentCommandKind.AppSummary => ApplyAppSummary(intent),
         AgentCommandKind.SessionCleared => "已清空当前会话的对话记录；记忆与任务都保留，常驻快照已更新。",
         AgentCommandKind.OpenApp => ApplyOpenApp(intent),
         AgentCommandKind.WorkflowList => FormatWorkflowList(),
@@ -204,5 +205,28 @@ public sealed partial class AgentViewModel
         return error is null
             ? $"已打开 {intent.Argument}。"
             : $"打开 {intent.Argument} 失败：{error}";
+    }
+
+    /// <summary>
+    /// /概况 [应用名]：永远在本机计算，只返回各应用的计数与布尔状态；不调用模型、不联网。
+    /// 带应用名时只返回该应用；认不出应用名时列出可用应用名。
+    /// </summary>
+    private string ApplyAppSummary(AgentIntent intent)
+    {
+        if (!string.IsNullOrWhiteSpace(intent.AppKey))
+        {
+            var one = ReadAppSummaries(intent.AppKey);
+            return one.Count == 0
+                ? $"没有找到应用「{intent.Argument}」。可用：{string.Join(" / ", AgentAppCatalog.All.Select(target => target.Name))}。"
+                : AgentAppSummaryCatalog.FormatForCommand(AgentAppSummaryCatalog.FilterPiiFree(one));
+        }
+
+        if (!string.IsNullOrWhiteSpace(intent.Argument))
+        {
+            return $"没有找到应用「{intent.Argument}」。可用：{string.Join(" / ", AgentAppCatalog.All.Select(target => target.Name))}。";
+        }
+
+        var all = ReadAppSummaries();
+        return AgentAppSummaryCatalog.FormatForCommand(AgentAppSummaryCatalog.FilterPiiFree(all));
     }
 }

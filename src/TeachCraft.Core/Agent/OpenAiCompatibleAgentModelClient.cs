@@ -15,6 +15,7 @@ namespace TeachCraft.Core.Agent;
 public sealed class OpenAiCompatibleAgentModelClient : IAgentModelClient
 {
     private const string EmptyConfigError = "接口地址、模型名称或密钥为空。";
+    private const string ModelListEmptyConfigError = "接口地址或密钥为空。";
     private const string ConnectionError = "连不上模型服务，请检查接口地址与网络。";
     private const string StreamInterruptedError = "模型流式输出中断，请稍后重试。";
     private const string TimeoutError = "模型响应超时，请稍后重试或调大超时。";
@@ -27,6 +28,7 @@ public sealed class OpenAiCompatibleAgentModelClient : IAgentModelClient
 
     private const int MaxErrorBodyChars = 64 * 1024;
     private const int MaxResponseChars = 4 * 1024 * 1024;
+    private const int MaxModelListCount = 2000;
 
     private readonly HttpClient _http;
 
@@ -47,6 +49,60 @@ public sealed class OpenAiCompatibleAgentModelClient : IAgentModelClient
         Action<AgentStreamDelta>? onDelta = null,
         CancellationToken cancellationToken = default)
         => ExecuteAsync(request, stream: true, onDelta, cancellationToken);
+
+    /// <summary>
+    /// 获取接口可用的模型列表：GET {BaseUrl}/models，带 Bearer 密钥，不发送任何对话内容。
+    /// 只在老师于设置页显式点击「获取模型列表」时调用；同样先经端点安全策略校验、禁重定向、按超时秒数计时。
+    /// </summary>
+    public async Task<AgentModelListResult> ListModelsAsync(
+        AgentModelListRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.BaseUrl) || string.IsNullOrWhiteSpace(request.ApiKey))
+            return AgentModelListResult.Fail(ModelListEmptyConfigError);
+
+        if (!AgentEndpointPolicy.TryValidateBaseUrl(request.BaseUrl, out _, out var endpointError))
+            return AgentModelListResult.Fail(endpointError!);
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(request.Timeout);
+
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Get, BuildModelsUrl(request.BaseUrl));
+        httpRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", request.ApiKey.Trim());
+        httpRequest.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
+
+        try
+        {
+            using var response = await _http.SendAsync(httpRequest, HttpCompletionOption.ResponseContentRead, timeoutCts.Token).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                return AgentModelListResult.Fail(MapHttpError((int)response.StatusCode));
+
+            var (body, tooLarge) = await ReadLimitedStringAsync(response.Content, MaxResponseChars, timeoutCts.Token).ConfigureAwait(false);
+            if (tooLarge)
+                return AgentModelListResult.Fail(ResponseTooLargeError);
+
+            return ParseModelListResponse(body);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return AgentModelListResult.Fail(TimeoutError);
+        }
+        catch (HttpRequestException)
+        {
+            return AgentModelListResult.Fail(ConnectionError);
+        }
+        catch (IOException)
+        {
+            return AgentModelListResult.Fail(ConnectionError);
+        }
+    }
 
     private async Task<AgentChatResult> ExecuteAsync(
         AgentChatRequest request,
@@ -637,6 +693,75 @@ public sealed class OpenAiCompatibleAgentModelClient : IAgentModelClient
         return root.EndsWith("/chat/completions", StringComparison.OrdinalIgnoreCase)
             ? root
             : root + "/chat/completions";
+    }
+
+    /// <summary>模型列表地址：接口根地址 + /models；若地址指向 /chat/completions，先剥掉它再拼 /models。</summary>
+    private static string BuildModelsUrl(string baseUrl)
+    {
+        var root = baseUrl.Trim().TrimEnd('/');
+        const string chatSuffix = "/chat/completions";
+        if (root.EndsWith(chatSuffix, StringComparison.OrdinalIgnoreCase))
+            root = root[..^chatSuffix.Length];
+        return root.EndsWith("/models", StringComparison.OrdinalIgnoreCase)
+            ? root
+            : root + "/models";
+    }
+
+    /// <summary>
+    /// 解析 GET /models 的响应：标准形状是 {"data":[{"id":"..."}]}；
+    /// 也兼容顶层数组、{"models":[...]}、条目为字符串或带 name / model 字段的写法。保持返回顺序并去重。
+    /// </summary>
+    private static AgentModelListResult ParseModelListResponse(string body)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(body);
+            var root = doc.RootElement;
+
+            JsonElement array;
+            if (root.ValueKind == JsonValueKind.Array)
+            {
+                array = root;
+            }
+            else if (root.ValueKind == JsonValueKind.Object
+                     && root.TryGetProperty("data", out var data) && data.ValueKind == JsonValueKind.Array)
+            {
+                array = data;
+            }
+            else if (root.ValueKind == JsonValueKind.Object
+                     && root.TryGetProperty("models", out var models) && models.ValueKind == JsonValueKind.Array)
+            {
+                array = models;
+            }
+            else
+            {
+                return AgentModelListResult.Fail(UnrecognizableError);
+            }
+
+            var ids = new List<string>();
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var item in array.EnumerateArray())
+            {
+                string? id = item.ValueKind switch
+                {
+                    JsonValueKind.String => item.GetString(),
+                    JsonValueKind.Object when item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String => idEl.GetString(),
+                    JsonValueKind.Object when item.TryGetProperty("name", out var nameEl) && nameEl.ValueKind == JsonValueKind.String => nameEl.GetString(),
+                    JsonValueKind.Object when item.TryGetProperty("model", out var modelEl) && modelEl.ValueKind == JsonValueKind.String => modelEl.GetString(),
+                    _ => null,
+                };
+                id = id?.Trim();
+                if (string.IsNullOrEmpty(id) || !seen.Add(id)) continue;
+                ids.Add(id);
+                if (ids.Count >= MaxModelListCount) break;
+            }
+
+            return AgentModelListResult.Ok(ids);
+        }
+        catch (JsonException)
+        {
+            return AgentModelListResult.Fail(UnrecognizableError);
+        }
     }
 
     private sealed class StreamProgressTracker

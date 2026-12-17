@@ -149,6 +149,40 @@ public sealed class AgentMotionTests
     }
 
     [Fact]
+    public void AgentEntranceMotion_RunDirectionalDismiss_DetachedTargetCompletesImmediately()
+    {
+        var completed = 0;
+        AgentEntranceMotion.RunDirectionalDismiss(null, 1, onCompleted: () => completed++);
+        Assert.Equal(1, completed);
+
+        // 脱离可视树的控件（无 TopLevel）直接落位并回调，不启动计时器。
+        var host = new Border { Opacity = 0.5 };
+        var detachedCompleted = 0;
+        AgentEntranceMotion.RunDirectionalDismiss(host, 1, distance: 8, responseSeconds: 0.15, onCompleted: () => detachedCompleted++);
+        Assert.Equal(1, detachedCompleted);
+        Assert.Equal(1.0, host.Opacity);
+    }
+
+    [Fact]
+    public void WorkflowEditor_CancelAndDeleteUseSymmetricDismissAnimation()
+    {
+        // 「取消编辑」与「删除流程」关闭编辑器时要播放与打开时对称的退场动画，而不是瞬间消失。
+        var code = File.ReadAllText(
+            Path.Combine(FindRepoRoot(), "src", "TeachCraft.App", "Agent", "AgentSettingsWindow.axaml.cs"));
+        var motion = File.ReadAllText(
+            Path.Combine(FindRepoRoot(), "src", "TeachCraft.App", "Agent", "AgentMotion.cs"));
+
+        Assert.Contains("RunDirectionalDismiss(", motion, StringComparison.Ordinal);
+        Assert.Contains("PlayWorkflowEditorReveal()", code, StringComparison.Ordinal);
+        Assert.Contains("PlayWorkflowEditorDismiss()", code, StringComparison.Ordinal);
+        Assert.Contains("RunDirectionalReveal(WorkflowEditorGrid", code, StringComparison.Ordinal);
+        Assert.Contains("RunDirectionalDismiss(", code, StringComparison.Ordinal);
+        // 退场完成后必须把本地 IsVisible 值清掉，让 IsWorkflowEditorOpen 绑定重新接管。
+        Assert.Contains("WorkflowEditorGrid.ClearValue(IsVisibleProperty)", code, StringComparison.Ordinal);
+        Assert.Contains("WorkflowEditorPlaceholder.ClearValue(IsVisibleProperty)", code, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AgentWindowAndSettings_UseAllowMotionSelectorsAndRevealContainers()
     {
         var root = FindRepoRoot();
@@ -166,6 +200,27 @@ public sealed class AgentMotionTests
         AssertTransitionStylesGuardedByAllowMotion(windowXaml, "AgentWindow.axaml");
         AssertTransitionStylesGuardedByAllowMotion(settingsXaml, "AgentSettingsWindow.axaml");
         Assert.Contains("WorkflowEditorGrid", settingsText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void ModelFlyout_HoverSpecCard_NeverResizesFlyout_OnlyTogglesOpacityAndHitTest()
+    {
+        // 悬停模型切换浮窗曾因规格卡 IsVisible 切换 + 逐帧改根网格 Height 导致浮窗一抽一抽。
+        // 契约：根网格三列宽度固定；规格卡常驻占位，只切透明度 / 可点性，不得再用 IsVisible 或改 Height 做伸缩。
+        var xaml = File.ReadAllText(
+            Path.Combine(FindRepoRoot(), "src", "TeachCraft.App", "Agent", "AgentWindow.axaml"));
+        var code = File.ReadAllText(
+            Path.Combine(FindRepoRoot(), "src", "TeachCraft.App", "Agent", "AgentWindow.axaml.cs"));
+
+        Assert.Contains("ColumnDefinitions=\"306,8,248\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("x:Name=\"HoverSpecCard\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Canvas.Left=\"0\" Canvas.Top=\"34\"", xaml, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("HoverSpecCard.IsVisible", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("ModelFlyoutRoot.Height", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("AnimateFlyoutHeight", code, StringComparison.Ordinal);
+        Assert.Contains("HoverSpecCard.Opacity = 0", code, StringComparison.Ordinal);
+        Assert.Contains("SyncHoverSpecContent()", code, StringComparison.Ordinal);
     }
 
     private static void AssertTransitionStylesGuardedByAllowMotion(XDocument doc, string fileLabel)

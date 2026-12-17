@@ -212,4 +212,77 @@ public sealed class AgentCommandEngineTests
         Assert.Equal(AgentCommandKind.OpenApp, parsed.Kind);
         Assert.Equal("rosters", parsed.AppKey);
     }
+
+    // ----------------------------- /概况（1.55.0） -----------------------------
+
+    [Theory]
+    [InlineData("/概况")]
+    [InlineData("概况")]
+    [InlineData("应用概况")]
+    [InlineData("各应用状态")]
+    [InlineData("应用状态")]
+    [InlineData("/overview")]
+    [InlineData("/appsummary")]
+    public void Parse_AppSummary_StandaloneFormsHaveNoFilter(string input)
+    {
+        var parsed = AgentCommandEngine.Parse(input);
+
+        Assert.Equal(AgentCommandKind.AppSummary, parsed.Kind);
+        Assert.Null(parsed.AppKey);
+        Assert.Null(parsed.Argument);
+    }
+
+    [Theory]
+    [InlineData("/概况 织序", "gradeweave", "织序 · 课表编排")]
+    [InlineData("/概况 归位", "seatgrid", "归位 · 座位表")]
+    [InlineData("/概况 gradeweave", "gradeweave", "织序 · 课表编排")]
+    [InlineData("概况 辑册", "homework", "辑册 · 作业归档")]
+    [InlineData("应用概况 名单库", "rosters", "本机班级名单库")]
+    public void Parse_AppSummary_WithAppNameResolvesAppKey(string input, string expectedKey, string expectedName)
+    {
+        var parsed = AgentCommandEngine.Parse(input);
+
+        Assert.Equal(AgentCommandKind.AppSummary, parsed.Kind);
+        Assert.Equal(expectedKey, parsed.AppKey);
+        Assert.Equal(expectedName, parsed.Argument);
+    }
+
+    [Fact]
+    public void Parse_AppSummary_UnknownAppNameKeepsRawText()
+    {
+        var parsed = AgentCommandEngine.Parse("/概况 不存在的应用");
+
+        Assert.Equal(AgentCommandKind.AppSummary, parsed.Kind);
+        Assert.Null(parsed.AppKey);
+        Assert.Equal("不存在的应用", parsed.Argument);
+    }
+
+    [Theory]
+    [InlineData("织序现在怎么样", "gradeweave")]
+    [InlineData("归位状态", "seatgrid")]
+    [InlineData("辑册怎么样了", "homework")]
+    [InlineData("分晓现在什么状态", "gradestrip")]
+    public void Parse_AppSummary_NaturalLanguageStatusQuestion(string input, string expectedKey)
+    {
+        var parsed = AgentCommandEngine.Parse(input);
+
+        Assert.Equal(AgentCommandKind.AppSummary, parsed.Kind);
+        Assert.Equal(expectedKey, parsed.AppKey);
+    }
+
+    [Theory]
+    [InlineData("今天天气怎么样")]
+    [InlineData("帮我看看这个")]
+    [InlineData("状态")]
+    public void Parse_AppSummary_DoesNotSwallowUnrelatedInput(string input)
+    {
+        Assert.NotEqual(AgentCommandKind.AppSummary, AgentCommandEngine.Parse(input).Kind);
+    }
+
+    [Fact]
+    public void Commands_ListDocumentsTheAppSummaryCommand()
+    {
+        Assert.Contains(AgentCommandEngine.Commands, c => c.Syntax == "/概况 [应用名]");
+        Assert.Contains("/概况 [应用名]", AgentCommandEngine.HelpText);
+    }
 }

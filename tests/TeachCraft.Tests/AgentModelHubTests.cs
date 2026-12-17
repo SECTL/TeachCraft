@@ -426,6 +426,30 @@ public sealed class AgentModelHubTests
     }
 
     [Fact]
+    public void ReasoningEfforts_OfferLowThroughMax_AndMapLegacyMinimalToLow()
+    {
+        var keys = AgentReasoningEfforts.All.Select(o => o.Key).ToArray();
+        Assert.Equal(["", "low", "medium", "high", "xhigh", "max"], keys);
+        Assert.Equal(["默认", "低", "中", "高", "超高", "极限"], AgentReasoningEfforts.All.Select(o => o.Label).ToArray());
+        Assert.DoesNotContain(AgentReasoningEfforts.All, o => o.Key == "minimal");
+
+        Assert.Equal("low", AgentReasoningEfforts.NormalizeKey("minimal"));
+        Assert.Equal("low", AgentReasoningEfforts.NormalizeKey("  MINIMAL "));
+        Assert.Equal("低", AgentReasoningEfforts.Format("minimal"));
+        Assert.Equal("xhigh", AgentReasoningEfforts.NormalizeKey("XHIGH"));
+        Assert.Equal("超高", AgentReasoningEfforts.Format("xhigh"));
+        Assert.Equal("极限", AgentReasoningEfforts.Format("max"));
+        Assert.Equal(string.Empty, AgentReasoningEfforts.NormalizeKey("unknown-level"));
+        Assert.Equal("默认", AgentReasoningEfforts.Format(""));
+
+        // 新档位经 FormatSpecSummary 输出中文标签；旧 minimal 经 Normalized() 映射为 low。
+        Assert.Contains("思考:超高", new AgentConfiguredModel("m", ReasoningEffort: "xhigh").FormatSpecSummary());
+        Assert.Contains("思考:极限", new AgentConfiguredModel("m", ReasoningEffort: "max").FormatSpecSummary());
+        Assert.Equal("low", new AgentConfiguredModel("m", ReasoningEffort: "minimal").Normalized().ReasoningEffort);
+        Assert.Equal("xhigh", new AgentConfiguredModel("m", ReasoningEffort: "XHIGH").Normalized().ReasoningEffort);
+    }
+
+    [Fact]
     public async Task ModelSpec_PersistsViaSettingsDraftAndHoverQuickUpdates_AndForwardsEffort()
     {
         var dir = Path.Combine(Path.GetTempPath(), "TeachCraft_ModelSpec_" + Guid.NewGuid().ToString("N"));
@@ -712,6 +736,280 @@ public sealed class AgentModelHubTests
         Assert.Equal("sk-unsaved-draft", req.ApiKey);
         Assert.False(vm.ModelHub.Enabled);
         Assert.Equal("https://saved.invalid/v1", vm.ModelHub.ActiveProfile!.BaseUrl);
+    }
+
+    // ----------------------------- ShareAppSummaries（1.55.0） -----------------------------
+
+    [Fact]
+    public void ShareAppSummaries_DefaultsFalse_AndRoundtripsThroughFileHubStore()
+    {
+        Assert.False(AgentModelHubConfig.Default.ShareAppSummaries);
+        Assert.False(AgentModelHubConfig.CreateDefault(Now).ShareAppSummaries);
+        Assert.False(AgentModelHubConfig.BootstrapFromLegacy(AgentModelSettings.Default, Now).ShareAppSummaries);
+
+        var dir = NewTempDir();
+        try
+        {
+            var hubStore = new FileAgentModelHubStore(dir);
+            var profile = AgentProviderProfile.Create(
+                "DeepSeek", "deepseek", "https://api.deepseek.invalid/v1",
+                ["deepseek-chat"], "deepseek-chat", "", now: Now);
+            var hub = new AgentModelHubConfig(
+                AgentModelHubConfig.CurrentSchemaVersion,
+                Enabled: true,
+                SendContext: true,
+                ActiveProfileId: profile.Id,
+                Profiles: [profile],
+                SubagentConcurrencyLimit: 3,
+                ContextTurnLimit: 10,
+                Temperature: null,
+                SystemPromptAppendix: string.Empty,
+                ShareAppSummaries: true);
+
+            Assert.True(hubStore.Save(hub));
+            var reloaded = hubStore.Load();
+            Assert.NotNull(reloaded.Config);
+            Assert.True(reloaded.Config!.ShareAppSummaries);
+            Assert.Equal(AgentModelHubConfig.CurrentSchemaVersion, reloaded.Config.SchemaVersion);
+
+            // 关闭后再存，也原样往返为 false。
+            Assert.True(hubStore.Save(hub with { ShareAppSummaries = false }));
+            Assert.False(hubStore.Load().Config!.ShareAppSummaries);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ShareAppSummaries_LegacyJsonWithoutFieldLoadsAsFalse()
+    {
+        var dir = NewTempDir();
+        try
+        {
+            var hubStore = new FileAgentModelHubStore(dir);
+            var profileId = Guid.NewGuid();
+            var legacyJson = $$"""
+                {
+                  "V": 1,
+                  "Enabled": true,
+                  "SendContext": true,
+                  "ActiveProfileId": "{{profileId}}",
+                  "Profiles": [
+                    {
+                      "Id": "{{profileId}}",
+                      "Name": "DeepSeek",
+                      "PresetKey": "deepseek",
+                      "BaseUrl": "https://api.deepseek.invalid/v1",
+                      "Models": [ { "Id": "deepseek-chat", "Note": "" } ],
+                      "ActiveModel": "deepseek-chat",
+                      "SubagentModel": "",
+                      "TimeoutSeconds": 60,
+                      "UpdatedAt": "2026-09-07T09:00:00+08:00"
+                    }
+                  ],
+                  "SubagentConcurrencyLimit": 3,
+                  "ContextTurnLimit": 10,
+                  "Temperature": null,
+                  "SystemPromptAppendix": ""
+                }
+                """;
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(hubStore.FilePath, legacyJson);
+
+            var loaded = hubStore.Load();
+            Assert.Null(loaded.Error);
+            Assert.NotNull(loaded.Config);
+            Assert.False(loaded.Config!.ShareAppSummaries);
+            Assert.True(loaded.Config.Enabled);
+            Assert.True(loaded.Config.SendContext);
+            Assert.Equal("deepseek-chat", loaded.Config.ActiveProfile!.ActiveModel);
+        }
+        finally
+        {
+            Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void ShareAppSummaries_NormalizedPreservesValue_AndLegacyProjectionUnchanged()
+    {
+        var hub = AgentModelHubConfig.CreateDefault(Now) with { ShareAppSummaries = true };
+        Assert.True(hub.Normalized().ShareAppSummaries);
+
+        // legacy 六字段结构里没有这个字段：投影不受影响。
+        var legacy = hub.Normalized().ToLegacySettings();
+        Assert.Equal(hub.Normalized().ToLegacySettings(), legacy);
+        Assert.Equal(AgentModelSettings.Default.Normalized(), AgentModelHubConfig.Default.ToLegacySettings());
+    }
+
+    [Fact]
+    public void SettingsDraft_ShareAppSummaries_IsDirtyTracked_AndFlowsIntoCommitPayload()
+    {
+        var vm = AgentViewModel.CreateIsolated();
+        var draft = new AgentSettingsDraft(vm);
+        Assert.False(draft.ShareAppSummaries);
+        Assert.False(draft.IsDirty);
+
+        draft.ShareAppSummaries = true;
+        Assert.True(draft.IsDirty);
+
+        var (config, _, _) = draft.BuildCommitPayload();
+        Assert.True(config.ShareAppSummaries);
+
+        Assert.True(vm.SaveModelHub(config, new Dictionary<Guid, string?>(), new HashSet<Guid>(), out var error));
+        Assert.Null(error);
+        Assert.True(vm.ModelHub.ShareAppSummaries);
+
+        var reloaded = new AgentSettingsDraft(vm);
+        Assert.True(reloaded.ShareAppSummaries);
+        Assert.False(reloaded.IsDirty);
+
+        // 改回 false 后同样被脏检查捕捉，并能保存。
+        reloaded.ShareAppSummaries = false;
+        Assert.True(reloaded.IsDirty);
+        var (config2, _, _) = reloaded.BuildCommitPayload();
+        Assert.False(config2.ShareAppSummaries);
+        Assert.True(vm.SaveModelHub(config2, new Dictionary<Guid, string?>(), new HashSet<Guid>(), out _));
+        Assert.False(vm.ModelHub.ShareAppSummaries);
+    }
+
+    [Fact]
+    public void ModelPicker_AppliesSelectionToDraft_KeepsUnlistedModels_AndPreservesExistingRows()
+    {
+        var vm = AgentViewModel.CreateIsolated();
+        var draft = new AgentSettingsDraft(vm);
+        draft.SelectedProfile!.BaseUrl = "https://pick.invalid/v1";
+        draft.SelectedProfile.ActiveModel = "keep-me";
+
+        // 已有 3 个模型：一个在接口里被取消勾选（移除）、一个接口里仍勾选（保留并保留备注）、一个不在接口列表里（原样保留）。
+        draft.SelectedProfile.Models.Add(new AgentModelEditorRow("keep-me", "主对话", true, false));
+        draft.SelectedProfile.Models.Add(new AgentModelEditorRow("drop-me", "", false, false));
+        draft.SelectedProfile.Models.Add(new AgentModelEditorRow("not-listed", "手填", false, false));
+
+        var (added, removed) = draft.ApplyModelSelection(
+            availableIds: ["keep-me", "drop-me", "new-a", "new-b", "new-a"],
+            selectedIds: ["keep-me", "new-a", "new-b"]);
+
+        Assert.Equal(2, added);
+        Assert.Equal(1, removed);
+        Assert.Equal(["keep-me", "not-listed", "new-a", "new-b"],
+            draft.SelectedProfile.Models.Select(m => m.Id).ToArray());
+        Assert.Equal("主对话", draft.SelectedProfile.Models.Single(m => m.Id == "keep-me").Note);
+        Assert.Equal("手填", draft.SelectedProfile.Models.Single(m => m.Id == "not-listed").Note);
+        Assert.True(draft.IsDirty);
+
+        // 新追加的模型不重复添加：再应用同一份结果，零变化。
+        var (added2, removed2) = draft.ApplyModelSelection(
+            ["keep-me", "new-a", "new-b"], ["keep-me", "new-a", "new-b"]);
+        Assert.Equal(0, added2);
+        Assert.Equal(0, removed2);
+    }
+
+    [Fact]
+    public void ModelPickerViewModel_FiltersSearchAndOnlySelected_AndTracksSelection()
+    {
+        var vm = new AgentModelPickerViewModel(
+            ["cn:deepseek-v4.1-flash", "cn:glm-5.3-flash", "global:glm-5.3-flash", "global:minimax-m4"],
+            ["cn:deepseek-v4.1-flash", "cn:glm-5.3-flash"]);
+
+        Assert.Equal(4, vm.TotalCount);
+        Assert.Equal(2, vm.SelectedCount);
+        Assert.Equal("已选 2 / 共 4", vm.SelectedSummary);
+        Assert.Equal(4, vm.VisibleRows.Count);
+
+        vm.SearchText = "glm";
+        Assert.Equal(["cn:glm-5.3-flash", "global:glm-5.3-flash"], vm.VisibleRows.Select(r => r.Id).ToArray());
+
+        vm.OnlySelected = true;
+        Assert.Equal(["cn:glm-5.3-flash"], vm.VisibleRows.Select(r => r.Id).ToArray());
+
+        vm.SearchText = "nomatch";
+        Assert.True(vm.IsEmpty);
+
+        vm.SearchText = string.Empty;
+        vm.OnlySelected = false;
+        vm.SelectAll();
+        Assert.Equal(4, vm.SelectedCount);
+        vm.ClearVisibleSelection();
+        Assert.Equal(0, vm.SelectedCount);
+        Assert.Empty(vm.SelectedIds);
+
+        vm.VisibleRows[0].IsSelected = true;
+        Assert.Equal(["cn:deepseek-v4.1-flash"], vm.SelectedIds);
+
+        // 刷新：保留仍存在模型的勾选，消失的移除，新出现的不勾选。
+        vm.ReplaceAvailable(["cn:deepseek-v4.1-flash", "cn:new-one"]);
+        Assert.Equal(["cn:deepseek-v4.1-flash", "cn:new-one"], vm.AvailableIds);
+        Assert.Equal(["cn:deepseek-v4.1-flash"], vm.SelectedIds);
+    }
+
+    [Fact]
+    public async Task FetchDraftModelListAsync_UsesDraftTarget_AndValidatesBeforeRequest()
+    {
+        var client = new ListModelsCapturingClient(["m1", "m2"]);
+        var profile = AgentProviderProfile.Create(
+            "DeepSeek", "deepseek", "https://ds.invalid/v1", ["m1"], "m1", "", now: Now);
+        var hub = AgentModelHubConfig.CreateDefault(Now) with
+        {
+            Enabled = false, // 获取模型列表不要求「启用模型连接」打开
+            ActiveProfileId = profile.Id,
+            Profiles = [profile],
+        };
+        var secrets = new InMemoryAgentProfileSecretStore();
+        secrets.Save(profile.Id, "sk-list-001");
+
+        var vm = new AgentViewModel(
+            new InMemoryAgentWorkspaceStore(),
+            () => Now,
+            openApp: null,
+            new InMemoryAgentModelSettingsStore(hub.ToLegacySettings()),
+            new InMemoryAgentSecretStore("sk-list-001"),
+            client,
+            new InMemoryAgentModelHubStore(hub),
+            secrets);
+
+        var draft = new AgentSettingsDraft(vm);
+        var result = await vm.FetchDraftModelListAsync(draft);
+        Assert.True(result.Success);
+        Assert.Equal(["m1", "m2"], result.ModelIds);
+        var req = Assert.Single(client.Requests);
+        Assert.Equal("https://ds.invalid/v1", req.BaseUrl);
+        Assert.Equal("sk-list-001", req.ApiKey);
+
+        // 草稿里填入新密钥时优先用草稿值。
+        draft.SelectedProfile!.PendingNewKey = "sk-draft-key";
+        await vm.FetchDraftModelListAsync(draft);
+        Assert.Equal("sk-draft-key", client.Requests[^1].ApiKey);
+
+        // 接口地址非法 / 密钥缺失时不发请求。
+        draft.SelectedProfile.BaseUrl = "http://remote.invalid/v1";
+        var badUrl = await vm.FetchDraftModelListAsync(draft);
+        Assert.False(badUrl.Success);
+        Assert.Contains("https://", badUrl.Error);
+
+        draft.SelectedProfile.BaseUrl = "https://ds.invalid/v1";
+        draft.SelectedProfile.PendingNewKey = string.Empty;
+        draft.SelectedProfile.ClearSavedKey = true;
+        var noKey = await vm.FetchDraftModelListAsync(draft);
+        Assert.False(noKey.Success);
+        Assert.Equal("请先填写或保存 API Key。", noKey.Error);
+        Assert.Equal(2, client.Requests.Count);
+    }
+
+    private sealed class ListModelsCapturingClient(IReadOnlyList<string> ids) : IAgentModelClient
+    {
+        public List<AgentModelListRequest> Requests { get; } = [];
+
+        public Task<AgentChatResult> CompleteAsync(AgentChatRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(AgentChatResult.Ok("ok"));
+
+        public Task<AgentModelListResult> ListModelsAsync(AgentModelListRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(AgentModelListResult.Ok(ids));
+        }
     }
 
     private sealed class FailingHubStore(AgentModelHubConfig initial) : IAgentModelHubStore

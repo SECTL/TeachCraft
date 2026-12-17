@@ -42,7 +42,11 @@ public partial class AgentWindow : Window
         _wasSidebarOpen = _viewModel.IsSidebarOpen;
         _wasRenamingSession = _viewModel.IsRenamingSession;
         UndoToolHost.IsVisible = _wasUndoAvailable;
-        HoverSpecCard.IsVisible = _wasHoveredQuickModel;
+        if (_wasHoveredQuickModel)
+        {
+            SyncHoverSpecContent();
+            HoverSpecCard.IsHitTestVisible = true;
+        }
 
         _viewModel.SetConfirmToolHandler(req => ConfirmDialog.ShowAsync(
             this,
@@ -62,6 +66,7 @@ public partial class AgentWindow : Window
             _viewModel.StreamingUpdated -= OnStreamingUpdated;
             _viewModel.SetConfirmToolHandler(null);
             _viewModel.CancelGeneration();
+            ResetHoverSpecCard();
             StopAllCopyFeedback();
         };
         Opened += (_, _) =>
@@ -288,6 +293,11 @@ public partial class AgentWindow : Window
                     PaperEntrance.RunStaggeredCascade(InspectorPanelFor(_viewModel.ActiveInspectorTab), fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
             }
         }
+        else if (e.PropertyName == nameof(AgentViewModel.HoveredQuickModel))
+        {
+            // 内容跟随最近一次悬停的模型；置空时保留上一次内容，卡片不塌缩（尺寸不跳）。
+            SyncHoverSpecContent();
+        }
         else if (e.PropertyName == nameof(AgentViewModel.HasHoveredQuickModel))
         {
             var hasHover = _viewModel.HasHoveredQuickModel;
@@ -295,23 +305,9 @@ public partial class AgentWindow : Window
             {
                 _wasHoveredQuickModel = hasHover;
                 if (hasHover)
-                {
-                    HoverSpecCard.IsVisible = true;
-                    AgentEntranceMotion.RunPopIn(HoverSpecCard, startOffsetX: -10, startScale: 0.96, responseSeconds: 0.14);
-                }
+                    ShowHoverSpecCard();
                 else
-                {
-                    AgentEntranceMotion.RunPopOut(
-                        HoverSpecCard,
-                        toOffsetX: -6,
-                        toScale: 0.96,
-                        responseSeconds: 0.11,
-                        () =>
-                        {
-                            if (!_wasHoveredQuickModel)
-                                HoverSpecCard.IsVisible = false;
-                        });
-                }
+                    HideHoverSpecCard();
             }
         }
         else if (e.PropertyName == nameof(AgentViewModel.IsBusy))
@@ -621,8 +617,56 @@ public partial class AgentWindow : Window
 
     private void CancelHoverClearTimer() => _hoverClearTimer?.Stop();
 
+    /// <summary>
+    /// 规格卡内容跟随最近悬停 / 聚焦的模型；HoveredQuickModel 被置空时保留上一次内容，
+    /// 让卡片在淡出过程中保持原有高度，浮窗尺寸不跳。
+    /// </summary>
+    private void SyncHoverSpecContent()
+    {
+        if (_viewModel.HoveredQuickModel is { } hovered)
+            HoverSpecContent.DataContext = hovered;
+    }
+
+    // 悬停规格卡常驻在浮窗右侧固定列里，只切换透明度与可点性：
+    // 浮窗尺寸在整个悬停过程中保持不变，不再随悬停重排/缩放（此前逐帧改根网格高度会一抽一抽）。
+    private void ShowHoverSpecCard()
+    {
+        SyncHoverSpecContent();
+        HoverSpecCard.IsHitTestVisible = true;
+        AgentEntranceMotion.RunPopIn(HoverSpecCard, startOffsetX: -10, startScale: 0.96, responseSeconds: 0.14);
+    }
+
+    private void HideHoverSpecCard()
+    {
+        AgentEntranceMotion.RunPopOut(
+            HoverSpecCard,
+            toOffsetX: -6,
+            toScale: 0.96,
+            responseSeconds: 0.11,
+            () =>
+            {
+                if (_wasHoveredQuickModel) return;
+                HoverSpecCard.Opacity = 0;
+                HoverSpecCard.IsHitTestVisible = false;
+                HoverSpecCard.RenderTransform = null;
+            });
+    }
+
+    /// <summary>把规格卡恢复为隐藏初态（浮窗每次打开时调用；入场动画的脱离钩子会把透明度复位，这里重新压回 0）。</summary>
+    private void ResetHoverSpecCard()
+    {
+        HoverSpecCard.Opacity = 0;
+        HoverSpecCard.IsHitTestVisible = false;
+        HoverSpecCard.RenderTransform = null;
+    }
+
     private void OnModelSwitcherFlyoutOpened(object? sender, EventArgs e)
     {
+        ResetHoverSpecCard();
+        // 打开时就给规格卡填入一个真实模型（主模型优先），让浮窗初始尺寸已经稳定，悬停时不再撑开。
+        if (_viewModel.SessionModelOptions.Count > 0)
+            HoverSpecContent.DataContext = _viewModel.SessionModelOptions.FirstOrDefault(m => m.IsPrimary)
+                                           ?? _viewModel.SessionModelOptions[0];
         ModelFlyoutChevron.Classes.Set("open", true);
         if (sender is Flyout { Content: Control content })
         {
@@ -636,6 +680,7 @@ public partial class AgentWindow : Window
         ModelFlyoutChevron.Classes.Set("open", false);
         CancelHoverClearTimer();
         _viewModel.HoveredQuickModel = null;
+        ResetHoverSpecCard();
     }
 
     private void OnSelectHoverEffort(object? sender, RoutedEventArgs e)
@@ -658,12 +703,12 @@ public partial class AgentWindow : Window
 
     internal void OpenModelSwitcherFlyoutForAudit(bool hoverFirstModel = false)
     {
-        if (hoverFirstModel)
-            _viewModel.HoveredQuickModel = _viewModel.SessionModelOptions.FirstOrDefault();
-        else
-            _viewModel.HoveredQuickModel = null;
-
+        _viewModel.HoveredQuickModel = null;
         ModelSwitcherButton.Flyout?.ShowAt(ModelSwitcherButton);
+        if (hoverFirstModel)
+            Dispatcher.UIThread.Post(
+                () => _viewModel.HoveredQuickModel = _viewModel.SessionModelOptions.FirstOrDefault(),
+                DispatcherPriority.Background);
     }
 
     private void OnQuickSelectProfile(object? sender, RoutedEventArgs e)

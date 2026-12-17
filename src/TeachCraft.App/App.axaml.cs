@@ -304,6 +304,7 @@ public partial class App : Application
                 !CaptureAgentIfRequested(desktop) &&
                 !CaptureAgentOpenIfRequested(desktop, window) &&
                 !CaptureAgentSettingsIfRequested(desktop) &&
+                !CaptureAgentModelPickerIfRequested(desktop) &&
                 !CaptureHomeworkRosterIfRequested(desktop) &&
                 !CaptureChangelogIfRequested(desktop) &&
                 !RunSliderBenchIfRequested(desktop) &&
@@ -729,7 +730,7 @@ public partial class App : Application
         TeachCraft.Core.Agent.InMemoryAgentSecretStore SecretStore,
         TeachCraft.Core.Agent.InMemoryAgentModelHubStore HubStore,
         TeachCraft.Core.Agent.InMemoryAgentProfileSecretStore ProfileSecrets)
-        BuildDemoModelHubStores()
+        BuildDemoModelHubStores(bool shareAppSummaries = false)
     {
         var now = DateTimeOffset.UtcNow;
         var deepSeek = new TeachCraft.Core.Agent.AgentProviderProfile(
@@ -787,7 +788,8 @@ public partial class App : Application
             SubagentConcurrencyLimit: 4,
             ContextTurnLimit: 12,
             Temperature: 0.35,
-            SystemPromptAppendix: "面向中国中小学教师日常教务场景，先给出步骤结论再说明依据。");
+            SystemPromptAppendix: "面向中国中小学教师日常教务场景，先给出步骤结论再说明依据。",
+            ShareAppSummaries: shareAppSummaries);
 
         var secrets = new TeachCraft.Core.Agent.InMemoryAgentProfileSecretStore();
         secrets.Save(deepSeek.Id, "demo-ds-key-01");
@@ -875,7 +877,8 @@ public partial class App : Application
                 TeachCraft.App.Agent.AgentViewModel viewModel;
                 if (args.Contains("--agent-settings-demo"))
                 {
-                    var (modelStore, secretStore, hubStore, profileSecrets) = BuildDemoModelHubStores();
+                    var (modelStore, secretStore, hubStore, profileSecrets) =
+                        BuildDemoModelHubStores(shareAppSummaries: args.Contains("--agent-settings-share-summaries"));
                     viewModel = new TeachCraft.App.Agent.AgentViewModel(
                         new TeachCraft.Core.Agent.InMemoryAgentWorkspaceStore(),
                         null,
@@ -956,6 +959,84 @@ public partial class App : Application
             TeachCraft.Core.Agent.AgentChatRequest request,
             CancellationToken cancellationToken = default)
             => Task.FromResult(TeachCraft.Core.Agent.AgentChatResult.Ok("连接正常"));
+
+        /// <summary>走查用合成模型列表：与 CC Switch 参考截图同款形状，不联网。</summary>
+        public Task<TeachCraft.Core.Agent.AgentModelListResult> ListModelsAsync(
+            TeachCraft.Core.Agent.AgentModelListRequest request,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(TeachCraft.Core.Agent.AgentModelListResult.Ok(
+            [
+                "cn:balanced-model", "cn:deep-model", "cn:deepseek-v4-pro", "cn:deepseek-v4.1-flash",
+                "cn:fast-model", "cn:glm-5.2", "cn:glm-5.3", "cn:glm-5.3-flash", "cn:glm-5.4",
+                "global:glm-5.3-flash", "global:hy4flash-free", "global:deepseek-v4.1-flash", "global:minimax-m4",
+                "gpt-4o", "gpt-4o-mini", "qwen2.5:14b", "qwen2.5:7b", "deepseek-chat", "deepseek-reasoner", "deepseek-coder",
+            ]));
+    }
+
+    /// <summary>
+    /// 设计走查：「获取模型列表」后的「选择模型」弹窗截图。
+    /// 注入合成的可用模型与已选模型（与 CC Switch 参考图同形），不联网、不写本机。
+    /// </summary>
+    private static bool CaptureAgentModelPickerIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--agent-model-picker-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                await Task.Delay(300);
+
+                var available = new[]
+                {
+                    "cn:balanced-model", "cn:deep-model", "cn:deepseek-v4-pro", "cn:deepseek-v4.1-flash",
+                    "cn:fast-model", "cn:glm-5.2", "cn:glm-5.3", "cn:glm-5.3-flash", "cn:glm-5.4",
+                    "global:glm-5.3-flash", "global:hy4flash-free", "global:deepseek-v4.1-flash", "global:minimax-m4",
+                };
+                var selected = new[]
+                {
+                    "cn:deepseek-v4.1-flash", "cn:glm-5.3-flash", "global:glm-5.3-flash",
+                    "global:hy4flash-free", "global:deepseek-v4.1-flash", "global:minimax-m4",
+                };
+
+                var pickerVm = new TeachCraft.App.Agent.AgentModelPickerViewModel(available, selected);
+                if (args.Contains("--agent-model-picker-search"))
+                    pickerVm.SearchText = "glm";
+                if (args.Contains("--agent-model-picker-only-selected"))
+                    pickerVm.OnlySelected = true;
+
+                var picker = new TeachCraft.App.Agent.AgentModelPickerWindow(
+                    pickerVm,
+                    _ => Task.FromResult(TeachCraft.Core.Agent.AgentModelListResult.Ok(available)))
+                {
+                    Width = 560,
+                    Height = 620,
+                };
+                picker.Show();
+                await Task.Delay(500);
+                picker.UpdateLayout();
+                picker.CaptureTo(target);
+                File.WriteAllText(target + ".state.txt", picker.DescribeState());
+                picker.Close();
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+
+        return true;
     }
 
     /// <summary>走查用合成流式+工具调用客户端：不联网，演示工具卡片细节与流式渐变尾迹。</summary>

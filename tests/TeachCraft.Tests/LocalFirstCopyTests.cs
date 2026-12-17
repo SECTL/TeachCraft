@@ -394,4 +394,41 @@ public sealed class LocalFirstCopyTests
         Assert.DoesNotContain("Text=\"LOCAL ONLY\"", agentWindowXaml, StringComparison.Ordinal);
         Assert.Contains("ConnectionBadgeText", agentWindowXaml, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void AgentCsFiles_ContainNoNetworkPrimitives_AndNoAbsoluteNetworkClaims()
+    {
+        // 1.55.0 起主界面 Agent 的 .cs 文件里不得出现任何网络原语或 http(s) 地址：
+        // 唯一可选联网是「Agent 模型连接」，它走 IAgentModelClient 抽象，不在 Agent/ 目录直接构造。
+        // 只扫 .cs，不扫 .axaml（xmlns="https://github.com/avaloniaui" 与接口地址占位符属界面资源）。
+        string[] forbidden =
+        [
+            "HttpClient", "WebRequest", "WebClient", "Socket", "https://", "http://",
+        ];
+
+        var offenders = new List<string>();
+        foreach (var (path, text) in RepoRoot.ReadAll(Path.Combine("src", "TeachCraft.App", "Agent"), ".cs"))
+        {
+            foreach (var token in forbidden)
+            {
+                if (text.Contains(token, StringComparison.Ordinal))
+                    offenders.Add($"{path} 含网络标记「{token}」");
+            }
+        }
+
+        Assert.True(offenders.Count == 0, "Agent 的 .cs 文件不得直接联网：" + string.Join("；", offenders));
+    }
+
+    [Fact]
+    public void AppSummarySettingsCopy_StatesCountsOnly_AndNoAbsoluteClaims()
+    {
+        // 设置页开关的 helper 必须写明「只含数量与状态」以及不包含哪些 PII；不得出现被禁的绝对表述。
+        var xaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Agent", "AgentSettingsWindow.axaml"));
+
+        Assert.Contains("允许模型读取各应用只读摘要", xaml, StringComparison.Ordinal);
+        Assert.Contains("只包含数量与状态", xaml, StringComparison.Ordinal);
+        Assert.Contains("不包含学生姓名、学号、成绩或文件路径", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("无需联网", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("不留存", xaml, StringComparison.Ordinal);
+    }
 }

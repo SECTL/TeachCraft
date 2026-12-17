@@ -137,6 +137,18 @@ public partial class FormLedgerWindow : Window
 
     public FormLedgerViewModel ViewModel => _viewModel;
 
+    /// <summary>知微 Agent 只读摘要：只返回名单与表格数量、模板 ID（来自模板目录，不是用户数据）。</summary>
+    public IReadOnlyDictionary<string, object?> ReadAgentCounts() => new Dictionary<string, object?>
+    {
+        ["hasRoster"] = _viewModel.HasRoster,
+        ["studentCount"] = _viewModel.StudentCount,
+        ["hasSheet"] = _viewModel.HasSheet,
+        ["rowCount"] = _viewModel.Sheet?.RowCount ?? 0,
+        ["columnCount"] = _viewModel.Sheet?.ColumnCount ?? 0,
+        ["pageCount"] = _viewModel.Plan?.PageCount ?? 0,
+        ["templateId"] = _viewModel.SelectedTemplate.Id,
+    };
+
     /// <summary>
     /// 名单库对话框要用的存储：视图模型接了名单库就用它接的那一个（走查 / 测试传内存库），
     /// 没接才用本机名单库。制式自己从不主动读写名单库文件，只有老师点了按钮才会。

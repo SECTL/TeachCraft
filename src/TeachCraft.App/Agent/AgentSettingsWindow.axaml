@@ -565,7 +565,7 @@
                         <!-- 02 · 模型列表（会话中可直接切换） -->
                         <Border Classes="section-card">
                             <StackPanel Spacing="9">
-                                <Grid ColumnDefinitions="Auto,Auto,*,Auto" ColumnSpacing="8">
+                                <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="8">
                                     <TextBlock Grid.Column="0" Text="02" Classes="settings-sec-num" />
                                     <TextBlock Grid.Column="1" Text="模型列表" Classes="settings-sec-title" />
                                     <TextBlock Grid.Column="2" Text="{Binding ModelCountLabel}"
@@ -574,6 +574,11 @@
                                             IsVisible="{Binding HasSuggestedModels}"
                                             Click="OnFillSuggestedModels"
                                             AutomationProperties.Name="填入预设推荐模型" />
+                                    <Button Grid.Column="4" x:Name="FetchModelsButton" Classes="tonal top" Padding="10,4" FontSize="11"
+                                            Content="获取模型列表"
+                                            Click="OnFetchModelList"
+                                            ToolTip.Tip="按当前接口地址与密钥向 /models 请求可用模型，勾选后加入列表"
+                                            AutomationProperties.Name="获取模型列表" />
                                 </Grid>
 
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -729,6 +734,12 @@
                                                   AutomationProperties.Name="连同常驻记忆与未完成任务一起发送" />
                                         <TextBlock Text="勾选后模型可读取记忆与待办；不勾选时仅发送最近历史消息与本条输入，记忆与待办留在本机。"
                                                    Classes="helper" />
+                                        <CheckBox x:Name="ShareAppSummariesCheck"
+                                                  IsChecked="{Binding ShareAppSummaries, Mode=TwoWay}"
+                                                  Content="允许模型读取各应用只读摘要"
+                                                  AutomationProperties.Name="允许模型读取各应用只读摘要" />
+                                        <TextBlock Text="只包含数量与状态（如冲突数、缺页数），不包含学生姓名、学号、成绩或文件路径；关闭时模型看不到任何应用状态。"
+                                                   Classes="helper" TextWrapping="Wrap" />
                                         <Grid ColumnDefinitions="*,118" ColumnSpacing="8" Margin="0,2,0,0">
                                             <TextBlock Text="历史消息预算（2–30 条）" Classes="field-label"
                                                        VerticalAlignment="Center"
@@ -810,7 +821,8 @@
                 </Grid>
 
                 <Grid Grid.Column="1">
-                    <TextBlock Text="在左侧选一个流程来编辑，或点「新建流程」。"
+                    <TextBlock x:Name="WorkflowEditorPlaceholder"
+                               Text="在左侧选一个流程来编辑，或点「新建流程」。"
                                Classes="helper" TextWrapping="Wrap" VerticalAlignment="Top"
                                IsVisible="{Binding !IsWorkflowEditorOpen}" />
 

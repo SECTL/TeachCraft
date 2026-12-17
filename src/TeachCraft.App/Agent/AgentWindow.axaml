@@ -1807,12 +1807,14 @@
                                                 <Flyout Placement="TopEdgeAlignedLeft"
                                                         Opened="OnModelSwitcherFlyoutOpened"
                                                         Closed="OnModelSwitcherFlyoutClosed">
-                                                    <Grid ColumnDefinitions="306,8,Auto"
+                                                    <Grid x:Name="ModelFlyoutRoot"
+                                                          ColumnDefinitions="306,8,248"
                                                           Margin="8,6,12,14"
                                                           Background="Transparent"
                                                           PointerExited="OnFlyoutRootPointerExited">
-                                                        <!-- 左主卡：供应商档案 + 模型列表 -->
-                                                        <Border Grid.Column="0" Classes="flyout-card"
+                                                        <!-- 左主卡：供应商档案 + 模型列表。宽度固定，高度不随悬停变化 -->
+                                                        <Border Grid.Column="0" VerticalAlignment="Top"
+                                                                Classes="flyout-card"
                                                                 PointerEntered="OnFlyoutMainCardPointerEntered">
                                                             <StackPanel Spacing="9">
                                                                 <!-- 顶栏：当前供应商 + 联网开关快捷切换 -->
@@ -1976,20 +1978,21 @@
                                                             </StackPanel>
                                                         </Border>
 
-                                                        <!-- 透明过渡桥：保留 8px 视觉间距且不断开指针移入事件 -->
+                                                        <!-- 透明过渡桥：保留 8px 视觉间距且不断开指针移入事件；常驻占位，尺寸不随悬停变化 -->
                                                         <Border Grid.Column="1" Background="Transparent"
-                                                                IsVisible="{Binding HasHoveredQuickModel}"
                                                                 PointerEntered="OnHoverSpecPanelPointerEntered" />
 
-                                                        <!-- 右侧悬停弹出卡：配置该模型的思考程度与上下文长度 -->
+                                                        <!-- 右侧悬停规格卡：常驻占据第 3 列固定宽度（不参与显隐的测量变化），
+                                                             浮窗尺寸只由左卡决定，悬停时绝不伸缩；显隐只切透明度 / 可点性。
+                                                             内容 DataContext 由代码设为最近悬停的模型，避免置空后卡片塌缩。 -->
                                                         <Border x:Name="HoverSpecCard" Grid.Column="2" Classes="flyout-card"
+                                                                VerticalAlignment="Top" Margin="0,34,0,0"
                                                                 RenderTransformOrigin="0%,50%"
-                                                                Width="248" VerticalAlignment="Top" Margin="0,34,0,0"
-                                                                IsVisible="False"
+                                                                Opacity="0" IsHitTestVisible="False"
                                                                 PointerEntered="OnHoverSpecPanelPointerEntered"
                                                                 PointerExited="OnFlyoutRootPointerExited"
                                                                 AutomationProperties.Name="悬停模型规格配置框">
-                                                            <StackPanel Spacing="9" DataContext="{Binding HoveredQuickModel}"
+                                                            <StackPanel x:Name="HoverSpecContent" Spacing="9"
                                                                         x:DataType="agent:AgentQuickModelOption">
                                                                 <StackPanel Spacing="2">
                                                                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">

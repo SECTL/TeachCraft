@@ -178,6 +178,34 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private BatchWorkspaceViewModel? Workspace => ViewModel.Workspace;
 
+    /// <summary>知微 Agent 只读摘要：只返回当前批次的数量，不含学生姓名与文件路径。</summary>
+    public IReadOnlyDictionary<string, object?> ReadAgentCounts()
+    {
+        var ws = Workspace;
+        if (ws is null)
+        {
+            return new Dictionary<string, object?>
+            {
+                ["hasBatch"] = false,
+                ["studentCount"] = 0,
+                ["pendingPages"] = 0,
+                ["unmatchedStudents"] = 0,
+                ["incompleteStudents"] = 0,
+                ["missingPages"] = 0,
+            };
+        }
+
+        return new Dictionary<string, object?>
+        {
+            ["hasBatch"] = true,
+            ["studentCount"] = ws.Batch.Students.Count,
+            ["pendingPages"] = ws.PendingCount,
+            ["unmatchedStudents"] = ws.StudentsWithoutPagesCount,
+            ["incompleteStudents"] = ws.IncompleteStudentsCount,
+            ["missingPages"] = ws.MissingPageCount,
+        };
+    }
+
     /// <summary>
     /// 名单库对话框要用的存储：窗口接了名单库就用它接的那一个（走查 / 测试传内存库），
     /// 没接才用本机名单库。辑册自己从不主动读写名单库文件，只有老师点了按钮才会。

@@ -29,6 +29,14 @@ public sealed partial class AgentViewModel
 
     // ----------------------------- AI 只读查询与安全预览 -----------------------------
 
+    /// <summary>
+    /// 读取各应用只读摘要（只含计数与布尔状态，不含姓名 / 学号 / 成绩 / 路径）。
+    /// 未注入宿主回调时全部返回 IsOpen=false；不打开任何窗口、不读盘。
+    /// appKey 为空返回全部 9 个，非空只返回该 key（认不出返回空）。
+    /// </summary>
+    internal IReadOnlyList<AgentAppSummary> ReadAppSummaries(string? appKey = null) =>
+        AgentAppSummaryReader.ReadAll(_readAppSummary, appKey);
+
     internal object GetWorkspaceOverviewSnapshot(int recentTurnLimit, bool includePrivateContext = true)
     {
         var active = _workspace.ActiveSession;
