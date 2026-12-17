@@ -169,6 +169,8 @@ public sealed class AgentMotionTests
         // 「取消编辑」与「删除流程」关闭编辑器时要播放与打开时对称的退场动画，而不是瞬间消失。
         var code = File.ReadAllText(
             Path.Combine(FindRepoRoot(), "src", "TeachCraft.App", "Agent", "AgentSettingsWindow.axaml.cs"));
+        var xaml = File.ReadAllText(
+            Path.Combine(FindRepoRoot(), "src", "TeachCraft.App", "Agent", "AgentSettingsWindow.axaml"));
         var motion = File.ReadAllText(
             Path.Combine(FindRepoRoot(), "src", "TeachCraft.App", "Agent", "AgentMotion.cs"));
 
@@ -177,9 +179,13 @@ public sealed class AgentMotionTests
         Assert.Contains("PlayWorkflowEditorDismiss()", code, StringComparison.Ordinal);
         Assert.Contains("RunDirectionalReveal(WorkflowEditorGrid", code, StringComparison.Ordinal);
         Assert.Contains("RunDirectionalDismiss(", code, StringComparison.Ordinal);
-        // 退场完成后必须把本地 IsVisible 值清掉，让 IsWorkflowEditorOpen 绑定重新接管。
-        Assert.Contains("WorkflowEditorGrid.ClearValue(IsVisibleProperty)", code, StringComparison.Ordinal);
-        Assert.Contains("WorkflowEditorPlaceholder.ClearValue(IsVisibleProperty)", code, StringComparison.Ordinal);
+
+        // 编辑器与空态的可见性只由 code-behind 单点控制：XAML 不得绑 IsWorkflowEditorOpen
+        //（曾因 ClearValue 连绑定一起清掉，导致标题与空态提示叠在一起），code-behind 也不得再用 ClearValue。
+        Assert.DoesNotContain("ClearValue(IsVisibleProperty)", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsVisible=\"{Binding IsWorkflowEditorOpen}\"", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("IsVisible=\"{Binding !IsWorkflowEditorOpen}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("SyncWorkflowEditorVisibility()", code, StringComparison.Ordinal);
     }
 
     [Fact]

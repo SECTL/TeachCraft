@@ -925,6 +925,14 @@ public partial class App : Application
                         : TeachCraft.App.Agent.AgentSettingsPage.Model);
                 _ = dialog.ShowDialog(agentWindow);
                 await Task.Delay(700);
+
+                // 走查流程页的空态：先开编辑器再「取消编辑」，验证编辑器与空态互斥、不重叠。
+                if (workflowsPage && args.Contains("--agent-settings-workflows-empty"))
+                {
+                    viewModel.CancelWorkflowEdit();
+                    await Task.Delay(700);
+                }
+
                 if (args.Contains("--agent-settings-scroll"))
                 {
                     dialog.ScrollModelDetailToEndForAudit();

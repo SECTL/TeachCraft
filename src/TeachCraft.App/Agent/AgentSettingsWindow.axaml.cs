@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
+using System.ComponentModel;
 using TeachCraft.Core.Agent;
 using TeachCraft.Shared;
 
@@ -54,12 +55,15 @@ public partial class AgentSettingsWindow : Window
         SyncKeyBoxFromSelected();
         ShowModelError(_viewModel.ModelSettingsError);
         ShowPage(page);
+        SyncWorkflowEditorVisibility();
 
+        _viewModel.PropertyChanged += OnSettingsViewModelPropertyChanged;
         KeyDown += OnWindowKeyDown;
         Closing += OnWindowClosing;
         Closed += (_, _) =>
         {
             _isClosed = true;
+            _viewModel.PropertyChanged -= OnSettingsViewModelPropertyChanged;
             _testCts?.Cancel();
             _testCts?.Dispose();
             _testCts = null;
@@ -130,6 +134,17 @@ public partial class AgentSettingsWindow : Window
     private void OnShowModelPage(object? sender, RoutedEventArgs e) => ShowPage(AgentSettingsPage.Model);
 
     private void OnShowWorkflowPage(object? sender, RoutedEventArgs e) => ShowPage(AgentSettingsPage.Workflows);
+
+    /// <summary>
+    /// 视图模型自己关掉编辑器（左侧列表删除流程等，不经过本窗口的按钮）时补上退场动画。
+    /// 「新建 / 编辑」按钮已在各自处理函数里主动播入场，所以这里只兜底关闭方向。
+    /// </summary>
+    private void OnSettingsViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_isClosed || e.PropertyName != nameof(AgentViewModel.IsWorkflowEditorOpen)) return;
+        if (!_viewModel.IsWorkflowEditorOpen && WorkflowEditorGrid.IsVisible)
+            PlayWorkflowEditorDismiss();
+    }
 
     // ----------------------------- 关闭与未保存更改拦截 -----------------------------
 
@@ -559,11 +574,14 @@ public partial class AgentSettingsWindow : Window
         PlayWorkflowEditorReveal();
     }
 
-    /// <summary>编辑器打开的入场动画；若上一次退场动画还占着本地 IsVisible 值，先清掉让绑定接管再入场。</summary>
+    /// <summary>
+    /// 编辑器打开的入场动画。可见性只由本方法与 <see cref="PlayWorkflowEditorDismiss"/> 决定
+    /// （XAML 不再绑 IsVisible）：打开时编辑器可见、空态隐藏；两者互斥，任何时刻都不会叠在一起。
+    /// </summary>
     private void PlayWorkflowEditorReveal()
     {
-        WorkflowEditorGrid.ClearValue(IsVisibleProperty);
-        WorkflowEditorPlaceholder.ClearValue(IsVisibleProperty);
+        WorkflowEditorPlaceholder.IsVisible = false;
+        WorkflowEditorGrid.IsVisible = true;
         AgentEntranceMotion.RunDirectionalReveal(WorkflowEditorGrid, 1, distance: 8, responseSeconds: 0.15);
     }
 
@@ -617,28 +635,39 @@ public partial class AgentSettingsWindow : Window
 
     /// <summary>
     /// 编辑器关闭时的退场动画，与打开时的 <see cref="AgentEntranceMotion.RunDirectionalReveal"/> 对称。
-    /// 视图模型已把 IsWorkflowEditorOpen 置为 false（绑定会把 Grid 收起），这里先用本地值把 Grid 撑住，
-    /// 播完方向性淡出后再清掉本地值让绑定接管；占位提示等淡出结束再出现，避免与退场内容重影。
+    /// 退场期间编辑器保持可见并淡出，空态等淡出结束才出现——两者互斥、不会重影。
+    /// 不用 ClearValue 还原绑定：Avalonia 的 ClearValue 会把绑定一并清掉，之后两个控件都会退回默认的可见状态。
     /// </summary>
     private void PlayWorkflowEditorDismiss()
     {
         if (MotionPreference.ReduceMotion || _isClosed || TopLevel.GetTopLevel(this) is null)
+        {
+            SyncWorkflowEditorVisibility();
             return;
+        }
 
-        WorkflowEditorGrid.IsVisible = true;
         WorkflowEditorPlaceholder.IsVisible = false;
+        WorkflowEditorGrid.IsVisible = true;
         AgentEntranceMotion.RunDirectionalDismiss(
             WorkflowEditorGrid,
             1,
             distance: 8,
             responseSeconds: 0.15,
-            onCompleted: () =>
-            {
-                if (_isClosed) return;
-                if (!_viewModel.IsWorkflowEditorOpen)
-                    WorkflowEditorGrid.ClearValue(IsVisibleProperty);
-                WorkflowEditorPlaceholder.ClearValue(IsVisibleProperty);
-            });
+            onCompleted: SyncWorkflowEditorVisibility);
+    }
+
+    /// <summary>按视图模型的 IsWorkflowEditorOpen 把编辑器 / 空态摆到正确的互斥状态（不带动画）。</summary>
+    private void SyncWorkflowEditorVisibility()
+    {
+        if (_isClosed) return;
+        var open = _viewModel.IsWorkflowEditorOpen;
+        WorkflowEditorGrid.IsVisible = open;
+        WorkflowEditorPlaceholder.IsVisible = !open;
+        if (!open)
+        {
+            WorkflowEditorGrid.Opacity = 1.0;
+            WorkflowEditorGrid.RenderTransform = null;
+        }
     }
 
     private async void OnDeleteEditedWorkflow(object? sender, RoutedEventArgs e)

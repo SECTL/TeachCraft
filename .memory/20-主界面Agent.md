@@ -150,7 +150,8 @@
 ### 5. 界面
 
 - 主窗口右栏（工作区面板）新增「流程」：列表（点一行展开运行预览）、每行「运行」（未通过校验禁用、含不可逆步骤弹确认）、运行状态行、「撤销上次运行」（只在有可撤销的运行时出现）；「管理流程」打开设置页的流程页。
-- 设置页新增「流程」页（分段切换）：左侧是已保存的流程与「新建流程」，右侧是编辑器（名称、说明、步骤的启用 / 参数 / 上移 / 下移 / 删除、添加步骤）与运行预览；「保存流程」把 `OpenApp` 挪到最后；「运行这个流程」只在草稿已保存且没有未保存改动时可用。编辑器打开与关闭对称动画：`PlayWorkflowEditorReveal()` = `AgentEntranceMotion.RunDirectionalReveal(WorkflowEditorGrid, 1, …)`；「取消编辑」「删除流程」及删除当前编辑项走 `PlayWorkflowEditorDismiss()` = `AgentEntranceMotion.RunDirectionalDismiss(WorkflowEditorGrid, 1, …)`（先 `WorkflowEditorGrid.IsVisible = true` 占住本地值、隐藏占位提示，淡出完成后 `ClearValue(IsVisibleProperty)` 让 `IsWorkflowEditorOpen` 绑定接管）；`ReduceMotion` 直接落位。
+- 设置页新增「流程」页（分段切换）：左侧是已保存的流程与「新建流程」，右侧是编辑器（名称、说明、步骤的启用 / 参数 / 上移 / 下移 / 删除、添加步骤）与运行预览；「保存流程」把 `OpenApp` 挪到最后；「运行这个流程」只在草稿已保存且没有未保存改动时可用。编辑器打开与关闭对称动画：`PlayWorkflowEditorReveal()` = `AgentEntranceMotion.RunDirectionalReveal(WorkflowEditorGrid, 1, …)`；「取消编辑」「删除流程」及删除当前编辑项走 `PlayWorkflowEditorDismiss()` = `AgentEntranceMotion.RunDirectionalDismiss(WorkflowEditorGrid, 1, …)`；`ReduceMotion` 直接落位。
+- **编辑器与空态的可见性只由 code-behind 单点控制**（`SyncWorkflowEditorVisibility()` 按 `IsWorkflowEditorOpen` 摆互斥状态，XAML **不绑** `IsVisible`，**不得**用 `ClearValue(IsVisibleProperty)` 还原绑定——Avalonia 的 `ClearValue` 会把绑定一并清掉，之后编辑器与空态都会退回默认的可见状态、标题与空态提示叠在一起）。退场期间编辑器保持可见并淡出、空态等淡出结束才出现；视图模型自己关掉编辑器（左侧列表删除流程等）时由 `OnSettingsViewModelPropertyChanged` 兜底播退场。空态是居中纸墨卡（「选一个流程开始编辑」+ 说明 + 「新建流程」按钮），编辑器套 `section-card`，标题行带「未保存」标记，步骤类型用只读胶囊。
 
 ### 6. 验证
 
