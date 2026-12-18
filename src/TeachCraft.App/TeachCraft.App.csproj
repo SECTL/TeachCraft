@@ -32,6 +32,7 @@
     <ProjectReference Include="..\MeetRoster.App\MeetRoster.App.csproj" />
     <ProjectReference Include="..\Homework.App\Homework.App.csproj" />
     <ProjectReference Include="..\PaperCraft.App\PaperCraft.App.csproj" />
+    <ProjectReference Include="..\RetryBook.App\RetryBook.App.csproj" />
     <ProjectReference Include="..\FormLedger.App\FormLedger.App.csproj" />
     <ProjectReference Include="..\GradeStrip.App\GradeStrip.App.csproj" />
   </ItemGroup>

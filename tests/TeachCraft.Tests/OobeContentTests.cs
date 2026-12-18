@@ -159,6 +159,7 @@ public sealed class OobeContentTests
             (ToolDescriptionCatalog.HomeworkKey, vm.HomeworkCard),
             (ToolDescriptionCatalog.PaperCraftKey, vm.PaperCraftCard),
             (ToolDescriptionCatalog.FormLedgerKey, vm.FormLedgerCard),
+            (ToolDescriptionCatalog.RetryBookKey, vm.RetryBookCard),
         };
 
         foreach (var (key, card) in cards)

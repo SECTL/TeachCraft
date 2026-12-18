@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="ClosedXML" Version="0.105.1" />
+    <PackageReference Include="SkiaSharp" Version="3.119.4" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Win32" Version="3.119.4" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Homework.Core\Homework.Core.csproj" />
+    <ProjectReference Include="..\PaperCraft.Core\PaperCraft.Core.csproj" />
+    <ProjectReference Include="..\TeachCraft.Core\TeachCraft.Core.csproj" />
+    <ProjectReference Include="..\TeachCraft.IO\TeachCraft.IO.csproj" />
+    <ProjectReference Include="..\TeachCraft.Roster\TeachCraft.Roster.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="TeachCraft.Tests" />
+  </ItemGroup>
+
+</Project>

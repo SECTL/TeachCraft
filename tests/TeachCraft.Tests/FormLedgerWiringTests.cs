@@ -15,8 +15,10 @@ public sealed class FormLedgerWiringTests
     public void Catalog_RegistersFormLedgerAsTheEighthApp()
     {
         Assert.Equal("formledger", ToolDescriptionCatalog.FormLedgerKey);
-        Assert.Equal(8, ToolDescriptionCatalog.AppKeys.Count);
-        Assert.Equal(ToolDescriptionCatalog.FormLedgerKey, ToolDescriptionCatalog.AppKeys[^1]);
+        // 1.56.0 起新增第 9 件「温题 · RetryBook」，制式仍是第 8 位。
+        Assert.Equal(9, ToolDescriptionCatalog.AppKeys.Count);
+        Assert.Equal(ToolDescriptionCatalog.FormLedgerKey, ToolDescriptionCatalog.AppKeys[7]);
+        Assert.Equal(ToolDescriptionCatalog.RetryBookKey, ToolDescriptionCatalog.AppKeys[^1]);
 
         var description = ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.FormLedgerKey);
         Assert.NotNull(description);
@@ -30,16 +32,16 @@ public sealed class FormLedgerWiringTests
     {
         var vm = new MainViewModel(showOobe: false);
 
-        Assert.Equal("14 件工具 · 8 件常备", vm.ToolboxCountLabel);
-        Assert.Equal("22", vm.TotalWorkspaceCountLabel);
-        Assert.Equal("08", vm.PinnedCountLabel);
-        Assert.Contains("8 APPS", vm.VersionLine);
+        Assert.Equal("14 件工具 · 9 件常备", vm.ToolboxCountLabel);
+        Assert.Equal("23", vm.TotalWorkspaceCountLabel);
+        Assert.Equal("09", vm.PinnedCountLabel);
+        Assert.Contains("9 APPS", vm.VersionLine);
 
         // 初始是「全部」视图，副标题是另一句；切到「案头常备」才是独立常备应用那句。
         vm.SetSection("apps");
-        Assert.Contains("8 件独立常备应用", vm.CurrentViewSubtitle);
+        Assert.Contains("9 件独立常备应用", vm.CurrentViewSubtitle);
         vm.SetSection("all");
-        Assert.Contains("8 件案头常备与 14 件即用小工具", vm.CurrentViewSubtitle);
+        Assert.Contains("9 件案头常备与 14 件即用小工具", vm.CurrentViewSubtitle);
     }
 
     [Fact]
@@ -120,9 +122,9 @@ public sealed class FormLedgerWiringTests
         var text = string.Join("\n", OobeContent.Steps.Select(s =>
             string.Join("\n", s.Title, s.Lead, s.Body, string.Join("\n", s.Bullets))));
 
-        Assert.Contains("8 件常备应用", text);
-        Assert.Contains("八件常备应用各管一件事", text);
-        Assert.Contains("分晓、归位、时序、织序、竞名、辑册、成卷、制式", text);
+        Assert.Contains("9 件常备应用", text);
+        Assert.Contains("九件常备应用各管一件事", text);
+        Assert.Contains("分晓、归位、时序、织序、竞名、辑册、成卷、制式、温题", text);
         Assert.DoesNotContain("6 件常备应用", text);
         Assert.DoesNotContain("六件常备应用", text);
     }

@@ -18,6 +18,7 @@ public static class ToolDescriptionCatalog
     public const string HomeworkKey = "homework";
     public const string PaperCraftKey = "papercraft";
     public const string FormLedgerKey = "formledger";
+    public const string RetryBookKey = "retrybook";
 
     public static IReadOnlyList<string> ToolIds { get; } = new[]
     {
@@ -37,7 +38,7 @@ public static class ToolDescriptionCatalog
         "certificate-batch",
     };
 
-    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式。</summary>
+    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式 / 温题。</summary>
     public static IReadOnlyList<string> AppKeys { get; } = new[]
     {
         GradeStripKey,
@@ -48,6 +49,7 @@ public static class ToolDescriptionCatalog
         HomeworkKey,
         PaperCraftKey,
         FormLedgerKey,
+        RetryBookKey,
     };
 
     private static readonly Dictionary<string, ToolDescription> Tools = new(StringComparer.Ordinal)
@@ -362,6 +364,20 @@ public static class ToolDescriptionCatalog
                 "20 张模板：花名册、作业登记、成绩登记、课堂表现、出勤登记、阅读记录、值日与轮值、请假与家校联系。",
                 "一份名单供所有模板共用；日期列按起始日期自动铺开，可设间隔与跳过周末。",
                 "宽表打印按列拆页，每组重复序号与姓名列；成品导出后由你自己在 Excel 里维护。",
+            }),
+
+        [RetryBookKey] = new ToolDescription(
+            "温题",
+            "把作业和试卷里错的题圈下来，按学生或知识点归堆，一键拼成错题重练卷并排出答题卡。",
+            new[] { "圈选采集", "错题本归堆", "重练卷导出", "答题卡" },
+            "辑册归档批次 + 本机图片 / PDF；名单来自本机名单库",
+            "错题本 xlsx 清单、重练卷 A4 PDF 与可选 1:1 答题卡 PDF",
+            "本机 SkiaSharp 裁图与成卷排版，本机处理",
+            new[]
+            {
+                "从辑册批次页面或本机图片 / PDF 上拖拽框选错题区域，自动裁图入本。",
+                "按知识点、学生或搜索归堆错题，标记已掌握，导出错题清单 xlsx。",
+                "勾选错题生成重练卷，复用成卷排版引擎输出 PDF 与按题序答题卡。",
             }),
     };
 

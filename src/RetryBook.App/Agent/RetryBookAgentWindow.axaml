@@ -1,0 +1,298 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:agent="using:RetryBook.App.Agent"
+        xmlns:hwagent="using:Homework.App.Agent"
+        x:Class="RetryBook.App.Agent.RetryBookAgentWindow"
+        x:DataType="agent:RetryBookAgentViewModel"
+        Title="温题 Agent · 错题本与重练卷助手"
+        Icon="avares://TeachCraft/Assets/teachcraft.ico"
+        Width="820" Height="840"
+        MinWidth="640" MinHeight="600"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+
+    <Window.Styles>
+        <Style Selector="TextBlock.section-title">
+            <Setter Property="FontFamily" Value="{StaticResource SerifFont}" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="TextBlock.helper">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="Button.step-row-trigger">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.step-row-trigger:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Border.tool-card">
+            <Setter Property="Background" Value="#FBFAF6" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+        </Style>
+        <Style Selector="Border.action-chip">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+    </Window.Styles>
+
+    <Window.Resources>
+        <DataTemplate x:Key="RetryStepTemplate" x:DataType="agent:RetryBookStepViewModel">
+            <Border Classes="tool-card" Padding="9,6" Margin="0,0,0,5">
+                <StackPanel Spacing="4">
+                    <Button Classes="step-row-trigger" Tag="{Binding}" Click="OnToggleStepDetails"
+                            HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto" ColumnSpacing="6">
+                            <TextBlock Grid.Column="0" Text="{Binding StatusGlyph}" FontSize="10"
+                                       VerticalAlignment="Center" Foreground="{StaticResource MutedBrush}" />
+                            <Border Grid.Column="1" Background="{Binding BadgeBg}" CornerRadius="4" Padding="5,1"
+                                    VerticalAlignment="Center">
+                                <TextBlock Text="{Binding KindBadgeText}" FontSize="9.5" FontWeight="SemiBold"
+                                           Foreground="{Binding BadgeFg}" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock Grid.Column="2" Text="{Binding Title}" FontSize="10.5" FontWeight="SemiBold"
+                                       Foreground="{StaticResource InkBrush}" VerticalAlignment="Center"
+                                       TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Column="3" Text="{Binding DurationText}" FontSize="9.5"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <TextBlock Grid.Column="4" Text="{Binding TimeLabel}" FontFamily="{StaticResource MonoFont}"
+                                       FontSize="9" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                        </Grid>
+                    </Button>
+                    <TextBlock Text="{Binding CollapsedSummary}" Classes="helper" MaxLines="2"
+                               TextTrimming="CharacterEllipsis" IsVisible="{Binding ShowCollapsedSummary}" />
+                    <StackPanel Spacing="4" IsVisible="{Binding IsDetailOpen}">
+                        <TextBlock Text="{Binding Content}" Classes="helper" IsVisible="{Binding HasContent}" />
+                        <TextBlock Text="调用参数" FontSize="9.5" Foreground="{StaticResource MutedBrush}"
+                                   IsVisible="{Binding HasArguments}" />
+                        <SelectableTextBlock Text="{Binding ToolArgumentsJson}" FontFamily="{StaticResource MonoFont}"
+                                             FontSize="9.5" TextWrapping="Wrap" IsVisible="{Binding HasArguments}"
+                                             Foreground="{StaticResource InkSoftBrush}" />
+                        <TextBlock Text="返回回执" FontSize="9.5" Foreground="{StaticResource MutedBrush}"
+                                   IsVisible="{Binding HasResult}" />
+                        <SelectableTextBlock Text="{Binding ToolResultJson}" FontFamily="{StaticResource MonoFont}"
+                                             FontSize="9.5" TextWrapping="Wrap" IsVisible="{Binding HasResult}"
+                                             Foreground="{StaticResource InkSoftBrush}" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+        </DataTemplate>
+    </Window.Resources>
+
+    <Grid RowDefinitions="Auto,Auto,*,Auto">
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Background="{StaticResource CardBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,0,0,1" Padding="18,10">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="温题 Agent" Classes="section-title" VerticalAlignment="Center" />
+                        <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{Binding ModelStatusDotBrush}" />
+                        <TextBlock Text="{Binding SettingsBadgeText}" FontSize="10.5" VerticalAlignment="Center"
+                                   Foreground="{StaticResource InkSoftBrush}" />
+                    </StackPanel>
+                    <TextBlock Text="{Binding BookSummaryPill}" Classes="helper" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="ghost" Content="模型设置…" Click="OnOpenSettingsClick" Padding="9,5" FontSize="11"
+                            AutomationProperties.Name="打开模型设置" />
+                    <Button Classes="ghost" Content="撤销" Click="OnUndoClick" Padding="9,5" FontSize="11"
+                            IsEnabled="{Binding CanUndoBook}" AutomationProperties.Name="撤销上一步错题本修改" />
+                    <Button Classes="ghost" Content="清空对话" Click="OnClearClick" Padding="9,5" FontSize="11"
+                            AutomationProperties.Name="清空对话" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 写前确认开关 -->
+        <Border Grid.Row="1" Background="{StaticResource WashBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,0,0,1" Padding="18,7">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                <TextBlock Text="模型只会按你的指令改动错题本；所有写操作都可撤销。导出必须由你给出文件路径。"
+                           Classes="helper" VerticalAlignment="Center" />
+                <CheckBox Grid.Column="1" IsChecked="{Binding RequireConfirmBeforeMutation, Mode=TwoWay}"
+                          Content="写前确认" VerticalAlignment="Center" AutomationProperties.Name="写前确认" />
+            </Grid>
+        </Border>
+
+        <!-- 对话区 -->
+        <ScrollViewer Grid.Row="2" x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" Padding="18,12">
+            <StackPanel MaxWidth="720" HorizontalAlignment="Center" Spacing="10">
+                <!-- 欢迎页 -->
+                <StackPanel Spacing="12" IsVisible="{Binding ShowWelcomeHero}" Margin="0,30,0,0">
+                    <TextBlock Text="错题本与重练卷助手" Classes="section-title" FontSize="22" TextAlignment="Center" />
+                    <TextBlock Text="说一句话就能查错题、改知识点、勾选重练卷或导出清单；全部写操作可撤销。"
+                               Classes="helper" TextAlignment="Center" MaxWidth="420" />
+                    <ItemsControl ItemsSource="{Binding StarterCards}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" HorizontalAlignment="Center" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="agent:RetryBookStarterCard">
+                                <Button Classes="ghost" Tag="{Binding Prompt}" Click="OnStarterClick"
+                                        Width="330" Margin="0,0,8,8" Padding="12,10"
+                                        HorizontalContentAlignment="Stretch">
+                                    <StackPanel Spacing="3">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <Border Background="{StaticResource AccentWashBrush}" CornerRadius="4" Padding="5,1">
+                                                <TextBlock Text="{Binding Tag}" FontSize="9.5" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource AccentDeepBrush}" />
+                                            </Border>
+                                            <TextBlock Text="{Binding Title}" FontSize="12" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource InkBrush}" />
+                                        </StackPanel>
+                                        <TextBlock Text="{Binding Subtitle}" Classes="helper" />
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </StackPanel>
+
+                <ItemsControl ItemsSource="{Binding Messages}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="agent:RetryBookTurnViewModel">
+                            <StackPanel Margin="0,0,0,12">
+                                <!-- 用户气泡 -->
+                                <Border IsVisible="{Binding IsUser}" HorizontalAlignment="Right" MaxWidth="560"
+                                        Background="#EFEAE0" BorderBrush="#DFD8C8" BorderThickness="1"
+                                        CornerRadius="10" Padding="12,8">
+                                    <TextBlock Text="{Binding Text}" FontSize="12" TextWrapping="Wrap"
+                                               Foreground="{StaticResource InkBrush}" />
+                                </Border>
+
+                                <!-- Agent 轮 -->
+                                <Border IsVisible="{Binding IsAssistant}" Background="{StaticResource CardBrush}"
+                                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                                        CornerRadius="10" Padding="13,10">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <TextBlock Grid.Column="0" Text="Agent" FontSize="10.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource AccentDeepBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding ActivePhaseText}" FontSize="10"
+                                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                                       TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Grid.Column="2" Text="{Binding LiveElapsedText}"
+                                                       FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                                       IsVisible="{Binding IsRunning}" />
+                                        </Grid>
+
+                                        <!-- 思考 / 工具过程 -->
+                                        <StackPanel IsVisible="{Binding HasThinkingSteps}">
+                                            <Button Classes="step-row-trigger" Tag="{Binding}" Click="OnToggleTurnThinking"
+                                                    HorizontalAlignment="Left">
+                                                <TextBlock Text="{Binding ThinkingToggleLabel}" FontSize="10"
+                                                           Foreground="{StaticResource MutedBrush}" />
+                                            </Button>
+                                            <ItemsControl ItemsSource="{Binding ThinkingSteps}"
+                                                          ItemTemplate="{StaticResource RetryStepTemplate}"
+                                                          IsVisible="{Binding IsThinkingExpanded}" Margin="0,4,0,0" />
+                                        </StackPanel>
+
+                                        <!-- 流式 / 最终正文 -->
+                                        <SelectableTextBlock Text="{Binding StreamingAnswerText}" FontSize="12.5"
+                                                             TextWrapping="Wrap" Foreground="{StaticResource InkBrush}"
+                                                             IsVisible="{Binding ShowStreamingAnswer}" />
+                                        <hwagent:MarkdownView Markdown="{Binding Text}" IsVisible="{Binding ShowFinalMarkdown}" />
+
+                                        <!-- 操作徽标 -->
+                                        <ItemsControl ItemsSource="{Binding Actions}" IsVisible="{Binding HasActions}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <WrapPanel Orientation="Horizontal" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="agent:RetryBookActionChipViewModel">
+                                                    <Border Classes="action-chip" Background="{Binding BgBrush}"
+                                                            BorderBrush="{Binding BorderBrush}" Padding="8,3.5"
+                                                            Margin="0,2,6,2" Cursor="Hand" Tapped="OnActionChipTapped">
+                                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                                            <TextBlock Text="{Binding Title}" FontSize="10" FontWeight="SemiBold"
+                                                                       Foreground="{Binding FgBrush}" VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding Detail}" FontSize="10"
+                                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                                       MaxWidth="240" TextTrimming="CharacterEllipsis"
+                                                                       VerticalAlignment="Center" />
+                                                            <TextBlock Text="{Binding JumpHint}" IsVisible="{Binding HasFocusTarget}"
+                                                                       FontSize="9.5" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource AccentDeepBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+
+                                        <!-- 写前确认条 -->
+                                        <Border IsVisible="{Binding HasPendingApproval}" Background="#FFF6EE"
+                                                BorderBrush="#E5AF97" BorderThickness="1" CornerRadius="8" Padding="11,9">
+                                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                                <TextBlock Text="{Binding PendingApproval.SummaryText}" FontSize="10.8"
+                                                           Foreground="#8F3F2E" TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <Button Grid.Column="1" Classes="primary" Content="批准并执行"
+                                                        Tag="{Binding}" Click="OnApprovePending" Padding="12,5" FontSize="11" />
+                                                <Button Grid.Column="2" Classes="ghost" Content="取消"
+                                                        Tag="{Binding}" Click="OnRejectPending" Padding="10,5" FontSize="11" />
+                                            </Grid>
+                                        </Border>
+
+                                        <TextBlock Text="{Binding DurationBadge}" FontSize="9.5"
+                                                   Foreground="{StaticResource MutedBrush}"
+                                                   IsVisible="{Binding HasDurationBadge}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+
+        <!-- 输入区 -->
+        <Border Grid.Row="3" Background="{StaticResource PaperBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,1,0,0" Padding="18,10">
+            <StackPanel MaxWidth="720" HorizontalAlignment="Center" Spacing="8">
+                <TextBox x:Name="InputBox" Text="{Binding InputText, Mode=TwoWay}" AcceptsReturn="True"
+                         TextWrapping="Wrap" MinHeight="44" MaxHeight="132"
+                         PlaceholderText="直接告诉温题 Agent 想做什么：如“把未掌握的题勾进重练卷”“把‘移项’相关的错题标为已掌握”…（Ctrl+Enter 发送）"
+                         KeyDown="OnInputKeyDown" AutomationProperties.Name="输入温题 Agent 指令" />
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <ItemsControl Grid.Column="0" ItemsSource="{Binding QuickPrompts}" IsVisible="{Binding !ShowWelcomeHero}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="agent:RetryBookQuickPrompt">
+                                <Button Classes="ghost" Content="{Binding Title}" Tag="{Binding Prompt}"
+                                        Click="OnStarterClick" Padding="8,3" FontSize="10.2" Margin="0,0,5,0" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding ModeHintText}" FontSize="10" Foreground="{StaticResource MutedBrush}"
+                                   VerticalAlignment="Center" />
+                        <Button Classes="ghost" Content="停止生成" IsVisible="{Binding IsBusy}" Click="OnCancelClick"
+                                AutomationProperties.Name="停止温题 Agent" />
+                        <Button Classes="primary" Content="发送" IsVisible="{Binding !IsBusy}" IsEnabled="{Binding CanSend}"
+                                Click="OnSendClick" AutomationProperties.Name="发送给温题 Agent" />
+                    </StackPanel>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</Window>

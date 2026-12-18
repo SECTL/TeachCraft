@@ -267,6 +267,8 @@ public sealed class PaperMotionTests
     [InlineData("src/PaperCraft.App/Agent/PaperCraftAgentWindow.axaml.cs")]
     [InlineData("src/FormLedger.App/FormLedgerWindow.axaml.cs")]
     [InlineData("src/FormLedger.App/RosterPasteWindow.axaml.cs")]
+    [InlineData("src/RetryBook.App/RetryBookWindow.axaml.cs")]
+    [InlineData("src/RetryBook.App/Agent/RetryBookAgentWindow.axaml.cs")]
     [InlineData("src/TeachCraft.Roster.App/RosterLibraryWindow.axaml.cs")]
     [InlineData("src/TeachCraft.Roster.App/RosterPickerWindow.axaml.cs")]
     [InlineData("src/TeachCraft.Roster.App/RosterSaveWindow.axaml.cs")]
@@ -329,6 +331,8 @@ public sealed class PaperMotionTests
             "src/Homework.App/HomeworkWindow.axaml",
             "src/Homework.App/Agent/MasterAgentWindow.axaml",
             "src/PaperCraft.App/Agent/PaperCraftAgentWindow.axaml",
+            "src/RetryBook.App/RetryBookWindow.axaml",
+            "src/RetryBook.App/Agent/RetryBookAgentWindow.axaml",
         ];
 
         foreach (var relPath in xamlWindows)

@@ -81,7 +81,7 @@ public sealed class AgentToolExecutor
             tools.Add(new(
                 "read_app_summary",
                 "只读各应用的计数与状态摘要（如冲突数、缺页数），不含姓名、学号、成绩或文件路径；未打开的应用只报「未打开」，不会打开窗口。",
-                """{"type":"object","properties":{"app":{"type":"string","description":"可选，应用 key：gradestrip/seatgrid/classblock/gradeweave/meetroster/homework/papercraft/formledger/rosters；省略返回全部"}},"additionalProperties":false}"""));
+                """{"type":"object","properties":{"app":{"type":"string","description":"可选，应用 key：gradestrip/seatgrid/classblock/gradeweave/meetroster/homework/papercraft/formledger/retrybook/rosters；省略返回全部"}},"additionalProperties":false}"""));
         }
 
         tools.Add(new(
@@ -124,7 +124,7 @@ public sealed class AgentToolExecutor
 
         tools.Add(new(
             "open_app",
-            "当老师明确要求打开知微工具（分晓/归位/时序/织序/竞名/辑册/成卷/制式/名单库）时生成确认提示，确认后打开对应窗口。",
+            "当老师明确要求打开知微工具（分晓/归位/时序/织序/竞名/辑册/成卷/制式/温题/名单库）时生成确认提示，确认后打开对应窗口。",
             """{"type":"object","properties":{"appName":{"type":"string","description":"应用名称或简称，如 归位、分晓、时序、辑册、成卷"}},"required":["appName"],"additionalProperties":false}"""));
 
         tools.Add(new(

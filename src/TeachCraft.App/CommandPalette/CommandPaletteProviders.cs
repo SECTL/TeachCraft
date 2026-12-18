@@ -23,6 +23,7 @@ public static class CommandPaletteProviders
             new ClassBlockGradeWeaveCommandsProvider(),
             new MeetRosterHomeworkCommandsProvider(),
             new PaperCraftFormLedgerCommandsProvider(),
+            new RetryBookCommandsProvider(),
         };
         providers.AddRange(CoreCommands.Create());
         return providers;

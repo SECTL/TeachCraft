@@ -85,7 +85,7 @@ public sealed class RosterLocalOnlyTests
         Assert.Contains("\"TeachCraft\", \"Rosters\"", store);
 
         // 不扫描别的应用的数据目录。
-        foreach (var app in new[] { "SeatGrid", "Homework", "FormLedger", "MeetRoster", "GradeStrip", "GradeWeave" })
+        foreach (var app in new[] { "SeatGrid", "Homework", "FormLedger", "RetryBook", "MeetRoster", "GradeStrip", "GradeWeave" })
         {
             Assert.DoesNotContain(app, store);
         }

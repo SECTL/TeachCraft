@@ -38,6 +38,7 @@ public sealed class ToolDescriptionTests
         "homework",
         "papercraft",
         "formledger",
+        "retrybook",
     };
 
     [Fact]
@@ -57,7 +58,7 @@ public sealed class ToolDescriptionTests
             .Concat(viewModel.VisibleFileTools)
             .Concat(viewModel.VisibleTeachTools)
             .Select(tool => tool.Id));
-        Assert.Equal("14 件工具 · 8 件常备", viewModel.ToolboxCountLabel);
+        Assert.Equal("14 件工具 · 9 件常备", viewModel.ToolboxCountLabel);
     }
 
     [Fact]
@@ -232,6 +233,7 @@ public sealed class ToolDescriptionTests
             (ToolDescriptionCatalog.HomeworkKey, "辑册", viewModel.HomeworkCard),
             (ToolDescriptionCatalog.PaperCraftKey, "成卷", viewModel.PaperCraftCard),
             (ToolDescriptionCatalog.FormLedgerKey, "制式", viewModel.FormLedgerCard),
+            (ToolDescriptionCatalog.RetryBookKey, "温题", viewModel.RetryBookCard),
         };
 
         foreach (var (key, name, card) in cards)

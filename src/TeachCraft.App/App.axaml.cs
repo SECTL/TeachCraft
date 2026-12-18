@@ -307,6 +307,7 @@ public partial class App : Application
                 !CaptureMeetRosterIfRequested(desktop) &&
                 !CaptureSeatGridCloudIfRequested(desktop) &&
                 !CaptureFormLedgerIfRequested(desktop) &&
+                !CaptureRetryBookIfRequested(desktop) &&
                 !CaptureRosterLibraryIfRequested(desktop) &&
                 !CaptureAgentIfRequested(desktop) &&
                 !CaptureAgentOpenIfRequested(desktop, window) &&
@@ -422,6 +423,99 @@ public partial class App : Application
 
                 // 预览由窗口的防抖定时器出图：等它跑完再截，不自己抢着渲染。
                 await Task.Delay(900);
+                window.UpdateLayout();
+                window.CaptureTo(target);
+                File.WriteAllText(target + ".state.txt", window.DescribeState());
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                exitCode = 1;
+                File.WriteAllText(target + ".error.txt", ex.ToString());
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+
+        return true;
+    }
+
+    /// <summary>
+    /// 设计走查：打开「温题」并按可选的视图渲染，输出截图与状态串。
+    /// 走查一律注入内存错题本存储与合成错题——一次截图也不能写进开发者本机的 %LOCALAPPDATA%。
+    /// </summary>
+    private static bool CaptureRetryBookIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--retrybook-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var widthIndex = Array.IndexOf(args, "--width");
+        var width = widthIndex >= 0 && widthIndex + 1 < args.Length
+            && double.TryParse(args[widthIndex + 1], out var parsedWidth)
+            ? parsedWidth : 1440;
+        var heightIndex = Array.IndexOf(args, "--height");
+        var height = heightIndex >= 0 && heightIndex + 1 < args.Length
+            && double.TryParse(args[heightIndex + 1], out var parsedHeight)
+            ? parsedHeight : 920;
+        var viewIndex = Array.IndexOf(args, "--retrybook-view");
+        var view = viewIndex >= 0 && viewIndex + 1 < args.Length ? args[viewIndex + 1] : "collect";
+        var withDemo = args.Contains("--retrybook-demo");
+
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+
+                var viewModel = withDemo
+                    ? RetryBook.App.RetryBookViewModel.CreateDemo()
+                    : new RetryBook.App.RetryBookViewModel(new RetryBook.Core.Persistence.InMemoryRetryBookStore(),
+                        homeworkBatches: null, library: null,
+                        cropRootDirectory: Path.Combine(Path.GetTempPath(), "TeachCraft", "RetryBook", "shot-" + Guid.NewGuid().ToString("N")));
+                // 走查绝不装配联网客户端：注入 Noop 批改设置并置 isWalkthrough。
+                var window = new RetryBook.App.RetryBookWindow(
+                    viewModel,
+                    new Homework.Core.Grading.NoopHomeworkGradingSettingsStore(),
+                    isWalkthrough: true)
+                { Width = width, Height = height };
+                window.Show();
+                await Task.Delay(300);
+
+                var withAgent = args.Contains("--retrybook-agent");
+                if (withAgent)
+                {
+                    var agentWindow = window.OpenAgentWindow();
+                    await Task.Delay(700);
+                    agentWindow.UpdateLayout();
+                    agentWindow.CaptureTo(target);
+                    File.WriteAllText(target + ".state.txt",
+                        $"{agentWindow.DescribeState()}; {window.DescribeState()}");
+                    agentWindow.Close();
+                    window.Close();
+                    return;
+                }
+
+                viewModel.SetView(view);
+                if (view == "sheet" && viewModel.SheetSelectedCount > 0)
+                {
+                    await viewModel.RenderSheetPreviewAsync();
+                }
+                else if (view == "collect" && viewModel.SourceGroups.Count > 0)
+                {
+                    viewModel.SelectedSourceGroup = viewModel.SourceGroups[0];
+                    await viewModel.LoadSelectedPagePreviewAsync();
+                }
+                else if (view == "book" && viewModel.VisibleItems.Count > 0)
+                {
+                    viewModel.SelectedItem = viewModel.VisibleItems[0];
+                }
+
+                await Task.Delay(700);
                 window.UpdateLayout();
                 window.CaptureTo(target);
                 File.WriteAllText(target + ".state.txt", window.DescribeState());
@@ -4897,6 +4991,7 @@ public partial class App : Application
             typeof(GradeStrip.App.Views.MainWindow).Assembly,
             typeof(PaperCraft.App.PaperCraftWindow).Assembly,
             typeof(FormLedger.App.FormLedgerWindow).Assembly,
+            typeof(RetryBook.App.RetryBookWindow).Assembly,
             typeof(TeachCraft.Roster.App.RosterLibraryWindow).Assembly,
         };
 

@@ -48,9 +48,9 @@ public sealed class AgentAppSummaryTests
     // ----------------------------- 目录与键 -----------------------------
 
     [Fact]
-    public void Catalog_KeysMatchAgentAppCatalog_ExactlyNine()
+    public void Catalog_KeysMatchAgentAppCatalog_ExactlyTen()
     {
-        Assert.Equal(9, AgentAppSummaryCatalog.Keys.Count);
+        Assert.Equal(10, AgentAppSummaryCatalog.Keys.Count);
         Assert.Equal(
             AgentAppCatalog.All.Select(a => a.Key).OrderBy(k => k, StringComparer.Ordinal),
             AgentAppSummaryCatalog.Keys.OrderBy(k => k, StringComparer.Ordinal));
@@ -78,8 +78,8 @@ public sealed class AgentAppSummaryTests
         Assert.Contains("conflictTotal=3", text);
         Assert.Contains("unplaced=1", text);
         Assert.Contains("hasProject=是", text);
-        // 其余八个未打开，全部写「未打开」。
-        Assert.Equal(8, Regex.Matches(text, "未打开").Count);
+        // 其余九个未打开，全部写「未打开」。
+        Assert.Equal(9, Regex.Matches(text, "未打开").Count);
         foreach (var target in AgentAppCatalog.All)
             Assert.Contains(target.Name, text);
     }
@@ -140,9 +140,9 @@ public sealed class AgentAppSummaryTests
         using var doc = JsonDocument.Parse(json);
         var root = doc.RootElement;
 
-        Assert.Equal(9, root.GetProperty("count").GetInt32());
+        Assert.Equal(10, root.GetProperty("count").GetInt32());
         var apps = root.GetProperty("apps");
-        Assert.Equal(9, apps.GetArrayLength());
+        Assert.Equal(10, apps.GetArrayLength());
 
         var weave = apps.EnumerateArray().Single(a => a.GetProperty("appKey").GetString() == "gradeweave");
         Assert.True(weave.GetProperty("isOpen").GetBoolean());
@@ -312,11 +312,11 @@ public sealed class AgentAppSummaryTests
     // ----------------------------- AgentAppSummaryReader -----------------------------
 
     [Fact]
-    public void Reader_WithoutHostCallback_ReturnsNineNotOpenEntries()
+    public void Reader_WithoutHostCallback_ReturnsTenNotOpenEntries()
     {
         var list = AgentAppSummaryReader.ReadAll(null);
 
-        Assert.Equal(9, list.Count);
+        Assert.Equal(10, list.Count);
         Assert.All(list, s => Assert.False(s.IsOpen));
         Assert.All(list, s => Assert.Empty(s.Counts));
         Assert.Equal(AgentAppSummaryCatalog.Keys, list.Select(s => s.AppKey).ToArray());
@@ -338,11 +338,11 @@ public sealed class AgentAppSummaryTests
 
         Assert.Equal(AgentAppSummaryCatalog.Keys.OrderBy(k => k, StringComparer.Ordinal),
             asked.OrderBy(k => k, StringComparer.Ordinal));
-        Assert.Equal(9, list.Count);
+        Assert.Equal(10, list.Count);
         var seat = list.Single(s => s.AppKey == "seatgrid");
         Assert.True(seat.IsOpen);
         Assert.Equal(12, seat.Counts["studentCount"]);
-        Assert.Equal(8, list.Count(s => !s.IsOpen));
+        Assert.Equal(9, list.Count(s => !s.IsOpen));
     }
 
     [Fact]
@@ -403,6 +403,7 @@ public sealed class AgentAppSummaryTests
             ("src/Homework.App/HomeworkWindow.axaml.cs", "ReadAgentCounts"),
             ("src/PaperCraft.App/PaperCraftWindow.axaml.cs", "ReadAgentCounts"),
             ("src/FormLedger.App/FormLedgerWindow.axaml.cs", "ReadAgentCounts"),
+            ("src/RetryBook.App/RetryBookWindow.axaml.cs", "ReadAgentCounts"),
             ("src/GradeStrip.App/Views/MainWindow.axaml.cs", "ReadAgentCounts"),
             ("src/TeachCraft.Roster.App/RosterLibraryWindow.axaml.cs", "ReadAgentCounts"),
             ("src/TeachCraft.App/Views/MainWindow.axaml.cs", "ReadAppSummaryForAgent"),

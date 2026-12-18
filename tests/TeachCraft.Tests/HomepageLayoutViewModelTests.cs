@@ -21,7 +21,7 @@ public sealed class HomepageLayoutViewModelTests
         Assert.True(vm.ShowFileGroup);
         Assert.True(vm.ShowTeachGroup);
         Assert.True(vm.ShowToolGroupHeaders);
-        Assert.Equal("22", vm.TotalWorkspaceCountLabel);
+        Assert.Equal("23", vm.TotalWorkspaceCountLabel);
         Assert.Equal("工作台", vm.CurrentViewTitle);
 
         vm.SetSection("apps");

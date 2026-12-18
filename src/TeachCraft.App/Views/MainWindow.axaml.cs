@@ -46,6 +46,7 @@ public partial class MainWindow : Window
     private Homework.App.HomeworkWindow? _homeworkWindow;
     private PaperCraft.App.PaperCraftWindow? _paperCraftWindow;
     private FormLedger.App.FormLedgerWindow? _formLedgerWindow;
+    private RetryBook.App.RetryBookWindow? _retryBookWindow;
     private GradeStrip.App.Views.MainWindow? _gradeStripWindow;
     private TeachCraft.App.Agent.AgentWindow? _agentWindow;
     private TeachCraft.Roster.App.RosterLibraryWindow? _rosterLibraryWindow;
@@ -1558,6 +1559,7 @@ public partial class MainWindow : Window
     internal Homework.App.HomeworkWindow? ActiveHomeworkWindow => _homeworkWindow is { IsVisible: true } ? _homeworkWindow : null;
     internal PaperCraft.App.PaperCraftWindow? ActivePaperCraftWindow => _paperCraftWindow is { IsVisible: true } ? _paperCraftWindow : null;
     internal FormLedger.App.FormLedgerWindow? ActiveFormLedgerWindow => _formLedgerWindow is { IsVisible: true } ? _formLedgerWindow : null;
+    internal RetryBook.App.RetryBookWindow? ActiveRetryBookWindow => _retryBookWindow is { IsVisible: true } ? _retryBookWindow : null;
     internal GradeStrip.App.Views.MainWindow? ActiveGradeStripWindow => _gradeStripWindow is { IsVisible: true } ? _gradeStripWindow : null;
     internal TeachCraft.Roster.App.RosterLibraryWindow? ActiveRosterLibraryWindow => _rosterLibraryWindow is { IsVisible: true } ? _rosterLibraryWindow : null;
 
@@ -1874,6 +1876,42 @@ public partial class MainWindow : Window
         }
     }
 
+    // ----------------------------- 温题 · RetryBook -----------------------------
+
+    internal RetryBook.App.RetryBookWindow EnsureRetryBookWindowOpen()
+    {
+        if (_retryBookWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var created = new RetryBook.App.RetryBookWindow(new RetryBook.App.RetryBookViewModel());
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_retryBookWindow, created)) _retryBookWindow = null;
+        };
+        _retryBookWindow = created;
+        created.Show();
+        created.Activate();
+        ViewModel.SetStatus("已打开 温题 · RetryBook");
+        return created;
+    }
+
+    private void OnLaunchRetryBook(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            EnsureRetryBookWindowOpen();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "打开温题"), true);
+        }
+    }
+
     // ----------------------------- 知微 Agent（主界面本机工作台） -----------------------------
 
     internal TeachCraft.App.Agent.AgentWindow EnsureAgentWindowOpen(TeachCraft.App.Agent.AgentViewModel? viewModel = null)
@@ -1934,6 +1972,9 @@ public partial class MainWindow : Window
                     return null;
                 case "formledger":
                     EnsureFormLedgerWindowOpen();
+                    return null;
+                case "retrybook":
+                    EnsureRetryBookWindowOpen();
                     return null;
                 case "rosters":
                     // Agent 只负责打开名单库窗口：名单内容不读进会话、不发给模型。
@@ -2023,6 +2064,8 @@ public partial class MainWindow : Window
                     return FromWindow(key, ActivePaperCraftWindow?.ReadAgentCounts());
                 case "formledger":
                     return FromWindow(key, ActiveFormLedgerWindow?.ReadAgentCounts());
+                case "retrybook":
+                    return FromWindow(key, ActiveRetryBookWindow?.ReadAgentCounts());
                 case "gradestrip":
                     return FromWindow(key, ActiveGradeStripWindow?.ReadAgentCounts());
                 case "rosters":
@@ -2354,6 +2397,7 @@ public partial class MainWindow : Window
         ToolDescriptionCatalog.HomeworkKey => _homeworkWindow is { IsVisible: true } ? _homeworkWindow : null,
         ToolDescriptionCatalog.PaperCraftKey => _paperCraftWindow is { IsVisible: true } ? _paperCraftWindow : null,
         ToolDescriptionCatalog.FormLedgerKey => _formLedgerWindow is { IsVisible: true } ? _formLedgerWindow : null,
+        ToolDescriptionCatalog.RetryBookKey => _retryBookWindow is { IsVisible: true } ? _retryBookWindow : null,
         CommandPaletteKeys.AgentApp => _agentWindow is { IsVisible: true } ? _agentWindow : null,
         CommandPaletteKeys.RosterLibraryApp =>
             _rosterLibraryWindow is { IsVisible: true } ? _rosterLibraryWindow : null,

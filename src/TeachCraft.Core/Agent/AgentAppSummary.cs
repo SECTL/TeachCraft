@@ -33,6 +33,7 @@ public static class AgentAppSummaryCatalog
         "homework",
         "papercraft",
         "formledger",
+        "retrybook",
         "rosters",
     ];
 

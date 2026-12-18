@@ -852,7 +852,7 @@ public sealed class AgentStreamingToolsArchiveTests
 
         Assert.Empty(opened);
         var toolReply = client.Requests[1].Messages.Single(m => m.Role == "tool" && m.ToolCallId == "call_all").Content;
-        Assert.Contains("\"count\":9", toolReply);
+        Assert.Contains("\"count\":10", toolReply);
         Assert.Contains("\"appKey\":\"seatgrid\"", toolReply);
         Assert.Contains("\"studentCount\":12", toolReply);
         Assert.Contains("\"isOpen\":false", toolReply);

@@ -1,0 +1,611 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:RetryBook.App"
+        xmlns:shared="clr-namespace:TeachCraft.Shared"
+        x:Class="RetryBook.App.RetryBookWindow"
+        x:DataType="app:RetryBookViewModel"
+        Title="温题 · RetryBook"
+        Icon="avares://TeachCraft/Assets/teachcraft.ico"
+        Width="1440" Height="920"
+        MinWidth="1120" MinHeight="680"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource PaperBrush}">
+
+    <Window.Resources>
+        <app:PngBytesToBitmapConverter x:Key="PngBytesToBitmap" />
+        <app:StatusBrushConverter x:Key="StatusBrush" />
+    </Window.Resources>
+
+    <Window.Styles>
+        <Style Selector="Border.panel">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector="TextBlock.eyebrow">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="9" />
+            <Setter Property="LetterSpacing" Value="1.4" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.section-title">
+            <Setter Property="FontFamily" Value="{StaticResource SerifFont}" />
+            <Setter Property="FontSize" Value="15" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="TextBlock.field-label">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="LetterSpacing" Value="0.4" />
+        </Style>
+        <Style Selector="TextBlock.helper">
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBox.field">
+            <Setter Property="Background" Value="#FCFBF7" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="30" />
+        </Style>
+        <Style Selector="NumericUpDown.field">
+            <Setter Property="Background" Value="#FCFBF7" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.top">
+            <Setter Property="Padding" Value="11,6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="0" />
+        </Style>
+        <Style Selector="Button.view-tab">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0,0,0,2" />
+            <Setter Property="CornerRadius" Value="0" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="Button.view-tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource PinnedBrush}" />
+        </Style>
+        <Style Selector="Button.view-tab.active">
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="ListBox.sources">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="ListBox.sources ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Margin" Value="0,1" />
+        </Style>
+        <Style Selector="Window.allow-motion ListBox.sources ListBoxItem">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Background" Duration="0:0:0.11" />
+                </Transitions>
+            </Setter>
+        </Style>
+        <Style Selector="ListBox.sources ListBoxItem:pointerover">
+            <Setter Property="Background" Value="#F7F4EB" />
+        </Style>
+        <Style Selector="ListBox.sources ListBoxItem:selected">
+            <Setter Property="Background" Value="#F1EEE5" />
+        </Style>
+        <Style Selector="Border.item-card">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="10" />
+            <Setter Property="Margin" Value="0,0,0,8" />
+        </Style>
+        <Style Selector="Border.item-card.selected">
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Background" Value="#FFF9F5" />
+        </Style>
+        <Style Selector="Border.group-chip">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="#EFECE2" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="7,3" />
+            <Setter Property="Margin" Value="0,0,4,4" />
+        </Style>
+        <Style Selector="Border.group-chip.selected">
+            <Setter Property="Background" Value="{StaticResource AccentWashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Classes="panel" Padding="16,10" CornerRadius="0" BorderThickness="0,0,0,1">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="温题 · RetryBook" Classes="section-title" FontSize="18" VerticalAlignment="Center" />
+                        <Border Classes="seat-tag">
+                            <TextBlock Text="{Binding BookSummary}" FontSize="11"
+                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="从作业或试卷页圈出错题，按学生或知识点归堆，拼成重练卷并排出答题卡；全部在本机完成。"
+                               Classes="helper" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                    <Button Classes="ghost top" Content="温题 Agent" Click="OnOpenRetryBookAgent"
+                            ToolTip.Tip="打开错题本与重练卷助手" AutomationProperties.Name="打开温题 Agent" />
+                    <Border Width="1" Height="18" Background="{StaticResource LineBrush}" Margin="4,0" />
+                    <Button Classes="ghost top" Content="↶ 撤销" Click="OnUndo" IsEnabled="{Binding CanUndo}"
+                            ToolTip.Tip="撤销上一步错题本改动" AutomationProperties.Name="撤销" />
+                    <Button Classes="ghost top" Content="↷ 重做" Click="OnRedo" IsEnabled="{Binding CanRedo}"
+                            ToolTip.Tip="重做" AutomationProperties.Name="重做" />
+                    <Border Width="1" Height="18" Background="{StaticResource LineBrush}" Margin="4,0" />
+                    <Button Classes="ghost top" Content="导出错题清单…" Click="OnExportWorkbook"
+                            IsEnabled="{Binding HasBook}" AutomationProperties.Name="导出错题清单" />
+                    <Button Classes="primary top" Content="导出重练卷…" Click="OnExportSheet"
+                            IsEnabled="{Binding CanGenerateSheet}" AutomationProperties.Name="导出重练卷" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 三段切换 + 三栏 -->
+        <Grid Grid.Row="1" RowDefinitions="Auto,*" Margin="12,10,12,0">
+            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="4" Margin="0,0,0,8">
+                <Button Classes="view-tab" Classes.active="{Binding IsCollectView}" Content="① 采集"
+                        Click="OnShowCollect" AutomationProperties.Name="采集页" />
+                <Button Classes="view-tab" Classes.active="{Binding IsBookView}" Content="② 错题本"
+                        Click="OnShowBook" AutomationProperties.Name="错题本页" />
+                <Button Classes="view-tab" Classes.active="{Binding IsSheetView}" Content="③ 重练卷"
+                        Click="OnShowSheet" AutomationProperties.Name="重练卷页" />
+            </StackPanel>
+
+            <!-- ==================== 采集页 ==================== -->
+            <Grid Grid.Row="1" ColumnDefinitions="300,*,330" ColumnSpacing="12" Margin="0,0,0,10"
+                  IsVisible="{Binding IsCollectView}">
+                <!-- 左：来源 -->
+                <Border Grid.Column="0" Classes="panel" Padding="12,10">
+                    <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+                        <StackPanel Grid.Row="0">
+                            <TextBlock Text="错题来源" Classes="section-title" />
+                            <TextBlock Text="SOURCES" Classes="eyebrow" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Spacing="4">
+                            <Button Classes="ghost top" Content="导入本机图片 / PDF…" Click="OnImportLocal"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                    AutomationProperties.Name="导入本机图片或 PDF" />
+                            <TextBlock Text="{Binding SourceSummary}" Classes="helper" />
+                        </StackPanel>
+                        <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding SourceGroups}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="app:RetrySourceGroup">
+                                        <StackPanel Spacing="4" Margin="0,0,0,8">
+                                            <TextBlock Text="{Binding Header}" FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource InkBrush}" />
+                                            <ListBox Classes="sources" ItemsSource="{Binding Pages}"
+                                                     SelectionChanged="OnSourcePageSelectionChanged">
+                                                <ListBox.ItemTemplate>
+                                                    <DataTemplate x:DataType="app:RetrySourcePage">
+                                                        <StackPanel Spacing="2">
+                                                            <TextBlock Text="{Binding DisplayName}" FontSize="11"
+                                                                       Foreground="{StaticResource InkBrush}"
+                                                                       TextTrimming="CharacterEllipsis" />
+                                                            <TextBlock Text="{Binding SourcePageNumber, StringFormat=第 {0} 页}"
+                                                                       FontSize="10" Foreground="{StaticResource MutedBrush}" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </ListBox.ItemTemplate>
+                                            </ListBox>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                        <TextBlock Grid.Row="3" Text="辑册归档批次只读引用，不会改动辑册数据。"
+                                   Classes="helper" />
+                    </Grid>
+                </Border>
+
+                <!-- 中：页大图 + 圈选 -->
+                <Border Grid.Column="1" Classes="panel" Padding="12,10">
+                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <StackPanel>
+                                <TextBlock Text="圈选错题" Classes="section-title" />
+                                <TextBlock Text="{Binding SelectedPageTitle}" Classes="helper" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                <Button Classes="ghost" Content="−" Width="28" Padding="0" Click="OnZoomOut"
+                                        HorizontalContentAlignment="Center" AutomationProperties.Name="缩小" />
+                                <TextBlock Text="{Binding PreviewZoomText}" FontFamily="{StaticResource MonoFont}"
+                                           FontSize="10.5" Foreground="{StaticResource InkSoftBrush}"
+                                           VerticalAlignment="Center" MinWidth="40" TextAlignment="Center" />
+                                <Button Classes="ghost" Content="+" Width="28" Padding="0" Click="OnZoomIn"
+                                        HorizontalContentAlignment="Center" AutomationProperties.Name="放大" />
+                                <Button Classes="ghost" Content="适应" Padding="8,4" FontSize="11" Click="OnZoomFit"
+                                        AutomationProperties.Name="适应窗口" />
+                            </StackPanel>
+                        </Grid>
+
+                        <Border Grid.Row="1" Background="{StaticResource WashBrush}" BorderBrush="{StaticResource LineBrush}"
+                                BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                            <Grid x:Name="SourceViewport">
+                                <ScrollViewer IsVisible="{Binding HasPagePreview}"
+                                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                                    <Panel Width="{Binding PreviewDisplayWidth}" Height="{Binding PreviewDisplayHeight}"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18">
+                                        <Image Source="{Binding PagePreviewPng, Converter={StaticResource PngBytesToBitmap}}"
+                                               Stretch="Fill" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                                        <app:RetryPreviewSelector x:Name="SelectionSelector"
+                                                                  Rect="{Binding SelectionRect, Mode=TwoWay}"
+                                                                  IsSelectionEnabled="True" />
+                                    </Panel>
+                                </ScrollViewer>
+
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
+                                            Margin="24" IsVisible="{Binding !HasPagePreview}">
+                                    <TextBlock Text="选一页开始圈选" Classes="section-title" FontSize="17" TextAlignment="Center" />
+                                    <TextBlock Text="在左侧选一个辑册批次页面，或导入本机图片 / PDF；然后在页面上拖拽框出错题区域。"
+                                               Classes="helper" TextAlignment="Center" MaxWidth="380" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <Border Grid.Row="2" Background="{StaticResource WashBrush}" BorderBrush="#EFECE2"
+                                BorderThickness="1" CornerRadius="6" Padding="10,6">
+                            <TextBlock Text="{Binding SelectionSummary}" Classes="helper" />
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- 右：条目表单 -->
+                <Border Grid.Column="2" Classes="panel" Padding="12,10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="10">
+                            <StackPanel>
+                                <TextBlock Text="加入错题本" Classes="section-title" />
+                                <TextBlock Text="NEW ITEM" Classes="eyebrow" />
+                            </StackPanel>
+
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="学科" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding FormSubject, Mode=TwoWay}"
+                                         PlaceholderText="例如 数学" AutomationProperties.Name="学科" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="知识点" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding FormKnowledgePoint, Mode=TwoWay}"
+                                         PlaceholderText="例如 一元一次方程" AutomationProperties.Name="知识点" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="错因 / 标签（逗号分隔）" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding FormTags, Mode=TwoWay}"
+                                         PlaceholderText="例如 移项、符号" AutomationProperties.Name="标签" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="关联学生（留空 = 全班共性）" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding FormStudents, Mode=TwoWay}"
+                                         PlaceholderText="例如 苏晚晴、陈屿" AutomationProperties.Name="关联学生" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="备注" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding FormNote, Mode=TwoWay}" AcceptsReturn="True"
+                                         TextWrapping="Wrap" MinHeight="60" PlaceholderText="老师备注"
+                                         AutomationProperties.Name="备注" />
+                            </StackPanel>
+
+                            <Button Classes="primary top" Content="加入错题本" Click="OnAddItem"
+                                    IsEnabled="{Binding CanAddItem}" HorizontalAlignment="Stretch"
+                                    HorizontalContentAlignment="Center" AutomationProperties.Name="加入错题本" />
+                            <TextBlock Text="加入后选区自动清空，可以连续框选下一道。" Classes="helper" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- ==================== 错题本页 ==================== -->
+            <Grid Grid.Row="1" ColumnDefinitions="270,*,320" ColumnSpacing="12" Margin="0,0,0,10"
+                  IsVisible="{Binding IsBookView}">
+                <!-- 左：分组与筛选 -->
+                <Border Grid.Column="0" Classes="panel" Padding="12,10">
+                    <Grid RowDefinitions="Auto,Auto,Auto,*,Auto" RowSpacing="8">
+                        <StackPanel Grid.Row="0">
+                            <TextBlock Text="归堆方式" Classes="section-title" />
+                            <TextBlock Text="GROUPS" Classes="eyebrow" />
+                        </StackPanel>
+                        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
+                            <Button Classes="ghost" Content="全部" Padding="8,4" FontSize="11" Click="OnGroupAll"
+                                    AutomationProperties.Name="全部错题" />
+                            <Button Classes="ghost" Content="按知识点" Padding="8,4" FontSize="11" Click="OnGroupKnowledge"
+                                    AutomationProperties.Name="按知识点分组" />
+                            <Button Classes="ghost" Content="按学生" Padding="8,4" FontSize="11" Click="OnGroupStudent"
+                                    AutomationProperties.Name="按学生分组" />
+                        </StackPanel>
+                        <TextBox Grid.Row="2" Classes="field" Text="{Binding BookSearch, Mode=TwoWay}"
+                                 PlaceholderText="搜索知识点 / 标签 / 备注" AutomationProperties.Name="搜索错题" />
+                        <ScrollViewer Grid.Row="3" VerticalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="8">
+                                <StackPanel Spacing="4" IsVisible="{Binding IsGroupKnowledge}">
+                                    <TextBlock Text="知识点" Classes="field-label" />
+                                    <ItemsControl ItemsSource="{Binding KnowledgeGroups}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="app:KnowledgeGroupRow">
+                                                <Button Classes="ghost" Content="{Binding Label}" Padding="7,3" FontSize="10.5"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                        Tag="{Binding Name}" Click="OnFilterKnowledge"
+                                                        AutomationProperties.Name="{Binding Label}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                                <StackPanel Spacing="4" IsVisible="{Binding IsGroupStudent}">
+                                    <TextBlock Text="学生" Classes="field-label" />
+                                    <ItemsControl ItemsSource="{Binding StudentGroups}">
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="app:StudentGroupRow">
+                                                <Button Classes="ghost" Content="{Binding Label}" Padding="7,3" FontSize="10.5"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                                                        Tag="{Binding StudentId}" Click="OnFilterStudent"
+                                                        AutomationProperties.Name="{Binding Label}" />
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </StackPanel>
+                                <Button Classes="ghost" Content="清除筛选" Padding="7,3" FontSize="10.5"
+                                        Click="OnClearFilters" AutomationProperties.Name="清除筛选" />
+                            </StackPanel>
+                        </ScrollViewer>
+                        <TextBlock Grid.Row="4" Text="{Binding BookSummary}" Classes="helper" />
+                    </Grid>
+                </Border>
+
+                <!-- 中：错题卡片列表 -->
+                <Border Grid.Column="1" Classes="panel" Padding="12,10">
+                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <StackPanel>
+                                <TextBlock Text="错题本" Classes="section-title" />
+                                <TextBlock Text="{Binding VisibleItemCount, StringFormat=当前显示 {0} 条}" Classes="helper" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Classes="ghost" Content="全选" Padding="8,4" FontSize="11" Click="OnSelectAllForSheet"
+                                        AutomationProperties.Name="全选当前错题" />
+                                <Button Classes="ghost" Content="清空勾选" Padding="8,4" FontSize="11" Click="OnClearSheetSelection"
+                                        AutomationProperties.Name="清空重练卷勾选" />
+                            </StackPanel>
+                        </Grid>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl ItemsSource="{Binding VisibleItems}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="app:WrongItemRowViewModel">
+                                        <Border Classes="item-card">
+                                            <Grid ColumnDefinitions="Auto,96,*" ColumnSpacing="10">
+                                                <CheckBox Grid.Column="0" VerticalAlignment="Center"
+                                                          IsChecked="{Binding IsSelectedForSheet, Mode=OneWay}"
+                                                          Click="OnSheetCheckClick" Tag="{Binding}"
+                                                          AutomationProperties.Name="勾选进重练卷" />
+                                                <Border Grid.Column="1" Width="96" Height="64" Background="{StaticResource WashBrush}"
+                                                        BorderBrush="{StaticResource LineBrush}" BorderThickness="1" CornerRadius="5"
+                                                        ClipToBounds="True">
+                                                    <Image Source="{Binding CropPng, Converter={StaticResource PngBytesToBitmap}}"
+                                                           Stretch="UniformToFill" />
+                                                </Border>
+                                                <StackPanel Grid.Column="2" Spacing="3">
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <TextBlock Text="{Binding KnowledgePoint}" FontSize="12" FontWeight="SemiBold"
+                                                                   Foreground="{StaticResource InkBrush}" />
+                                                        <Border Background="{StaticResource PaperDeepBrush}" CornerRadius="3" Padding="5,1"
+                                                                VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding StateLabel}" FontSize="9.5"
+                                                                       Foreground="{StaticResource MutedBrush}" />
+                                                        </Border>
+                                                    </StackPanel>
+                                                    <TextBlock Text="{Binding StudentSummary}" Classes="helper" />
+                                                    <TextBlock Text="{Binding SourceSummary}" Classes="helper" />
+                                                    <TextBlock Text="{Binding Note}" Classes="helper" IsVisible="{Binding HasNote}" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                                        <Button Classes="ghost" Content="选中编辑" Padding="6,2" FontSize="10"
+                                                                Click="OnSelectItem" Tag="{Binding}" />
+                                                        <Button Classes="ghost" Content="删除" Padding="6,2" FontSize="10"
+                                                                Click="OnDeleteItem" Tag="{Binding}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+
+                        <StackPanel Grid.Row="2" IsVisible="{Binding !HasVisibleItems}" Spacing="6" Margin="10">
+                            <TextBlock Text="{Binding EmptyListHint}" Classes="helper" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+
+                <!-- 右：选中详情 -->
+                <Border Grid.Column="2" Classes="panel" Padding="12,10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="10">
+                            <StackPanel>
+                                <TextBlock Text="错题详情" Classes="section-title" />
+                                <TextBlock Text="ITEM" Classes="eyebrow" />
+                            </StackPanel>
+                            <TextBlock Text="在列表里点「选中编辑」查看或修改这条错题。" Classes="helper"
+                                       IsVisible="{Binding !HasSelectedItem}" />
+                            <StackPanel Spacing="8" IsVisible="{Binding HasSelectedItem}">
+                                <Border Background="{StaticResource WashBrush}" BorderBrush="{StaticResource LineBrush}"
+                                        BorderThickness="1" CornerRadius="6" Padding="8" Height="180">
+                                    <Image Source="{Binding EditCropPng, Converter={StaticResource PngBytesToBitmap}}"
+                                           Stretch="Uniform" />
+                                </Border>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="学科" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding EditSubject, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="知识点" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding EditKnowledgePoint, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="标签（逗号分隔）" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding EditTags, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="关联学生" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding EditStudents, Mode=TwoWay}" />
+                                </StackPanel>
+                                <StackPanel Spacing="2">
+                                    <TextBlock Text="备注" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding EditNote, Mode=TwoWay}" AcceptsReturn="True" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <CheckBox IsChecked="{Binding EditMastered, Mode=TwoWay}" Content="已掌握" />
+                            </StackPanel>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <!-- ==================== 重练卷页 ==================== -->
+            <Grid Grid.Row="1" ColumnDefinitions="300,*,330" ColumnSpacing="12" Margin="0,0,0,10"
+                  IsVisible="{Binding IsSheetView}">
+                <!-- 左：已选错题与设置 -->
+                <Border Grid.Column="0" Classes="panel" Padding="12,10">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto">
+                        <StackPanel Spacing="10">
+                            <StackPanel>
+                                <TextBlock Text="重练卷" Classes="section-title" />
+                                <TextBlock Text="RETRY SHEET" Classes="eyebrow" />
+                            </StackPanel>
+                            <TextBlock Text="{Binding SheetSelectionSummary}" Classes="helper" />
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="卷标题" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding SheetTitle, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="副标题" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding SheetSubtitle, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="每题分值" Classes="field-label" />
+                                <NumericUpDown Classes="field" Minimum="0" Maximum="100" Increment="1" FormatString="0"
+                                               Value="{Binding SheetScore, Mode=TwoWay}" />
+                            </StackPanel>
+                            <CheckBox IsChecked="{Binding SheetGroupByKnowledge, Mode=TwoWay}" Content="按知识点分节" />
+                            <CheckBox IsChecked="{Binding SheetGenerateAnswerCard, Mode=TwoWay}" Content="同时导出答题卡 PDF" />
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="纸张" Classes="field-label" />
+                                <ComboBox Classes="field" ItemsSource="{Binding PaperSizeOptions}"
+                                          SelectedValueBinding="{Binding Value}"
+                                          SelectedValue="{Binding SheetPaperSize, Mode=TwoWay}" />
+                            </StackPanel>
+                            <TextBlock Text="卷面用成卷的排版引擎生成；答题卡为按题序的独立 PDF。" Classes="helper" />
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+
+                <!-- 中：卷面预览 -->
+                <Border Grid.Column="1" Classes="panel" Padding="12,10">
+                    <Grid RowDefinitions="Auto,*,Auto" RowSpacing="8">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                            <StackPanel>
+                                <TextBlock Text="卷面预览" Classes="section-title" />
+                                <TextBlock Text="{Binding SheetPreviewHint}" Classes="helper" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                <Button Classes="ghost" Content="‹ 上页" Padding="8,4" Click="OnPrevSheetPage"
+                                        IsEnabled="{Binding CanTurnSheetPage}" AutomationProperties.Name="上一页" />
+                                <TextBlock Text="{Binding SheetPreviewPageLabel}" Classes="helper" VerticalAlignment="Center" />
+                                <Button Classes="ghost" Content="下页 ›" Padding="8,4" Click="OnNextSheetPage"
+                                        IsEnabled="{Binding CanTurnSheetPage}" AutomationProperties.Name="下一页" />
+                            </StackPanel>
+                        </Grid>
+                        <Border Grid.Row="1" Background="{StaticResource WashBrush}" BorderBrush="{StaticResource LineBrush}"
+                                BorderThickness="1" CornerRadius="8" ClipToBounds="True">
+                            <Grid>
+                                <ScrollViewer IsVisible="{Binding HasSheetPreview}"
+                                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                                    <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
+                                            BorderThickness="1" Margin="18" HorizontalAlignment="Center"
+                                            VerticalAlignment="Center">
+                                        <Image x:Name="SheetPreviewImage"
+                                               Source="{Binding SheetPreviewPng, Converter={StaticResource PngBytesToBitmap}}"
+                                               Stretch="Uniform" MaxWidth="820" />
+                                    </Border>
+                                </ScrollViewer>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="8"
+                                            IsVisible="{Binding !HasSheetPreview}">
+                                    <TextBlock Text="还没有卷面" Classes="section-title" FontSize="17" TextAlignment="Center" />
+                                    <TextBlock Text="到「错题本」页勾选要重练的错题，这里会实时排出卷面预览。"
+                                               Classes="helper" TextAlignment="Center" MaxWidth="360" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                        <Border Grid.Row="2" Background="{StaticResource WashBrush}" BorderBrush="#EFECE2"
+                                BorderThickness="1" CornerRadius="6" Padding="10,6">
+                            <TextBlock Text="导出 PDF 走本机输出事务；输出路径不会覆盖任何错题来源文件。" Classes="helper" />
+                        </Border>
+                    </Grid>
+                </Border>
+
+                <!-- 右：导出 -->
+                <Border Grid.Column="2" Classes="panel" Padding="12,10">
+                    <StackPanel Spacing="10">
+                        <StackPanel>
+                            <TextBlock Text="生成与导出" Classes="section-title" />
+                            <TextBlock Text="EXPORT" Classes="eyebrow" />
+                        </StackPanel>
+                        <Button Classes="primary top" Content="导出重练卷 PDF…" Click="OnExportSheet"
+                                IsEnabled="{Binding CanGenerateSheet}" HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" AutomationProperties.Name="导出重练卷 PDF" />
+                        <Button Classes="accent-outline top" Content="导出答题卡 PDF…" Click="OnExportAnswerCard"
+                                IsEnabled="{Binding CanGenerateSheet}" HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" AutomationProperties.Name="导出答题卡 PDF" />
+                        <Button Classes="ghost top" Content="导出错题清单 xlsx…" Click="OnExportWorkbook"
+                                IsEnabled="{Binding HasBook}" HorizontalAlignment="Stretch"
+                                HorizontalContentAlignment="Center" AutomationProperties.Name="导出错题清单工作簿" />
+                        <TextBlock Text="重练卷与答题卡是两份独立文件；答题卡只作独立 PDF，不会自动推送辑册批改。"
+                                   Classes="helper" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- 状态栏 -->
+        <Border Grid.Row="2" Background="{StaticResource PaperDeepBrush}" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,1,0,0" Padding="16,8">
+            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                <Ellipse Grid.Column="0" Width="6" Height="6" VerticalAlignment="Center"
+                         Fill="{Binding StatusIsError, Converter={StaticResource StatusBrush}}" />
+                <TextBlock Grid.Column="1" Text="{Binding StatusText}" FontSize="11"
+                           Foreground="{StaticResource InkSoftBrush}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" AutomationProperties.Name="温题状态栏" />
+                <TextBlock Grid.Column="2" Text="{Binding SaveError}" FontSize="10.5" Foreground="#A34A36"
+                           VerticalAlignment="Center" IsVisible="{Binding HasSaveError}"
+                           AutomationProperties.Name="错题本保存失败" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

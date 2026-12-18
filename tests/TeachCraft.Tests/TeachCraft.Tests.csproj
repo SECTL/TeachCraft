@@ -36,6 +36,8 @@
     <ProjectReference Include="..\..\src\PaperCraft.App\PaperCraft.App.csproj" />
     <ProjectReference Include="..\..\src\FormLedger.Core\FormLedger.Core.csproj" />
     <ProjectReference Include="..\..\src\FormLedger.App\FormLedger.App.csproj" />
+    <ProjectReference Include="..\..\src\RetryBook.Core\RetryBook.Core.csproj" />
+    <ProjectReference Include="..\..\src\RetryBook.App\RetryBook.App.csproj" />
     <ProjectReference Include="..\..\src\TeachCraft.App\TeachCraft.App.csproj" />
   </ItemGroup>
 

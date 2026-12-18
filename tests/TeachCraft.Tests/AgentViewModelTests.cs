@@ -249,7 +249,7 @@ public sealed class AgentViewModelTests
 
         var text = vm.Turns[^1].Text;
         Assert.Contains("各应用当前状态", text);
-        Assert.Equal(9, text.Split("未打开").Length - 1);
+        Assert.Equal(10, text.Split("未打开").Length - 1);
     }
 
     [Fact]

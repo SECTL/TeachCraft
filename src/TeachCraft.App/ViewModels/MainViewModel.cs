@@ -104,6 +104,8 @@ private readonly List<ToolItemViewModel> _teachTools;
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.PaperCraftKey)!, "PaperCraft"),
         new(ToolDescriptionCatalog.FormLedgerKey, "制式",
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.FormLedgerKey)!, "FormLedger"),
+        new(ToolDescriptionCatalog.RetryBookKey, "温题",
+            ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.RetryBookKey)!, "RetryBook"),
     };
 
     public AppCardViewModel GradeStripCard => _appCards[0];
@@ -114,6 +116,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public AppCardViewModel HomeworkCard => _appCards[5];
     public AppCardViewModel PaperCraftCard => _appCards[6];
     public AppCardViewModel FormLedgerCard => _appCards[7];
+    public AppCardViewModel RetryBookCard => _appCards[8];
 
     public bool IsGradeStripVisible { get; private set; } = true;
     public bool IsSeatGridVisible { get; private set; } = true;
@@ -123,6 +126,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool IsHomeworkVisible { get; private set; } = true;
     public bool IsPaperCraftVisible { get; private set; } = true;
     public bool IsFormLedgerVisible { get; private set; } = true;
+    public bool IsRetryBookVisible { get; private set; } = true;
     public bool HasPinnedResults { get; private set; } = true;
 
     public MainViewModel()
@@ -455,6 +459,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool ShowPinnedSection => HasPinnedResults && (HasSearchText || IsAllActive || IsAppsOnlyActive);
     public bool ShowRow1Apps => IsGradeStripVisible || IsHomeworkVisible || IsPaperCraftVisible;
     public bool ShowRow3Apps => IsFormLedgerVisible;
+    public bool ShowRow4Apps => IsRetryBookVisible;
     public bool ShowRow2Apps => IsSeatGridVisible || IsClassBlockVisible || IsGradeWeaveVisible || IsMeetRosterVisible;
     public bool ShowToolsSection => HasAnyToolResults && (HasSearchText || !IsAppsOnlyActive);
     public bool ShowImageGroup => HasImageResults && (SelectedToolCategory is "all" or "image");
@@ -1170,6 +1175,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         OnPropertyChanged(nameof(ShowRow1Apps));
         OnPropertyChanged(nameof(ShowRow2Apps));
         OnPropertyChanged(nameof(ShowRow3Apps));
+        OnPropertyChanged(nameof(ShowRow4Apps));
         OnPropertyChanged(nameof(ShowToolsSection));
         OnPropertyChanged(nameof(ShowImageGroup));
         OnPropertyChanged(nameof(ShowFileGroup));
@@ -1246,13 +1252,14 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsHomeworkVisible = Matches(HomeworkCard, query);
         IsPaperCraftVisible = Matches(PaperCraftCard, query);
         IsFormLedgerVisible = Matches(FormLedgerCard, query);
+        IsRetryBookVisible = Matches(RetryBookCard, query);
         HasPinnedResults = IsGradeStripVisible || IsSeatGridVisible || IsClassBlockVisible ||
                            IsGradeWeaveVisible || IsMeetRosterVisible || IsHomeworkVisible || IsPaperCraftVisible ||
-                           IsFormLedgerVisible;
+                           IsFormLedgerVisible || IsRetryBookVisible;
         _visibleAppCardCount = new[]
         {
             IsGradeStripVisible, IsSeatGridVisible, IsClassBlockVisible, IsGradeWeaveVisible, IsMeetRosterVisible,
-            IsHomeworkVisible, IsPaperCraftVisible, IsFormLedgerVisible,
+            IsHomeworkVisible, IsPaperCraftVisible, IsFormLedgerVisible, IsRetryBookVisible,
         }.Count(visible => visible);
 
         OnPropertyChanged(nameof(IsGradeStripVisible));
@@ -1263,6 +1270,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         OnPropertyChanged(nameof(IsHomeworkVisible));
         OnPropertyChanged(nameof(IsPaperCraftVisible));
         OnPropertyChanged(nameof(IsFormLedgerVisible));
+        OnPropertyChanged(nameof(IsRetryBookVisible));
         OnPropertyChanged(nameof(HasPinnedResults));
         OnPropertyChanged(nameof(PinnedCountLabel));
     }

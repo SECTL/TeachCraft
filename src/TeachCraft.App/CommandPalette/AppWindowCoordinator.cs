@@ -35,6 +35,7 @@ internal sealed class AppWindowCoordinator : IAppWindowCoordinator
         ToolDescriptionCatalog.HomeworkKey,
         ToolDescriptionCatalog.PaperCraftKey,
         ToolDescriptionCatalog.FormLedgerKey,
+        ToolDescriptionCatalog.RetryBookKey,
         CommandPaletteKeys.AgentApp,
         CommandPaletteKeys.RosterLibraryApp,
     };
@@ -104,6 +105,9 @@ internal sealed class AppWindowCoordinator : IAppWindowCoordinator
                     break;
                 case ToolDescriptionCatalog.FormLedgerKey:
                     _window.EnsureFormLedgerWindowOpen();
+                    break;
+                case ToolDescriptionCatalog.RetryBookKey:
+                    _window.EnsureRetryBookWindowOpen();
                     break;
                 case CommandPaletteKeys.AgentApp:
                     _window.EnsureAgentWindowOpen();
