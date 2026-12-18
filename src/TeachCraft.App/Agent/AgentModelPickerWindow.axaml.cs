@@ -103,6 +103,9 @@ public partial class AgentModelPickerWindow : Window
             if (result.Success)
             {
                 _viewModel.ReplaceAvailable(result.ModelIds);
+                // 显式「重新获取」成功后列表整片换掉，轻柔落一次（0.72→1，0.13s，不碰 RenderTransform）；
+                // 搜索 / 只看已选 / 勾选变化走 VisibleRows 过滤，不经过这里。
+                PaperEntrance.RunSoftFade(ModelListScroll, fromOpacity: 0.72, responseSeconds: 0.13);
                 RefreshStatusText.Text = $"已获取 {result.ModelIds.Count} 个模型";
             }
             else

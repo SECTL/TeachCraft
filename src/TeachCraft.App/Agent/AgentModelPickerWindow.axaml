@@ -71,7 +71,7 @@
                 BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
                 CornerRadius="9" Padding="6">
             <Grid>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="2">
+                <ScrollViewer x:Name="ModelListScroll" VerticalScrollBarVisibility="Auto" Padding="2">
                     <ItemsControl ItemsSource="{Binding VisibleRows}"
                                   AutomationProperties.Name="可用模型列表">
                         <ItemsControl.ItemTemplate>

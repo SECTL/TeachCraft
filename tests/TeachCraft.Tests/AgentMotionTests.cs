@@ -229,6 +229,45 @@ public sealed class AgentMotionTests
         Assert.Contains("SyncHoverSpecContent()", code, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ModelPicker_RefetchSuccess_SoftFadesListOnce_OnlyOnExplicitRefreshSuccessPath()
+    {
+        // 只给「重新获取」成功分支挂 RunSoftFade(0.72, 0.13)：搜索 / 只看已选 / 勾选变化走 VisibleRows 过滤，
+        // 不经过这条路径；失败分支不得调用。目标必须是列表内容控件（ScrollViewer），不能是外层卡片 Border。
+        var root = FindRepoRoot();
+        var xaml = File.ReadAllText(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentModelPickerWindow.axaml"));
+        var code = File.ReadAllText(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentModelPickerWindow.axaml.cs"));
+
+        Assert.Contains("x:Name=\"ModelListScroll\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("PaperEntrance.RunSoftFade(ModelListScroll, fromOpacity: 0.72, responseSeconds: 0.13);", code, StringComparison.Ordinal);
+        Assert.Contains("WindowMotion.Attach(this);", code, StringComparison.Ordinal);
+
+        var callIndex = code.IndexOf("PaperEntrance.RunSoftFade(", StringComparison.Ordinal);
+        var successIndex = code.IndexOf("if (result.Success)", StringComparison.Ordinal);
+        var replaceIndex = code.IndexOf("_viewModel.ReplaceAvailable(result.ModelIds);", StringComparison.Ordinal);
+        var elseIndex = code.IndexOf("RefreshStatusText.Text = result.Error ??", StringComparison.Ordinal);
+        Assert.True(callIndex > successIndex && callIndex > replaceIndex, "RunSoftFade 必须在成功分支 ReplaceAvailable 之后。");
+        Assert.True(callIndex < elseIndex, "RunSoftFade 只能在成功分支，不得进入失败分支。");
+        Assert.Equal(1, CountOccurrences(code, "PaperEntrance.RunSoftFade("));
+
+        // 搜索 / 只看已选 / 勾选变化路径（ViewModel）不出现任何动效调用。
+        var vm = File.ReadAllText(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentModelPickerViewModel.cs"));
+        Assert.DoesNotContain("PaperEntrance", vm, StringComparison.Ordinal);
+        Assert.DoesNotContain("RunSoftFade", vm, StringComparison.Ordinal);
+    }
+
+    private static int CountOccurrences(string text, string needle)
+    {
+        var count = 0;
+        var index = 0;
+        while ((index = text.IndexOf(needle, index, StringComparison.Ordinal)) >= 0)
+        {
+            count++;
+            index += needle.Length;
+        }
+        return count;
+    }
+
     private static void AssertTransitionStylesGuardedByAllowMotion(XDocument doc, string fileLabel)
     {
         foreach (var setter in doc.Descendants(AvaloniaNs + "Setter"))
