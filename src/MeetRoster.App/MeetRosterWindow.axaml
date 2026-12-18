@@ -269,6 +269,13 @@
                 </Transitions>
             </Setter>
         </Style>
+        <Style Selector="Window.allow-motion Ellipse#StatusDot">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Fill" Duration="0:0:0.18" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Border.entry-chip">
             <Setter Property="Background" Value="{StaticResource CardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
@@ -1456,7 +1463,7 @@
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                 <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
                             ToolTip.Tip="{Binding StatusDetail}">
-                    <Ellipse Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                    <Ellipse x:Name="StatusDot" Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding StatusText}" FontSize="11"
                                MaxWidth="640" TextTrimming="CharacterEllipsis"
                                Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />

@@ -102,6 +102,13 @@
                 </Transitions>
             </Setter>
         </Style>
+        <Style Selector="Window.allow-motion Ellipse#StatusDot">
+            <Setter Property="Transitions">
+                <Transitions>
+                    <BrushTransition Property="Fill" Duration="0:0:0.15" />
+                </Transitions>
+            </Setter>
+        </Style>
         <Style Selector="Window.allow-motion Border.swatch-ring">
             <Setter Property="Transitions">
                 <Transitions>
@@ -1375,7 +1382,7 @@
                 Padding="18,9">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
                 <StackPanel Orientation="Horizontal" Spacing="7">
-                    <Ellipse Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
+                    <Ellipse x:Name="StatusDot" Width="5" Height="5" Fill="{Binding StatusBrush}" VerticalAlignment="Center" />
                     <TextBlock Text="{Binding StatusText}" FontSize="10.5"
                                Foreground="{StaticResource MutedBrush}"
                                TextTrimming="CharacterEllipsis" MaxWidth="760"

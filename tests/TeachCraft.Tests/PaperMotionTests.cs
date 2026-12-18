@@ -568,6 +568,40 @@ public sealed class PaperMotionTests
         Assert.Contains("Window.allow-motion :is(Control).view-transition[IsVisible=True]", appXaml, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData("src/SeatGrid.App/SeatGridWindow.axaml", "0:0:0.15")]
+    [InlineData("src/MeetRoster.App/MeetRosterWindow.axaml", "0:0:0.18")]
+    public void StatusDot_BrushTransitionIsAllowMotionGatedWithExactDuration(string relativePath, string expectedDuration)
+    {
+        // 与 ClassBlockWindow / GradeWeaveWindow 同构：状态点 Ellipse x:Name="StatusDot"，
+        // 本窗口 Styles 内 Window.allow-motion Ellipse#StatusDot 只插值 Fill，无位移、无新 Easing。
+        var doc = XDocument.Parse(RepoRoot.Read(relativePath.Replace('/', Path.DirectorySeparatorChar)));
+
+        var dot = Assert.Single(doc.Descendants(AvaloniaNs + "Ellipse"),
+            e => (string?)e.Attribute(XamlNs + "Name") == "StatusDot");
+        Assert.Equal("{Binding StatusBrush}", (string?)dot.Attribute("Fill"));
+        Assert.Single(doc.Descendants(AvaloniaNs + "Ellipse"),
+            e => (string?)e.Attribute(XamlNs + "Name") == "StatusDot");
+        Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Transitions", StringComparison.Ordinal));
+        Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Animations", StringComparison.Ordinal));
+
+        var style = Assert.Single(doc.Descendants(AvaloniaNs + "Style"),
+            s => string.Equals(s.Attribute("Selector")?.Value, "Window.allow-motion Ellipse#StatusDot", StringComparison.Ordinal));
+        var transitions = Assert.Single(style.Elements(AvaloniaNs + "Setter"), s => (string?)s.Attribute("Property") == "Transitions")
+            .Element(AvaloniaNs + "Transitions")!;
+        var brush = Assert.Single(transitions.Elements(AvaloniaNs + "BrushTransition"));
+        Assert.Equal("Fill", (string?)brush.Attribute("Property"));
+        Assert.Equal(expectedDuration, (string?)brush.Attribute("Duration"));
+        Assert.Single(transitions.Elements());
+
+        // 只插值 Fill，不改 ViewModel 状态色写法（SetStatus 仍按 error/success 选画刷）。
+        var vmPath = relativePath.Contains("SeatGrid", StringComparison.Ordinal)
+            ? Path.Combine("src", "SeatGrid.App", "SeatGridViewModel.cs")
+            : Path.Combine("src", "MeetRoster.App", "MeetRosterViewModel.cs");
+        var viewModel = RepoRoot.Read(vmPath);
+        Assert.Contains("StatusBrush = ", viewModel, StringComparison.Ordinal);
+    }
+
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     private static void AssertRestTransform(Control target)
