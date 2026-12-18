@@ -474,6 +474,29 @@ public sealed class PaperMotionTests
     }
 
     [Fact]
+    public void Homework_HomeAndWorkspaceViews_UseViewTransitionWithoutChangingViewModelSwitching()
+    {
+        // 辑册首页与工作区同格互斥，原来裸 IsVisible 瞬切；现在两个 Grid 复用全局 180ms view-transition。
+        // 样式在 App.axaml 受 Window.allow-motion 门控，HomeWorkWindow 构造里的 WindowMotion.Attach 负责减小动效 0ms 落位。
+        var doc = XDocument.Parse(RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml")));
+        var grids = doc.Descendants(AvaloniaNs + "Grid").ToList();
+
+        var home = Assert.Single(grids, g => (string?)g.Attribute("IsVisible") == "{Binding IsHomeVisible}");
+        Assert.Contains("view-transition", (string?)home.Attribute("Classes") ?? string.Empty, StringComparison.Ordinal);
+
+        var workspace = Assert.Single(grids, g => (string?)g.Attribute("IsVisible") == "{Binding IsWorkspaceOpen}");
+        Assert.Contains("view-transition", (string?)workspace.Attribute("Classes") ?? string.Empty, StringComparison.Ordinal);
+
+        var code = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml.cs"));
+        Assert.Contains("WindowMotion.Attach(this);", code, StringComparison.Ordinal);
+
+        // 全局 view-transition 样式仍在 App.axaml 且受 allow-motion 门控、时长 0.18s。
+        var appXaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "App.axaml"));
+        Assert.Contains("Window.allow-motion :is(Control).view-transition[IsVisible=True]", appXaml, StringComparison.Ordinal);
+        Assert.Contains("Duration=\"0:0:0.18\"", appXaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void PaperSectionReveal_ReducedMotion_TogglingBetweenSiblingsNeverLeavesBlankOrResidue()
     {
         // 对应账号页列表 / 空态：同一时刻只有一个 reveal 展开。减弱动效下两者必须 0ms 落位，

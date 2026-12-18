@@ -504,7 +504,7 @@
             <!-- ==================== 主体：首页 / 工作区 ==================== -->
             <Grid Grid.Row="1" Margin="16,14">
                 <!-- 首页 -->
-                <Grid IsVisible="{Binding IsHomeVisible}">
+                <Grid Classes="view-transition" IsVisible="{Binding IsHomeVisible}">
                     <!-- 空状态 -->
                     <Border Classes="workspace-panel" IsVisible="{Binding IsHomeEmpty}"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -604,7 +604,7 @@
                 </Grid>
 
                 <!-- 工作区：外层继承 HomeworkViewModel，内层用 x:DataType 切到 BatchWorkspaceViewModel。 -->
-                <Grid IsVisible="{Binding IsWorkspaceOpen}" x:DataType="app:HomeworkViewModel">
+                <Grid Classes="view-transition" IsVisible="{Binding IsWorkspaceOpen}" x:DataType="app:HomeworkViewModel">
                     <Border DataContext="{Binding Workspace}">
                     <Grid x:DataType="app:BatchWorkspaceViewModel" ColumnDefinitions="272,*,332" ColumnSpacing="14">
                         <!-- ===== 左：作业页列表（按题批模式时让位给题目列表） ===== -->
