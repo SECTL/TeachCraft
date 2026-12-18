@@ -14,6 +14,7 @@ public sealed class PaperMotionTests
 {
     private static readonly Assembly SharedHostAssembly = typeof(HomeworkWindow).Assembly;
     private static readonly XNamespace AvaloniaNs = "https://github.com/avaloniaui";
+    private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     private sealed class MotionOverrideScope : IDisposable
     {
@@ -477,7 +478,7 @@ public sealed class PaperMotionTests
     public void Homework_HomeAndWorkspaceViews_UseViewTransitionWithoutChangingViewModelSwitching()
     {
         // 辑册首页与工作区同格互斥，原来裸 IsVisible 瞬切；现在两个 Grid 复用全局 180ms view-transition。
-        // 样式在 App.axaml 受 Window.allow-motion 门控，HomeWorkWindow 构造里的 WindowMotion.Attach 负责减小动效 0ms 落位。
+        // 样式在 App.axaml 受 Window.allow-motion 门控，HomeworkWindow 构造里的 WindowMotion.Attach 负责减弱动效 0ms 落位。
         var doc = XDocument.Parse(RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml")));
         var grids = doc.Descendants(AvaloniaNs + "Grid").ToList();
 
@@ -490,10 +491,15 @@ public sealed class PaperMotionTests
         var code = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml.cs"));
         Assert.Contains("WindowMotion.Attach(this);", code, StringComparison.Ordinal);
 
-        // 全局 view-transition 样式仍在 App.axaml 且受 allow-motion 门控、时长 0.18s。
-        var appXaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "App.axaml"));
-        Assert.Contains("Window.allow-motion :is(Control).view-transition[IsVisible=True]", appXaml, StringComparison.Ordinal);
-        Assert.Contains("Duration=\"0:0:0.18\"", appXaml, StringComparison.Ordinal);
+        // 全局 view-transition 样式仍在 App.axaml 且受 allow-motion 门控、时长 0.18s（限定在该样式块内断言，
+        // 避免被 App.axaml 其它 0.18s 过渡掩盖）。
+        var appDoc = XDocument.Parse(RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "App.axaml")));
+        var viewTransition = Assert.Single(appDoc.Descendants(AvaloniaNs + "Style"),
+            s => string.Equals(s.Attribute("Selector")?.Value,
+                "Window.allow-motion :is(Control).view-transition[IsVisible=True]", StringComparison.Ordinal));
+        var animation = Assert.Single(viewTransition.Descendants(AvaloniaNs + "Animation"));
+        Assert.Equal("0:0:0.18", (string?)animation.Attribute("Duration"));
+        Assert.Equal("CubicEaseOut", (string?)animation.Attribute("Easing"));
     }
 
     [Fact]
@@ -580,8 +586,6 @@ public sealed class PaperMotionTests
         var dot = Assert.Single(doc.Descendants(AvaloniaNs + "Ellipse"),
             e => (string?)e.Attribute(XamlNs + "Name") == "StatusDot");
         Assert.Equal("{Binding StatusBrush}", (string?)dot.Attribute("Fill"));
-        Assert.Single(doc.Descendants(AvaloniaNs + "Ellipse"),
-            e => (string?)e.Attribute(XamlNs + "Name") == "StatusDot");
         Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Transitions", StringComparison.Ordinal));
         Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Animations", StringComparison.Ordinal));
 
@@ -660,8 +664,6 @@ public sealed class PaperMotionTests
         Assert.Contains("if (singleRowArrival && IsInboxMode)", vm, StringComparison.Ordinal);
         Assert.Contains("ShouldNotifyIncomingRow(nowSeconds, ref _lastIncomingRowAtSeconds)", vm, StringComparison.Ordinal);
     }
-
-    private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     private static void AssertRestTransform(Control target)
     {

@@ -166,8 +166,9 @@ public sealed class HomeworkScanTaskViewModelTests
     [Fact]
     public async Task MultipleFileReadyBurst_CoalescesToAtMostOneRowNotification_WithoutLosingRows()
     {
+        // 注入冻结时钟：50 条连发全部落在同一合并窗口内（不依赖墙钟，慢机器也不会 flaky）。
         var sink = new FakeSink { HasCurrentBatch = true, Result = ScanImportOutcome.Ok(1, "批次1") };
-        var viewModel = new ScanTaskViewModel(new FakeScanner(), sink, Preferences());
+        var viewModel = new ScanTaskViewModel(new FakeScanner(), sink, Preferences(), clockSeconds: () => 100.0);
         viewModel.SwitchToInbox();
         var notifications = 0;
         viewModel.SingleIncomingRowAdded += () => notifications++;

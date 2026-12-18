@@ -110,6 +110,11 @@ public sealed class ScanTaskViewModel : ObservableObject
 
     private double _lastIncomingRowAtSeconds = double.NegativeInfinity;
 
+    /// <summary>单调秒时钟；测试可注入假时钟验证连发合并，生产用 Stopwatch。</summary>
+    private readonly Func<double> _clockSeconds = DefaultClockSeconds;
+
+    private static double DefaultClockSeconds() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+
     private bool _isDirectMode = true;
     private bool _isScanning;
     private bool _isDriverUiScanning;
@@ -138,10 +143,12 @@ public sealed class ScanTaskViewModel : ObservableObject
     public ScanTaskViewModel(
         IScannerService scanner,
         IScanImportSink sink,
-        ScanTaskPreferences preferences)
+        ScanTaskPreferences preferences,
+        Func<double>? clockSeconds = null)
     {
         _scanner = scanner;
         _sink = sink;
+        if (clockSeconds is not null) _clockSeconds = clockSeconds;
 
         SourceOptions =
         [
@@ -936,7 +943,7 @@ public sealed class ScanTaskViewModel : ObservableObject
                 // 多条 FileReady 连发时由合并窗口压成至多一次（第一条放行，其余跳过）。
                 if (singleRowArrival && IsInboxMode)
                 {
-                    var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+                    var nowSeconds = _clockSeconds();
                     if (ShouldNotifyIncomingRow(nowSeconds, ref _lastIncomingRowAtSeconds))
                         SingleIncomingRowAdded?.Invoke();
                 }
