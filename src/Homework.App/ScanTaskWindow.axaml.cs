@@ -34,6 +34,7 @@ public partial class ScanTaskWindow : Window
         _preferencesStore = preferencesStore ?? new ScanTaskPreferencesStore();
         DataContext = viewModel;
         _viewModel.InboxBatchMismatchRejected += OnInboxBatchMismatchRejected;
+        _viewModel.SingleIncomingRowAdded += OnSingleIncomingRowAdded;
         Opened += OnOpened;
         Activated += OnActivated;
         Closing += OnClosing;
@@ -68,6 +69,7 @@ public partial class ScanTaskWindow : Window
         if (_closing) return;
         _closing = true;
         _viewModel.InboxBatchMismatchRejected -= OnInboxBatchMismatchRejected;
+        _viewModel.SingleIncomingRowAdded -= OnSingleIncomingRowAdded;
         StopWatcher();
         _preferencesStore.TrySave(_viewModel.ToPreferences());
         _viewModel.Dispose();
@@ -76,8 +78,34 @@ public partial class ScanTaskWindow : Window
     private void OnClosed(object? sender, EventArgs e)
     {
         _viewModel.InboxBatchMismatchRejected -= OnInboxBatchMismatchRejected;
+        _viewModel.SingleIncomingRowAdded -= OnSingleIncomingRowAdded;
         StopWatcher();
         _viewModel.Dispose();
+    }
+
+    // ----------------------------- 接收记录新行 -----------------------------
+
+    /// <summary>
+    /// 单张收件到达并写入顶行：等这一拍渲染把容器真实化（ViewModel 已在连发时压成至多一次），
+    /// 再对顶行容器做一次 0.14s 的轻滑入；减弱动效由 PaperEntrance 0ms 落位。
+    /// </summary>
+    private void OnSingleIncomingRowAdded() =>
+        Dispatcher.UIThread.Post(RevealTopReceivedRow, DispatcherPriority.Render);
+
+    private void RevealTopReceivedRow()
+    {
+        if (_closing || !_viewModel.IsInboxMode) return;
+        if (ReceivedItems.ItemCount == 0) return;
+
+        var top = ReceivedItems.ContainerFromIndex(0) as Control;
+        if (top is null || top.Bounds.Height <= 0)
+        {
+            ReceivedItems.UpdateLayout();
+            top = ReceivedItems.ContainerFromIndex(0) as Control;
+        }
+        if (top is null) return;
+
+        PaperEntrance.RunSlideFade(top, fromX: 0, fromY: 6, responseSeconds: 0.14);
     }
 
     // ----------------------------- 模式 -----------------------------

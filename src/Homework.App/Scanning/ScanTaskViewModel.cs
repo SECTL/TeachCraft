@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Homework.Core;
 using Homework.Core.Scanning;
@@ -97,6 +98,17 @@ public sealed class ScanTaskViewModel : ObservableObject
 
     /// <summary>收件夹监听导入因目标批次已切换被拒收时触发，参数为被拒收的文件完整路径。</summary>
     public event Action<string>? InboxBatchMismatchRejected;
+
+    /// <summary>
+    /// 单张新扫描件到达并写入接收记录顶行后触发（批量「导入现有文件」不触发）。
+    /// 窗口据此在顶行容器真实化后对它做一次短滑入；只给通知，不碰界面。
+    /// </summary>
+    public event Action? SingleIncomingRowAdded;
+
+    /// <summary>多条 FileReady 连发时的合并窗口（秒）：窗口内只放行第一条，之后的到达跳过。</summary>
+    internal const double IncomingRowCoalesceSeconds = 0.25;
+
+    private double _lastIncomingRowAtSeconds = double.NegativeInfinity;
 
     private bool _isDirectMode = true;
     private bool _isScanning;
@@ -634,7 +646,8 @@ public sealed class ScanTaskViewModel : ObservableObject
                     _watchTarget = next;
             },
             CancellationToken.None,
-            shouldAbort: fromWatch ? () => !IsWatching : null);
+            shouldAbort: fromWatch ? () => !IsWatching : null,
+            singleRowArrival: true);
 
         if (outcome is not null && !outcome.Success && IsBatchMismatchRejection(usedTarget, outcome))
         {
@@ -885,7 +898,8 @@ public sealed class ScanTaskViewModel : ObservableObject
         Func<ScanImportTarget> resolveTarget,
         Action<ScanImportTarget>? onTargetUpgraded,
         CancellationToken token,
-        Func<bool>? shouldAbort = null)
+        Func<bool>? shouldAbort = null,
+        bool singleRowArrival = false)
     {
         if (paths.Count == 0) return (null, default);
 
@@ -917,6 +931,15 @@ public sealed class ScanTaskViewModel : ObservableObject
                     outcome.Message,
                     isError: false));
                 StatusText = outcome.Message;
+
+                // 只有单张收件到达、且收件页可见时才通知窗口做行滑入；批量导入不走这里。
+                // 多条 FileReady 连发时由合并窗口压成至多一次（第一条放行，其余跳过）。
+                if (singleRowArrival && IsInboxMode)
+                {
+                    var nowSeconds = Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
+                    if (ShouldNotifyIncomingRow(nowSeconds, ref _lastIncomingRowAtSeconds))
+                        SingleIncomingRowAdded?.Invoke();
+                }
             }
             else
             {
@@ -967,6 +990,17 @@ public sealed class ScanTaskViewModel : ObservableObject
         OnPropertyChanged(nameof(HasReceivedFiles));
         OnPropertyChanged(nameof(IsEmptyInbox));
         OnPropertyChanged(nameof(ReceivedCountText));
+    }
+
+    /// <summary>
+    /// 连发抑制：距上次放行不足 <see cref="IncomingRowCoalesceSeconds"/> 秒的到达视为同一串连发，
+    /// 返回 false 跳过；否则放行并记下本次时间。纯函数，供窗口滑入与批量连发回归直接断言。
+    /// </summary>
+    internal static bool ShouldNotifyIncomingRow(double nowSeconds, ref double lastAtSeconds)
+    {
+        var elapsed = nowSeconds - lastAtSeconds;
+        lastAtSeconds = nowSeconds;
+        return elapsed >= IncomingRowCoalesceSeconds;
     }
 
     private static long SumSize(IReadOnlyList<string> paths)

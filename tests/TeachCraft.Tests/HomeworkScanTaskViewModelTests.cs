@@ -126,6 +126,77 @@ public sealed class HomeworkScanTaskViewModelTests
     }
 
     [Fact]
+    public async Task SingleIncomingRow_NotifiesOnlyWhenInboxIsVisible_AndOnlyForSingleArrival()
+    {
+        var sink = new FakeSink { HasCurrentBatch = true, Result = ScanImportOutcome.Ok(1, "批次1") };
+        var viewModel = new ScanTaskViewModel(new FakeScanner(), sink, Preferences());
+        var notifications = 0;
+        viewModel.SingleIncomingRowAdded += () => notifications++;
+
+        // 直接扫描页（Inbox 不可见）里到达的一行不触发滑入通知。
+        Assert.True(viewModel.IsDirectMode);
+        await viewModel.ImportIncomingAsync("scan-001.png");
+        Assert.Single(viewModel.ReceivedFiles);
+        Assert.Equal(0, notifications);
+
+        // 收件页可见：单条到达触发一次。
+        viewModel.SwitchToInbox();
+        await viewModel.ImportIncomingAsync("scan-002.png");
+        Assert.Equal(2, viewModel.ReceivedFiles.Count);
+        Assert.Equal(1, notifications);
+
+        // 批量「导入现有文件」不走单条通知。
+        var folder = Path.Combine(Path.GetTempPath(), "hw-scan-vm-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        try
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, "01.png"), "a");
+            await File.WriteAllTextAsync(Path.Combine(folder, "02.png"), "b");
+            viewModel.SetInboxFolder(folder);
+            await viewModel.ImportExistingAsync();
+            Assert.Equal(4, viewModel.ReceivedFiles.Count);
+            Assert.Equal(1, notifications);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public async Task MultipleFileReadyBurst_CoalescesToAtMostOneRowNotification_WithoutLosingRows()
+    {
+        var sink = new FakeSink { HasCurrentBatch = true, Result = ScanImportOutcome.Ok(1, "批次1") };
+        var viewModel = new ScanTaskViewModel(new FakeScanner(), sink, Preferences());
+        viewModel.SwitchToInbox();
+        var notifications = 0;
+        viewModel.SingleIncomingRowAdded += () => notifications++;
+
+        // 50 条连发（同一合并窗口内）：行全部写进接收记录（最新在前、上限 50），滑入通知至多 1 次。
+        for (var i = 1; i <= 50; i++)
+            await viewModel.ImportIncomingAsync($"burst-{i:000}.png");
+
+        Assert.Equal(50, viewModel.ReceivedFiles.Count);
+        Assert.Equal("burst-050.png", viewModel.ReceivedFiles[0].FileName);
+        Assert.Equal("burst-001.png", viewModel.ReceivedFiles[49].FileName);
+        Assert.Equal(1, notifications);
+    }
+
+    [Fact]
+    public void IncomingRowCoalescing_AllowsFirstOfBurstAndSuppressesTheRestUntilWindowPasses()
+    {
+        // 滑动静默窗口：每次到达都重置窗口起点；静默超过 0.25s 的下一条才再次放行。
+        double last = double.NegativeInfinity;
+        Assert.True(ScanTaskViewModel.ShouldNotifyIncomingRow(10.00, ref last));
+        Assert.False(ScanTaskViewModel.ShouldNotifyIncomingRow(10.02, ref last));
+        Assert.False(ScanTaskViewModel.ShouldNotifyIncomingRow(10.24, ref last));
+        Assert.False(ScanTaskViewModel.ShouldNotifyIncomingRow(10.25, ref last));
+        Assert.True(ScanTaskViewModel.ShouldNotifyIncomingRow(10.60, ref last));
+        Assert.False(ScanTaskViewModel.ShouldNotifyIncomingRow(10.70, ref last));
+        Assert.True(ScanTaskViewModel.ShouldNotifyIncomingRow(11.00, ref last));
+    }
+
+    [Fact]
     public void ToPreferences_RoundTripsSelections()
     {
         var viewModel = new ScanTaskViewModel(new FakeScanner(), new FakeSink(), Preferences());

@@ -627,6 +627,40 @@ public sealed class PaperMotionTests
         Assert.Contains("ShowConsentPrompt = !ConsentAccepted && IsConfigured;", vm, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void ScanTask_SingleIncomingRow_SlideFadeOnlyForRealizedTopRowOfSingleArrival()
+    {
+        // 单张收件到达时接收记录顶行短滑入（RunSlideFade 0,6,0.14）；批量导入与连发由 ViewModel 合并窗口压成至多一次。
+        var xaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "ScanTaskWindow.axaml"));
+        var code = RepoRoot.Read(Path.Combine("src", "Homework.App", "ScanTaskWindow.axaml.cs"));
+        var vm = RepoRoot.Read(Path.Combine("src", "Homework.App", "Scanning", "ScanTaskViewModel.cs"));
+
+        Assert.Contains("<ItemsControl x:Name=\"ReceivedItems\" ItemsSource=\"{Binding ReceivedFiles}\">", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("WorkDetailsReveal", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("RunSlideFade", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("Transitions", xaml, StringComparison.Ordinal);
+
+        Assert.Contains("PaperEntrance.RunSlideFade(top, fromX: 0, fromY: 6, responseSeconds: 0.14);", code, StringComparison.Ordinal);
+        Assert.Equal(1, code.Split("PaperEntrance.RunSlideFade(").Length - 1);
+        Assert.Contains("ReceivedItems.ContainerFromIndex(0)", code, StringComparison.Ordinal);
+        Assert.Contains("DispatcherPriority.Render", code, StringComparison.Ordinal);
+        Assert.Contains("_viewModel.SingleIncomingRowAdded += OnSingleIncomingRowAdded;", code, StringComparison.Ordinal);
+        Assert.Contains("_viewModel.SingleIncomingRowAdded -= OnSingleIncomingRowAdded;", code, StringComparison.Ordinal);
+        Assert.Contains("WindowMotion.Attach(this);", code, StringComparison.Ordinal);
+
+        // ViewModel：只有单条收件到达（ImportIncomingAsync）传 singleRowArrival: true；批量「导入现有文件」不传。
+        Assert.Equal(1, vm.Split("singleRowArrival: true").Length - 1);
+        var incomingStart = vm.IndexOf("public async Task ImportIncomingAsync(", StringComparison.Ordinal);
+        var existingStart = vm.IndexOf("public async Task ImportExistingAsync(", incomingStart, StringComparison.Ordinal);
+        var existingEnd = vm.IndexOf("public void AddIncomingFailure(", existingStart, StringComparison.Ordinal);
+        Assert.True(incomingStart >= 0 && existingStart > incomingStart && existingEnd > existingStart);
+        Assert.Contains("singleRowArrival: true", vm[incomingStart..existingStart], StringComparison.Ordinal);
+        Assert.DoesNotContain("singleRowArrival", vm[existingStart..existingEnd], StringComparison.Ordinal);
+        Assert.Contains("bool singleRowArrival = false)", vm, StringComparison.Ordinal);
+        Assert.Contains("if (singleRowArrival && IsInboxMode)", vm, StringComparison.Ordinal);
+        Assert.Contains("ShouldNotifyIncomingRow(nowSeconds, ref _lastIncomingRowAtSeconds)", vm, StringComparison.Ordinal);
+    }
+
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     private static void AssertRestTransform(Control target)

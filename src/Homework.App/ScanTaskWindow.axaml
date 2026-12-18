@@ -243,7 +243,7 @@
                                     <ScrollViewer MaxHeight="148" VerticalScrollBarVisibility="Auto"
                                                   HorizontalScrollBarVisibility="Disabled"
                                                   IsVisible="{Binding HasReceivedFiles}">
-                                        <ItemsControl ItemsSource="{Binding ReceivedFiles}">
+                                        <ItemsControl x:Name="ReceivedItems" ItemsSource="{Binding ReceivedFiles}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="scan:ScanInboxItem">
                                                     <Border Classes="received-row">

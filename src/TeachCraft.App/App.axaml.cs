@@ -85,6 +85,13 @@ public partial class App : Application
             // 首实例收到信号后把主窗口激活置前（审计 P2-25）。
             var args = desktop.Args ?? Array.Empty<string>();
             var isWalkthrough = args.Any(a => a.StartsWith("--", StringComparison.Ordinal));
+
+            // 走查专用：--motion-reduce 在进入任何窗口构造之前把 MotionPreference 钉成「减弱动效」，
+            // 使 WindowMotion.Attach 与各助手在真实走查窗口里走 0ms 落位分支（截图 / 状态串取证）。
+            // 必须在 MainWindow 创建之前生效；走查进程结束即恢复探测，不写任何状态文件。
+            if (args.Contains("--motion-reduce"))
+                ApplyReducedMotionForWalkthrough();
+
             if (!isWalkthrough)
             {
                 _singleInstance = new SingleInstanceGuard(@"Local\TeachCraft.App");
@@ -2956,6 +2963,35 @@ public partial class App : Application
     {
         var args = desktop.Args ?? Array.Empty<string>();
 
+        // 动效机会计划取证：--motion-evidence <目录> [--motion-reduce]。
+        // 在真实 Avalonia 运行时里对 7 处动效补充逐项采样中间帧，写出 task-<N>-happy/reduced.txt。
+        // 全程内存假数据，不联网、不写本机状态。
+        var motionEvidenceIndex = Array.IndexOf(args, "--motion-evidence");
+        if (motionEvidenceIndex >= 0 && motionEvidenceIndex + 1 < args.Length)
+        {
+            var motionDir = Path.GetFullPath(args[motionEvidenceIndex + 1]);
+            var reduceMotion = args.Contains("--motion-reduce");
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(motionDir);
+                    // 与其它走查一致：注入内存名单库，不读开发者本机 %LOCALAPPDATA%\TeachCraft\Rosters。
+                    TeachCraft.Roster.RosterLibrary.UseInMemory();
+                    await Task.Delay(600);
+                    await Diagnostics.MotionEvidenceProbe.RunAsync(motionDir, window, reduceMotion);
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(Path.Combine(motionDir, "motion-evidence.error.txt"), ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
+
         // 全局命令面板走查：打开面板并可预填查询，输出截图与状态串。
         // 走查通道一律注入内存使用记录（MainWindow 按命令行判定），不写本机 %LOCALAPPDATA%。
         var paletteShotIndex = Array.IndexOf(args, "--palette-shot");
@@ -4839,6 +4875,39 @@ public partial class App : Application
         bitmap.Render(target);
         using var stream = File.Create(path);
         bitmap.Save(stream, new PngBitmapEncoderOptions());
+    }
+
+    /// <summary>
+    /// 走查专用（--motion-reduce）：把每个内嵌 TeachCraft.Shared 的 App 程序集里的
+    /// <c>MotionPreference.OverrideForDiagnostics(true)</c> 都钉成减弱动效。
+    /// 共享源文件以 linked Compile 编进各 App 程序集，各有一份 internal 的 MotionPreference；
+    /// 只在宿主里覆盖一份，子窗口所在程序集仍会按系统设置探测（这里通常是「未减弱」），
+    /// 走查就测不到 0ms 落位分支。必须在任何走查窗口构造之前调用。
+    /// </summary>
+    private static void ApplyReducedMotionForWalkthrough()
+    {
+        var assemblies = new[]
+        {
+            typeof(App).Assembly,
+            typeof(Homework.App.HomeworkWindow).Assembly,
+            typeof(SeatGrid.App.SeatGridWindow).Assembly,
+            typeof(MeetRoster.App.MeetRosterWindow).Assembly,
+            typeof(ClassBlock.App.ClassBlockWindow).Assembly,
+            typeof(GradeWeave.App.GradeWeaveWindow).Assembly,
+            typeof(GradeStrip.App.Views.MainWindow).Assembly,
+            typeof(PaperCraft.App.PaperCraftWindow).Assembly,
+            typeof(FormLedger.App.FormLedgerWindow).Assembly,
+            typeof(TeachCraft.Roster.App.RosterLibraryWindow).Assembly,
+        };
+
+        foreach (var assembly in assemblies.Distinct())
+        {
+            var preference = assembly.GetType("TeachCraft.Shared.MotionPreference", throwOnError: false);
+            preference?.GetMethod(
+                    "OverrideForDiagnostics",
+                    System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Public)
+                ?.Invoke(null, [true]);
+        }
     }
 
     private static (string[] Images, string Pdf) CreateHomeworkDemoInputs(int imageCount = 2, bool annotatedMatchDemo = false)
