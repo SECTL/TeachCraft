@@ -436,6 +436,82 @@ public sealed class PaperMotionTests
         }
     }
 
+    [Fact]
+    public void AccountPanel_RosterListAndEmptyState_UsePaperSectionRevealWithoutDoubleVisibilityGate()
+    {
+        // 共享名单列表（HasRosters）与空态（!HasRosters）原来靠裸 IsVisible 一帧互换；
+        // 现在两处各由一层 PaperSectionReveal 承担显隐，旧 IsVisible 绑定必须移除，否则双重门控会留空白或残留。
+        var doc = XDocument.Parse(RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Views", "AccountPanelView.axaml")));
+        var reveals = doc.Descendants().Where(e => e.Name.LocalName == "PaperSectionReveal").ToList();
+
+        var listReveal = Assert.Single(reveals, e => (string?)e.Attribute("IsExpanded") == "{Binding HasRosters}");
+        Assert.Equal("0.16", (string?)listReveal.Attribute("ResponseSeconds"));
+        Assert.Equal("4", (string?)listReveal.Attribute("SlideOffset"));
+        var listChild = Assert.Single(listReveal.Elements());
+        Assert.Equal("ItemsControl", listChild.Name.LocalName);
+        Assert.Equal("{Binding Rosters}", (string?)listChild.Attribute("ItemsSource"));
+        Assert.Null(listChild.Attribute("IsVisible"));
+
+        var emptyReveal = Assert.Single(reveals, e => (string?)e.Attribute("IsExpanded") == "{Binding !HasRosters}");
+        Assert.Equal("0.16", (string?)emptyReveal.Attribute("ResponseSeconds"));
+        Assert.Equal("4", (string?)emptyReveal.Attribute("SlideOffset"));
+        var emptyChild = Assert.Single(emptyReveal.Elements());
+        Assert.Equal("Border", emptyChild.Name.LocalName);
+        Assert.Contains("settings-tile", (string?)emptyChild.Attribute("Classes"));
+        Assert.Null(emptyChild.Attribute("IsVisible"));
+
+        // 旧裸 IsVisible 门控不得回来。
+        Assert.DoesNotContain(doc.Descendants(), e => (string?)e.Attribute("IsVisible") == "{Binding HasRosters}");
+        Assert.DoesNotContain(doc.Descendants(), e => (string?)e.Attribute("IsVisible") == "{Binding !HasRosters}");
+
+        // 保存警告与字段同意提示保持原样（本轮不触碰）。
+        var warningReveal = Assert.Single(reveals, e => (string?)e.Attribute("IsExpanded") == "{Binding HasSettingsSaveWarning}");
+        Assert.Equal("0.17", (string?)warningReveal.Attribute("ResponseSeconds"));
+        Assert.Equal("4", (string?)warningReveal.Attribute("SlideOffset"));
+        var consentReveal = Assert.Single(reveals, e => (string?)e.Attribute("IsExpanded") == "{Binding ShowConsentPrompt}");
+        Assert.Equal("0.17", (string?)consentReveal.Attribute("ResponseSeconds"));
+        Assert.Equal("4", (string?)consentReveal.Attribute("SlideOffset"));
+    }
+
+    [Fact]
+    public void PaperSectionReveal_ReducedMotion_TogglingBetweenSiblingsNeverLeavesBlankOrResidue()
+    {
+        // 对应账号页列表 / 空态：同一时刻只有一个 reveal 展开。减弱动效下两者必须 0ms 落位，
+        // 展开的一侧 IsVisible=true 且 Progress=1、收起的一侧 IsVisible=false 且 Progress=0，不存在空白中间态。
+        var revealType = SharedHostAssembly.GetType("TeachCraft.Shared.PaperSectionReveal", throwOnError: true)!;
+        var isExpandedProp = revealType.GetProperty("IsExpanded")!;
+        var progressProp = revealType.GetProperty("Progress")!;
+
+        using var _ = new MotionOverrideScope(true);
+        Assert.True(GetReduceMotion());
+
+        var listReveal = (Decorator)Activator.CreateInstance(revealType)!;
+        listReveal.Child = new Border { Width = 200, Height = 40 };
+        var emptyReveal = (Decorator)Activator.CreateInstance(revealType)!;
+        emptyReveal.Child = new Border { Width = 200, Height = 64 };
+
+        isExpandedProp.SetValue(listReveal, false);
+        isExpandedProp.SetValue(emptyReveal, true);
+        Assert.False(listReveal.IsVisible);
+        Assert.Equal(0.0, (double)progressProp.GetValue(listReveal)!);
+        Assert.True(emptyReveal.IsVisible);
+        Assert.Equal(1.0, (double)progressProp.GetValue(emptyReveal)!);
+
+        // 刷新后拿到名单：列表瞬间显示，空态瞬间隐藏，没有一帧两空或两显。
+        isExpandedProp.SetValue(emptyReveal, false);
+        isExpandedProp.SetValue(listReveal, true);
+        Assert.True(listReveal.IsVisible);
+        Assert.Equal(1.0, (double)progressProp.GetValue(listReveal)!);
+        Assert.False(emptyReveal.IsVisible);
+        Assert.Equal(0.0, (double)progressProp.GetValue(emptyReveal)!);
+
+        // 删除最后一份：回到空态。
+        isExpandedProp.SetValue(listReveal, false);
+        isExpandedProp.SetValue(emptyReveal, true);
+        Assert.False(listReveal.IsVisible);
+        Assert.True(emptyReveal.IsVisible);
+    }
+
     private static void AssertRestTransform(Control target)
     {
         if (target.RenderTransform is null) return;

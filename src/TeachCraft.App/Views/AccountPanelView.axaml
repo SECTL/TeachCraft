@@ -122,45 +122,49 @@
         </Grid>
         <Border Classes="card" Padding="18,16" CornerRadius="10" Margin="0,0,0,18">
             <StackPanel Spacing="11">
-                <ItemsControl ItemsSource="{Binding Rosters}" IsVisible="{Binding HasRosters}">
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate DataType="vm:SharedRosterRow">
-                            <Border Classes="settings-tile" Padding="14,12" Margin="0,0,0,8">
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
-                                    <StackPanel Grid.Column="0" Spacing="3">
-                                        <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium"
-                                                   Foreground="{StaticResource InkBrush}" />
-                                        <TextBlock Text="{Binding FieldsText}" FontSize="11.5"
-                                                   TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
-                                        <TextBlock Text="{Binding UpdatedText}" FontFamily="{StaticResource MonoFont}"
-                                                   FontSize="10.5" Foreground="{StaticResource MutedBrush}" />
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                        <TextBlock Text="{Binding Version, StringFormat=v{0}}"
-                                                   FontFamily="{StaticResource MonoFont}" FontSize="10.5"
-                                                   Foreground="{StaticResource AccentDeepBrush}" HorizontalAlignment="Right" />
-                                        <TextBlock Text="{Binding StudentCount, StringFormat={}{0} 人}"
-                                                   FontFamily="{StaticResource MonoFont}" FontSize="10.5"
-                                                   Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right" />
-                                        <Button Content="删除" Classes="link" FontSize="11.5" Click="OnDeleteRoster"
-                                                Tag="{Binding Id}" HorizontalAlignment="Right"
-                                                IsEnabled="{Binding $parent[UserControl].((vm:AccountViewModel)DataContext).CanAccessCloud}"
-                                                AutomationProperties.Name="删除这份共享名单" />
-                                    </StackPanel>
-                                </Grid>
-                            </Border>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
+                <shared:PaperSectionReveal IsExpanded="{Binding HasRosters}" ResponseSeconds="0.16" SlideOffset="4">
+                    <ItemsControl ItemsSource="{Binding Rosters}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:SharedRosterRow">
+                                <Border Classes="settings-tile" Padding="14,12" Margin="0,0,0,8">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                                        <StackPanel Grid.Column="0" Spacing="3">
+                                            <TextBlock Text="{Binding Name}" FontSize="13" FontWeight="Medium"
+                                                       Foreground="{StaticResource InkBrush}" />
+                                            <TextBlock Text="{Binding FieldsText}" FontSize="11.5"
+                                                       TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}" />
+                                            <TextBlock Text="{Binding UpdatedText}" FontFamily="{StaticResource MonoFont}"
+                                                       FontSize="10.5" Foreground="{StaticResource MutedBrush}" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                            <TextBlock Text="{Binding Version, StringFormat=v{0}}"
+                                                       FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                                       Foreground="{StaticResource AccentDeepBrush}" HorizontalAlignment="Right" />
+                                            <TextBlock Text="{Binding StudentCount, StringFormat={}{0} 人}"
+                                                       FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                                       Foreground="{StaticResource MutedBrush}" HorizontalAlignment="Right" />
+                                            <Button Content="删除" Classes="link" FontSize="11.5" Click="OnDeleteRoster"
+                                                    Tag="{Binding Id}" HorizontalAlignment="Right"
+                                                    IsEnabled="{Binding $parent[UserControl].((vm:AccountViewModel)DataContext).CanAccessCloud}"
+                                                    AutomationProperties.Name="删除这份共享名单" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </shared:PaperSectionReveal>
 
-                <Border Classes="settings-tile" IsVisible="{Binding !HasRosters}">
-                    <StackPanel Spacing="4">
-                        <TextBlock Text="还没有共享名单" FontSize="12.5" FontWeight="Medium"
-                                   Foreground="{StaticResource InkSoftBrush}" />
-                        <TextBlock Text="到「归位」把当前名单保存到共享库后，即可在这里查看与管理版本。"
-                                   Classes="settings-row-desc" />
-                    </StackPanel>
-                </Border>
+                <shared:PaperSectionReveal IsExpanded="{Binding !HasRosters}" ResponseSeconds="0.16" SlideOffset="4">
+                    <Border Classes="settings-tile">
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="还没有共享名单" FontSize="12.5" FontWeight="Medium"
+                                       Foreground="{StaticResource InkSoftBrush}" />
+                            <TextBlock Text="到「归位」把当前名单保存到共享库后，即可在这里查看与管理版本。"
+                                       Classes="settings-row-desc" />
+                        </StackPanel>
+                    </Border>
+                </shared:PaperSectionReveal>
 
                 <TextBlock Text="支持在归位与辑册中拉取共享名单；分晓等其他应用后续接入。"
                            Classes="settings-row-desc" />
