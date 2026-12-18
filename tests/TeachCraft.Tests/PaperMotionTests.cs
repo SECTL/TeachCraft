@@ -602,6 +602,31 @@ public sealed class PaperMotionTests
         Assert.Contains("StatusBrush = ", viewModel, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void AccountPanel_ConsentReveal_IsAlreadyCoveredAndMustNotStackSecondEntrance()
+    {
+        // 字段同意提示已由 PaperSectionReveal(ShowConsentPrompt, 0.17, 4) + OnConsentAcceptedChanged 覆盖。
+        // 守护：不得再给同一提示叠第二套入场（IsVisible 切换 / Transitions / Animations）。
+        var doc = XDocument.Parse(RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "Views", "AccountPanelView.axaml")));
+        var reveals = doc.Descendants().Where(e => e.Name.LocalName == "PaperSectionReveal").ToList();
+
+        var consentReveal = Assert.Single(reveals, e => (string?)e.Attribute("IsExpanded") == "{Binding ShowConsentPrompt}");
+        Assert.Equal("0.17", (string?)consentReveal.Attribute("ResponseSeconds"));
+        Assert.Equal("4", (string?)consentReveal.Attribute("SlideOffset"));
+
+        // 同意提示子树内不得出现第二套显隐动画：没有 IsVisible 绑定、没有内联 Transitions / Animations。
+        Assert.DoesNotContain(consentReveal.Descendants(), e => e.Attribute("IsVisible") is not null);
+        Assert.DoesNotContain(consentReveal.Descendants(), e => e.Name.LocalName.EndsWith(".Transitions", StringComparison.Ordinal));
+        Assert.DoesNotContain(consentReveal.Descendants(), e => e.Name.LocalName.EndsWith(".Animations", StringComparison.Ordinal));
+        Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Transitions", StringComparison.Ordinal));
+        Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Animations", StringComparison.Ordinal));
+
+        // ViewModel 侧：同意状态变化驱动 ShowConsentPrompt，由 reveal 的 IsExpanded 承接显隐。
+        var vm = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "ViewModels", "AccountViewModel.cs"));
+        Assert.Contains("partial void OnConsentAcceptedChanged(bool value) => UpdateConsentPrompt();", vm, StringComparison.Ordinal);
+        Assert.Contains("ShowConsentPrompt = !ConsentAccepted && IsConfigured;", vm, StringComparison.Ordinal);
+    }
+
     private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
 
     private static void AssertRestTransform(Control target)
