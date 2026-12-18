@@ -580,12 +580,12 @@
                                VerticalAlignment="Center" HorizontalAlignment="Center"
                                TextTrimming="CharacterEllipsis" />
                     <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <Border Classes="chip" IsVisible="{Binding IsExamMode}" VerticalAlignment="Center"
+                        <Border Classes="chip view-transition" IsVisible="{Binding IsExamMode}" VerticalAlignment="Center"
                                 ToolTip.Tip="考场模式下锁定、互斥、结对与区域限制不生效">
                             <TextBlock Text="{Binding ExamSummary}" FontFamily="{StaticResource MonoFont}"
                                        FontSize="9.5" Foreground="{StaticResource AccentDeepBrush}" />
                         </Border>
-                        <Button Classes="ghost" Content="返回日常座位" Click="OnLeaveExam"
+                        <Button Classes="ghost view-transition" Content="返回日常座位" Click="OnLeaveExam"
                                 IsVisible="{Binding IsExamMode}" FontSize="10.5" Padding="8,4"
                                 AutomationProperties.Name="返回日常座位" />
                         <Border Classes="chip" IsVisible="{Binding ShowGenderLegend}" VerticalAlignment="Center"

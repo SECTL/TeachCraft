@@ -535,6 +535,41 @@ public sealed class PaperMotionTests
         Assert.True(emptyReveal.IsVisible);
     }
 
+    [Fact]
+    public void SeatGrid_ExamSummaryAndReturnButton_UseViewTransition_SeatGridStaysInstant()
+    {
+        // 进入考场后摘要 chip 与「返回日常座位」裸 IsVisible 瞬显；现在复用全局 view-transition（180ms CubicEaseOut Opacity 淡入）。
+        // 只覆盖进入侧，退出侧瞬隐；座位网格不加任何过渡或动画类。
+        var doc = XDocument.Parse(RepoRoot.Read(Path.Combine("src", "SeatGrid.App", "SeatGridWindow.axaml")));
+
+        var examChip = Assert.Single(
+            doc.Descendants(AvaloniaNs + "Border"),
+            e => (string?)e.Attribute("IsVisible") == "{Binding IsExamMode}"
+                 && e.Elements(AvaloniaNs + "TextBlock").Any(t => (string?)t.Attribute("Text") == "{Binding ExamSummary}"));
+        Assert.Contains("view-transition", (string?)examChip.Attribute("Classes") ?? string.Empty, StringComparison.Ordinal);
+
+        var leaveButton = Assert.Single(
+            doc.Descendants(AvaloniaNs + "Button"),
+            e => (string?)e.Attribute("Click") == "OnLeaveExam");
+        Assert.Equal("{Binding IsExamMode}", (string?)leaveButton.Attribute("IsVisible"));
+        Assert.Contains("view-transition", (string?)leaveButton.Attribute("Classes") ?? string.Empty, StringComparison.Ordinal);
+
+        // 座位格 / 座位画布沿用即时渲染：不加 view-transition 类，也没有内联 Transitions / Animations 绕过 allow-motion。
+        var chartHost = Assert.Single(doc.Descendants(), e => (string?)e.Attribute(XamlNs + "Name") == "SeatChartHost");
+        Assert.DoesNotContain("view-transition", (string?)chartHost.Attribute("Classes") ?? string.Empty, StringComparison.Ordinal);
+        Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Transitions", StringComparison.Ordinal));
+        Assert.DoesNotContain(doc.Descendants(), e => e.Name.LocalName.EndsWith(".Animations", StringComparison.Ordinal));
+
+        var code = RepoRoot.Read(Path.Combine("src", "SeatGrid.App", "SeatGridWindow.axaml.cs"));
+        Assert.Contains("WindowMotion.Attach(this);", code, StringComparison.Ordinal);
+
+        // view-transition 全局样式定义在宿主 App.axaml（同进程加载）。
+        var appXaml = RepoRoot.Read(Path.Combine("src", "TeachCraft.App", "App.axaml"));
+        Assert.Contains("Window.allow-motion :is(Control).view-transition[IsVisible=True]", appXaml, StringComparison.Ordinal);
+    }
+
+    private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";
+
     private static void AssertRestTransform(Control target)
     {
         if (target.RenderTransform is null) return;
