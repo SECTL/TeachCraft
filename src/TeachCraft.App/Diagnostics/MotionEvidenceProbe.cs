@@ -408,6 +408,32 @@ internal static class MotionEvidenceProbe
             failLines.Add("ERROR: 失败分支找不到 ModelListScroll / RefreshButton。");
         }
 
+        // 空列表分支：Ok 但 0 个模型（服务端 {"data":[]}）——列表清空、空态文案出现，不做淡入。
+        var emptyViewModel = new AgentModelPickerViewModel(available, picked);
+        var emptyWindow = new AgentModelPickerWindow(
+            emptyViewModel,
+            _ => Task.FromResult(AgentModelListResult.Ok(Array.Empty<string>())));
+        emptyWindow.Show();
+        await Task.Delay(300);
+        emptyWindow.UpdateLayout();
+        var emptyScroll = emptyWindow.FindControl<ScrollViewer>("ModelListScroll");
+        var emptyButton = emptyWindow.FindControl<Button>("RefreshButton");
+        var emptyStatus = emptyWindow.FindControl<TextBlock>("RefreshStatusText");
+        failLines.Add($"empty-list handler allow-motion={HasAllowMotion(emptyWindow)} scroll={emptyScroll is not null}");
+        if (emptyScroll is not null && emptyButton is not null)
+        {
+            emptyButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var emptySamples = await SampleOpacitiesAsync([emptyScroll], 8);
+            failLines.Add($"refetch-empty-ok: status=\"{emptyStatus?.Text}\" " +
+                          $"listOpacity.midFrames={emptySamples[0].MidFrames} minOpacity={emptySamples[0].Min:0.00} " +
+                          $"finalOpacity={emptySamples[0].Final:0.00} " +
+                          $"rows={emptyViewModel.VisibleRows.Count} isEmpty={emptyViewModel.IsEmpty}");
+        }
+        else
+        {
+            failLines.Add("ERROR: 空列表分支找不到 ModelListScroll / RefreshButton。");
+        }
+
         if (writeFailureFile)
         {
             File.WriteAllLines(Path.Combine(directory, "task-5-failure.txt"),

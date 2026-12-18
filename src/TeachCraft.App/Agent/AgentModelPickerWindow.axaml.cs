@@ -105,7 +105,9 @@ public partial class AgentModelPickerWindow : Window
                 _viewModel.ReplaceAvailable(result.ModelIds);
                 // 显式「重新获取」成功后列表整片换掉，轻柔落一次（0.72→1，0.13s，不碰 RenderTransform）；
                 // 搜索 / 只看已选 / 勾选变化走 VisibleRows 过滤，不经过这里。
-                PaperEntrance.RunSoftFade(ModelListScroll, fromOpacity: 0.72, responseSeconds: 0.13);
+                // 服务端返回 {"data":[]} 时 Ok 但列表为空：空列表不播（计划要求「失败与空列表不调用」）。
+                if (result.ModelIds.Count > 0)
+                    PaperEntrance.RunSoftFade(ModelListScroll, fromOpacity: 0.72, responseSeconds: 0.13);
                 RefreshStatusText.Text = $"已获取 {result.ModelIds.Count} 个模型";
             }
             else

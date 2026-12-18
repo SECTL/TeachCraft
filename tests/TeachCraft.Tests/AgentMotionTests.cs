@@ -233,7 +233,8 @@ public sealed class AgentMotionTests
     public void ModelPicker_RefetchSuccess_SoftFadesListOnce_OnlyOnExplicitRefreshSuccessPath()
     {
         // 只给「重新获取」成功分支挂 RunSoftFade(0.72, 0.13)：搜索 / 只看已选 / 勾选变化走 VisibleRows 过滤，
-        // 不经过这条路径；失败分支不得调用。目标必须是列表内容控件（ScrollViewer），不能是外层卡片 Border。
+        // 不经过这条路径；失败分支与空列表（Ok 但 0 个模型，例如服务端 {"data":[]}）不得调用。
+        // 目标必须是列表内容控件（ScrollViewer），不能是外层卡片 Border。
         var root = FindRepoRoot();
         var xaml = File.ReadAllText(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentModelPickerWindow.axaml"));
         var code = File.ReadAllText(Path.Combine(root, "src", "TeachCraft.App", "Agent", "AgentModelPickerWindow.axaml.cs"));
@@ -245,8 +246,11 @@ public sealed class AgentMotionTests
         var callIndex = code.IndexOf("PaperEntrance.RunSoftFade(", StringComparison.Ordinal);
         var successIndex = code.IndexOf("if (result.Success)", StringComparison.Ordinal);
         var replaceIndex = code.IndexOf("_viewModel.ReplaceAvailable(result.ModelIds);", StringComparison.Ordinal);
+        var emptyGuardIndex = code.IndexOf("if (result.ModelIds.Count > 0)", StringComparison.Ordinal);
         var elseIndex = code.IndexOf("RefreshStatusText.Text = result.Error ??", StringComparison.Ordinal);
         Assert.True(callIndex > successIndex && callIndex > replaceIndex, "RunSoftFade 必须在成功分支 ReplaceAvailable 之后。");
+        Assert.True(emptyGuardIndex > replaceIndex && emptyGuardIndex < callIndex,
+            "空列表（Ok 但 0 个模型）不得调用 RunSoftFade：调用必须包在 if (result.ModelIds.Count > 0) 里。");
         Assert.True(callIndex < elseIndex, "RunSoftFade 只能在成功分支，不得进入失败分支。");
         Assert.Equal(1, CountOccurrences(code, "PaperEntrance.RunSoftFade("));
 
