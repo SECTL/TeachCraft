@@ -205,10 +205,10 @@ public sealed class TemplateEditorUsableTests
     {
         var xaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml"));
 
-        Assert.Contains("Source=\"{Binding SamplePageImagePath, Converter={StaticResource PathToBitmap}}\"",
+        Assert.Contains("Source=\"{Binding ActiveSamplePreviewItem, Converter={StaticResource RefPreviewToBitmap}}\"",
             xaml, StringComparison.Ordinal);
         Assert.Contains("<Viewbox Stretch=\"Uniform\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("先在批次里选中一页作为样例", xaml, StringComparison.Ordinal);
+        Assert.Contains("EmptySampleTitleText", xaml, StringComparison.Ordinal);
         Assert.Contains("IsEnabled=\"{Binding CanSelectRegion}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"画布状态\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Text=\"{Binding SaveHint}\"", xaml, StringComparison.Ordinal);
@@ -220,6 +220,6 @@ public sealed class TemplateEditorUsableTests
         Assert.Contains("Close(true)", codeBehind, StringComparison.Ordinal);
 
         var homeworkWindow = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml.cs"));
-        Assert.Contains("GradingSamplePage.From(", homeworkWindow, StringComparison.Ordinal);
+        Assert.Contains("GradingSamplePage.FromBatch(", homeworkWindow, StringComparison.Ordinal);
     }
 }

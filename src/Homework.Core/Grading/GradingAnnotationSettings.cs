@@ -175,8 +175,27 @@ public sealed record GradingPolicy(
     }
 }
 
+/// <summary>学生基础信息印章内容（用于正面统一位置绘制姓名 / 学号）。</summary>
+public sealed record GradingStudentStampInfo(
+    string? Name = null,
+    string? Number = null);
+
+/// <summary>等级制阈值项：得分率达到 <see cref="MinPercent"/>（0–100）时映射为 <see cref="Label"/>。</summary>
+public sealed record GradingGradeThreshold(string Label, double MinPercent)
+{
+    public static readonly IReadOnlyList<GradingGradeThreshold> DefaultSet =
+    [
+        new("优秀", 90d),
+        new("良好", 80d),
+        new("中等", 70d),
+        new("及格", 60d),
+        new("待改进", 0d),
+    ];
+}
+
 /// <summary>
-/// 卷面留痕样式设置：总分展示制式、对/半对/错笔迹形状与墨色、错题标注与批改日期开关。
+/// 卷面留痕样式设置：总分/汇总多选展示、学生基础信息（姓名/学号/打印日期）、
+/// 对/半对/错笔迹形状与墨色、过程批改框/错因、大题/小题得分与等级阈值。
 /// 默认墨色与既有 <see cref="GradingMarkRenderer"/> 一致（正确绿 / 半对暖橙 / 错误红），
 /// 保证未自定义时渲染行为完全向后兼容。
 /// </summary>
@@ -193,9 +212,105 @@ public sealed record GradingMarkStyle(
     bool ShowStepScores = false,
     bool ShowSubjectiveCorrectAnswer = false,
     GradingScoreCalloutMode ScoreCalloutMode = GradingScoreCalloutMode.None,
-    bool ShowGradedDate = false)
+    bool ShowGradedDate = false,
+    double? SummaryAnchorX = null,
+    double? SummaryAnchorY = null,
+    bool ShowStudentName = false,
+    bool ShowStudentNumber = false,
+    double? StudentInfoAnchorX = null,
+    double? StudentInfoAnchorY = null,
+    bool ShowSummaryScore = false,
+    bool ShowSummaryGrade = false,
+    bool ShowSummaryWrongCount = false,
+    bool ShowSummaryAccuracyRate = false,
+    bool ShowSummaryScoreRate = false,
+    bool ShowProcessGradingFrame = false,
+    bool ShowMainQuestionScore = false,
+    bool ShowSubQuestionScore = false,
+    IReadOnlyList<GradingGradeThreshold>? GradeThresholds = null)
 {
     public static GradingMarkStyle Default { get; } = new();
+
+    /// <summary>是否有自定义统一汇总角标位置（分数制 / 得分率 / 等级制 / 汇总信息共用）。</summary>
+    [JsonIgnore]
+    public bool HasCustomSummaryAnchor =>
+        SummaryAnchorX is double ax && double.IsFinite(ax) &&
+        SummaryAnchorY is double ay && double.IsFinite(ay);
+
+    /// <summary>是否有自定义统一学生基础信息位置（姓名 / 学号 / 打印日期共用）。</summary>
+    [JsonIgnore]
+    public bool HasCustomStudentInfoAnchor =>
+        StudentInfoAnchorX is double ax && double.IsFinite(ax) &&
+        StudentInfoAnchorY is double ay && double.IsFinite(ay);
+
+    /// <summary>是否启用了多选式作业汇总信息项。</summary>
+    [JsonIgnore]
+    public bool HasCustomSummaryItems =>
+        ShowSummaryScore || ShowSummaryGrade || ShowSummaryWrongCount ||
+        ShowSummaryAccuracyRate || ShowSummaryScoreRate;
+
+    /// <summary>是否启用了任意学生基础信息项（姓名 / 学号；打印日期单独归属或随同显示）。</summary>
+    [JsonIgnore]
+    public bool HasStudentIdentityItems => ShowStudentName || ShowStudentNumber;
+
+    /// <summary>生效的等级制阈值列表（按门槛从高到低排序）。</summary>
+    [JsonIgnore]
+    public IReadOnlyList<GradingGradeThreshold> EffectiveGradeThresholds
+    {
+        get
+        {
+            if (GradeThresholds is not { Count: > 0 })
+                return GradingGradeThreshold.DefaultSet;
+            var cleaned = GradeThresholds
+                .Where(t => !string.IsNullOrWhiteSpace(t.Label) && double.IsFinite(t.MinPercent))
+                .Select(t => t with { Label = t.Label.Trim(), MinPercent = Math.Clamp(t.MinPercent, 0d, 100d) })
+                .OrderByDescending(t => t.MinPercent)
+                .ToList();
+            return cleaned.Count > 0 ? cleaned : GradingGradeThreshold.DefaultSet;
+        }
+    }
+
+    /// <summary>写入并钳制归一化汇总角标中心坐标（0–1），供预览与导出统一读取。</summary>
+    public GradingMarkStyle WithSummaryAnchor(double? anchorX, double? anchorY)
+    {
+        if (anchorX is not double ax || !double.IsFinite(ax) ||
+            anchorY is not double ay || !double.IsFinite(ay))
+        {
+            return this with { SummaryAnchorX = null, SummaryAnchorY = null };
+        }
+        return this with
+        {
+            SummaryAnchorX = Math.Clamp(ax, 0d, 1d),
+            SummaryAnchorY = Math.Clamp(ay, 0d, 1d),
+        };
+    }
+
+    /// <summary>写入并钳制归一化学生基础信息角标中心坐标（0–1），供预览与导出统一读取。</summary>
+    public GradingMarkStyle WithStudentInfoAnchor(double? anchorX, double? anchorY)
+    {
+        if (anchorX is not double ax || !double.IsFinite(ax) ||
+            anchorY is not double ay || !double.IsFinite(ay))
+        {
+            return this with { StudentInfoAnchorX = null, StudentInfoAnchorY = null };
+        }
+        return this with
+        {
+            StudentInfoAnchorX = Math.Clamp(ax, 0d, 1d),
+            StudentInfoAnchorY = Math.Clamp(ay, 0d, 1d),
+        };
+    }
+
+    public string ResolveGradeLabel(double ratio)
+    {
+        var percent = Math.Clamp(ratio * 100d, 0d, 999d);
+        var tiers = EffectiveGradeThresholds;
+        foreach (var tier in tiers)
+        {
+            if (percent >= tier.MinPercent)
+                return tier.Label;
+        }
+        return tiers[^1].Label;
+    }
 
     /// <summary>中国教师传统红笔全朱红方案。</summary>
     public static GradingMarkStyle ClassicRed { get; } = new(
@@ -267,21 +382,38 @@ public sealed record GradingMarkStyle(
         {
             GradingSummaryDisplayMode.Score => $"{earned:0.##}",
             GradingSummaryDisplayMode.Rate => total > 0d ? $"{Math.Clamp(earned / total * 100d, 0d, 999d):0}%" : "—",
-            GradingSummaryDisplayMode.Grade => total > 0d ? GradeLabel(earned / total) : "—",
+            GradingSummaryDisplayMode.Grade => total > 0d ? ResolveGradeLabel(earned / total) : "—",
             _ => string.Empty,
         };
     }
 
     public string Summary()
     {
-        var parts = new List<string> { GradingAnnotationText.SummaryDisplayLabel(SummaryDisplayMode) };
+        var parts = new List<string>();
+        if (ShowStudentName) parts.Add("姓名");
+        if (ShowStudentNumber) parts.Add("学号");
+        if (HasCustomSummaryItems)
+        {
+            if (ShowSummaryScore) parts.Add("总分");
+            if (ShowSummaryGrade) parts.Add("等级");
+            if (ShowSummaryWrongCount) parts.Add("错误作答数");
+            if (ShowSummaryAccuracyRate) parts.Add("正确率");
+            if (ShowSummaryScoreRate) parts.Add("得分率");
+        }
+        else
+        {
+            parts.Add(GradingAnnotationText.SummaryDisplayLabel(SummaryDisplayMode));
+        }
+        if (ShowProcessGradingFrame) parts.Add("过程批改框");
         if (ShowObjectiveCorrectAnswer) parts.Add("客观题标答案");
         if (ShowSubjectiveErrorReason) parts.Add("错因分析");
         if (ShowStepScores) parts.Add("步骤得分");
         if (ShowSubjectiveCorrectAnswer) parts.Add("解答题标答案");
+        if (ShowMainQuestionScore) parts.Add("大题得分");
+        if (ShowSubQuestionScore) parts.Add("小题得分");
         if (ScoreCalloutMode != GradingScoreCalloutMode.None)
             parts.Add(GradingAnnotationText.ScoreCalloutLabel(ScoreCalloutMode));
-        if (ShowGradedDate) parts.Add("批改日期");
+        if (ShowGradedDate) parts.Add("打印日期");
         return string.Join(" · ", parts);
     }
 }

@@ -32,20 +32,25 @@ public sealed record HomeworkGradingSettings(
     int MaxParallelism = 1,
     string Effort = "",
     GradingPolicy? DefaultPolicy = null,
-    GradingMarkStyle? DefaultMarkStyle = null)
+    GradingMarkStyle? DefaultMarkStyle = null,
+    int TimeoutSeconds = 180)
 {
     public const int BatchSizeMin = 1;
     public const int BatchSizeMax = 50;
     public const int MaxParallelismMin = 1;
     public const int MaxParallelismMax = 200;
+    public const int TimeoutSecondsMin = 15;
+    public const int TimeoutSecondsMax = 600;
+    public const int DefaultTimeoutSeconds = 180;
 
     public static HomeworkGradingSettings Default { get; } = new();
 
-    /// <summary>把越界的批量参数夹回安全范围：BatchSize 1–50、MaxParallelism 1–200。</summary>
+    /// <summary>把越界的批量参数夹回安全范围：BatchSize 1–50、MaxParallelism 1–200、TimeoutSeconds 15–600。</summary>
     public HomeworkGradingSettings Normalized() => this with
     {
         BatchSize = Math.Clamp(BatchSize, BatchSizeMin, BatchSizeMax),
         MaxParallelism = Math.Clamp(MaxParallelism, MaxParallelismMin, MaxParallelismMax),
+        TimeoutSeconds = Math.Clamp(TimeoutSeconds <= 0 ? DefaultTimeoutSeconds : TimeoutSeconds, TimeoutSecondsMin, TimeoutSecondsMax),
     };
 
     /// <summary>record 自动生成的 ToString 会明文打印 ApiKey，这里必须自己写一份脱敏的。</summary>
@@ -56,7 +61,7 @@ public sealed record HomeworkGradingSettings(
            + $"CloudArchiveEnabled={CloudArchiveEnabled}, CloudArchiveRetentionDays={CloudArchiveRetentionDays}, "
            + $"MarksOnlyDefault={MarksOnlyDefault}, AiMatchingEnabled={AiMatchingEnabled}, "
            + $"BatchUnit={BatchUnit}, BatchSize={BatchSize}, MaxParallelism={MaxParallelism}, "
-           + $"Effort={Effort})";
+           + $"Effort={Effort}, TimeoutSeconds={TimeoutSeconds})";
 }
 
 /// <summary>批改设置的本机存储。走查路径注入 <see cref="NoopHomeworkGradingSettingsStore"/>。</summary>
@@ -176,7 +181,8 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 MaxParallelism: GetInt(root, "MaxParallelism", 1),
                 Effort: GetString(root, "Effort"),
                 DefaultPolicy: ReadSubObject<GradingPolicy>(root, "DefaultPolicy"),
-                DefaultMarkStyle: ReadSubObject<GradingMarkStyle>(root, "DefaultMarkStyle")).Normalized();
+                DefaultMarkStyle: ReadSubObject<GradingMarkStyle>(root, "DefaultMarkStyle"),
+                TimeoutSeconds: GetInt(root, "TimeoutSeconds", HomeworkGradingSettings.DefaultTimeoutSeconds)).Normalized();
         }
         catch (Exception)
         {
@@ -218,6 +224,7 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 Effort = settings.Effort,
                 DefaultPolicy = settings.DefaultPolicy,
                 DefaultMarkStyle = settings.DefaultMarkStyle,
+                TimeoutSeconds = settings.Normalized().TimeoutSeconds,
             }, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)

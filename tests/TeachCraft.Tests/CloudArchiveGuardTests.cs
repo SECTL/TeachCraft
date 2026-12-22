@@ -95,6 +95,7 @@ public sealed class CloudArchiveGuardTests
         {
             Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml"),
             Path.Combine("src", "Homework.App", "Grading", "GradingSettingsPanel.axaml"),
+            Path.Combine("src", "Homework.App", "Grading", "GradingSettingsWindow.axaml"),
             Path.Combine("src", "Homework.App", "Cloud", "CloudArchiveWindow.axaml"),
         };
         var scannedCs = new[]
@@ -102,6 +103,7 @@ public sealed class CloudArchiveGuardTests
             Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml.cs"),
             Path.Combine("src", "Homework.App", "Grading", "GradingTemplateViewModel.cs"),
             Path.Combine("src", "Homework.App", "Grading", "GradingSettingsPanel.axaml.cs"),
+            Path.Combine("src", "Homework.App", "Grading", "GradingSettingsWindow.axaml.cs"),
             Path.Combine("src", "Homework.App", "Grading", "GradingSettingsViewModel.cs"),
             Path.Combine("src", "Homework.App", "Grading", "GradingAnswerSheetImportFlow.cs"),
             Path.Combine("src", "Homework.App", "Grading", "HomeworkGradingWiring.cs"),

@@ -202,6 +202,63 @@ public sealed record GradingVerdictOption(GradingVerdict Value, string Label)
 
     public static string LabelFor(GradingVerdict verdict) => From(verdict).Label;
 
+    /// <summary>
+    /// 区分「真实字迹看不清」与「请求超时 / 网络失败 / 服务失败 / 返回异常」：
+    /// 底层枚举仍保持 Unreadable 进人工复核，但界面胶囊明确写出真实故障原因，绝不把超时误标成「看不清」。
+    /// </summary>
+    public static string LabelFor(GradingVerdict verdict, string? reason, string? reviewReason = null)
+    {
+        if (verdict != GradingVerdict.Unreadable)
+            return LabelFor(verdict);
+
+        return ClassifyFailureKind(reason, reviewReason) switch
+        {
+            "timeout" => "请求超时",
+            "auth" => "鉴权失败",
+            "network" => "连接失败",
+            "http_error" => "服务失败",
+            "parse_error" => "返回异常",
+            "disabled" => "未启用",
+            _ => "看不清",
+        };
+    }
+
+    /// <summary>
+    /// 统一判定 Unreadable 结果背后的故障类型：
+    /// <c>timeout</c> / <c>auth</c> / <c>network</c> / <c>http_error</c> / <c>parse_error</c> / <c>disabled</c> / <c>illegible</c> / <c>none</c>。
+    /// 供界面徽标、批改完成条与总控 Agent 诊断工具共用同一标准。
+    /// </summary>
+    public static string ClassifyFailureKind(GradingResult? result) =>
+        result is null || result.Verdict != GradingVerdict.Unreadable
+            ? "none"
+            : ClassifyFailureKind(result.Reason, result.ReviewReason);
+
+    public static string ClassifyFailureKind(string? reason, string? reviewReason = null)
+    {
+        var detail = !string.IsNullOrWhiteSpace(reason) ? reason : reviewReason;
+        if (string.IsNullOrWhiteSpace(detail))
+            return "illegible";
+        if (detail.Contains("超时", StringComparison.Ordinal))
+            return "timeout";
+        if (detail.Contains("服务拒绝", StringComparison.Ordinal))
+            return "auth";
+        if (detail.Contains("无法连接", StringComparison.Ordinal) || detail.Contains("网络", StringComparison.Ordinal))
+            return "network";
+        if (detail.Contains("HTTP", StringComparison.OrdinalIgnoreCase) || detail.Contains("请求失败", StringComparison.Ordinal))
+            return "http_error";
+        if (detail.Contains("未返回", StringComparison.Ordinal) || detail.Contains("解析失败", StringComparison.Ordinal))
+            return "parse_error";
+        if (detail.Contains("未启用", StringComparison.Ordinal))
+            return "disabled";
+        return "illegible";
+    }
+
+    public static bool IsTimeoutFailure(GradingResult? result) =>
+        ClassifyFailureKind(result) == "timeout";
+
+    public static bool IsServiceFailure(GradingResult? result) =>
+        ClassifyFailureKind(result) is "timeout" or "auth" or "network" or "http_error" or "parse_error" or "disabled";
+
     public override string ToString() => Label;
 }
 
@@ -259,7 +316,7 @@ public sealed partial class GradingQuestionRowViewModel : ObservableObject
         }
     }
 
-    public string VerdictLabel => _selectedVerdict.Label;
+    public string VerdictLabel => GradingVerdictOption.LabelFor(_selectedVerdict.Value, Result.Reason, Result.ReviewReason);
 
     public string? StudentAnswer => Result.StudentAnswer;
     public string? CorrectAnswer => Result.CorrectAnswer;
@@ -288,6 +345,9 @@ public sealed partial class GradingQuestionRowViewModel : ObservableObject
     public bool IsPartialVerdict => Verdict == GradingVerdict.Partial;
     public bool IsIncorrectVerdict => Verdict == GradingVerdict.Incorrect;
     public bool IsOtherVerdict => Verdict is GradingVerdict.Blank or GradingVerdict.Unreadable;
+    public bool IsTimeoutFailure => GradingVerdictOption.IsTimeoutFailure(Result);
+    public bool IsServiceFailure => GradingVerdictOption.IsServiceFailure(Result);
+    public string AgentResolveText => IsTimeoutFailure ? "总 Agent 解决超时 ›" : "总 Agent 排查 ›";
 
     public bool HasConfidence => Result.Confidence.HasValue;
     public double ConfidenceRatio => Result.Confidence is double c ? Math.Clamp(c, 0d, 1d) : 0d;
@@ -396,15 +456,16 @@ public sealed record GradingLiveEntry(
     bool NeedsManualReview,
     bool Unstable,
     string? StudentAnswer = null,
-    double? Confidence = null)
+    double? Confidence = null,
+    string? Reason = null)
 {
     public string Display =>
-        $"第 {PageIndex} 页 · {PageLabel} · 第 {QuestionId} 题 · {GradingVerdictOption.LabelFor(Verdict)}" +
+        $"第 {PageIndex} 页 · {PageLabel} · 第 {QuestionId} 题 · {VerdictLabel}" +
         (NeedsManualReview ? " · 待人工审查" : Unstable ? " · 待复核" : string.Empty);
 
     public string LocationTag => $"P{PageIndex} · Q{QuestionId}";
 
-    public string VerdictLabel => GradingVerdictOption.LabelFor(Verdict);
+    public string VerdictLabel => GradingVerdictOption.LabelFor(Verdict, Reason);
 
     public IBrush VerdictDotBrush => GradingPalette.VerdictSolidBrush(Verdict, NeedsManualReview, Unstable);
 
@@ -420,9 +481,17 @@ public sealed record GradingLiveEntry(
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(StudentAnswer)) return string.Empty;
-            var trimmed = StudentAnswer.ReplaceLineEndings(" ").Trim();
-            return trimmed.Length <= 14 ? trimmed : trimmed[..14] + "…";
+            if (!string.IsNullOrWhiteSpace(StudentAnswer))
+            {
+                var trimmed = StudentAnswer.ReplaceLineEndings(" ").Trim();
+                return trimmed.Length <= 14 ? trimmed : trimmed[..14] + "…";
+            }
+            if (Verdict == GradingVerdict.Unreadable && !string.IsNullOrWhiteSpace(Reason))
+            {
+                var trimmed = Reason.ReplaceLineEndings(" ").Trim();
+                return trimmed.Length <= 20 ? trimmed : trimmed[..20] + "…";
+            }
+            return string.Empty;
         }
     }
 

@@ -95,6 +95,22 @@ public static class GradingMarkRenderer
         ArgumentNullException.ThrowIfNull(result);
 
         var box = result.Rect.ToPixelRect(pageWidth, pageHeight);
+        if (style?.ShowProcessGradingFrame == true && box.Width >= 8 && box.Height >= 8)
+        {
+            var frameManual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
+            var frameColor = frameManual ? ManualReviewColor
+                : result.Unstable ? ReviewColor
+                : VerdictColor(result.Verdict, style);
+            using var framePaint = new SKPaint
+            {
+                Color = frameColor.WithAlpha(125),
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = Math.Max(1.2f, pageWidth * 0.0018f),
+                IsAntialias = true,
+            };
+            canvas.DrawRoundRect(box.Left, box.Top, box.Width, box.Height, 4f, 4f, framePaint);
+        }
+
         if (result.SubMarks is { Count: >= 2 } subMarks)
         {
             var (_, _, baseR) = ResolveAnchor(box, null, pageWidth, pageHeight);
@@ -109,6 +125,8 @@ public static class GradingMarkRenderer
                     ? ManualReviewColor
                     : VerdictColor(sub.Verdict, style);
                 DrawPenStrokeMark(canvas, sx, sy, subRadius, sub.Verdict, subColor, style);
+                if (style?.ShowSubQuestionScore == true)
+                    DrawSubQuestionScoreTag(canvas, sx, sy, subRadius, sub, subMarks.Count, result, subColor, pageWidth);
                 if (sx > rightmostAnchor.X || (sx == rightmostAnchor.X && sy > rightmostAnchor.Y))
                     rightmostAnchor = (sx, sy);
             }
@@ -121,7 +139,7 @@ public static class GradingMarkRenderer
             var (sumX, sumY) = rightmostAnchor;
             var showCallout = style is null
                 ? result.ShowScore
-                : style.ShouldDrawSingleScorePill && result.ShowScore;
+                : (style.ShouldDrawSingleScorePill || style.ShowMainQuestionScore) && (result.ShowScore || result.MaxScore.HasValue || style.ShowMainQuestionScore);
 
             if (manual || result.Unstable)
             {
@@ -131,7 +149,12 @@ public static class GradingMarkRenderer
             }
 
             if (showCallout)
-                DrawScoreCalloutForResult(canvas, sumX, sumY, subRadius, result, summaryColor, pageWidth, pageHeight, style);
+            {
+                if (style?.ShowMainQuestionScore == true && !style.ShouldDrawSingleScorePill)
+                    DrawMainQuestionScoreTag(canvas, sumX, sumY, subRadius, result, summaryColor, pageWidth, pageHeight);
+                else
+                    DrawScoreCalloutForResult(canvas, sumX, sumY, subRadius, result, summaryColor, pageWidth, pageHeight, style);
+            }
             if (style is not null)
                 DrawResultAnnotation(canvas, box, sumX, sumY, subRadius, result, summaryColor, pageWidth, pageHeight, style, hasScorePill: showCallout);
             return;
@@ -150,7 +173,7 @@ public static class GradingMarkRenderer
             : VerdictColor(result.Verdict, style);
         var drawSingleScore = style is null
             ? result.ShowScore
-            : style.ShouldDrawSingleScorePill && result.ShowScore;
+            : (style.ShouldDrawSingleScorePill || style.ShowMainQuestionScore) && (result.ShowScore || result.MaxScore.HasValue || style.ShowMainQuestionScore);
 
         if (isManual || result.Unstable)
         {
@@ -165,14 +188,20 @@ public static class GradingMarkRenderer
         }
 
         if (drawSingleScore)
-            DrawScoreCalloutForResult(canvas, cx, cy, radius, result, color, pageWidth, pageHeight, style);
+        {
+            if (style?.ShowMainQuestionScore == true && !style.ShouldDrawSingleScorePill)
+                DrawMainQuestionScoreTag(canvas, cx, cy, radius, result, color, pageWidth, pageHeight);
+            else
+                DrawScoreCalloutForResult(canvas, cx, cy, radius, result, color, pageWidth, pageHeight, style);
+        }
         if (style is not null)
             DrawResultAnnotation(canvas, box, cx, cy, radius, result, color, pageWidth, pageHeight, style, hasScorePill: drawSingleScore);
     }
 
     /// <summary>
-    /// 整页落笔入口：逐题按样式绘制勾叉与错题批注，并按 <paramref name="style"/> 在右上角绘制
-    /// 汇总制式（分数制 / 得分率 / 等级制）与批改日期。
+    /// 整页落笔入口：逐题按样式绘制勾叉与错题批注，并按 <paramref name="style"/> 在统一位置绘制
+    /// 汇总制式（分数制 / 得分率 / 等级制）与批改日期；<paramref name="showSummaryBadge"/> 为 false 时
+    /// （例如试卷/答题卡背面）仅画逐题标记，不画总分/得分率/等级制与批改日期。
     /// </summary>
     public static void DrawPage(
         SKCanvas canvas,
@@ -180,7 +209,9 @@ public static class GradingMarkRenderer
         int pageWidth,
         int pageHeight,
         GradingMarkStyle? style = null,
-        DateTimeOffset? gradedAt = null)
+        DateTimeOffset? gradedAt = null,
+        bool showSummaryBadge = true,
+        GradingStudentStampInfo? studentInfo = null)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(grading);
@@ -192,10 +223,288 @@ public static class GradingMarkRenderer
             DrawResult(canvas, result, pageWidth, pageHeight, style);
         }
 
-        if (style is null || grading.Count == 0) return;
+        if (!showSummaryBadge || style is null || grading.Count == 0) return;
 
         var effectiveDate = gradedAt ?? grading.Values.Max(r => r.GradedAt);
+        DrawStudentInfoBadge(canvas, studentInfo, pageWidth, pageHeight, style, effectiveDate);
         DrawPageSummaryBadge(canvas, grading.Values, pageWidth, pageHeight, style, effectiveDate);
+    }
+
+    /// <summary>学生基础信息角标（姓名 / 学号 / 打印日期）的统一几何测量结果。</summary>
+    public readonly record struct StudentInfoBadgeLayout(
+        SKRect Bounds,
+        string PrimaryLine,
+        string DateLine,
+        float FontSize,
+        float DateFontSize,
+        SKColor BorderColor,
+        SKColor TextColor);
+
+    public static StudentInfoBadgeLayout? MeasureStudentInfoBadge(
+        GradingStudentStampInfo? studentInfo,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle style,
+        DateTimeOffset? gradedAt = null)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        if (pageWidth < 200 || pageHeight <= 0) return null;
+        if (!style.HasStudentIdentityItems) return null;
+
+        var primaryParts = new List<string>(2);
+        if (style.ShowStudentName)
+        {
+            var name = string.IsNullOrWhiteSpace(studentInfo?.Name) ? "未匹配" : studentInfo!.Name!.Trim();
+            primaryParts.Add($"姓名：{name}");
+        }
+        if (style.ShowStudentNumber)
+        {
+            var num = string.IsNullOrWhiteSpace(studentInfo?.Number) ? "—" : studentInfo!.Number!.Trim();
+            primaryParts.Add($"学号：{num}");
+        }
+
+        var primaryLine = string.Join("   ", primaryParts);
+        var dateLine = style.ShowGradedDate
+            ? (gradedAt ?? DateTimeOffset.Now).ToString("yyyy.MM.dd", CultureInfo.InvariantCulture)
+            : string.Empty;
+        if (string.IsNullOrEmpty(primaryLine) && string.IsNullOrEmpty(dateLine)) return null;
+
+        using var typeface = ResolveCjkTypeface();
+        if (typeface is null) return null;
+
+        var fontSize = Math.Max(13f, pageWidth * 0.0175f);
+        var dateFontSize = Math.Max(11.5f, pageWidth * 0.0145f);
+        float maxW = 0f, totalH = 0f;
+        const float padX = 10f, padY = 6f, lineGap = 4f;
+
+        if (!string.IsNullOrEmpty(primaryLine))
+        {
+            using var f = new SKFont(typeface) { Size = fontSize, Embolden = true };
+            maxW = Math.Max(maxW, f.MeasureText(primaryLine));
+            totalH += fontSize + 2f;
+        }
+        if (!string.IsNullOrEmpty(dateLine))
+        {
+            using var df = new SKFont(typeface) { Size = dateFontSize };
+            maxW = Math.Max(maxW, df.MeasureText(dateLine));
+            if (totalH > 0f) totalH += lineGap;
+            totalH += dateFontSize + 2f;
+        }
+
+        var blockW = maxW + padX * 2f;
+        var blockH = totalH + padY * 2f;
+        const float edgePad = 6f;
+
+        float blockLeft, blockTop;
+        if (style.HasCustomStudentInfoAnchor)
+        {
+            var cx = (float)Math.Clamp(style.StudentInfoAnchorX!.Value, 0d, 1d) * pageWidth;
+            var cy = (float)Math.Clamp(style.StudentInfoAnchorY!.Value, 0d, 1d) * pageHeight;
+            blockLeft = Math.Clamp(cx - blockW / 2f, edgePad, Math.Max(edgePad, pageWidth - blockW - edgePad));
+            blockTop = Math.Clamp(cy - blockH / 2f, edgePad, Math.Max(edgePad, pageHeight - blockH - edgePad));
+        }
+        else
+        {
+            blockLeft = Math.Max(edgePad, Math.Max(22f, pageWidth * 0.048f));
+            blockTop = Math.Max(edgePad, Math.Max(24f, pageHeight * 0.055f) - 4f);
+        }
+
+        var borderColor = GradingMarkStyle.ResolveColor(style.CorrectColor);
+        var textColor = new SKColor(38, 42, 38);
+        return new StudentInfoBadgeLayout(
+            new SKRect(blockLeft, blockTop, blockLeft + blockW, blockTop + blockH),
+            primaryLine,
+            dateLine,
+            fontSize,
+            dateFontSize,
+            borderColor,
+            textColor);
+    }
+
+    /// <summary>
+    /// 整页汇总角标（分数制 / 得分率 / 等级制 / 错误作答数 / 正确率及可选批改日期）的统一几何测量结果。
+    /// 渲染器与交互拖动层共用同一套布局计算，确保所见即导出所得。
+    /// </summary>
+    public readonly record struct SummaryBadgeLayout(
+        SKRect Bounds,
+        SKRect HaloRect,
+        float SummaryX,
+        float BaselineY,
+        float SummaryFontSize,
+        string SummaryText,
+        string DateText,
+        float DateX,
+        float DateY,
+        float DateFontSize,
+        SKColor BadgeColor,
+        IReadOnlyList<string>? DetailChips = null,
+        bool UseChipBox = false);
+
+    public static SummaryBadgeLayout? MeasurePageSummaryBadge(
+        IEnumerable<GradingResult> results,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle style,
+        DateTimeOffset? gradedAt = null)
+    {
+        ArgumentNullException.ThrowIfNull(results);
+        ArgumentNullException.ThrowIfNull(style);
+        if (pageWidth < 200 || pageHeight <= 0) return null;
+
+        var list = results as IReadOnlyCollection<GradingResult> ?? results.ToList();
+        if (list.Count == 0) return null;
+
+        var earned = list.Sum(r => r.Score);
+        var total = list.Sum(r => r.MaxScore ?? Math.Max(r.Score, 0d));
+        if (total <= 0d) total = 100d;
+        var wrongCount = list.Count(r => r.Verdict == GradingVerdict.Incorrect);
+        var correctCount = list.Count(r => r.Verdict == GradingVerdict.Correct);
+        var accuracyPct = list.Count > 0 ? Math.Clamp(correctCount * 100d / list.Count, 0d, 100d) : 0d;
+        var scoreRatePct = total > 0d ? Math.Clamp(earned / total * 100d, 0d, 999d) : 0d;
+
+        // 当启用了学生基础信息块时，打印日期随学生信息块一起展示，不重复画在汇总角标下。
+        var effectiveDate = gradedAt ?? list.Max(r => r.GradedAt);
+        var dateText = style.ShowGradedDate && !style.HasStudentIdentityItems
+            ? effectiveDate.ToString("yyyy.MM.dd", CultureInfo.InvariantCulture)
+            : string.Empty;
+
+        var chips = new List<string>();
+        string summaryText = string.Empty;
+        var useChipBox = false;
+
+        if (style.HasCustomSummaryItems)
+        {
+            if (style.ShowSummaryScore) chips.Add($"总分 {earned:0.##}");
+            if (style.ShowSummaryGrade) chips.Add(total > 0d ? style.ResolveGradeLabel(earned / total) : "—");
+            if (style.ShowSummaryWrongCount) chips.Add($"错误作答:{wrongCount}个");
+            if (style.ShowSummaryAccuracyRate) chips.Add($"正确率:{accuracyPct:0}%");
+            if (style.ShowSummaryScoreRate) chips.Add($"得分率:{scoreRatePct:0}%");
+
+            if (chips.Count == 1 && !style.ShowSummaryWrongCount && !style.ShowSummaryAccuracyRate && !style.ShowSummaryScoreRate)
+            {
+                summaryText = style.ShowSummaryScore
+                    ? $"{earned:0.##}"
+                    : (total > 0d ? style.ResolveGradeLabel(earned / total) : "—");
+            }
+            else if (chips.Count == 1 && style.ShowSummaryScoreRate)
+            {
+                summaryText = total > 0d ? $"{scoreRatePct:0}%" : "—";
+            }
+            else if (chips.Count > 0)
+            {
+                useChipBox = true;
+                summaryText = string.Join("  ", chips);
+            }
+        }
+        else
+        {
+            summaryText = style.FormatSummaryText(earned, total);
+        }
+
+        if (string.IsNullOrEmpty(summaryText) && string.IsNullOrEmpty(dateText)) return null;
+
+        var badgeColor = GradingMarkStyle.ResolveColor(style.IncorrectColor);
+        using var typeface = ResolveCjkTypeface();
+        if (typeface is null) return null;
+
+        var bigFontSize = useChipBox
+            ? Math.Max(15f, pageWidth * 0.021f)
+            : Math.Max(28f, pageWidth * 0.056f);
+        var dateFontSize = Math.Max(12f, pageWidth * 0.017f);
+        float textW = 0f, dateW = 0f, summaryBoxW = 0f, summaryBoxH = 0f, dateGap = 0f, dateH = 0f;
+
+        if (useChipBox)
+        {
+            using var chipFont = new SKFont(typeface) { Size = bigFontSize, Embolden = true };
+            var maxLineW = Math.Max(260f, pageWidth * 0.44f);
+            float rowW = 0f, maxRowW = 0f;
+            var rows = 1;
+            const float chipPadX = 10f, chipGapX = 8f, chipGapY = 6f;
+            var chipH = bigFontSize + 10f;
+
+            foreach (var chip in chips)
+            {
+                var cw = chipFont.MeasureText(chip) + chipPadX * 2f;
+                if (rowW > 0f && rowW + chipGapX + cw > maxLineW)
+                {
+                    maxRowW = Math.Max(maxRowW, rowW);
+                    rowW = cw;
+                    rows++;
+                }
+                else
+                {
+                    rowW = rowW == 0f ? cw : rowW + chipGapX + cw;
+                }
+            }
+            maxRowW = Math.Max(maxRowW, rowW);
+            summaryBoxW = maxRowW + 12f;
+            summaryBoxH = rows * chipH + (rows - 1) * chipGapY + 12f;
+        }
+        else if (!string.IsNullOrEmpty(summaryText))
+        {
+            using var bigFont = new SKFont(typeface) { Size = bigFontSize, Embolden = true };
+            textW = bigFont.MeasureText(summaryText);
+            summaryBoxW = textW + 16f;
+            summaryBoxH = bigFontSize * 0.85f + 16f;
+        }
+
+        if (!string.IsNullOrEmpty(dateText))
+        {
+            using var dateFont = new SKFont(typeface) { Size = dateFontSize };
+            dateW = dateFont.MeasureText(dateText);
+            dateGap = string.IsNullOrEmpty(summaryText) ? 0f : 8f;
+            dateH = dateFontSize + 4f;
+        }
+
+        var blockW = Math.Max(summaryBoxW, dateW + 4f);
+        var blockH = summaryBoxH + dateGap + dateH;
+        const float edgePad = 6f;
+
+        float blockLeft, blockTop;
+        var hasCustom = style.HasCustomSummaryAnchor;
+        if (hasCustom)
+        {
+            var centerX = (float)Math.Clamp(style.SummaryAnchorX!.Value, 0d, 1d) * pageWidth;
+            var centerY = (float)Math.Clamp(style.SummaryAnchorY!.Value, 0d, 1d) * pageHeight;
+            blockLeft = Math.Clamp(centerX - blockW / 2f, edgePad, Math.Max(edgePad, pageWidth - blockW - edgePad));
+            blockTop = Math.Clamp(centerY - blockH / 2f, edgePad, Math.Max(edgePad, pageHeight - blockH - edgePad));
+        }
+        else
+        {
+            var rightMargin = Math.Max(22f, pageWidth * 0.048f);
+            blockTop = Math.Max(24f, pageHeight * 0.055f) - 4f;
+            blockLeft = Math.Max(edgePad, pageWidth - rightMargin + 8f - blockW);
+        }
+
+        var cursorTop = blockTop;
+        var haloRect = SKRect.Empty;
+        float summaryX = blockLeft, baselineY = blockTop;
+
+        if (!string.IsNullOrEmpty(summaryText))
+        {
+            var summaryLeft = hasCustom
+                ? blockLeft + (blockW - summaryBoxW) / 2f
+                : blockLeft + (blockW - summaryBoxW);
+            summaryX = summaryLeft + (useChipBox ? 6f : 8f);
+            baselineY = useChipBox ? cursorTop + 6f : cursorTop + 4f + bigFontSize * 0.85f;
+            haloRect = new SKRect(summaryLeft, cursorTop, summaryLeft + summaryBoxW, cursorTop + summaryBoxH);
+            cursorTop = haloRect.Bottom + dateGap;
+        }
+
+        float dateX = blockLeft, dateY = cursorTop + dateFontSize;
+        if (!string.IsNullOrEmpty(dateText))
+        {
+            dateX = hasCustom
+                ? blockLeft + (blockW - dateW) / 2f
+                : blockLeft + blockW - 8f - dateW;
+            dateY = cursorTop + dateFontSize;
+        }
+
+        var bounds = new SKRect(blockLeft, blockTop, blockLeft + blockW, blockTop + blockH);
+        return new SummaryBadgeLayout(
+            bounds, haloRect, summaryX, baselineY, bigFontSize,
+            summaryText, dateText, dateX, dateY, dateFontSize, badgeColor,
+            useChipBox ? chips : null, useChipBox);
     }
 
     /// <summary>
@@ -810,6 +1119,101 @@ public static class GradingMarkRenderer
         }
     }
 
+    private static void DrawMainQuestionScoreTag(
+        SKCanvas canvas, float cx, float cy, int radius, GradingResult result, SKColor color, int pageWidth, int pageHeight)
+    {
+        var label = result.MaxScore is double max && max > 0d
+            ? $"{result.Score:0.##}/{max:0.##}分"
+            : $"{result.Score:0.##}分";
+        DrawScorePillText(canvas, cx, cy, radius, label, color, pageWidth, pageHeight);
+    }
+
+    private static void DrawSubQuestionScoreTag(
+        SKCanvas canvas, float sx, float sy, int subRadius, GradingSubMark sub, int subCount,
+        GradingResult parent, SKColor color, int pageWidth)
+    {
+        string text;
+        if (parent.MaxScore is double max && max > 0d && subCount > 0)
+        {
+            var unit = max / subCount;
+            text = sub.Verdict switch
+            {
+                GradingVerdict.Correct => $"+{unit:0.##}分",
+                GradingVerdict.Incorrect => "0分",
+                GradingVerdict.Blank => "0分",
+                _ => "半对",
+            };
+        }
+        else
+        {
+            text = sub.Verdict switch
+            {
+                GradingVerdict.Correct => "对",
+                GradingVerdict.Incorrect => "错",
+                GradingVerdict.Partial => "半对",
+                _ => "—",
+            };
+        }
+        if (!string.IsNullOrWhiteSpace(sub.Label))
+            text = $"{sub.Label.Trim()} {text}";
+
+        using var typeface = ResolveCjkTypeface();
+        if (typeface is null) return;
+        using var font = new SKFont(typeface) { Size = Math.Max(9.5f, subRadius * 0.56f), Embolden = true };
+        var tw = font.MeasureText(text);
+        var th = font.Metrics.Descent - font.Metrics.Ascent;
+        var tx = Math.Clamp(sx - tw / 2f - 4f, 4f, Math.Max(4f, pageWidth - tw - 12f));
+        var ty = sy + subRadius * 0.78f;
+        var rect = new SKRect(tx, ty, tx + tw + 8f, ty + th + 4f);
+        using var bg = new SKPaint { Color = new SKColor(255, 252, 248, 232), IsAntialias = true };
+        using var border = new SKPaint { Color = color.WithAlpha(160), Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true };
+        using var ink = new SKPaint { Color = color, IsAntialias = true };
+        canvas.DrawRoundRect(rect, 3f, 3f, bg);
+        canvas.DrawRoundRect(rect, 3f, 3f, border);
+        canvas.DrawText(text, tx + 4f, ty + 2f - font.Metrics.Ascent, font, ink);
+    }
+
+    private static void DrawStudentInfoBadge(
+        SKCanvas canvas,
+        GradingStudentStampInfo? studentInfo,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle style,
+        DateTimeOffset gradedAt)
+    {
+        if (MeasureStudentInfoBadge(studentInfo, pageWidth, pageHeight, style, gradedAt) is not { } layout)
+            return;
+
+        using var typeface = ResolveCjkTypeface();
+        if (typeface is null) return;
+
+        using var bg = new SKPaint { Color = HaloPaperColor, IsAntialias = true };
+        using var border = new SKPaint
+        {
+            Color = layout.BorderColor.WithAlpha(140),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = Math.Max(1.2f, pageWidth * 0.0014f),
+            IsAntialias = true,
+        };
+        canvas.DrawRoundRect(layout.Bounds, 5f, 5f, bg);
+        canvas.DrawRoundRect(layout.Bounds, 5f, 5f, border);
+
+        var cy = layout.Bounds.Top + 6f;
+        if (!string.IsNullOrEmpty(layout.PrimaryLine))
+        {
+            using var font = new SKFont(typeface) { Size = layout.FontSize, Embolden = true };
+            using var ink = new SKPaint { Color = layout.TextColor, IsAntialias = true };
+            canvas.DrawText(layout.PrimaryLine, layout.Bounds.Left + 10f, cy + layout.FontSize * 0.88f, font, ink);
+            cy += layout.FontSize + 6f;
+        }
+        if (!string.IsNullOrEmpty(layout.DateLine))
+        {
+            using var df = new SKFont(typeface) { Size = layout.DateFontSize };
+            using var dInk = new SKPaint { Color = layout.BorderColor, IsAntialias = true };
+            canvas.DrawText(layout.DateLine, layout.Bounds.Left + 10f, cy + layout.DateFontSize * 0.88f, df, dInk);
+        }
+    }
+
     private static void DrawPageSummaryBadge(
         SKCanvas canvas,
         IEnumerable<GradingResult> results,
@@ -818,67 +1222,78 @@ public static class GradingMarkRenderer
         GradingMarkStyle style,
         DateTimeOffset gradedAt)
     {
-        if (pageWidth < 200) return;
+        if (MeasurePageSummaryBadge(results, pageWidth, pageHeight, style, gradedAt) is not { } layout)
+            return;
 
-        var list = results.ToList();
-        var earned = list.Sum(r => r.Score);
-        var total = list.Sum(r => r.MaxScore ?? Math.Max(r.Score, 0d));
-        if (total <= 0d) total = list.Count > 0 ? 100d : 0d;
-
-        var summaryText = style.FormatSummaryText(earned, total);
-        var dateText = style.ShowGradedDate ? gradedAt.ToString("yyyy.MM.dd", CultureInfo.InvariantCulture) : string.Empty;
-        if (string.IsNullOrEmpty(summaryText) && string.IsNullOrEmpty(dateText)) return;
-
-        var badgeColor = GradingMarkStyle.ResolveColor(style.IncorrectColor);
-        var typeface = ResolveCjkTypeface();
+        using var typeface = ResolveCjkTypeface();
         if (typeface is null) return;
-        using (typeface)
+
+        if (layout.UseChipBox && layout.DetailChips is { Count: > 0 } chips)
         {
-            var rightMargin = Math.Max(22f, pageWidth * 0.048f);
-            var topY = Math.Max(24f, pageHeight * 0.055f);
+            using var chipFont = new SKFont(typeface) { Size = layout.SummaryFontSize, Embolden = true };
+            using var outerBg = new SKPaint { Color = new SKColor(255, 252, 248, 224), IsAntialias = true };
+            using var outerBorder = new SKPaint { Color = layout.BadgeColor.WithAlpha(85), Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true };
+            canvas.DrawRoundRect(layout.HaloRect, 6f, 6f, outerBg);
+            canvas.DrawRoundRect(layout.HaloRect, 6f, 6f, outerBorder);
 
-            if (!string.IsNullOrEmpty(summaryText))
+            var maxRight = layout.HaloRect.Right - 6f;
+            const float chipPadX = 10f, chipGapX = 8f, chipGapY = 6f;
+            var chipH = layout.SummaryFontSize + 10f;
+            var cx = layout.HaloRect.Left + 6f;
+            var cy = layout.HaloRect.Top + 6f;
+
+            using var chipBg = new SKPaint { Color = HaloPaperColor, IsAntialias = true };
+            using var chipBorder = new SKPaint { Color = layout.BadgeColor.WithAlpha(165), Style = SKPaintStyle.Stroke, StrokeWidth = 1.2f, IsAntialias = true };
+            using var chipInk = new SKPaint { Color = layout.BadgeColor, IsAntialias = true };
+
+            foreach (var chip in chips)
             {
-                using var bigFont = new SKFont(typeface)
+                var cw = chipFont.MeasureText(chip) + chipPadX * 2f;
+                if (cx > layout.HaloRect.Left + 6f && cx + cw > maxRight)
                 {
-                    Size = Math.Max(28f, pageWidth * 0.056f),
-                    Embolden = true,
-                };
-                var textW = bigFont.MeasureText(summaryText);
-                var baselineY = topY + bigFont.Size * 0.85f;
-                var startX = Math.Max(12f, pageWidth - rightMargin - textW);
-
-                using var halo = new SKPaint { Color = HaloPaperColor, IsAntialias = true };
-                canvas.DrawRoundRect(
-                    new SKRect(startX - 8f, topY - 4f, startX + textW + 8f, baselineY + 12f),
-                    6f, 6f, halo);
-
-                using var ink = new SKPaint { Color = badgeColor, IsAntialias = true };
-                canvas.DrawText(summaryText, startX, baselineY, bigFont, ink);
-
-                // 手写双横线
-                using var underline = new SKPaint
-                {
-                    Color = badgeColor,
-                    Style = SKPaintStyle.Stroke,
-                    StrokeWidth = Math.Max(2f, bigFont.Size * 0.065f),
-                    StrokeCap = SKStrokeCap.Round,
-                    IsAntialias = true,
-                };
-                canvas.DrawLine(startX - 4f, baselineY + 6f, startX + textW + 4f, baselineY + 4f, underline);
-                canvas.DrawLine(startX, baselineY + 11f, startX + textW + 2f, baselineY + 9f, underline);
-                topY = baselineY + 20f;
+                    cx = layout.HaloRect.Left + 6f;
+                    cy += chipH + chipGapY;
+                }
+                var chipRect = new SKRect(cx, cy, cx + cw, cy + chipH);
+                canvas.DrawRoundRect(chipRect, 4f, 4f, chipBg);
+                canvas.DrawRoundRect(chipRect, 4f, 4f, chipBorder);
+                canvas.DrawText(chip, cx + chipPadX, cy + (chipH + layout.SummaryFontSize * 0.72f) / 2f, chipFont, chipInk);
+                cx += cw + chipGapX;
             }
-
-            if (!string.IsNullOrEmpty(dateText))
+        }
+        else if (!string.IsNullOrEmpty(layout.SummaryText))
+        {
+            using var bigFont = new SKFont(typeface)
             {
-                using var dateFont = new SKFont(typeface) { Size = Math.Max(12f, pageWidth * 0.017f) };
-                var dateW = dateFont.MeasureText(dateText);
-                var dateX = Math.Max(12f, pageWidth - rightMargin - dateW);
-                var dateY = topY + dateFont.Size;
-                using var dateInk = new SKPaint { Color = badgeColor.WithAlpha(220), IsAntialias = true };
-                canvas.DrawText(dateText, dateX, dateY, dateFont, dateInk);
-            }
+                Size = layout.SummaryFontSize,
+                Embolden = true,
+            };
+            var textW = layout.HaloRect.Width - 16f;
+
+            using var halo = new SKPaint { Color = HaloPaperColor, IsAntialias = true };
+            canvas.DrawRoundRect(layout.HaloRect, 6f, 6f, halo);
+
+            using var ink = new SKPaint { Color = layout.BadgeColor, IsAntialias = true };
+            canvas.DrawText(layout.SummaryText, layout.SummaryX, layout.BaselineY, bigFont, ink);
+
+            // 手写双横线
+            using var underline = new SKPaint
+            {
+                Color = layout.BadgeColor,
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = Math.Max(2f, layout.SummaryFontSize * 0.065f),
+                StrokeCap = SKStrokeCap.Round,
+                IsAntialias = true,
+            };
+            canvas.DrawLine(layout.SummaryX - 4f, layout.BaselineY + 6f, layout.SummaryX + textW + 4f, layout.BaselineY + 4f, underline);
+            canvas.DrawLine(layout.SummaryX, layout.BaselineY + 11f, layout.SummaryX + textW + 2f, layout.BaselineY + 9f, underline);
+        }
+
+        if (!string.IsNullOrEmpty(layout.DateText))
+        {
+            using var dateFont = new SKFont(typeface) { Size = layout.DateFontSize };
+            using var dateInk = new SKPaint { Color = layout.BadgeColor.WithAlpha(220), IsAntialias = true };
+            canvas.DrawText(layout.DateText, layout.DateX, layout.DateY, dateFont, dateInk);
         }
     }
 

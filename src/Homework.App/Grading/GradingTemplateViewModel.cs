@@ -54,7 +54,48 @@ public sealed partial class DictationItemRow : ObservableObject
     public double Score
     {
         get => _score;
-        set => SetProperty(ref _score, value);
+        set
+        {
+            var normalized = double.IsFinite(value) ? Math.Max(0d, value) : 0d;
+            if (!SetProperty(ref _score, normalized)) return;
+            OnPropertyChanged(nameof(ScoreValue));
+            OnPropertyChanged(nameof(ScoreText));
+        }
+    }
+
+    /// <summary>供 Avalonia NumericUpDown 精确双向绑定的十进制分值（避免 decimal? 与 double 隐式转换失灵）。</summary>
+    public decimal? ScoreValue
+    {
+        get => (decimal)Math.Clamp(_score, 0d, 300d);
+        set
+        {
+            if (value is null) return;
+            Score = (double)value.Value;
+        }
+    }
+
+    /// <summary>供题目列表行内直接编辑的分值文本，兼容输入纯数字或带「分」后缀。</summary>
+    public string ScoreText
+    {
+        get => _score.ToString("0.##", CultureInfo.InvariantCulture);
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                Score = 0d;
+                return;
+            }
+            var cleaned = value.Trim().TrimEnd('分', ' ').Trim();
+            if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                && double.IsFinite(parsed) && parsed >= 0d)
+            {
+                Score = Math.Min(parsed, 300d);
+            }
+            else
+            {
+                OnPropertyChanged(nameof(ScoreText));
+            }
+        }
     }
 
     public DictationItem ToItem() =>
@@ -128,7 +169,48 @@ public sealed partial class GradingQuestionRow : ObservableObject
     public double Score
     {
         get => _score;
-        set => SetProperty(ref _score, value);
+        set
+        {
+            var normalized = double.IsFinite(value) ? Math.Max(0d, value) : 0d;
+            if (!SetProperty(ref _score, normalized)) return;
+            OnPropertyChanged(nameof(ScoreValue));
+            OnPropertyChanged(nameof(ScoreText));
+        }
+    }
+
+    /// <summary>供 Avalonia NumericUpDown 精确双向绑定的十进制分值（避免 decimal? 与 double 隐式转换失灵）。</summary>
+    public decimal? ScoreValue
+    {
+        get => (decimal)Math.Clamp(_score, 0d, 300d);
+        set
+        {
+            if (value is null) return;
+            Score = (double)value.Value;
+        }
+    }
+
+    /// <summary>供题目列表行内直接编辑的分值文本，兼容输入纯数字或带「分」后缀。</summary>
+    public string ScoreText
+    {
+        get => _score.ToString("0.##", CultureInfo.InvariantCulture);
+        set
+        {
+            if (string.IsNullOrWhiteSpace(value))
+            {
+                Score = 0d;
+                return;
+            }
+            var cleaned = value.Trim().TrimEnd('分', ' ').Trim();
+            if (double.TryParse(cleaned, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed)
+                && double.IsFinite(parsed) && parsed >= 0d)
+            {
+                Score = Math.Min(parsed, 300d);
+            }
+            else
+            {
+                OnPropertyChanged(nameof(ScoreText));
+            }
+        }
     }
 
     public string Rubric
@@ -159,8 +241,32 @@ public sealed partial class GradingQuestionRow : ObservableObject
     public int? PageNumber
     {
         get => _pageNumber;
-        set => SetProperty(ref _pageNumber, value);
+        set
+        {
+            if (!SetProperty(ref _pageNumber, value)) return;
+            OnPropertyChanged(nameof(PageNumberValue));
+            OnPropertyChanged(nameof(PageBadgeText));
+            OnPropertyChanged(nameof(HasPageNumber));
+        }
     }
+
+    /// <summary>供 Avalonia NumericUpDown 精确双向绑定的页码值（避免 decimal? 与 int? 隐式转换失灵）。</summary>
+    public decimal? PageNumberValue
+    {
+        get => _pageNumber is > 0 ? _pageNumber.Value : null;
+        set
+        {
+            if (value is null)
+            {
+                PageNumber = null;
+                return;
+            }
+            PageNumber = Math.Clamp((int)Math.Round(value.Value), 1, 12);
+        }
+    }
+
+    public string PageBadgeText => _pageNumber is > 0 ? $"P{_pageNumber}" : string.Empty;
+    public bool HasPageNumber => _pageNumber is > 0;
 
     public int? ReferencePageNumber
     {
@@ -198,6 +304,12 @@ public sealed record ReferencePreviewItem(
     string CacheKey,
     byte[]? JpegBytes = null,
     string? FilePath = null);
+
+/// <summary>画布顶部「第 N 页」分页按钮条目。</summary>
+public sealed record SamplePageSlotItem(int PageNumber, string Label, bool HasImage, bool IsActive);
+
+/// <summary>导入空白答题卡时的单页图像数据。</summary>
+public sealed record BlankCardPageData(int PageNumber, byte[] JpegBytes, int PixelWidth, int PixelHeight);
 
 /// <summary>画布当前预览来源。</summary>
 public enum TemplateCanvasPreviewKind
@@ -276,12 +388,19 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private IReadOnlyList<byte[]>? _pendingReferencePageImages;
     private IReadOnlyList<string> _answerSheetPages = [];
     private IReadOnlyList<byte[]>? _pendingAnswerSheetPageImages;
+    private IReadOnlyList<string> _blankCardPages = [];
+    private IReadOnlyList<byte[]>? _pendingBlankCardPageImages;
+    private string _blankCardName = string.Empty;
+    private bool _isBlankCardBusy;
+    private int _expectedPagesPerStudent = 1;
+    private int _currentSamplePageNumber = 1;
     private string _answerSheetName = string.Empty;
     private bool _isReferencePaperBusy;
     private string _referencePaperFeedbackText = string.Empty;
     private bool _isAnswerSheetBusy;
     private string _answerSheetFeedbackText = string.Empty;
     private bool _isAutoDetectBusy;
+    private GradingRegionGranularity _regionGranularity = GradingRegionGranularity.WholeQuestions;
     private TemplateCanvasPreviewKind _activePreviewKind = TemplateCanvasPreviewKind.Sample;
     private ReferencePreviewItem? _activePreviewItem;
     private string _statusText = string.Empty;
@@ -294,6 +413,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private int _currentStep = 1;
     private Func<Task>? _importAnswerSheetAsync;
     private Func<Task>? _importReferencePaperAsync;
+    private Func<Task>? _importBlankCardAsync;
     private Func<Task>? _autoDetectRegionsAsync;
     private Func<Task>? _generateDictationAsync;
     private readonly Dictionary<string, ExtractedReferenceQuestion> _extractedByQuestionId = new(StringComparer.Ordinal);
@@ -315,10 +435,23 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
     private static readonly NormalizedRect FullPageWritingRect = new(0.05d, 0.08d, 0.90d, 0.86d);
 
-    public GradingTemplateViewModel(IGradingTemplateStore store, GradingSamplePage? samplePage = null)
+    public GradingTemplateViewModel(
+        IGradingTemplateStore store,
+        GradingSamplePage? samplePage = null,
+        IReadOnlyList<GradingSamplePage>? samplePages = null,
+        int expectedPagesPerStudent = 1)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
-        SamplePage = samplePage;
+        _expectedPagesPerStudent = Math.Max(1, expectedPagesPerStudent);
+        if (samplePages is { Count: > 0 })
+        {
+            foreach (var sp in samplePages)
+                SamplePages.Add(sp);
+        }
+        else if (samplePage is not null)
+        {
+            SamplePages.Add(samplePage);
+        }
         _id = Guid.NewGuid();
         _name = "新布置作业";
         (_pageWidth, _pageHeight) = DefaultPageDims;
@@ -326,8 +459,13 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _answerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
         _scoreMode = GradingTemplate.DefaultScoreMode;
         _workMode = GradingWorkMode.Paper;
-        Questions.CollectionChanged += (_, _) => RaiseSummaryProperties();
+        Questions.CollectionChanged += (_, _) =>
+        {
+            RebuildCurrentPageQuestions();
+            RaiseSummaryProperties();
+        };
         DictationItems.CollectionChanged += (_, _) => RaiseSummaryProperties();
+        RebuildSamplePageSlots();
         PendingRegionId = NextId();
     }
 
@@ -372,21 +510,219 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
     }
 
-    // ------------------------------ 样例页 ------------------------------
+    // ------------------------------ 样例页与空白答题卡 ------------------------------
 
-    /// <summary>打开编辑器时带入的样例页（可空）；整个编辑会话不变。</summary>
-    public GradingSamplePage? SamplePage { get; }
+    /// <summary>工作区「每人应交页数」；画布分页始终至少显示这么多页槽位。</summary>
+    public int ExpectedPagesPerStudent
+    {
+        get => _expectedPagesPerStudent;
+        set
+        {
+            var clamped = Math.Max(1, value);
+            if (!SetProperty(ref _expectedPagesPerStudent, clamped)) return;
+            RebuildSamplePageSlots();
+            RaiseSamplePageProperties();
+        }
+    }
+
+    /// <summary>当前编辑会话可用的样例页清单（来自工作区或老师直接导入的空白答题卡）。</summary>
+    public ObservableCollection<GradingSamplePage> SamplePages { get; } = [];
+
+    /// <summary>画布顶部分页槽位（1 起，总数 = Max(每人应交页数, 已载入样例页数)）。</summary>
+    public ObservableCollection<SamplePageSlotItem> SamplePageSlots { get; } = [];
+
+    /// <summary>仅包含当前画布页应显示的题目框，避免第 2 页框画在第 1 页上。</summary>
+    public ObservableCollection<GradingQuestionRow> CurrentPageQuestions { get; } = [];
+
+    public int CurrentSamplePageNumber
+    {
+        get => _currentSamplePageNumber;
+        set
+        {
+            var clamped = Math.Clamp(value, 1, Math.Max(1, TotalSamplePageCount));
+            if (!SetProperty(ref _currentSamplePageNumber, clamped)) return;
+            if (SamplePage is { PixelWidth: > 0, PixelHeight: > 0 } cur)
+            {
+                PageWidth = cur.PixelWidth;
+                PageHeight = cur.PixelHeight;
+            }
+            DraftRect = null;
+            ShowSampleCanvas();
+            RebuildSamplePageSlots();
+            RebuildCurrentPageQuestions();
+            RaiseSamplePageProperties();
+        }
+    }
+
+    public int TotalSamplePageCount => Math.Max(
+        _expectedPagesPerStudent,
+        Math.Max(SamplePages.Count, Questions.Select(q => q.PageNumber ?? 1).DefaultIfEmpty(1).Max()));
+
+    public bool ShowSamplePageSwitcher => TotalSamplePageCount > 1 || HasBlankCardPages;
+    public string ExpectedPagesBadgeText => $"共 {TotalSamplePageCount} 页";
+
+    /// <summary>当前选中分页槽位对应的样例页（该页尚未提供样例或空白卡时为 null）。</summary>
+    public GradingSamplePage? SamplePage =>
+        _currentSamplePageNumber >= 1 && _currentSamplePageNumber <= SamplePages.Count
+            ? SamplePages[_currentSamplePageNumber - 1]
+            : null;
+
+    /// <summary>绑定给左侧画布 &lt;Image&gt; 的当前样例页条目（同时兼容文件路径与内存 JPEG）。</summary>
+    public ReferencePreviewItem? ActiveSamplePreviewItem => SamplePage is { } sp
+        ? new ReferencePreviewItem(
+            _currentSamplePageNumber,
+            sp.Label,
+            sp.JpegBytes is { Length: > 0 } bytes
+                ? $"sample-mem-{_id:N}-{_currentSamplePageNumber}-{bytes.Length}"
+                : $"sample-file-{sp.ImagePath}",
+            JpegBytes: sp.JpegBytes,
+            FilePath: sp.JpegBytes is { Length: > 0 } ? null : sp.ImagePath)
+        : null;
 
     /// <summary>有没有可用样例页决定画布形态：没有就显示空状态并禁用「开始框选」。</summary>
     public bool HasSamplePage => SamplePage is not null;
 
-    /// <summary>「开始框选」的闸门：没有样例页老师看不到页面，框选无从谈起。</summary>
+    public string EmptySampleTitleText => TotalSamplePageCount > 1
+        ? $"第 {_currentSamplePageNumber} 页暂无样例（共 {TotalSamplePageCount} 页）"
+        : "先导入空白答题卡，或在批次里选中一页";
+
+    public string EmptySampleHintText => TotalSamplePageCount > 1
+        ? "请点上方「导入空白答题卡…」导入多页空白卡（图片或 PDF），或回工作区补充该页扫描件。"
+        : "点上方「导入空白答题卡…」直接上传干净空白答题卡（推荐），也可回到工作区选中一页作业作为样例。";
+
+    /// <summary>「开始框选」的闸门：当前页没有样例图时禁用。</summary>
     public bool CanSelectRegion => HasSamplePage;
 
     public string SamplePageLabel => SamplePage?.Label ?? string.Empty;
 
-    /// <summary>样例页预览图路径；空串时界面显示占位。</summary>
+    /// <summary>样例页预览图路径；内存空白卡或空页时为空串。</summary>
     public string SamplePageImagePath => SamplePage?.ImagePath ?? string.Empty;
+
+    public bool IsBlankCardBusy
+    {
+        get => _isBlankCardBusy;
+        private set
+        {
+            if (!SetProperty(ref _isBlankCardBusy, value)) return;
+            OnPropertyChanged(nameof(BlankCardButtonText));
+            OnPropertyChanged(nameof(CanAutoDetectRegions));
+        }
+    }
+
+    public string BlankCardButtonText => _isBlankCardBusy ? "导入中…" : "导入空白答题卡…";
+    public string BlankCardName
+    {
+        get => _blankCardName;
+        private set => SetProperty(ref _blankCardName, value);
+    }
+    public bool HasBlankCardPages => _pendingBlankCardPageImages is { Count: > 0 } || _blankCardPages.Count > 0;
+
+    public Func<Task>? ImportBlankCardAsync
+    {
+        get => _importBlankCardAsync;
+        set => SetProperty(ref _importBlankCardAsync, value);
+    }
+
+    public async Task RunImportBlankCardAsync()
+    {
+        var callback = ImportBlankCardAsync;
+        if (callback is null)
+        {
+            StatusText = "当前入口不支持直接导入空白答题卡；请回到工作区导入空白卡后选中。";
+            return;
+        }
+        IsBlankCardBusy = true;
+        try
+        {
+            StatusText = "正在导入空白答题卡…";
+            await callback();
+        }
+        catch (Exception ex)
+        {
+            StatusText = ErrorText.Describe(ex, "导入空白答题卡");
+        }
+        finally
+        {
+            IsBlankCardBusy = false;
+        }
+    }
+
+    public void ApplyBlankCardPages(IReadOnlyList<BlankCardPageData> pages, string? displayName = null)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        if (pages.Count == 0) return;
+
+        var sorted = pages.OrderBy(p => p.PageNumber).ToArray();
+        _pendingBlankCardPageImages = sorted.Select(p => p.JpegBytes).ToArray();
+        BlankCardName = string.IsNullOrWhiteSpace(displayName) ? $"空白答题卡（{sorted.Length} 页）" : displayName.Trim();
+
+        SamplePages.Clear();
+        for (var i = 0; i < sorted.Length; i++)
+        {
+            var p = sorted[i];
+            var label = sorted.Length > 1
+                ? $"空白卡 · 第 {i + 1}/{sorted.Length} 页"
+                : $"空白卡 · {BlankCardName}";
+            SamplePages.Add(new GradingSamplePage(string.Empty, p.PixelWidth, p.PixelHeight, label, p.JpegBytes));
+        }
+
+        _currentSamplePageNumber = 1;
+        PageWidth = sorted[0].PixelWidth > 0 ? sorted[0].PixelWidth : PageWidth;
+        PageHeight = sorted[0].PixelHeight > 0 ? sorted[0].PixelHeight : PageHeight;
+        ShowSampleCanvas();
+        RebuildSamplePageSlots();
+        RebuildCurrentPageQuestions();
+        RaiseSamplePageProperties();
+        OnPropertyChanged(nameof(HasBlankCardPages));
+        OnPropertyChanged(nameof(CanAutoDetectRegions));
+        StatusText = $"已导入空白答题卡「{BlankCardName}」（共 {sorted.Length} 页）；可点「AI 自动框选」或「识读原卷…」自动对齐各页题框，保存后将保留空白卡供日后调整。";
+    }
+
+    private void RebuildSamplePageSlots()
+    {
+        SamplePageSlots.Clear();
+        var total = TotalSamplePageCount;
+        for (var p = 1; p <= total; p++)
+        {
+            SamplePageSlots.Add(new SamplePageSlotItem(
+                p,
+                $"第 {p} 页",
+                HasImage: p <= SamplePages.Count,
+                IsActive: p == _currentSamplePageNumber));
+        }
+        OnPropertyChanged(nameof(TotalSamplePageCount));
+        OnPropertyChanged(nameof(ShowSamplePageSwitcher));
+        OnPropertyChanged(nameof(ExpectedPagesBadgeText));
+    }
+
+    private void RebuildCurrentPageQuestions()
+    {
+        CurrentPageQuestions.Clear();
+        var multi = TotalSamplePageCount > 1;
+        foreach (var q in Questions)
+        {
+            if (!multi || q.PageNumber is null || q.PageNumber.Value == _currentSamplePageNumber)
+                CurrentPageQuestions.Add(q);
+        }
+    }
+
+    private void RaiseSamplePageProperties()
+    {
+        OnPropertyChanged(nameof(CurrentSamplePageNumber));
+        OnPropertyChanged(nameof(TotalSamplePageCount));
+        OnPropertyChanged(nameof(ShowSamplePageSwitcher));
+        OnPropertyChanged(nameof(ExpectedPagesBadgeText));
+        OnPropertyChanged(nameof(SamplePage));
+        OnPropertyChanged(nameof(ActiveSamplePreviewItem));
+        OnPropertyChanged(nameof(HasSamplePage));
+        OnPropertyChanged(nameof(EmptySampleTitleText));
+        OnPropertyChanged(nameof(EmptySampleHintText));
+        OnPropertyChanged(nameof(CanSelectRegion));
+        OnPropertyChanged(nameof(SamplePageLabel));
+        OnPropertyChanged(nameof(SamplePageImagePath));
+        OnPropertyChanged(nameof(SampleCanvasHeight));
+        OnPropertyChanged(nameof(CanAutoDetectRegions));
+    }
 
     /// <summary>画布逻辑面板高：宽固定 1000，高按样例页宽高比折算，
     /// 让 Image、区域覆盖层与框选控件始终共用同一图像坐标系。</summary>
@@ -679,7 +1015,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     }
 
     public string AutoDetectButtonText => _isAutoDetectBusy ? "AI 框选中…" : "AI 自动框选";
-    public bool CanAutoDetectRegions => HasSamplePage && !_isAutoDetectBusy && !_isReferencePaperBusy && !_isAnswerSheetBusy;
+    public bool CanAutoDetectRegions => SamplePages.Count > 0 && !_isAutoDetectBusy && !_isReferencePaperBusy && !_isAnswerSheetBusy && !_isBlankCardBusy;
+
+    public GradingRegionGranularity RegionGranularity
+    {
+        get => _regionGranularity;
+        set
+        {
+            if (!SetProperty(ref _regionGranularity, value)) return;
+            OnPropertyChanged(nameof(IsSplitSubQuestions));
+            OnPropertyChanged(nameof(IsWholeQuestions));
+        }
+    }
+
+    public bool IsSplitSubQuestions => _regionGranularity == GradingRegionGranularity.SplitSubQuestions;
+    public bool IsWholeQuestions => _regionGranularity == GradingRegionGranularity.WholeQuestions;
 
     public Func<Task>? AutoDetectRegionsAsync
     {
@@ -813,6 +1163,10 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     }
 
     public bool HasSelectedTemplate => SelectedTemplate is not null;
+    public bool CanExportTemplate => HasSelectedTemplate || CanSave;
+    public string SuggestedExportFileName =>
+        GradingTemplatePackage.SuggestExportFileName(
+            !string.IsNullOrWhiteSpace(_name) ? _name : SelectedTemplate?.Name);
 
     public ObservableCollection<GradingQuestionRow> Questions { get; } = [];
 
@@ -866,7 +1220,10 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         set
         {
             if (SetProperty(ref _selectedTemplate, value))
+            {
                 OnPropertyChanged(nameof(HasSelectedTemplate));
+                OnPropertyChanged(nameof(CanExportTemplate));
+            }
         }
     }
 
@@ -1092,6 +1449,9 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _pendingReferencePageImages = null;
         _answerSheetPages = [];
         _pendingAnswerSheetPageImages = null;
+        _blankCardPages = [];
+        _pendingBlankCardPageImages = null;
+        _blankCardName = string.Empty;
         _answerSheetName = string.Empty;
         _referencePaperFeedbackText = string.Empty;
         _answerSheetFeedbackText = string.Empty;
@@ -1168,6 +1528,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         var previousPending = _pendingReferencePageImages;
         var previousAnsPages = _answerSheetPages;
         var previousAnsPending = _pendingAnswerSheetPageImages;
+        var previousBlankPages = _blankCardPages;
+        var previousBlankPending = _pendingBlankCardPageImages;
         _name = name.Trim();
         _id = Guid.NewGuid();
         if (_pendingReferencePageImages is null && previousPages.Count > 0)
@@ -1192,6 +1554,17 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             }
             _answerSheetPages = [];
         }
+        if (_pendingBlankCardPageImages is null && previousBlankPages.Count > 0)
+        {
+            var prevTemplate = _store.Load(previousId);
+            if (prevTemplate is not null)
+            {
+                var existingBlank = _store.LoadBlankCardPageImages(prevTemplate);
+                if (existingBlank.Count > 0)
+                    _pendingBlankCardPageImages = existingBlank.Select(p => p.JpegBytes).ToArray();
+            }
+            _blankCardPages = [];
+        }
         if (!SaveTemplate())
         {
             _id = previousId;
@@ -1200,6 +1573,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             _pendingReferencePageImages = previousPending;
             _answerSheetPages = previousAnsPages;
             _pendingAnswerSheetPageImages = previousAnsPending;
+            _blankCardPages = previousBlankPages;
+            _pendingBlankCardPageImages = previousBlankPending;
             return false;
         }
         return true;
@@ -1243,6 +1618,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             }
         }
 
+        if (_pendingBlankCardPageImages is { Count: > 0 } pendingBlankImages)
+        {
+            var savedBlankPages = _store.SaveBlankCardPages(_id, pendingBlankImages);
+            if (!string.IsNullOrEmpty(_store.LastError))
+            {
+                StatusText = _store.LastError;
+                return false;
+            }
+            if (savedBlankPages.Count > 0)
+            {
+                _blankCardPages = savedBlankPages;
+                template = template! with { BlankCardPages = savedBlankPages };
+            }
+        }
+
         _store.Save(template!);
         if (!string.IsNullOrEmpty(_store.LastError))
         {
@@ -1252,6 +1642,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
         _pendingReferencePageImages = null;
         _pendingAnswerSheetPageImages = null;
+        _pendingBlankCardPageImages = null;
         OnPropertyChanged(nameof(ReferencePaperPageCount));
         OnPropertyChanged(nameof(ReferencePaperStatusText));
 
@@ -1284,6 +1675,83 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         LoadTemplates();
         StatusText = "已删除该作业。";
         return true;
+    }
+
+    /// <summary>
+    /// 导出便携共享包（.tcwork.zip）：优先导出当前正在编辑的有效草稿（含未保存的原卷/答案卷/空白卡图），
+    /// 否则导出右侧下拉选中的已保存作业。
+    /// </summary>
+    public bool ExportTemplatePackage(string outputPath)
+    {
+        try
+        {
+            GradingTemplate target;
+            IReadOnlyList<byte[]>? refOverride = null;
+            IReadOnlyList<byte[]>? ansOverride = null;
+            IReadOnlyList<byte[]>? blankOverride = null;
+
+            if (TryBuildTemplateForImport(out var draft, out _) && draft is not null && draft.Questions.Count > 0)
+            {
+                target = draft;
+                refOverride = _pendingReferencePageImages;
+                ansOverride = _pendingAnswerSheetPageImages;
+                blankOverride = _pendingBlankCardPageImages;
+            }
+            else if (SelectedTemplate is { } selected)
+            {
+                target = _store.Load(selected.Id) ?? selected;
+            }
+            else
+            {
+                StatusText = "请先选择已保存的作业，或先框选至少一道题后再导出。";
+                return false;
+            }
+
+            var info = GradingTemplatePackage.ExportToFile(
+                target, _store, outputPath, refOverride, ansOverride, blankOverride);
+
+            var extras = new List<string>(3);
+            if (info.ReferencePageCount > 0) extras.Add($"原卷 {info.ReferencePageCount} 页");
+            if (info.AnswerSheetPageCount > 0) extras.Add($"答案卷 {info.AnswerSheetPageCount} 页");
+            if (info.BlankCardPageCount > 0) extras.Add($"空白卡 {info.BlankCardPageCount} 页");
+            var extraText = extras.Count > 0 ? $"，含 {string.Join(" / ", extras)}" : string.Empty;
+            StatusText = $"已导出共享包「{Path.GetFileName(outputPath)}」（{info.QuestionCount} 题{extraText}）。";
+            return true;
+        }
+        catch (HomeworkException ex)
+        {
+            StatusText = ex.Message;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// 导入共享包（.tcwork.zip / .zip）或纯 .json 作业模板：
+    /// 自动分配新 Id 防覆盖、重名自动加「（导入）」，保存附件图片后立即刷新列表并打开。
+    /// </summary>
+    public bool ImportTemplatePackage(string inputPath)
+    {
+        try
+        {
+            var imported = GradingTemplatePackage.ImportToStore(inputPath, _store);
+            LoadTemplates();
+            ApplyTemplate(imported.Template);
+            SelectedTemplate = Templates.FirstOrDefault(t => t.Id == imported.Template.Id);
+
+            var extras = new List<string>(3);
+            if (imported.ReferencePageCount > 0) extras.Add($"原卷 {imported.ReferencePageCount} 页");
+            if (imported.AnswerSheetPageCount > 0) extras.Add($"答案卷 {imported.AnswerSheetPageCount} 页");
+            if (imported.BlankCardPageCount > 0) extras.Add($"空白卡 {imported.BlankCardPageCount} 页");
+            var extraText = extras.Count > 0 ? $"，含 {string.Join(" / ", extras)}" : string.Empty;
+            var renameHint = imported.RenamedForConflict ? "（因与本机重名已自动重命名）" : string.Empty;
+            StatusText = $"已导入作业「{imported.Template.Name}」（{imported.Template.Questions.Count} 题{extraText}）{renameHint}。";
+            return true;
+        }
+        catch (HomeworkException ex)
+        {
+            StatusText = ex.Message;
+            return false;
+        }
     }
 
     /// <summary>
@@ -1417,7 +1885,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             _policy,
             _markStyle,
             _referencePaperPages.Count > 0 ? _referencePaperPages : null,
-            _answerSheetPages.Count > 0 ? _answerSheetPages : null);
+            _answerSheetPages.Count > 0 ? _answerSheetPages : null,
+            _blankCardPages.Count > 0 ? _blankCardPages : null);
 
         try
         {
@@ -1451,6 +1920,28 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _pendingReferencePageImages = null;
         _answerSheetPages = template.AnswerSheetPages ?? [];
         _pendingAnswerSheetPageImages = null;
+        _blankCardPages = template.BlankCardPages ?? [];
+        _pendingBlankCardPageImages = null;
+        _blankCardName = _blankCardPages.Count > 0 ? $"已保存空白答题卡（{_blankCardPages.Count} 页）" : string.Empty;
+        if (_blankCardPages.Count > 0)
+        {
+            var savedBlankImgs = _store.LoadBlankCardPageImages(template);
+            if (savedBlankImgs.Count > 0)
+            {
+                SamplePages.Clear();
+                for (var i = 0; i < savedBlankImgs.Count; i++)
+                {
+                    var img = savedBlankImgs[i];
+                    SamplePages.Add(new GradingSamplePage(
+                        string.Empty,
+                        template.PageWidth,
+                        template.PageHeight,
+                        savedBlankImgs.Count > 1 ? $"空白卡 · 第 {i + 1}/{savedBlankImgs.Count} 页" : "空白答题卡",
+                        img.JpegBytes));
+                }
+            }
+        }
+        _currentSamplePageNumber = 1;
         _answerSheetName = _answerSheetPages.Count > 0 ? $"已保存答案卷（{_answerSheetPages.Count} 页）" : string.Empty;
         _referencePaperFeedbackText = string.Empty;
         _answerSheetFeedbackText = string.Empty;
@@ -1486,9 +1977,15 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
         Questions.Clear();
         foreach (var question in template.Questions)
-            Questions.Add(GradingQuestionRow.FromQuestion(question));
+        {
+            var row = GradingQuestionRow.FromQuestion(question);
+            AttachQuestionRow(row);
+            Questions.Add(row);
+        }
 
         SortQuestionsById();
+        RebuildSamplePageSlots();
+        RebuildCurrentPageQuestions();
         SelectedQuestion = null;
         DraftRect = null;
         IsSelectingRegion = false;
@@ -1603,25 +2100,40 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
     /// <summary>新增区域并选中它；未给题号时按智能续号顺延（1.3→1.4、2→3）。</summary>
     public GradingQuestionRow AddRegion(
-        NormalizedRect rect, string? id = null, string? label = null, double score = 0, string? answer = null, string? rubric = null)
+        NormalizedRect rect, string? id = null, string? label = null, double score = 0, string? answer = null, string? rubric = null, int? pageNumber = null)
     {
         var questionId = id ?? NextId();
-        var row = new GradingQuestionRow(questionId, label ?? "题" + questionId, rect.Clamp(), answer, score, rubric);
-        row.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName is nameof(GradingQuestionRow.Score) or nameof(GradingQuestionRow.Answer))
-                RaiseSummaryProperties();
-        };
+        var effectivePage = pageNumber ?? (TotalSamplePageCount > 1 ? _currentSamplePageNumber : null);
+        var row = new GradingQuestionRow(questionId, label ?? "题" + questionId, rect.Clamp(), answer, score, rubric, effectivePage);
+        AttachQuestionRow(row);
         Questions.Add(row);
         SortQuestionsById();
         SelectRegion(row);
+        RebuildSamplePageSlots();
+        RebuildCurrentPageQuestions();
         NotifySaveGate();
         RaiseSummaryProperties();
         return row;
     }
 
+    private void AttachQuestionRow(GradingQuestionRow row)
+    {
+        row.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(GradingQuestionRow.Score) or nameof(GradingQuestionRow.Answer))
+                RaiseSummaryProperties();
+            else if (e.PropertyName == nameof(GradingQuestionRow.PageNumber))
+            {
+                RebuildSamplePageSlots();
+                RebuildCurrentPageQuestions();
+            }
+        };
+    }
+
     public void SelectRegion(GradingQuestionRow? row)
     {
+        if (row?.PageNumber is > 0 && row.PageNumber.Value != _currentSamplePageNumber && row.PageNumber.Value <= TotalSamplePageCount)
+            CurrentSamplePageNumber = row.PageNumber.Value;
         foreach (var question in Questions)
             question.IsSelected = ReferenceEquals(question, row);
         SelectedQuestion = row;
@@ -1814,7 +2326,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         IsAutoDetectBusy = true;
         try
         {
-            StatusText = "AI 正在分析样例页并自动框选题目区域…";
+            StatusText = "AI 正在分栏叠加 0–1000 网格并贴合印刷边框自动框选…";
             await callback();
         }
         catch (Exception ex)
@@ -1827,13 +2339,20 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
     }
 
+    private static readonly Regex MergedRangePattern = new(@"(?<!\d)(\d{1,3})\s*[-–—~至到]\s*(\d{1,3})(?!\d)", RegexOptions.Compiled);
+
     /// <summary>
     /// 把 AI 自动框选的结果写入当前题目列表：若已存在同题号则更新区域与缺失字段，
-    /// 否则新建题框并自动合并已识读原卷的完整题干 / 答案 / 分值 / 细则 / 原卷页码。
+    /// 否则新建题框并自动合并已识读原卷的完整题干 / 答案 / 分值 / 细则 / 原卷页码；
+    /// 切换「按大题 / 拆小题」重框时自动清理同题冲突的旧粒度题框并汇总其答案与分值。
     /// </summary>
-    public int ApplyAutoDetectedRegions(IReadOnlyList<DetectedQuestionRegion> detected)
+    public int ApplyAutoDetectedRegions(IReadOnlyList<DetectedQuestionRegion> detected, int? pageNumber = null)
     {
         ArgumentNullException.ThrowIfNull(detected);
+        var effectivePage = pageNumber ?? (TotalSamplePageCount > 1 ? _currentSamplePageNumber : null);
+        var incomingIds = new HashSet<string>(
+            detected.Where(d => !string.IsNullOrWhiteSpace(d.Id)).Select(d => d.Id.Trim()),
+            StringComparer.Ordinal);
         var count = 0;
         foreach (var item in detected)
         {
@@ -1843,36 +2362,120 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             var rect = item.Rect.Clamp();
             if (!rect.IsUsable) continue;
 
+            // 若切换粒度后本次返回整道大题（如 "19"）或合框选择题（如 "1" 覆盖 "1-7"），清理冲突的旧子题并向上汇总分数与答案。
+            double rolledScore = 0d;
+            string? rolledAnswer = null;
+            string? rolledLabel = null;
+            string? rolledRubric = null;
+            int? rolledRefPage = null;
+            int? rolledRefPageEnd = null;
+            var dotIdx = id.IndexOf('.');
+            if (dotIdx < 0)
+            {
+                var subPrefix = id + ".";
+                var staleSubs = Questions
+                    .Where(q => q.Id.StartsWith(subPrefix, StringComparison.Ordinal) && !incomingIds.Contains(q.Id))
+                    .ToArray();
+                if (staleSubs.Length > 0)
+                {
+                    rolledScore += staleSubs.Sum(s => Math.Max(0d, s.Score));
+                    var subAns = staleSubs.Where(s => !string.IsNullOrWhiteSpace(s.Answer))
+                        .Select(s => $"{s.Id}: {s.Answer.Trim()}").ToArray();
+                    if (subAns.Length > 0) rolledAnswer = string.Join("；", subAns);
+                    var subLabels = staleSubs.Where(s => !IsDefaultQuestionLabel(s.Label, s.Id))
+                        .Select(s => $"{s.Id}：{s.Label.Trim()}").ToArray();
+                    if (subLabels.Length > 0) rolledLabel = string.Join("；", subLabels);
+                    var subRubrics = staleSubs.Where(s => !string.IsNullOrWhiteSpace(s.Rubric))
+                        .Select(s => s.Rubric.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+                    if (subRubrics.Length > 0) rolledRubric = string.Join("；", subRubrics);
+                    rolledRefPage = staleSubs.Select(s => s.ReferencePageNumber).FirstOrDefault(p => p is > 0);
+                    rolledRefPageEnd = staleSubs.Select(s => s.ReferencePageEnd ?? s.ReferencePageNumber).Where(p => p is > 0).DefaultIfEmpty(null).Max();
+                    foreach (var stale in staleSubs)
+                        RemoveStaleRegionRow(stale);
+                }
+
+                // 若当前项是合框选择题（如 "1" 且题面含 "1-7"），同时合并并清理同一页旧拆散的 "2".."7"。
+                if (int.TryParse(id, NumberStyles.Integer, CultureInfo.InvariantCulture, out var startNum)
+                    && !string.IsNullOrWhiteSpace(item.Label))
+                {
+                    var m = MergedRangePattern.Match(item.Label);
+                    if (m.Success
+                        && int.TryParse(m.Groups[1].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rStart)
+                        && int.TryParse(m.Groups[2].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var rEnd)
+                        && rStart == startNum && rEnd > rStart && rEnd - rStart <= 30)
+                    {
+                        var staleChoiceIds = Enumerable.Range(rStart + 1, rEnd - rStart)
+                            .Select(n => n.ToString(CultureInfo.InvariantCulture))
+                            .Where(cid => !incomingIds.Contains(cid))
+                            .ToHashSet(StringComparer.Ordinal);
+                        var staleChoices = Questions
+                            .Where(q => staleChoiceIds.Contains(q.Id) && (effectivePage is null || q.PageNumber is null || q.PageNumber == effectivePage))
+                            .OrderBy(q => ParseNumber(q.Id))
+                            .ToArray();
+                        if (staleChoices.Length > 0)
+                        {
+                            var headExisting = Questions.FirstOrDefault(q => string.Equals(q.Id, id, StringComparison.Ordinal));
+                            var allChoices = headExisting is not null
+                                ? new[] { headExisting }.Concat(staleChoices).ToArray()
+                                : staleChoices;
+                            rolledScore = Math.Max(rolledScore, allChoices.Sum(c => Math.Max(0d, c.Score)));
+                            var cAns = allChoices.Where(c => !string.IsNullOrWhiteSpace(c.Answer))
+                                .Select(c => $"{c.Id}.{c.Answer.Trim()}").ToArray();
+                            if (cAns.Length > 0 && string.IsNullOrWhiteSpace(rolledAnswer))
+                                rolledAnswer = string.Join(" ", cAns);
+                            foreach (var sc in staleChoices)
+                                RemoveStaleRegionRow(sc);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                var majorId = id[..dotIdx];
+                if (!incomingIds.Contains(majorId))
+                {
+                    var staleMajor = Questions.FirstOrDefault(q => string.Equals(q.Id, majorId, StringComparison.Ordinal));
+                    if (staleMajor is not null)
+                        RemoveStaleRegionRow(staleMajor);
+                }
+            }
+
             _extractedByQuestionId.TryGetValue(id, out var extracted);
             var existing = Questions.FirstOrDefault(q => string.Equals(q.Id, id, StringComparison.Ordinal));
             if (existing is not null)
             {
                 existing.Rect = rect;
+                if (effectivePage is > 0) existing.PageNumber = effectivePage;
                 if (IsDefaultQuestionLabel(existing.Label, existing.Id))
-                    existing.Label = extracted?.Label ?? item.Label;
+                    existing.Label = extracted?.Label ?? (!IsDefaultQuestionLabel(item.Label, id) ? item.Label : rolledLabel ?? item.Label);
                 if (string.IsNullOrWhiteSpace(existing.Answer))
-                    existing.Answer = extracted?.Answer ?? item.Answer ?? string.Empty;
-                if (existing.Score <= 0 && (extracted?.Score ?? item.Score) is > 0 and var sc)
+                    existing.Answer = extracted?.Answer ?? item.Answer ?? rolledAnswer ?? string.Empty;
+                else if (!string.IsNullOrWhiteSpace(rolledAnswer) && rolledAnswer.Length > existing.Answer.Length)
+                    existing.Answer = rolledAnswer;
+                if (existing.Score <= 0 && (extracted?.Score ?? item.Score ?? (rolledScore > 0 ? rolledScore : (double?)null)) is > 0 and var sc)
                     existing.Score = sc;
+                else if (rolledScore > existing.Score)
+                    existing.Score = rolledScore;
                 if (string.IsNullOrWhiteSpace(existing.Rubric))
-                    existing.Rubric = extracted?.Rubric ?? item.Rubric ?? string.Empty;
-                if (extracted?.ReferencePageNumber is > 0 && existing.ReferencePageNumber is null)
+                    existing.Rubric = extracted?.Rubric ?? item.Rubric ?? rolledRubric ?? string.Empty;
+                if ((extracted?.ReferencePageNumber ?? rolledRefPage) is > 0 and var rp && existing.ReferencePageNumber is null)
                 {
-                    existing.ReferencePageNumber = extracted.ReferencePageNumber;
-                    existing.ReferencePageEnd = extracted.ReferencePageEnd;
+                    existing.ReferencePageNumber = rp;
+                    existing.ReferencePageEnd = extracted?.ReferencePageEnd ?? (rolledRefPageEnd > rp ? rolledRefPageEnd : null);
                 }
             }
             else
             {
-                var label = extracted?.Label ?? item.Label;
-                var answer = extracted?.Answer ?? item.Answer;
-                var score = extracted?.Score ?? item.Score ?? 0d;
-                var rubric = extracted?.Rubric ?? item.Rubric;
-                var row = AddRegion(rect, id, label, Math.Max(0d, score), answer, rubric);
-                if (extracted?.ReferencePageNumber is > 0)
+                var label = extracted?.Label ?? (!IsDefaultQuestionLabel(item.Label, id) ? item.Label : rolledLabel ?? item.Label);
+                var answer = extracted?.Answer ?? item.Answer ?? rolledAnswer;
+                var score = extracted?.Score ?? item.Score ?? rolledScore;
+                var rubric = extracted?.Rubric ?? item.Rubric ?? rolledRubric;
+                var row = AddRegion(rect, id, label, Math.Max(0d, score), answer, rubric, effectivePage);
+                var rp = extracted?.ReferencePageNumber ?? rolledRefPage;
+                if (rp is > 0)
                 {
-                    row.ReferencePageNumber = extracted.ReferencePageNumber;
-                    row.ReferencePageEnd = extracted.ReferencePageEnd;
+                    row.ReferencePageNumber = rp;
+                    row.ReferencePageEnd = extracted?.ReferencePageEnd ?? (rolledRefPageEnd > rp ? rolledRefPageEnd : null);
                 }
             }
             RemoveUnboxedReferenceQuestion(id);
@@ -1880,11 +2483,20 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
 
         SortQuestionsById();
+        RebuildSamplePageSlots();
+        RebuildCurrentPageQuestions();
         if (Questions.Count > 0 && SelectedQuestion is null)
             SelectRegion(Questions[0]);
         NotifySaveGate();
         RaiseSummaryProperties();
         return count;
+    }
+
+    private void RemoveStaleRegionRow(GradingQuestionRow row)
+    {
+        if (!Questions.Remove(row)) return;
+        if (ReferenceEquals(_selectedQuestion, row)) SelectedQuestion = null;
+        RemoveUnboxedReferenceQuestion(row.Id);
     }
 
     public void ApplyAnswerSheetPreviewPages(IReadOnlyList<byte[]> jpegPages, string? displayName = null)
@@ -2176,6 +2788,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         OnPropertyChanged(nameof(QuestionSummaryText));
         OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(CanExportTemplate));
         OnPropertyChanged(nameof(SaveHint));
         OnPropertyChanged(nameof(ShowSaveHint));
         OnPropertyChanged(nameof(ShowQuestionsCard));
@@ -2291,6 +2904,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private void NotifySaveGate()
     {
         OnPropertyChanged(nameof(CanSave));
+        OnPropertyChanged(nameof(CanExportTemplate));
         OnPropertyChanged(nameof(SaveHint));
         OnPropertyChanged(nameof(ShowSaveHint));
     }
@@ -2331,6 +2945,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(AnswerSheetName));
         OnPropertyChanged(nameof(AutoDetectButtonText));
         OnPropertyChanged(nameof(CanAutoDetectRegions));
+        OnPropertyChanged(nameof(IsSplitSubQuestions));
+        OnPropertyChanged(nameof(IsWholeQuestions));
         OnPropertyChanged(nameof(IsViewingSampleCanvas));
         OnPropertyChanged(nameof(IsViewingReferencePreview));
         OnPropertyChanged(nameof(ActivePreviewBannerText));
@@ -2359,7 +2975,13 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(DictationInputText));
         OnPropertyChanged(nameof(HasDictationItems));
         OnPropertyChanged(nameof(Questions));
+        OnPropertyChanged(nameof(CurrentPageQuestions));
+        OnPropertyChanged(nameof(SamplePageSlots));
+        OnPropertyChanged(nameof(BlankCardButtonText));
+        OnPropertyChanged(nameof(BlankCardName));
+        OnPropertyChanged(nameof(HasBlankCardPages));
         OnPropertyChanged(nameof(HasSelectedTemplate));
+        RaiseSamplePageProperties();
         NotifySaveGate();
         RaiseSummaryProperties();
         RaiseDerivedProperties();

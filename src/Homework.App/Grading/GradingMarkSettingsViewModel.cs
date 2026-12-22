@@ -70,8 +70,203 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
 
     public void SetSummaryDisplayMode(GradingSummaryDisplayMode mode)
     {
-        if (_markStyle.SummaryDisplayMode == mode) return;
-        _markStyle = _markStyle with { SummaryDisplayMode = mode };
+        if (!_markStyle.HasCustomSummaryItems && _markStyle.SummaryDisplayMode == mode) return;
+        _markStyle = _markStyle with
+        {
+            SummaryDisplayMode = mode,
+            ShowSummaryScore = false,
+            ShowSummaryGrade = false,
+            ShowSummaryWrongCount = false,
+            ShowSummaryAccuracyRate = false,
+            ShowSummaryScoreRate = false,
+        };
+        RaiseAllAndRefresh();
+    }
+
+    // ---------------- 学生基础信息（多选，正面统一位置可拖动） ----------------
+
+    public bool ShowStudentName
+    {
+        get => _markStyle.ShowStudentName;
+        set
+        {
+            if (_markStyle.ShowStudentName == value) return;
+            _markStyle = _markStyle with { ShowStudentName = value };
+            RaiseAllAndRefresh();
+        }
+    }
+
+    public bool ShowStudentNumber
+    {
+        get => _markStyle.ShowStudentNumber;
+        set
+        {
+            if (_markStyle.ShowStudentNumber == value) return;
+            _markStyle = _markStyle with { ShowStudentNumber = value };
+            RaiseAllAndRefresh();
+        }
+    }
+
+    // ---------------- 作业汇总信息（多选，正面统一位置可拖动） ----------------
+
+    public bool EffectiveShowSummaryScore => _markStyle.HasCustomSummaryItems
+        ? _markStyle.ShowSummaryScore
+        : _markStyle.SummaryDisplayMode == GradingSummaryDisplayMode.Score;
+
+    public bool EffectiveShowSummaryGrade => _markStyle.HasCustomSummaryItems
+        ? _markStyle.ShowSummaryGrade
+        : _markStyle.SummaryDisplayMode == GradingSummaryDisplayMode.Grade;
+
+    public bool EffectiveShowSummaryScoreRate => _markStyle.HasCustomSummaryItems
+        ? _markStyle.ShowSummaryScoreRate
+        : _markStyle.SummaryDisplayMode == GradingSummaryDisplayMode.Rate;
+
+    public bool ShowSummaryWrongCount => _markStyle.ShowSummaryWrongCount;
+    public bool ShowSummaryAccuracyRate => _markStyle.ShowSummaryAccuracyRate;
+    public bool ShowProcessGradingFrame => _markStyle.ShowProcessGradingFrame;
+    public bool ShowMainQuestionScore => _markStyle.ShowMainQuestionScore;
+    public bool ShowSubQuestionScore => _markStyle.ShowSubQuestionScore;
+
+    public void ToggleSummaryScore() => UpdateSummaryMultiFlags(score: !EffectiveShowSummaryScore);
+    public void ToggleSummaryGrade() => UpdateSummaryMultiFlags(grade: !EffectiveShowSummaryGrade);
+    public void ToggleSummaryWrongCount() => UpdateSummaryMultiFlags(wrongCount: !_markStyle.ShowSummaryWrongCount);
+    public void ToggleSummaryAccuracyRate() => UpdateSummaryMultiFlags(accuracyRate: !_markStyle.ShowSummaryAccuracyRate);
+    public void ToggleSummaryScoreRate() => UpdateSummaryMultiFlags(scoreRate: !EffectiveShowSummaryScoreRate);
+
+    private void UpdateSummaryMultiFlags(
+        bool? score = null, bool? grade = null, bool? wrongCount = null,
+        bool? accuracyRate = null, bool? scoreRate = null)
+    {
+        var s = score ?? EffectiveShowSummaryScore;
+        var g = grade ?? EffectiveShowSummaryGrade;
+        var w = wrongCount ?? _markStyle.ShowSummaryWrongCount;
+        var a = accuracyRate ?? _markStyle.ShowSummaryAccuracyRate;
+        var r = scoreRate ?? EffectiveShowSummaryScoreRate;
+
+        var primaryMode = s ? GradingSummaryDisplayMode.Score
+            : r ? GradingSummaryDisplayMode.Rate
+            : g ? GradingSummaryDisplayMode.Grade
+            : GradingSummaryDisplayMode.None;
+
+        _markStyle = _markStyle with
+        {
+            SummaryDisplayMode = primaryMode,
+            ShowSummaryScore = s,
+            ShowSummaryGrade = g,
+            ShowSummaryWrongCount = w,
+            ShowSummaryAccuracyRate = a,
+            ShowSummaryScoreRate = r,
+        };
+        RaiseAllAndRefresh();
+    }
+
+    public void ToggleStudentName() => ShowStudentName = !ShowStudentName;
+    public void ToggleStudentNumber() => ShowStudentNumber = !ShowStudentNumber;
+    public void ToggleGradedDate() => ShowGradedDate = !ShowGradedDate;
+
+    public void ToggleProcessGradingFrame()
+    {
+        _markStyle = _markStyle with { ShowProcessGradingFrame = !_markStyle.ShowProcessGradingFrame };
+        RaiseAllAndRefresh();
+    }
+
+    public void ToggleProcessErrorReason() => ShowSubjectiveErrorReason = !ShowSubjectiveErrorReason;
+
+    public void ToggleMainQuestionScore()
+    {
+        _markStyle = _markStyle with { ShowMainQuestionScore = !_markStyle.ShowMainQuestionScore };
+        RaiseAllAndRefresh();
+    }
+
+    public void ToggleSubQuestionScore()
+    {
+        _markStyle = _markStyle with { ShowSubQuestionScore = !_markStyle.ShowSubQuestionScore };
+        RaiseAllAndRefresh();
+    }
+
+    // ---------------- 等级设置（内联可编辑） ----------------
+
+    private bool _isGradeEditorOpen;
+    public bool IsGradeEditorOpen
+    {
+        get => _isGradeEditorOpen;
+        set => SetProperty(ref _isGradeEditorOpen, value);
+    }
+
+    public void ToggleGradeEditor() => IsGradeEditorOpen = !IsGradeEditorOpen;
+
+    public string GradeThresholdSummary
+    {
+        get
+        {
+            var tiers = _markStyle.EffectiveGradeThresholds;
+            return string.Join(" / ", tiers.Take(4).Select(t => $"{t.Label}≥{t.MinPercent:0}%"));
+        }
+    }
+
+    public string GradeLabel0 { get => GetTierLabel(0); set => SetTierLabel(0, value); }
+    public string GradeLabel1 { get => GetTierLabel(1); set => SetTierLabel(1, value); }
+    public string GradeLabel2 { get => GetTierLabel(2); set => SetTierLabel(2, value); }
+    public string GradeLabel3 { get => GetTierLabel(3); set => SetTierLabel(3, value); }
+    public string GradeLabel4 { get => GetTierLabel(4); set => SetTierLabel(4, value); }
+
+    public decimal GradeMin0 { get => (decimal)GetTierMin(0); set => SetTierMin(0, (double)value); }
+    public decimal GradeMin1 { get => (decimal)GetTierMin(1); set => SetTierMin(1, (double)value); }
+    public decimal GradeMin2 { get => (decimal)GetTierMin(2); set => SetTierMin(2, (double)value); }
+    public decimal GradeMin3 { get => (decimal)GetTierMin(3); set => SetTierMin(3, (double)value); }
+
+    private IReadOnlyList<GradingGradeThreshold> EditableTiers()
+    {
+        var cur = _markStyle.EffectiveGradeThresholds.ToList();
+        var defaults = GradingGradeThreshold.DefaultSet;
+        while (cur.Count < 5)
+            cur.Add(defaults[cur.Count]);
+        return cur;
+    }
+
+    private string GetTierLabel(int idx) => EditableTiers()[idx].Label;
+    private double GetTierMin(int idx) => EditableTiers()[idx].MinPercent;
+
+    private void SetTierLabel(int idx, string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        var list = EditableTiers().ToList();
+        if (string.Equals(list[idx].Label, trimmed, StringComparison.Ordinal)) return;
+        list[idx] = list[idx] with { Label = trimmed };
+        _markStyle = _markStyle with { GradeThresholds = list };
+        RaiseAllAndRefresh();
+    }
+
+    private void SetTierMin(int idx, double value)
+    {
+        var clamped = Math.Clamp(Math.Round(value, 1), 0d, 100d);
+        var list = EditableTiers().ToList();
+        if (Math.Abs(list[idx].MinPercent - clamped) < 0.01d) return;
+        list[idx] = list[idx] with { MinPercent = clamped };
+        _markStyle = _markStyle with { GradeThresholds = list };
+        RaiseAllAndRefresh();
+    }
+
+    public void ApplyLetterGradesPreset()
+    {
+        _markStyle = _markStyle with
+        {
+            GradeThresholds =
+            [
+                new("A", 90d),
+                new("B", 80d),
+                new("C", 70d),
+                new("D", 60d),
+                new("E", 0d),
+            ],
+        };
+        RaiseAllAndRefresh();
+    }
+
+    public void ResetGradeThresholds()
+    {
+        _markStyle = _markStyle with { GradeThresholds = null };
         RaiseAllAndRefresh();
     }
 
@@ -117,7 +312,14 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
 
     public void ApplyClassicRedPreset()
     {
-        _markStyle = GradingMarkStyle.ClassicRed;
+        _markStyle = GradingMarkStyle.ClassicRed with
+        {
+            SummaryAnchorX = _markStyle.SummaryAnchorX,
+            SummaryAnchorY = _markStyle.SummaryAnchorY,
+            StudentInfoAnchorX = _markStyle.StudentInfoAnchorX,
+            StudentInfoAnchorY = _markStyle.StudentInfoAnchorY,
+            GradeThresholds = _markStyle.GradeThresholds,
+        };
         _policy = new GradingPolicy(
             GradingSubjectiveStrategy.ByStep,
             GradingObjectiveWrongMark.ShowCorrectAnswer,
@@ -132,6 +334,30 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
         _markStyle = GradingMarkStyle.Default;
         RaiseAllAndRefresh();
     }
+
+    public void SetSummaryAnchor(double? anchorX, double? anchorY)
+    {
+        var next = _markStyle.WithSummaryAnchor(anchorX, anchorY);
+        if (Nullable.Equals(next.SummaryAnchorX, _markStyle.SummaryAnchorX) &&
+            Nullable.Equals(next.SummaryAnchorY, _markStyle.SummaryAnchorY))
+            return;
+        _markStyle = next;
+        RaiseAllAndRefresh();
+    }
+
+    public void ResetSummaryAnchor() => SetSummaryAnchor(null, null);
+
+    public void SetStudentInfoAnchor(double? anchorX, double? anchorY)
+    {
+        var next = _markStyle.WithStudentInfoAnchor(anchorX, anchorY);
+        if (Nullable.Equals(next.StudentInfoAnchorX, _markStyle.StudentInfoAnchorX) &&
+            Nullable.Equals(next.StudentInfoAnchorY, _markStyle.StudentInfoAnchorY))
+            return;
+        _markStyle = next;
+        RaiseAllAndRefresh();
+    }
+
+    public void ResetStudentInfoAnchor() => SetStudentInfoAnchor(null, null);
 
     // ---------------- 留痕信息开关 ----------------
 
@@ -299,10 +525,13 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
         RebuildPreview();
     }
 
+    public const int DemoWidth = 840;
+    public const int DemoHeight = 1080;
+
     private void RebuildPreview()
     {
         if (!_renderPreviewBitmap) return;
-        using var sk = GradingMarkDemoRenderer.RenderDemoSheet(_markStyle, DateTimeOffset.Now, width: 840, height: 1080);
+        using var sk = GradingMarkDemoRenderer.RenderDemoSheet(_markStyle, DateTimeOffset.Now, width: DemoWidth, height: DemoHeight);
         DemoPreview = GradingPreviewBitmap.ToBitmap(sk);
     }
 }

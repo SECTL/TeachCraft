@@ -940,4 +940,139 @@ public sealed class MasterAgentTests : IDisposable
         Assert.Equal(0.10 + 0.15 * 0.80, mapped.SubMarks![0].AnswerRect!.X, 4);
         Assert.Equal(0.10 + 0.55 * 0.80, mapped.SubMarks![1].AnswerRect!.X, 4);
     }
+
+    [Fact]
+    public async Task MasterAgent_DiagnoseUpdateTimeoutAndRegradeOnlyTimedOutItems_WorksEndToEnd()
+    {
+        var (workspace, p1, p2, template, _, _) = CreateDemoWorkspace();
+        var templateStore = new FileGradingTemplateStore(Path.Combine(_root, "templates-timeout"));
+        templateStore.Save(template);
+
+        // p1 Q1 已批对、Q2 请求超时；p2 Q1 服务 502、Q2 真实字迹看不清。
+        workspace.Batch.SetGrading(p1.Id, new Dictionary<string, GradingResult>
+        {
+            ["1"] = new(GradingVerdict.Correct, "3", "3", "3", 0.96, "正确", "vision-v1", DateTimeOffset.UtcNow, template.Questions[0].Rect, 5d),
+            ["2"] = GradingResult.Unreadable("批改服务请求超时（等待 60.1s，上限 60s · 模型 vision-v1 · 端点 api.example.test · 本批 4 题 · 请求体 312 KB）。") with { Rect = template.Questions[1].Rect, Score = 5d },
+        });
+        workspace.Batch.SetGrading(p2.Id, new Dictionary<string, GradingResult>
+        {
+            ["1"] = GradingResult.Unreadable("批改服务请求失败（HTTP 502，耗时 12.3s · 模型 vision-v1 · 端点 api.example.test）：upstream timeout") with { Rect = template.Questions[0].Rect, Score = 5d },
+            ["2"] = GradingResult.Unreadable("字迹过于模糊看不清") with { Rect = template.Questions[1].Rect, Score = 5d },
+        });
+
+        var settingsStore = new InMemorySettingsStore(new HomeworkGradingSettings(
+            Enabled: true,
+            BaseUrl: "https://api.example.test/v1",
+            Model: "vision-v1",
+            ApiKey: "sk-timeout-test",
+            MaxParallelism: 16,
+            TimeoutSeconds: 60));
+        workspace.ConfigureGrading(settingsStore.Load(), templateStore.List());
+        workspace.SelectedGradingTemplate = workspace.GradingTemplates[0];
+
+        int capturedTimeout = 0;
+        var regradedCalls = new List<(Guid PageId, string QuestionId)>();
+        var fakeEngine = new CallbackBatchEngine((items, _) =>
+        {
+            foreach (var it in items) regradedCalls.Add((it.PageId, it.Question.Id));
+            return items.Select(i => new GradingBatchResult(
+                i.PageId,
+                i.Question.Id,
+                new GradingResult(GradingVerdict.Correct, "42", "42", "42", 0.94, "补批成功", "vision-v1", DateTimeOffset.UtcNow, i.Question.Rect, i.Question.Score))).ToList();
+        });
+
+        var executor = new MasterAgentToolExecutor(
+            workspace,
+            settingsStore,
+            templateStore,
+            s =>
+            {
+                capturedTimeout = s.TimeoutSeconds;
+                return fakeEngine;
+            },
+            _ => new TrackingRosterReader(_ => RosterMatchReading.Empty("vision-v1")),
+            () => { });
+
+        // 1. diagnose_grading_errors 精确分类并给出调优建议
+        var diagOutcome = await executor.ExecuteAsync(
+            new MasterAgentToolCall("d1", "diagnose_grading_errors", "{}"),
+            CancellationToken.None);
+        Assert.True(diagOutcome.Success);
+        Assert.False(MasterAgentToolExecutor.IsMutationTool("diagnose_grading_errors"));
+        using (var doc = JsonDocument.Parse(diagOutcome.JsonPayload))
+        {
+            Assert.Equal(2, doc.RootElement.GetProperty("totalServiceErrors").GetInt32());
+            var counts = doc.RootElement.GetProperty("counts");
+            Assert.Equal(1, counts.GetProperty("timeout").GetInt32());
+            Assert.Equal(1, counts.GetProperty("httpError").GetInt32());
+            Assert.Equal(1, counts.GetProperty("illegible").GetInt32());
+            Assert.Equal(60, doc.RootElement.GetProperty("settings").GetProperty("timeoutSeconds").GetInt32());
+        }
+
+        // 2. list_pages(filter="timeout") 只返回有超时题的页
+        var listOutcome = await executor.ExecuteAsync(
+            new MasterAgentToolCall("l1", "list_pages", """{"filter":"timeout"}"""),
+            CancellationToken.None);
+        Assert.True(listOutcome.Success);
+        using (var doc = JsonDocument.Parse(listOutcome.JsonPayload))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("count").GetInt32());
+            Assert.Equal(p1.Id, doc.RootElement.GetProperty("pages")[0].GetProperty("pageId").GetGuid());
+        }
+
+        // 3. update_grading_settings 调高超时、降低并发
+        var updateOutcome = await executor.ExecuteAsync(
+            new MasterAgentToolCall("u1", "update_grading_settings", """{"timeoutSeconds":300,"maxParallelism":4}"""),
+            CancellationToken.None);
+        Assert.True(updateOutcome.Success);
+        Assert.Equal(300, settingsStore.Load().TimeoutSeconds);
+        Assert.Equal(4, settingsStore.Load().MaxParallelism);
+
+        // 4. regrade_targets(verdictFilter="timeout") 只补批 p1 的 Q2，不动 p1 Q1 与 p2 Q1/Q2
+        var regradeOutcome = await executor.ExecuteAsync(
+            new MasterAgentToolCall("r1", "regrade_targets", """{"verdictFilter":"timeout"}"""),
+            CancellationToken.None);
+        Assert.True(regradeOutcome.Success);
+        Assert.Equal(300, capturedTimeout);
+        Assert.Single(regradedCalls);
+        Assert.Equal((p1.Id, "2"), regradedCalls[0]);
+        Assert.Equal(GradingVerdict.Correct, workspace.Batch.Pages.Single(p => p.Id == p1.Id).Grading!["2"].Verdict);
+        Assert.Equal(GradingVerdict.Unreadable, workspace.Batch.Pages.Single(p => p.Id == p2.Id).Grading!["1"].Verdict);
+
+        // 5. regrade_targets 单题异常隔离：遇到超时时不崩溃整批、已成功的仍正常写回
+        var flakyEngine = new CallbackBatchEngine((items, _) =>
+        {
+            if (items[0].PageId == p2.Id && items[0].Question.Id == "1")
+                throw new HomeworkException("批改服务请求超时（等待 300.0s，上限 300s · 模型 vision-v1）");
+            return items.Select(i => new GradingBatchResult(
+                i.PageId, i.Question.Id,
+                new GradingResult(GradingVerdict.Correct, "OK", "OK", "OK", 0.9, "ok", "vision-v1", DateTimeOffset.UtcNow, i.Question.Rect, i.Question.Score))).ToList();
+        });
+        var flakyExecutor = new MasterAgentToolExecutor(
+            workspace, settingsStore, templateStore, _ => flakyEngine,
+            _ => new TrackingRosterReader(_ => RosterMatchReading.Empty("vision-v1")), () => { });
+
+        var partialOutcome = await flakyExecutor.ExecuteAsync(
+            new MasterAgentToolCall("r2", "regrade_targets", """{"verdictFilter":"service_error"}"""),
+            CancellationToken.None);
+        Assert.True(partialOutcome.Success);
+        using (var doc = JsonDocument.Parse(partialOutcome.JsonPayload))
+        {
+            Assert.Equal(1, doc.RootElement.GetProperty("failedCount").GetInt32());
+        }
+        Assert.Contains("300s", workspace.Batch.Pages.Single(p => p.Id == p2.Id).Grading!["1"].Reason);
+    }
+
+    private sealed class CallbackBatchEngine(
+        Func<IReadOnlyList<GradingBatchItem>, GradingAnswerSource, IReadOnlyList<GradingBatchResult>> handler)
+        : IGradingEngine
+    {
+        public Task<GradingResult> GradeAsync(
+            SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token) =>
+            Task.FromResult(handler([new GradingBatchItem(Guid.Empty, 1, question, crop)], source)[0].Result);
+
+        public Task<IReadOnlyList<GradingBatchResult>> GradeBatchAsync(
+            IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source, CancellationToken token) =>
+            Task.FromResult(handler(items, source));
+    }
 }

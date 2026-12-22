@@ -362,6 +362,47 @@ public sealed class HomeworkGradingSettingsTests : IDisposable
         Assert.Contains("Effort=medium", text, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(-10, 180)]
+    [InlineData(0, 180)]
+    [InlineData(5, 15)]
+    [InlineData(180, 180)]
+    [InlineData(360, 360)]
+    [InlineData(9999, 600)]
+    public void TimeoutSeconds_Normalized_ClampsToSafeRange(int raw, int expected)
+    {
+        var normalized = new HomeworkGradingSettings(TimeoutSeconds: raw).Normalized();
+
+        Assert.Equal(expected, normalized.TimeoutSeconds);
+    }
+
+    [Fact]
+    public void TimeoutSeconds_RoundTripAndLegacyFallback_Work()
+    {
+        var store = new FileHomeworkGradingSettingsStore(_directory, new FakeProtector());
+        Assert.Equal(HomeworkGradingSettings.DefaultTimeoutSeconds, HomeworkGradingSettings.Default.TimeoutSeconds);
+
+        Assert.True(store.TrySave(new HomeworkGradingSettings(Enabled: true, TimeoutSeconds: 300)));
+        var loaded = store.Load();
+        Assert.Equal(300, loaded.TimeoutSeconds);
+        Assert.Contains("TimeoutSeconds=300", loaded.ToString(), StringComparison.Ordinal);
+
+        // 旧版信封缺少 TimeoutSeconds 字段时安全回落默认 180 秒。
+        var protector = new FakeProtector();
+        var legacyEnvelope = JsonSerializer.Serialize(new
+        {
+            V = 1,
+            Protector = protector.Name,
+            ApiKeyProtected = protector.Protect("synthetic-api-key-9f3c7a21"),
+            Enabled = true,
+            BaseUrl = "https://synthetic.invalid/v1",
+            Model = "synthetic-model",
+        });
+        File.WriteAllText(SettingsPath, legacyEnvelope);
+        var legacyLoaded = new FileHomeworkGradingSettingsStore(_directory, protector).Load();
+        Assert.Equal(180, legacyLoaded.TimeoutSeconds);
+    }
+
     /// <summary>可逆的假保护器：只做 base64 包装，不复制任何 DPAPI 实现。</summary>
     private sealed class FakeProtector : ITokenProtector
     {

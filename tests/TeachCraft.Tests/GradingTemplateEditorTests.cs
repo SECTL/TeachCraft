@@ -1,4 +1,5 @@
 using Homework.App.Grading;
+using Homework.Core;
 using Homework.Core.Grading;
 using Homework.Core.Recognition;
 
@@ -400,5 +401,143 @@ public sealed class GradingTemplateEditorTests
         foreach (System.Text.RegularExpressions.Match m in
                  System.Text.RegularExpressions.Regex.Matches(xaml, "Classes\\.([A-Za-z][A-Za-z0-9]*)="))
             yield return m.Groups[1].Value;
+    }
+
+    // ------------------------------ 便携共享包导入导出 ------------------------------
+
+    [Fact]
+    public void Package_ExportAndImport_RoundTripsAllFieldsAndAttachments_WithConflictRename()
+    {
+        using var srcStore = new TempStore();
+        using var dstStore = new TempStore();
+
+        byte[] fakeRef1 = [0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0x03];
+        byte[] fakeAns1 = [0xFF, 0xD8, 0xFF, 0xE0, 0x04, 0x05];
+        byte[] fakeBlank1 = [0xFF, 0xD8, 0xFF, 0xE0, 0x06, 0x07, 0x08, 0x09];
+
+        var tplId = Guid.NewGuid();
+        var refNames = srcStore.Store.SaveReferencePages(tplId, [fakeRef1]);
+        var ansNames = srcStore.Store.SaveAnswerSheetPages(tplId, [fakeAns1]);
+        var blankNames = srcStore.Store.SaveBlankCardPages(tplId, [fakeBlank1]);
+        var markStyle = GradingMarkStyle.Default with
+        {
+            ShowStudentName = true,
+            StudentInfoAnchorX = 0.22,
+            StudentInfoAnchorY = 0.08,
+            SummaryAnchorX = 0.78,
+            SummaryAnchorY = 0.10,
+            ShowSummaryWrongCount = true,
+        };
+        var tpl = new GradingTemplate(
+            tplId,
+            "九年级物理:第16周/周测",
+            1200,
+            1600,
+            GradingAnswerSource.TeacherAnswerSheet,
+            GradingAnswerSheetForm.SeparateDocument,
+            GradingScoreMode.Points,
+            [
+                new GradingQuestion("1", "选择题1-7", new NormalizedRect(0.1, 0.1, 0.4, 0.1), "A,B,C", 21, Rubric: "每题3分", PageNumber: 1, ReferencePageNumber: 1),
+                new GradingQuestion("15", "计算题", new NormalizedRect(0.1, 0.5, 0.8, 0.3), "12V", 10, Rubric: "公式+过程", PageNumber: 2, ReferencePageNumber: 2, ReferencePageEnd: 3),
+            ],
+            WorkMode: GradingWorkMode.AnswerCard,
+            PaperContext: "九年级物理周练",
+            ReferencePaperName: "物理原卷.pdf",
+            MarkStyle: markStyle,
+            ReferencePaperPages: refNames,
+            AnswerSheetPages: ansNames,
+            BlankCardPages: blankNames);
+        srcStore.Store.Save(tpl);
+
+        var suggested = GradingTemplatePackage.SuggestExportFileName(tpl.Name);
+        Assert.EndsWith(GradingTemplatePackage.FileExtension, suggested, StringComparison.Ordinal);
+        Assert.DoesNotContain(":", suggested, StringComparison.Ordinal);
+        Assert.DoesNotContain("/", suggested, StringComparison.Ordinal);
+
+        var packagePath = Path.Combine(srcStore.Root, suggested);
+        var info = GradingTemplatePackage.ExportToFile(tpl, srcStore.Store, packagePath);
+        Assert.Equal(2, info.QuestionCount);
+        Assert.Equal(1, info.ReferencePageCount);
+        Assert.Equal(1, info.AnswerSheetPageCount);
+        Assert.Equal(1, info.BlankCardPageCount);
+
+        // 首次导入到目标库（自动生成新 Id）
+        var vm = Editor(dstStore);
+        Assert.True(vm.ImportTemplatePackage(packagePath));
+        Assert.Single(dstStore.Store.List());
+        var imported = dstStore.Store.List()[0];
+        Assert.NotEqual(tpl.Id, imported.Id);
+        Assert.Equal(tpl.Name, imported.Name);
+        Assert.Equal(GradingWorkMode.AnswerCard, imported.WorkMode);
+        Assert.Equal("九年级物理周练", imported.PaperContext);
+        Assert.Equal(markStyle, imported.MarkStyle);
+        Assert.Equal(fakeRef1, Assert.Single(dstStore.Store.LoadReferencePageImages(imported)).JpegBytes);
+        Assert.Equal(fakeAns1, Assert.Single(dstStore.Store.LoadAnswerSheetPageImages(imported)).JpegBytes);
+        Assert.Equal(fakeBlank1, Assert.Single(dstStore.Store.LoadBlankCardPageImages(imported)).JpegBytes);
+
+        // 再次导入同名包：自动重命名，不覆盖前一份
+        Assert.True(vm.ImportTemplatePackage(packagePath));
+        Assert.Equal(2, dstStore.Store.List().Count);
+        Assert.Contains(dstStore.Store.List(), t => t.Name == $"{tpl.Name}（导入）");
+
+        // 从 VM 导出刚导入的作业到新路径
+        var reexportPath = Path.Combine(dstStore.Root, "reexport.tcwork.zip");
+        Assert.True(vm.ExportTemplatePackage(reexportPath));
+        Assert.True(File.Exists(reexportPath));
+    }
+
+    [Fact]
+    public void Package_ImportSupportsPlainJson_AndRejectsCorruptOrMissingManifest_AndIgnoresTraversalEntries()
+    {
+        using var temp = new TempStore();
+        var incoming = Path.Combine(temp.Root, "incoming");
+        Directory.CreateDirectory(incoming);
+
+        // 1. 纯 JSON 兼容导入（剥离无附带的页图清单）
+        var jsonTpl = GradingTemplate.CreateDefault(
+            Guid.NewGuid(), "轻量JSON作业", 800, 1000,
+            [new GradingQuestion("1", "题1", Rect(), "A", 5)])
+            with { ReferencePaperPages = ["page-01.jpg"] };
+        var jsonPath = Path.Combine(incoming, "plain.json");
+        File.WriteAllText(jsonPath, GradingTemplate.ToJson(jsonTpl));
+        var plainResult = GradingTemplatePackage.ImportToStore(jsonPath, temp.Store);
+        Assert.Null(plainResult.Template.ReferencePaperPages);
+        Assert.Equal("轻量JSON作业", plainResult.Template.Name);
+
+        // 2. 缺失 template.json 的 zip 拒绝
+        var emptyZip = Path.Combine(temp.Root, "empty.tcwork.zip");
+        using (var fs = File.Create(emptyZip))
+        using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var e = zip.CreateEntry("other.txt");
+            using var w = new StreamWriter(e.Open());
+            w.Write("hello");
+        }
+        var missingEx = Assert.Throws<HomeworkException>(() => GradingTemplatePackage.ImportToStore(emptyZip, temp.Store));
+        Assert.Contains(GradingTemplatePackage.ManifestEntryName, missingEx.Message, StringComparison.Ordinal);
+
+        // 3. 含路径穿越条目的共享包：忽略非法路径，仅保留安全图片
+        var sneakyZip = Path.Combine(temp.Root, "sneaky.tcwork.zip");
+        using (var fs = File.Create(sneakyZip))
+        using (var zip = new System.IO.Compression.ZipArchive(fs, System.IO.Compression.ZipArchiveMode.Create))
+        {
+            var manifest = zip.CreateEntry(GradingTemplatePackage.ManifestEntryName);
+            using (var w = new StreamWriter(manifest.Open()))
+                w.Write(GradingTemplate.ToJson(jsonTpl with { Name = "安全测试包" }));
+
+            var good = zip.CreateEntry("reference-pages/page-01.jpg");
+            using (var s = good.Open()) s.Write([1, 2, 3, 4]);
+
+            var bad = zip.CreateEntry("reference-pages/../evil.jpg");
+            using (var s = bad.Open()) s.Write([9, 9, 9]);
+        }
+        var safeResult = GradingTemplatePackage.ImportToStore(sneakyZip, temp.Store);
+        Assert.Equal(1, safeResult.ReferencePageCount);
+        Assert.Equal([1, 2, 3, 4], Assert.Single(temp.Store.LoadReferencePageImages(safeResult.Template)).JpegBytes);
+
+        // 4. 损坏压缩包抛出中文错误
+        var corruptZip = Path.Combine(temp.Root, "corrupt.tcwork.zip");
+        File.WriteAllBytes(corruptZip, [0x01, 0x02, 0x03, 0x04]);
+        Assert.Throws<HomeworkException>(() => GradingTemplatePackage.ImportToStore(corruptZip, temp.Store));
     }
 }

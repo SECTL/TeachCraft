@@ -414,6 +414,7 @@ public sealed class MasterAgentOrchestrator
     {
         "get_workspace_overview" => "读取批次概览",
         "list_pages" => "检索作业页清单",
+        "diagnose_grading_errors" => "诊断批改超时与服务异常",
         "search_students" => "检索班级名单",
         "get_page_details" => "读取单页批改详情",
         "locate_page_in_ui" => "联动定位画布焦点",
@@ -463,7 +464,7 @@ public sealed class MasterAgentOrchestrator
 - 批次名称：{b.Name}（batchId={b.Id}，状态={b.State}，共 {b.Pages.Count} 页，已匹配 {b.Pages.Count - b.UnmatchedCount} 页，未匹配 {b.UnmatchedCount} 页，每人应交 {b.ExpectedPagesPerStudent} 页）
 - 当前画布选中页：{(sel is null ? "未选中" : $"{sel.Label} / {sel.StatusText} (pageId={sel.Id})")}
 - 当前已布置作业：{(t is null ? "尚未选择作业" : $"{t.Name}（templateId={t.Id}，模式={t.WorkMode switch { GradingWorkMode.AnswerCard => "答题卡模式", GradingWorkMode.Essay => "作文批改", GradingWorkMode.Dictation => "默写 / 听写", _ => "原卷作答" }}，共 {t.Questions.Count} 题，来源={t.AnswerSource}，计分={t.ScoreMode}{(string.IsNullOrWhiteSpace(t.PaperContext) ? string.Empty : $"，原卷说明={t.PaperContext}")}{(t.WorkMode == GradingWorkMode.AnswerCard ? $"，原卷参考图={(t.ReferencePaperPages?.Count ?? 0)}页" : string.Empty)}）")}
-- 当前系统设置：模型={(string.IsNullOrWhiteSpace(settings.Model) ? "未配置" : settings.Model)}，并行上限={settings.MaxParallelism}，分批={settings.BatchUnit}×{settings.BatchSize}，双遍复核={(settings.DoublePass ? "开" : "关")}，思考={settings.Effort}
+- 当前系统设置：模型={(string.IsNullOrWhiteSpace(settings.Model) ? "未配置" : settings.Model)}，超时上限={settings.TimeoutSeconds}s，并行上限={settings.MaxParallelism}，分批={settings.BatchUnit}×{settings.BatchSize}，双遍复核={(settings.DoublePass ? "开" : "关")}，思考={settings.Effort}
 - 执行授权模式：{(requireConfirm ? "写前确认模式" : "高自由度自动执行模式（所有批次改动均进单步撤销栈，直接一步到位完成老师要求）")}
 
 【核心协作原则】
@@ -471,7 +472,8 @@ public sealed class MasterAgentOrchestrator
    - **答题卡模式专项**：改判、重批或写评语前，务必先核对 `inspect_templates` 中的 `PaperContext`、每题 `Label`、`Rubric` 与 `Answer`（以及 `referencePaperPageCount`）；调用 `regrade_targets` 时，系统会自动将本机保存的原卷参考图与学生答题卡裁图一并发送给视觉模型。
 2. **多步连贯自主完成**：
    - 若老师要求「修改第 X 题答案（或分值/评分细则）并重新批改」，请连贯调用 `update_template_questions` + `regrade_targets`（必要时附带 `customGuidance`），不要让老师自己再点按钮；
-   - 若老师要求「修改并行度/双遍/分批等设置并重跑」，请先调用 `update_grading_settings`（新设置立即可用于后续重批/重匹配）再直接触发执行；
+   - 若老师要求「修改并行度/双遍/分批/超时上限等设置并重跑」，请先调用 `update_grading_settings`（新设置立即可用于后续重批/重匹配）再直接触发执行；
+   - **超时与服务报错诊断自愈**：若老师提出或转来因请求超时、连接失败、HTTP 报错导致的批改失败，请先调用 `diagnose_grading_errors` 查明全部失败题、详细报错信息（耗时/超时上限/模型/端点/报文体积/网关错误）及当前并行、分批与超时参数；先向老师说明根因，再按需用 `update_grading_settings` 提高 `timeoutSeconds`（如 240–360 秒）或适当降低 `maxParallelism`（如 2–4）缓解网关排队，接着调用 `regrade_targets`（`verdictFilter="timeout"` 或 `"service_error"`）**只补批失败题**，不覆盖已批改成功或老师手工改判的结果；
    - 若老师指出某道题全班或某几位同学判错需要统一改判，可用 `override_grades` 一步改完并自动切到对应页面方便核对；`regrade_targets` 会自动将视觉模型定位的学生作答位置写入 `answerRect` 及各小题 `subMarks`，`override_grades` 也可传 `answerRect` / `subMarks` 让大题里的每个小问分别把 ✓ / ✕ 打在答案上；
    - 若涉及未匹配/待确认/错顺页，合理调度 `rematch_pages`、`assign_page_student`、`confirm_ai_suggestions`、`run_batch_cleanup`。
 3. **隐私与安全边界**：

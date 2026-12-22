@@ -34,6 +34,15 @@ public interface IGradingTemplateStore
     /// <summary>读取模板已保存的答案卷预览页 JPEG 字节供编辑器预览使用。</summary>
     IReadOnlyList<ReferencePageImage> LoadAnswerSheetPageImages(GradingTemplate template) => [];
 
+    /// <summary>保存空白答题卡样例页 JPEG（1 起编号）并返回相对文件名清单；空实现返回空数组。</summary>
+    IReadOnlyList<string> SaveBlankCardPages(Guid templateId, IReadOnlyList<byte[]> jpegPages) => [];
+
+    /// <summary>解析模板已保存的空白答题卡样例页本机路径（过滤非法文件名与缺失文件）。</summary>
+    IReadOnlyList<string> ResolveBlankCardPagePaths(GradingTemplate template) => [];
+
+    /// <summary>读取模板已保存的空白答题卡样例页 JPEG 字节供编辑器预览与自动框选使用。</summary>
+    IReadOnlyList<ReferencePageImage> LoadBlankCardPageImages(GradingTemplate template) => [];
+
     string? LastError { get; }
 }
 
@@ -110,6 +119,8 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
             if (Directory.Exists(refDir)) Directory.Delete(refDir, recursive: true);
             var ansDir = AnswerSheetDirectoryFor(id);
             if (Directory.Exists(ansDir)) Directory.Delete(ansDir, recursive: true);
+            var blankDir = BlankCardDirectoryFor(id);
+            if (Directory.Exists(blankDir)) Directory.Delete(blankDir, recursive: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
@@ -145,6 +156,21 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
     {
         ArgumentNullException.ThrowIfNull(template);
         return LoadPageImagesInDirectory(AnswerSheetDirectoryFor(template.Id), template.AnswerSheetPages, "读取答案卷预览图失败");
+    }
+
+    public IReadOnlyList<string> SaveBlankCardPages(Guid templateId, IReadOnlyList<byte[]> jpegPages) =>
+        SavePagesInDirectory(BlankCardDirectoryFor(templateId), jpegPages, $"保存空白答题卡失败：{templateId}，请检查本机存储权限。");
+
+    public IReadOnlyList<string> ResolveBlankCardPagePaths(GradingTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        return ResolvePagePathsInDirectory(BlankCardDirectoryFor(template.Id), template.BlankCardPages);
+    }
+
+    public IReadOnlyList<ReferencePageImage> LoadBlankCardPageImages(GradingTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        return LoadPageImagesInDirectory(BlankCardDirectoryFor(template.Id), template.BlankCardPages, "读取空白答题卡失败");
     }
 
     private IReadOnlyList<string> SavePagesInDirectory(string dir, IReadOnlyList<byte[]> jpegPages, string errorMessage)
@@ -248,6 +274,7 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
 
     private string ReferenceDirectoryFor(Guid id) => Path.Combine(RootDirectory, "reference-pages", id.ToString("N"));
     private string AnswerSheetDirectoryFor(Guid id) => Path.Combine(RootDirectory, "answer-sheet-pages", id.ToString("N"));
+    private string BlankCardDirectoryFor(Guid id) => Path.Combine(RootDirectory, "blank-card-pages", id.ToString("N"));
 
     private GradingTemplate? ReadOne(string path)
     {

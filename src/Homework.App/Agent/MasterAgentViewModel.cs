@@ -481,6 +481,7 @@ public sealed partial class MasterAgentViewModel : ObservableObject, IDisposable
         QuickPrompts =
         [
             new("统计待审与错题", "帮我统计当前批次的匹配情况、各题正确率和所有待人工审查题目，告诉我哪些地方需要优先核对。"),
+            new("排查并补批超时题", "请先调用诊断工具查看本次批改里哪些题因请求超时或接口报错失败、详细原因是什么，然后帮我优化超时上限和并发/分批参数，并只补批这些超时或报错的题目。"),
             new("改答案并重批", "请先看下当前布置作业各题答案，然后把第 2 题标准答案改为「」，并按新答案只重批之前判错和待人工复核的页。"),
             new("按新要求放宽重批", "第  题允许等价写法，请补充评分要求后重新并发批改之前没给全对的作业。"),
             new("调高并行度与双遍", "请把系统设置里的最高并行度调到 16 并开启双遍一致复核，然后说明当前设置生效情况。"),
@@ -545,7 +546,7 @@ public sealed partial class MasterAgentViewModel : ObservableObject, IDisposable
 
         HeaderSubtitle = $"{b.Name} · {b.Pages.Count} 页 · 作业：{(tpl?.Name ?? "未布置")}";
         var modelText = string.IsNullOrWhiteSpace(settings.Model) ? "未配模型" : settings.Model;
-        SettingsBadgeText = $"{modelText} · 并行 {settings.MaxParallelism} · 双遍{(settings.DoublePass ? "开" : "关")}";
+        SettingsBadgeText = $"{modelText} · 超时 {settings.TimeoutSeconds}s · 并行 {settings.MaxParallelism} · 双遍{(settings.DoublePass ? "开" : "关")}";
         IsAiConfigured = (settings.Enabled || settings.AiMatchingEnabled)
                          && !string.IsNullOrWhiteSpace(settings.BaseUrl)
                          && !string.IsNullOrWhiteSpace(settings.Model)
@@ -622,6 +623,18 @@ public sealed partial class MasterAgentViewModel : ObservableObject, IDisposable
     public void CancelCurrentRun()
     {
         _activeCts?.Cancel();
+    }
+
+    public async Task SubmitOrPrefillAsync(string prompt)
+    {
+        var trimmed = (prompt ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed)) return;
+        if (IsBusy)
+        {
+            InputText = trimmed;
+            return;
+        }
+        await SendAsync(trimmed).ConfigureAwait(false);
     }
 
     public async Task SendAsync(string? overridePrompt = null)

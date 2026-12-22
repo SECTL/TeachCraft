@@ -20,7 +20,9 @@ public static class GradingMarkPreviewRenderer
         int height,
         IReadOnlyList<GradingResult> marks,
         GradingMarkStyle? style = null,
-        DateTimeOffset? gradedAt = null)
+        DateTimeOffset? gradedAt = null,
+        bool showSummaryBadge = true,
+        GradingStudentStampInfo? studentInfo = null)
     {
         ArgumentNullException.ThrowIfNull(marks);
         width = Math.Max(1, width);
@@ -44,9 +46,48 @@ public static class GradingMarkPreviewRenderer
             var dict = new Dictionary<string, GradingResult>(marks.Count, StringComparer.Ordinal);
             for (var i = 0; i < marks.Count; i++)
                 dict[$"q{i + 1}"] = marks[i];
-            GradingMarkRenderer.DrawPage(canvas, dict, bitmapWidth, bitmapHeight, style, gradedAt);
+            GradingMarkRenderer.DrawPage(canvas, dict, bitmapWidth, bitmapHeight, style, gradedAt, showSummaryBadge, studentInfo);
         }
         return bitmap;
+    }
+
+    public static GradingMarkRenderer.StudentInfoBadgeLayout? MeasureStudentInfoBadgeForRender(
+        int width,
+        int height,
+        GradingStudentStampInfo? studentInfo,
+        GradingMarkStyle? style,
+        DateTimeOffset? gradedAt = null,
+        bool showSummaryBadge = true)
+    {
+        if (!showSummaryBadge || style is null) return null;
+        var (bitmapWidth, bitmapHeight) = GetRenderSize(width, height);
+        return GradingMarkRenderer.MeasureStudentInfoBadge(studentInfo, bitmapWidth, bitmapHeight, style, gradedAt);
+    }
+
+    /// <summary>按与 <see cref="Render"/> 完全一致的缩放尺寸计算汇总角标的归一化外框（0–1）。</summary>
+    public static GradingMarkRenderer.SummaryBadgeLayout? MeasureSummaryBadgeForRender(
+        int width,
+        int height,
+        IReadOnlyList<GradingResult> marks,
+        GradingMarkStyle? style,
+        DateTimeOffset? gradedAt = null,
+        bool showSummaryBadge = true)
+    {
+        if (!showSummaryBadge || style is null || marks.Count == 0) return null;
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
+        var scale = Math.Min(1d, MaxEdge / (double)Math.Max(width, height));
+        var bitmapWidth = Math.Max(1, (int)Math.Round(width * scale));
+        var bitmapHeight = Math.Max(1, (int)Math.Round(height * scale));
+        return GradingMarkRenderer.MeasurePageSummaryBadge(marks, bitmapWidth, bitmapHeight, style, gradedAt);
+    }
+
+    public static (int Width, int Height) GetRenderSize(int width, int height)
+    {
+        width = Math.Max(1, width);
+        height = Math.Max(1, height);
+        var scale = Math.Min(1d, MaxEdge / (double)Math.Max(width, height));
+        return (Math.Max(1, (int)Math.Round(width * scale)), Math.Max(1, (int)Math.Round(height * scale)));
     }
 }
 
@@ -56,6 +97,42 @@ public static class GradingMarkPreviewRenderer
 /// </summary>
 public static class GradingMarkDemoRenderer
 {
+    public static readonly GradingStudentStampInfo DemoStudent = new("林知微", "20240101");
+
+    /// <summary>演示卷的合成题目结果，供渲染与交互拖动测量共用同一口径。</summary>
+    public static IReadOnlyDictionary<string, GradingResult> BuildDemoMarks(DateTimeOffset? gradedAt = null)
+    {
+        var sampleDate = gradedAt ?? DateTimeOffset.Now;
+        return new Dictionary<string, GradingResult>(StringComparer.Ordinal)
+        {
+            ["1"] = new(GradingVerdict.Correct, "A", "A", "A", 0.98, null, "demo", sampleDate,
+                new(0.05, 0.18, 0.40, 0.07), Score: 5, ShowScore: true, AnswerRect: new(0.28, 0.182, 0.11, 0.036),
+                MaxScore: 5, IsObjective: true),
+            ["2"] = new(GradingVerdict.Correct, "B", "B", "B", 0.97, null, "demo", sampleDate,
+                new(0.05, 0.27, 0.40, 0.07), Score: 5, ShowScore: true, AnswerRect: new(0.28, 0.272, 0.11, 0.036),
+                MaxScore: 5, IsObjective: true),
+            ["3"] = new(GradingVerdict.Correct, "B", "B", "B", 0.99, null, "demo", sampleDate,
+                new(0.05, 0.36, 0.40, 0.07), Score: 5, ShowScore: true, AnswerRect: new(0.28, 0.362, 0.11, 0.036),
+                MaxScore: 5, IsObjective: true),
+            ["4"] = new(GradingVerdict.Incorrect, "C", "B (x=2)", "B (x=2)", 0.96, "移项符号出错", "demo", sampleDate,
+                new(0.05, 0.45, 0.40, 0.07), Score: 0, ShowScore: true, AnswerRect: new(0.28, 0.452, 0.11, 0.036),
+                MaxScore: 5, IsObjective: true),
+            ["5"] = new(GradingVerdict.Correct, "12", "12", "12", 0.98, null, "demo", sampleDate,
+                new(0.05, 0.60, 0.40, 0.07), Score: 10, ShowScore: true, AnswerRect: new(0.32, 0.612, 0.11, 0.036),
+                MaxScore: 10, IsObjective: true),
+            ["6"] = new(GradingVerdict.Incorrect, "曲", "直", "直", 0.95, "概念混淆", "demo", sampleDate,
+                new(0.05, 0.69, 0.40, 0.07), Score: 0, ShowScore: true, AnswerRect: new(0.30, 0.692, 0.11, 0.036),
+                MaxScore: 10, IsObjective: true),
+            ["7"] = new(GradingVerdict.Partial, "x+2y=4", "x+4y=6", "x+4y=6", 0.92,
+                "去括号时符号未变号", "demo", sampleDate,
+                new(0.51, 0.25, 0.43, 0.16), Score: 20, ShowScore: true, AnswerRect: new(0.67, 0.305, 0.18, 0.04),
+                MaxScore: 30, StepBreakdown: "列式+15，去括号-10，代入+5", IsObjective: false),
+            ["8"] = new(GradingVerdict.Correct, "2小时", "2小时", "2小时", 0.99, null, "demo", sampleDate,
+                new(0.51, 0.54, 0.43, 0.16), Score: 30, ShowScore: true, AnswerRect: new(0.64, 0.59, 0.18, 0.04),
+                MaxScore: 30, StepBreakdown: "列式+15，计算+15", IsObjective: false),
+        };
+    }
+
     public static SKBitmap RenderDemoSheet(
         GradingMarkStyle style,
         DateTimeOffset? gradedAt = null,
@@ -154,36 +231,8 @@ public static class GradingMarkDemoRenderer
 
         // 用真实渲染器叠加留痕（总分 75 / 100）
         var sampleDate = gradedAt ?? DateTimeOffset.Now;
-        var sampleMarks = new Dictionary<string, GradingResult>(StringComparer.Ordinal)
-        {
-            ["1"] = new(GradingVerdict.Correct, "A", "A", "A", 0.98, null, "demo", sampleDate,
-                new(0.05, 0.18, 0.40, 0.07), Score: 5, ShowScore: true, AnswerRect: new(0.28, 0.182, 0.11, 0.036),
-                MaxScore: 5, IsObjective: true),
-            ["2"] = new(GradingVerdict.Correct, "B", "B", "B", 0.97, null, "demo", sampleDate,
-                new(0.05, 0.27, 0.40, 0.07), Score: 5, ShowScore: true, AnswerRect: new(0.28, 0.272, 0.11, 0.036),
-                MaxScore: 5, IsObjective: true),
-            ["3"] = new(GradingVerdict.Correct, "B", "B", "B", 0.99, null, "demo", sampleDate,
-                new(0.05, 0.36, 0.40, 0.07), Score: 5, ShowScore: true, AnswerRect: new(0.28, 0.362, 0.11, 0.036),
-                MaxScore: 5, IsObjective: true),
-            ["4"] = new(GradingVerdict.Incorrect, "C", "B (x=2)", "B (x=2)", 0.96, "移项符号出错", "demo", sampleDate,
-                new(0.05, 0.45, 0.40, 0.07), Score: 0, ShowScore: true, AnswerRect: new(0.28, 0.452, 0.11, 0.036),
-                MaxScore: 5, IsObjective: true),
-            ["5"] = new(GradingVerdict.Correct, "12", "12", "12", 0.98, null, "demo", sampleDate,
-                new(0.05, 0.60, 0.40, 0.07), Score: 10, ShowScore: true, AnswerRect: new(0.32, 0.612, 0.11, 0.036),
-                MaxScore: 10, IsObjective: true),
-            ["6"] = new(GradingVerdict.Incorrect, "曲", "直", "直", 0.95, "概念混淆", "demo", sampleDate,
-                new(0.05, 0.69, 0.40, 0.07), Score: 0, ShowScore: true, AnswerRect: new(0.30, 0.692, 0.11, 0.036),
-                MaxScore: 10, IsObjective: true),
-            ["7"] = new(GradingVerdict.Partial, "x+2y=4", "x+4y=6", "x+4y=6", 0.92,
-                "去括号时符号未变号", "demo", sampleDate,
-                new(0.51, 0.25, 0.43, 0.16), Score: 20, ShowScore: true, AnswerRect: new(0.67, 0.305, 0.18, 0.04),
-                MaxScore: 30, StepBreakdown: "列式+15，去括号-10，代入+5", IsObjective: false),
-            ["8"] = new(GradingVerdict.Correct, "2小时", "2小时", "2小时", 0.99, null, "demo", sampleDate,
-                new(0.51, 0.54, 0.43, 0.16), Score: 30, ShowScore: true, AnswerRect: new(0.64, 0.59, 0.18, 0.04),
-                MaxScore: 30, StepBreakdown: "列式+15，计算+15", IsObjective: false),
-        };
-
-        GradingMarkRenderer.DrawPage(canvas, sampleMarks, width, height, style, sampleDate);
+        var sampleMarks = BuildDemoMarks(sampleDate);
+        GradingMarkRenderer.DrawPage(canvas, sampleMarks, width, height, style, sampleDate, studentInfo: DemoStudent);
         return bitmap;
     }
 }

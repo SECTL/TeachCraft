@@ -907,4 +907,142 @@ public sealed class HomeworkParallelGradingTests : IDisposable
         Assert.Contains("GradingBatchPlanner.DescribePlan", window, StringComparison.Ordinal);
         Assert.Contains("GradingTokenEstimator.Estimate(batchSizes", window, StringComparison.Ordinal);
     }
+
+    // ----------------------------- 顺序派发 / 超时文案 / 背面隐藏姓名框 -----------------------------
+
+    [Fact]
+    public async Task ParallelGrading_MonotonicHeader_AndSortedLiveEntries_WhenLaterBatchFinishesFirst()
+    {
+        var (batch, pages) = NewBatch(3);
+        var vm = new BatchWorkspaceViewModel(batch);
+        var observedHeaders = new List<int>();
+        var finalSnapshot = new List<(int Page, int Question)>();
+        vm.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName == nameof(BatchWorkspaceViewModel.LivePageIndex) && vm.IsGradingLive && vm.LivePageIndex > 0)
+                observedHeaders.Add(vm.LivePageIndex);
+        };
+        vm.LiveGradingEntries.CollectionChanged += (_, _) =>
+        {
+            if (vm.LiveGradingEntries.Count == 9)
+                finalSnapshot = vm.LiveGradingEntries.Select(x => (x.PageIndex, x.QuestionIndex)).ToList();
+        };
+
+        // 故意让第 1 页慢、第 2/3 页快完成，验证顶部页号仍单调前进、实时列表按 (页, 题) 升序排列。
+        var engine = new PageDelayEngine(delayByPage: p => p == 1 ? 120 : 10);
+        await vm.RunGradingAsync(Template(), engine, Settings(maxParallelism: 3, unit: GradingBatchUnit.Page), null, CancellationToken.None);
+
+        Assert.Equal(9, finalSnapshot.Count);
+        Assert.Equal(
+            new[] { (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (3, 1), (3, 2), (3, 3) },
+            finalSnapshot);
+        // 顶部页号在进入 Stage 2（重置回第 1 页）之后应单调不减，不出现 3 -> 1 的回跳。
+        var stage2Start = observedHeaders.LastIndexOf(1);
+        Assert.True(stage2Start >= 0);
+        var stage2Headers = observedHeaders.Skip(stage2Start).ToArray();
+        for (var i = 1; i < stage2Headers.Length; i++)
+            Assert.True(stage2Headers[i] >= stage2Headers[i - 1], $"页号回跳：{string.Join(",", stage2Headers)}");
+    }
+
+    [Fact]
+    public void TimeoutAndServiceErrors_DisplaySpecificLabelsInsteadOfUnreadableText()
+    {
+        Assert.Equal("请求超时", GradingVerdictOption.LabelFor(GradingVerdict.Unreadable, "批改服务请求超时（超过 180 秒），请稍后重试。"));
+        Assert.Equal("连接失败", GradingVerdictOption.LabelFor(GradingVerdict.Unreadable, "无法连接批改服务，请检查网络后重试。"));
+        Assert.Equal("服务失败", GradingVerdictOption.LabelFor(GradingVerdict.Unreadable, "批改服务请求失败（HTTP 502），请稍后重试。"));
+        Assert.Equal("返回异常", GradingVerdictOption.LabelFor(GradingVerdict.Unreadable, "模型未返回该题结果"));
+        Assert.Equal("看不清", GradingVerdictOption.LabelFor(GradingVerdict.Unreadable, "字迹过于潦草无法辨认"));
+
+        var timeoutResult = GradingResult.Unreadable("批改服务请求超时（超过 180 秒），请稍后重试。");
+        var row = new GradingQuestionRowViewModel("19", timeoutResult, _ => { });
+        Assert.Equal("请求超时", row.VerdictLabel);
+
+        var entry = new GradingLiveEntry(1, 2, 1, 3, "苏晚晴", "19",
+            GradingVerdict.Unreadable, true, false, null, null, timeoutResult.Reason);
+        Assert.Equal("请求超时", entry.VerdictLabel);
+        Assert.Contains("请求超时", entry.Display);
+        Assert.DoesNotContain("看不清", entry.Display);
+        Assert.Contains("超时", entry.AnswerHint);
+
+        Assert.Equal(180, HomeworkGradingWiring.DefaultTimeoutSeconds);
+        Assert.Equal(1600, GradingOptions.GradingCropMaxEdge);
+    }
+
+    [Fact]
+    public async Task MatchRegionOverlay_HiddenOnBackPages_AndDuringOrAfterGrading()
+    {
+        var (batch, pages, _) = NewBatchWithPapers(); // 学生 A 有 2 页（p0 正面、p1 背面），学生 B 有 1 页（p2 正面）
+        batch.SetMatchRegion(new NormalizedRect(0.05, 0.05, 0.25, 0.08));
+        var vm = new BatchWorkspaceViewModel(batch);
+        vm.ExpectedPagesPerStudent = 2;
+
+        // 正面待批改页：显示姓名框。
+        vm.SelectPage(vm.MatchedPages.Single(p => p.Id == pages[0].Id));
+        Assert.True(vm.ShowMatchRegionOverlay);
+
+        // 同一学生的第 2 页（背面）：必须隐藏姓名框。
+        vm.SelectPage(vm.MatchedPages.Single(p => p.Id == pages[1].Id));
+        Assert.False(vm.ShowMatchRegionOverlay);
+
+        // 另一学生的正面页：切回显示；但在 AI 批改运行期间与批改完成后隐藏。
+        vm.SelectPage(vm.MatchedPages.Single(p => p.Id == pages[2].Id));
+        Assert.True(vm.ShowMatchRegionOverlay);
+
+        var visibleDuringLive = false;
+        var engine = new FakeBatchEngine
+        {
+            OnBatchCall = _ => { if (vm.ShowMatchRegionOverlay) visibleDuringLive = true; },
+        };
+        await vm.RunGradingAsync(Template(), engine, Settings(), null, CancellationToken.None);
+        Assert.False(visibleDuringLive);
+        // 批改完成后页面已有留痕，继续隐藏姓名框，不遮挡批改勾叉。
+        Assert.False(vm.ShowMatchRegionOverlay);
+    }
+
+    [Fact]
+    public async Task RunGradingAsync_TimeoutBatch_PopulatesCompletionSummaryAndQuestionRowEscalation()
+    {
+        var (batch, pages) = NewBatch(2);
+        var vm = new BatchWorkspaceViewModel(batch);
+        var engine = new FakeBatchEngine
+        {
+            BatchFailure = call => call == 1
+                ? new HomeworkException("批改服务请求超时（等待 180.2s，上限 180s · 模型 vision-v1 · 端点 api.example.test · 本批 3 题 · 请求体 220 KB）。")
+                : null,
+        };
+
+        await vm.RunGradingAsync(Template(), engine, Settings(maxParallelism: 1, unit: GradingBatchUnit.Page),
+            null, CancellationToken.None);
+
+        Assert.NotNull(vm.LastGradingSummary);
+        Assert.Equal(3, vm.LastGradingSummary!.TimeoutCount);
+        Assert.Equal(3, vm.LastGradingSummary.ServiceErrorCount);
+        Assert.True(vm.LastGradingSummary.HasTimeoutErrors);
+        Assert.True(vm.LastGradingSummary.HasServiceErrors);
+        Assert.Contains("解决超时 (3 题)", vm.LastGradingSummary.TimeoutAgentActionText);
+        Assert.Contains("请求超时 3", vm.LastGradingSummary.BreakdownText);
+        Assert.Contains("请求超时", vm.StatusText);
+
+        var timedOut = batch.GradingsOf(pages[0].Id)!["1"];
+        var row = new GradingQuestionRowViewModel("1", timedOut, _ => { });
+        Assert.True(row.IsTimeoutFailure);
+        Assert.True(row.IsServiceFailure);
+        Assert.Equal("请求超时", row.VerdictLabel);
+        Assert.Contains("总 Agent", row.AgentResolveText);
+    }
+
+    private sealed class PageDelayEngine(Func<int, int> delayByPage) : IGradingEngine
+    {
+        public Task<GradingResult> GradeAsync(
+            SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token) =>
+            Task.FromResult(FakeBatchEngine.Correct(question));
+
+        public async Task<IReadOnlyList<GradingBatchResult>> GradeBatchAsync(
+            IReadOnlyList<GradingBatchItem> items, GradingAnswerSource source, CancellationToken token)
+        {
+            var delay = items.Count > 0 ? delayByPage(items[0].PageIndex) : 0;
+            if (delay > 0) await Task.Delay(delay, token).ConfigureAwait(false);
+            return items.Select(i => new GradingBatchResult(i.PageId, i.Question.Id, FakeBatchEngine.Correct(i.Question))).ToList();
+        }
+    }
 }

@@ -3618,28 +3618,28 @@ public partial class App : Application
                             AutomationProperties.GetName(b), "人工批改", StringComparison.Ordinal))
                         ?? throw new InvalidOperationException("走查找不到「人工批改」按钮。");
 
-                    // 批改设置：展开面板 → 数出必填四字段 + 云存档开关 → 改地址保存 →
+                    // 批改设置：弹出独立双栏设置窗口 → 数出必填四字段 + 云存档开关 → 改地址保存 →
                     // 走查存储确实收到（走 TrySave 路径）→ AI 批改按钮保持可用。
                     settingsEntryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                    await Task.Delay(200);
-                    var settingsPanel = gradingWindow.GetVisualDescendants()
-                        .OfType<Homework.App.Grading.GradingSettingsPanel>().FirstOrDefault()
-                        ?? throw new InvalidOperationException("走查找不到批改设置面板。");
+                    await Task.Delay(250);
+                    var settingsWindow = desktop.Windows
+                        .OfType<Homework.App.Grading.GradingSettingsWindow>().FirstOrDefault()
+                        ?? throw new InvalidOperationException("走查找不到批改设置窗口。");
                     string[] requiredSettingsFields = ["批改开关", "接口地址", "模型", "API 密钥"];
-                    var settingsFields = settingsPanel.GetVisualDescendants()
+                    var settingsFields = settingsWindow.GetVisualDescendants()
                         .Select(AutomationProperties.GetName)
                         .Count(n => n is not null && requiredSettingsFields.Contains(n, StringComparer.Ordinal));
-                    var archiveSwitchPresent = settingsPanel.GetVisualDescendants()
+                    var archiveSwitchPresent = settingsWindow.GetVisualDescendants()
                         .Any(c => string.Equals(AutomationProperties.GetName(c), "云存档开关", StringComparison.Ordinal));
-                    var keyBox = settingsPanel.GetVisualDescendants().OfType<TextBox>()
+                    var keyBox = settingsWindow.GetVisualDescendants().OfType<TextBox>()
                         .FirstOrDefault(t => string.Equals(AutomationProperties.GetName(t), "API 密钥", StringComparison.Ordinal))
                         ?? throw new InvalidOperationException("走查找不到 API 密钥输入框。");
                     var keyMasked = keyBox.PasswordChar != '\0';
-                    var urlBox = settingsPanel.GetVisualDescendants().OfType<TextBox>()
+                    var urlBox = settingsWindow.GetVisualDescendants().OfType<TextBox>()
                         .FirstOrDefault(t => string.Equals(AutomationProperties.GetName(t), "接口地址", StringComparison.Ordinal))
                         ?? throw new InvalidOperationException("走查找不到接口地址输入框。");
                     urlBox.Text = "https://grader.example.test/v2";
-                    var saveSettingsButton = settingsPanel.GetVisualDescendants().OfType<Button>()
+                    var saveSettingsButton = settingsWindow.GetVisualDescendants().OfType<Button>()
                         .FirstOrDefault(b => string.Equals(AutomationProperties.GetName(b), "保存批改设置", StringComparison.Ordinal))
                         ?? throw new InvalidOperationException("走查找不到「保存批改设置」按钮。");
                     saveSettingsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -3864,14 +3864,12 @@ public partial class App : Application
                     await Task.Delay(280);
                     vizWindow.CaptureTo(vizPrefix + ".narrow.png");
 
-                    // 4) 展开批改设置抽屉 + 进入按题批 + 打开班级进度表
+                    // 4) 进入按题批 + 打开班级进度表（批改设置已独立为弹窗，不再占左栏）
                     vizWindow.Width = 1440;
                     vizWindow.Height = 920;
-                    ws.IsGradingSettingsOpen = true;
-                    await Task.Delay(220);
+                    await Task.Delay(180);
                     vizWindow.CaptureTo(vizPrefix + ".settings.png");
 
-                    ws.IsGradingSettingsOpen = false;
                     ws.IsQuestionMajor = true;
                     await Task.Delay(250);
                     vizWindow.CaptureTo(vizPrefix + ".qmajor.png");

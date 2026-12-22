@@ -98,6 +98,22 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private bool _isDraggingAiMatchNote;
     private Point _aiMatchNoteDragStart;
     private Point _aiMatchNoteStartOffset;
+    private bool _isDraggingSummaryBadge;
+    private Point _summaryBadgeDragStart;
+    private Point _summaryBadgeStartOffset;
+    private GradingMarkRenderer.SummaryBadgeLayout? _lastSummaryBadgeLayout;
+    private bool _isDraggingStudentInfo;
+    private Point _studentInfoDragStart;
+    private Point _studentInfoStartOffset;
+    private GradingMarkRenderer.StudentInfoBadgeLayout? _lastStudentInfoLayout;
+    private (int Width, int Height) _lastSummaryRenderSize;
+
+    private static readonly IBrush SummaryHandleIdleBorder = new SolidColorBrush(Colors.Transparent);
+    private static readonly IBrush SummaryHandleHoverBorder = new SolidColorBrush(Color.Parse("#CCD97757"));
+    private static readonly IBrush SummaryHandleHoverFill = new SolidColorBrush(Color.Parse("#14D97757"));
+    private static readonly IBrush SummaryHandleDragFill = new SolidColorBrush(Color.Parse("#ECFFFBF7"));
+    private static readonly IBrush StudentHandleHoverBorder = new SolidColorBrush(Color.Parse("#CC5A7A4B"));
+    private static readonly IBrush StudentHandleHoverFill = new SolidColorBrush(Color.Parse("#145A7A4B"));
 
     // 批改实时可视化：当前页标记层位图与已订阅实时状态的工作区。
     private Bitmap? _gradingOverlayBitmap;
@@ -155,10 +171,6 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _gradingEngine = gradingEngine;
         _workBuddyIntegrator = workBuddyIntegrator;
         _gradingSettingsViewModel = new GradingSettingsViewModel(_gradingSettingsStore, ReloadGradingOptions);
-        GradingSettingsHost.DataContext = _gradingSettingsViewModel;
-        GradingSettingsHost.CloseRequested += OnGradingSettingsClose;
-        GradingSettingsHost.ProbeRequested += OnProbeGradingParallelism;
-        GradingSettingsHost.MarkSettingsRequested += OnOpenMarkSettings;
         ReloadGradingOptions();
         Opened += (_, _) => WindowFit.Clamp(this);
         KeyDown += OnWindowKeyDown;
@@ -338,10 +350,18 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         if (e.PropertyName is nameof(BatchWorkspaceViewModel.PreviewGradingMarks)
             or nameof(BatchWorkspaceViewModel.PreviewPixelWidth)
-            or nameof(BatchWorkspaceViewModel.PreviewPixelHeight))
+            or nameof(BatchWorkspaceViewModel.PreviewPixelHeight)
+            or nameof(BatchWorkspaceViewModel.EffectiveMarkStyle)
+            or nameof(BatchWorkspaceViewModel.ShowPreviewSummaryBadge))
         {
             UpdateGradingPreviewOverlay();
             return;
+        }
+
+        if (e.PropertyName is nameof(BatchWorkspaceViewModel.PreviewDisplayWidth)
+            or nameof(BatchWorkspaceViewModel.PreviewDisplayHeight))
+        {
+            LayoutSummaryBadgeHandle();
         }
 
         if (e.PropertyName == nameof(BatchWorkspaceViewModel.SelectedGradingQuestionId))
@@ -357,13 +377,6 @@ public partial class HomeworkWindow : Window, IScanImportSink
             or nameof(BatchWorkspaceViewModel.HasSelectedPageAiMatchNote))
         {
             ApplyReviewPanelExpansionLayout();
-            return;
-        }
-
-        if (e.PropertyName == nameof(BatchWorkspaceViewModel.IsGradingSettingsOpen) &&
-            Workspace?.IsGradingSettingsOpen == true)
-        {
-            Dispatcher.UIThread.Post(() => GradingSettingsHost?.BringIntoView(), DispatcherPriority.Loaded);
             return;
         }
 
@@ -552,23 +565,84 @@ public partial class HomeworkWindow : Window, IScanImportSink
             DispatcherPriority.Loaded);
     }
 
-    /// <summary>按当前页的标记重画透明层；没有标记就清空源，绝不画页面内容。</summary>
-    private void UpdateGradingPreviewOverlay()
+    /// <summary>按当前页的标记重画透明层；没有标记就清空源，绝不画页面内容。背面页自动隐藏学生基础信息与汇总角标。</summary>
+    private void UpdateGradingPreviewOverlay(bool? showSummaryOverride = null)
     {
         var ws = Workspace;
         Bitmap? image = null;
+        _lastSummaryBadgeLayout = null;
+        _lastStudentInfoLayout = null;
+        _lastSummaryRenderSize = (0, 0);
+
         if (ws is not null && ws.HasPreviewGradingMarks &&
             ws.PreviewPixelWidth > 0 && ws.PreviewPixelHeight > 0)
         {
+            var effectiveStyle = ws.EffectiveMarkStyle;
+            var allowSummary = ws.ShowPreviewSummaryBadge && effectiveStyle is not null;
+            var drawSummary = showSummaryOverride ?? allowSummary;
+            var studentInfo = ws.PreviewStudentStampInfo;
+
             using var marks = GradingMarkPreviewRenderer.Render(
-                ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks, ws.EffectiveMarkStyle);
+                ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks, effectiveStyle,
+                showSummaryBadge: drawSummary, studentInfo: studentInfo);
             image = GradingPreviewBitmap.ToBitmap(marks);
+
+            if (allowSummary && effectiveStyle is not null)
+            {
+                _lastSummaryRenderSize = GradingMarkPreviewRenderer.GetRenderSize(
+                    ws.PreviewPixelWidth, ws.PreviewPixelHeight);
+                _lastSummaryBadgeLayout = GradingMarkPreviewRenderer.MeasureSummaryBadgeForRender(
+                    ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks, effectiveStyle,
+                    showSummaryBadge: true);
+                _lastStudentInfoLayout = GradingMarkPreviewRenderer.MeasureStudentInfoBadgeForRender(
+                    ws.PreviewPixelWidth, ws.PreviewPixelHeight, studentInfo, effectiveStyle,
+                    showSummaryBadge: true);
+            }
         }
 
         var old = _gradingOverlayBitmap;
         _gradingOverlayBitmap = image;
         GradingPreviewOverlay.Source = image;
         if (!ReferenceEquals(old, image)) old?.Dispose();
+
+        LayoutSummaryBadgeHandle();
+        LayoutStudentInfoHandle();
+    }
+
+    private TranslateTransform? SummaryBadgeTransform => SummaryBadgeDragHandle?.RenderTransform as TranslateTransform;
+    private TranslateTransform? StudentInfoTransform => StudentInfoDragHandle?.RenderTransform as TranslateTransform;
+
+    private void LayoutSummaryBadgeHandle()
+    {
+        LayoutStudentInfoHandle();
+        if (SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr || _isDraggingSummaryBadge)
+            return;
+
+        var ws = Workspace;
+        if (ws is null || !ws.ShowPreviewSummaryBadge || _lastSummaryBadgeLayout is not { } layout ||
+            _lastSummaryRenderSize.Width <= 0 || _lastSummaryRenderSize.Height <= 0 ||
+            ws.PreviewDisplayWidth <= 1 || ws.PreviewDisplayHeight <= 1 ||
+            ws.IsSelectingFillInRegion || ws.IsSelectingMatchRegion || ws.IsManualGrading)
+        {
+            SummaryBadgeDragHandle.IsVisible = false;
+            return;
+        }
+
+        var sx = ws.PreviewDisplayWidth / _lastSummaryRenderSize.Width;
+        var sy = ws.PreviewDisplayHeight / _lastSummaryRenderSize.Height;
+        var left = layout.Bounds.Left * sx;
+        var top = layout.Bounds.Top * sy;
+        var w = Math.Max(32d, layout.Bounds.Width * sx);
+        var h = Math.Max(24d, layout.Bounds.Height * sy);
+
+        SummaryBadgeDragHandle.Width = w;
+        SummaryBadgeDragHandle.Height = h;
+        tr.X = Math.Clamp(left, 0d, Math.Max(0d, ws.PreviewDisplayWidth - w));
+        tr.Y = Math.Clamp(top, 0d, Math.Max(0d, ws.PreviewDisplayHeight - h));
+        SummaryBadgeDragHandle.BorderBrush = SummaryHandleIdleBorder;
+        SummaryBadgeDragHandle.Background = Brushes.Transparent;
+        if (SummaryBadgeDragPreview is not null) SummaryBadgeDragPreview.IsVisible = false;
+        SummaryBadgeDragHandle.IsVisible = true;
     }
 
     // ----------------------------- 导航 -----------------------------
@@ -676,14 +750,102 @@ public partial class HomeworkWindow : Window, IScanImportSink
             PaperEntrance.RunStaggeredCascade(VisiblePagesItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
     }
 
+    private double? _customToolsMaxHeight;
+    private bool _isDraggingLeftSplitter;
+    private double _leftSplitterStartScreenY;
+    private double _leftSplitterStartHeight;
+
     private void OnLeftColumnSizeChanged(object? sender, SizeChangedEventArgs e)
     {
-        if (RecognitionToolsScroll is null || e.NewSize.Height <= 0) return;
-        // 为底部「待处理 / 全部」列表至少留出约 180px 可滚高度，避免矮屏或展开设置时把列表挤没。
-        var reservedForLowerSections = 52d + 150d + 180d;
-        var maxToolsHeight = Math.Clamp(e.NewSize.Height - reservedForLowerSections, 132d, 440d);
-        RecognitionToolsScroll.MaxHeight = maxToolsHeight;
+        ApplyLeftToolsMaxHeight(e.NewSize.Height);
     }
+
+    private void ApplyLeftToolsMaxHeight(double columnHeight)
+    {
+        if (RecognitionToolsScroll is null || columnHeight <= 0) return;
+        // 为底部「待处理 / 全部」列表至少留出约 160–180px 可滚高度，避免矮屏把列表挤没。
+        var maxAllowed = Math.Max(132d, columnHeight - (52d + 150d + 160d));
+        if (_customToolsMaxHeight is { } custom)
+        {
+            RecognitionToolsScroll.MaxHeight = Math.Clamp(custom, 110d, maxAllowed);
+            return;
+        }
+        var reservedForLowerSections = 52d + 150d + 180d;
+        RecognitionToolsScroll.MaxHeight = Math.Clamp(columnHeight - reservedForLowerSections, 132d, 440d);
+    }
+
+    private void OnLeftSectionSplitterPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (LeftSectionSplitterGrip is null) return;
+        LeftSectionSplitterGrip.Background = ResolveBrush("AccentBrush", Color.Parse("#D97757"));
+        LeftSectionSplitterGrip.Opacity = 0.95;
+    }
+
+    private void OnLeftSectionSplitterPointerExited(object? sender, PointerEventArgs e)
+    {
+        if (_isDraggingLeftSplitter || LeftSectionSplitterGrip is null) return;
+        LeftSectionSplitterGrip.Background = ResolveBrush("LineStrongBrush", Color.Parse("#CFC8B6"));
+        LeftSectionSplitterGrip.Opacity = 0.6;
+    }
+
+    private void OnLeftSectionSplitterPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (LeftSectionSplitter is null || RecognitionToolsScroll is null) return;
+        if (!e.GetCurrentPoint(LeftSectionSplitter).Properties.IsLeftButtonPressed) return;
+        _isDraggingLeftSplitter = true;
+        _leftSplitterStartScreenY = e.GetPosition(LeftColumnGrid).Y;
+        _leftSplitterStartHeight = RecognitionToolsScroll.Bounds.Height > 0
+            ? RecognitionToolsScroll.Bounds.Height
+            : RecognitionToolsScroll.MaxHeight;
+        e.Pointer.Capture(LeftSectionSplitter);
+        e.Handled = true;
+    }
+
+    private void OnLeftSectionSplitterPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isDraggingLeftSplitter || LeftColumnGrid is null || RecognitionToolsScroll is null) return;
+        var deltaY = e.GetPosition(LeftColumnGrid).Y - _leftSplitterStartScreenY;
+        var maxAllowed = Math.Max(132d, LeftColumnGrid.Bounds.Height - (52d + 150d + 160d));
+        var next = Math.Clamp(_leftSplitterStartHeight + deltaY, 110d, maxAllowed);
+        _customToolsMaxHeight = next;
+        RecognitionToolsScroll.MaxHeight = next;
+        e.Handled = true;
+    }
+
+    private void OnLeftSectionSplitterPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        EndLeftSectionSplitterDrag(e.Pointer);
+        e.Handled = true;
+    }
+
+    private void OnLeftSectionSplitterPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        EndLeftSectionSplitterDrag(pointer: null);
+    }
+
+    private void EndLeftSectionSplitterDrag(IPointer? pointer)
+    {
+        _isDraggingLeftSplitter = false;
+        pointer?.Capture(null);
+        if (LeftSectionSplitterGrip is not null && LeftSectionSplitter?.IsPointerOver != true)
+        {
+            LeftSectionSplitterGrip.Background = ResolveBrush("LineStrongBrush", Color.Parse("#CFC8B6"));
+            LeftSectionSplitterGrip.Opacity = 0.6;
+        }
+    }
+
+    private void OnLeftSectionSplitterDoubleTapped(object? sender, TappedEventArgs e)
+    {
+        _customToolsMaxHeight = null;
+        if (LeftColumnGrid is not null)
+            ApplyLeftToolsMaxHeight(LeftColumnGrid.Bounds.Height);
+        e.Handled = true;
+    }
+
+    private IBrush ResolveBrush(string key, Color fallback) =>
+        Application.Current?.TryGetResource(key, ActualThemeVariant, out var value) == true && value is IBrush brush
+            ? brush
+            : new SolidColorBrush(fallback);
 
     private void OnShowUnmatched(object? sender, RoutedEventArgs e)
     {
@@ -894,6 +1056,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnPreviewPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (_isDraggingSummaryBadge || _isDraggingStudentInfo || IsPointerOverSummaryBadgeHandle(e) || IsPointerOverStudentInfoHandle(e))
+            return;
+
         // 人工批改模式优先：点中题目区域就选中并弹判定，没点中再走平移。
         // 任一框选激活（填涂或匹配区域）都让路给选区控件，否则隧道处理会抢走指针。
         if (Workspace is { IsManualGrading: true } manual &&
@@ -960,6 +1125,346 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _canvasPanClickEligible = false;
         _pendingCanvasClickQuestionId = null;
         EndPreviewPan();
+    }
+
+    private bool IsPointerOverSummaryBadgeHandle(PointerPressedEventArgs e)
+    {
+        if (SummaryBadgeDragHandle is not { IsVisible: true }) return false;
+        if (e.Source is Visual v && (ReferenceEquals(v, SummaryBadgeDragHandle) || v.FindAncestorOfType<Border>() == SummaryBadgeDragHandle))
+            return true;
+        var pos = e.GetPosition(PreviewSurface);
+        if (SummaryBadgeTransform is not { } tr) return false;
+        var rect = new Rect(tr.X, tr.Y, SummaryBadgeDragHandle.Width, SummaryBadgeDragHandle.Height);
+        return rect.Contains(pos);
+    }
+
+    private void OnSummaryBadgePointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (SummaryBadgeDragHandle is null || _isDraggingSummaryBadge) return;
+        SummaryBadgeDragHandle.BorderBrush = SummaryHandleHoverBorder;
+        SummaryBadgeDragHandle.Background = SummaryHandleHoverFill;
+    }
+
+    private void OnSummaryBadgePointerExited(object? sender, PointerEventArgs e)
+    {
+        if (SummaryBadgeDragHandle is null || _isDraggingSummaryBadge) return;
+        SummaryBadgeDragHandle.BorderBrush = SummaryHandleIdleBorder;
+        SummaryBadgeDragHandle.Background = Brushes.Transparent;
+    }
+
+    private void OnSummaryBadgePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Workspace is not { } ws || SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr ||
+            _lastSummaryBadgeLayout is not { } layout)
+            return;
+        if (!e.GetCurrentPoint(PreviewSurface).Properties.IsLeftButtonPressed)
+            return;
+
+        if (e.ClickCount >= 2)
+        {
+            SaveSummaryBadgeAnchor(null, null);
+            ws.SetStatus("已将分数 / 得分率 / 等级制位置复位到右上角（所有试卷正面统一生效，背面隐藏）。");
+            e.Handled = true;
+            return;
+        }
+
+        _isDraggingSummaryBadge = true;
+        _summaryBadgeDragStart = e.GetPosition(PreviewSurface);
+        _summaryBadgeStartOffset = new Point(tr.X, tr.Y);
+
+        // 拖动期间暂时隐藏底图上的 Skia 印章，由浮层实时跟随光标呈现。
+        UpdateGradingPreviewOverlay(showSummaryOverride: false);
+        PopulateSummaryBadgeDragPreview(layout, ws.PreviewDisplayWidth);
+        SummaryBadgeDragHandle.BorderBrush = SummaryHandleHoverBorder;
+        SummaryBadgeDragHandle.Background = SummaryHandleDragFill;
+        SummaryBadgeDragHandle.IsVisible = true;
+        if (SummaryBadgeDragPreview is not null) SummaryBadgeDragPreview.IsVisible = true;
+
+        e.Pointer.Capture(SummaryBadgeDragHandle);
+        e.Handled = true;
+    }
+
+    private void PopulateSummaryBadgeDragPreview(GradingMarkRenderer.SummaryBadgeLayout layout, double surfaceWidth)
+    {
+        if (SummaryBadgePreviewText is null || SummaryBadgePreviewDate is null ||
+            SummaryBadgePreviewLine1 is null || SummaryBadgePreviewLine2 is null ||
+            _lastSummaryRenderSize.Width <= 0)
+            return;
+
+        var scale = surfaceWidth / _lastSummaryRenderSize.Width;
+        var color = Color.FromArgb(layout.BadgeColor.Alpha, layout.BadgeColor.Red, layout.BadgeColor.Green, layout.BadgeColor.Blue);
+        var brush = new SolidColorBrush(color);
+
+        var hasSummary = !string.IsNullOrEmpty(layout.SummaryText);
+        SummaryBadgePreviewText.IsVisible = hasSummary;
+        SummaryBadgePreviewLine1.IsVisible = hasSummary;
+        SummaryBadgePreviewLine2.IsVisible = hasSummary;
+        if (hasSummary)
+        {
+            SummaryBadgePreviewText.Text = layout.SummaryText;
+            SummaryBadgePreviewText.FontSize = Math.Max(13d, layout.SummaryFontSize * scale);
+            SummaryBadgePreviewText.Foreground = brush;
+            SummaryBadgePreviewLine1.Background = brush;
+            SummaryBadgePreviewLine2.Background = brush;
+        }
+
+        var hasDate = !string.IsNullOrEmpty(layout.DateText);
+        SummaryBadgePreviewDate.IsVisible = hasDate;
+        if (hasDate)
+        {
+            SummaryBadgePreviewDate.Text = layout.DateText;
+            SummaryBadgePreviewDate.FontSize = Math.Max(9d, layout.DateFontSize * scale);
+            SummaryBadgePreviewDate.Foreground = new SolidColorBrush(color, 0.86);
+        }
+    }
+
+    private void OnSummaryBadgePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isDraggingSummaryBadge || Workspace is not { } ws || SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr)
+            return;
+
+        var cur = e.GetPosition(PreviewSurface);
+        var maxX = Math.Max(0d, ws.PreviewDisplayWidth - SummaryBadgeDragHandle.Width);
+        var maxY = Math.Max(0d, ws.PreviewDisplayHeight - SummaryBadgeDragHandle.Height);
+        tr.X = Math.Clamp(_summaryBadgeStartOffset.X + (cur.X - _summaryBadgeDragStart.X), 0d, maxX);
+        tr.Y = Math.Clamp(_summaryBadgeStartOffset.Y + (cur.Y - _summaryBadgeDragStart.Y), 0d, maxY);
+        e.Handled = true;
+    }
+
+    private void OnSummaryBadgePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isDraggingSummaryBadge || Workspace is not { } ws || SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr)
+            return;
+
+        _isDraggingSummaryBadge = false;
+        e.Pointer.Capture(null);
+
+        double? anchorX = null;
+        double? anchorY = null;
+        if (ws.PreviewDisplayWidth > 1 && ws.PreviewDisplayHeight > 1)
+        {
+            anchorX = (tr.X + SummaryBadgeDragHandle.Width / 2d) / ws.PreviewDisplayWidth;
+            anchorY = (tr.Y + SummaryBadgeDragHandle.Height / 2d) / ws.PreviewDisplayHeight;
+        }
+
+        if (anchorX.HasValue && anchorY.HasValue)
+        {
+            SaveSummaryBadgeAnchor(anchorX, anchorY);
+            ws.SetStatus("已更新分数 / 得分率 / 等级制位置，所有试卷正面统一生效（背面自动隐藏）。");
+        }
+        else
+        {
+            UpdateGradingPreviewOverlay();
+        }
+        e.Handled = true;
+    }
+
+    private void OnSummaryBadgePointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!_isDraggingSummaryBadge) return;
+        _isDraggingSummaryBadge = false;
+        UpdateGradingPreviewOverlay();
+    }
+
+    /// <summary>
+    /// 统一保存分数制 / 得分率 / 等级制角标位置：同时写入本机默认留痕样式与当前作业模板，
+    /// 确保所有学生试卷正面均落在同一归一化位置（背面永远不画汇总角标）。
+    /// </summary>
+    private void SaveSummaryBadgeAnchor(double? anchorX, double? anchorY)
+    {
+        var currentSettings = _gradingSettingsStore.Load();
+        var nextDefaultStyle = (currentSettings.DefaultMarkStyle ?? GradingMarkStyle.Default)
+            .WithSummaryAnchor(anchorX, anchorY);
+        _gradingSettingsStore.TrySave(currentSettings with { DefaultMarkStyle = nextDefaultStyle });
+
+        GradingTemplate? updatedTemplate = null;
+        var activeTemplate = Workspace?.SelectedGradingTemplate;
+        if (activeTemplate is not null)
+        {
+            var nextTemplateStyle = (activeTemplate.MarkStyle ?? nextDefaultStyle)
+                .WithSummaryAnchor(anchorX, anchorY);
+            updatedTemplate = activeTemplate with { MarkStyle = nextTemplateStyle };
+            _gradingTemplateStore.Save(updatedTemplate);
+        }
+
+        var styleForWorkspace = updatedTemplate?.MarkStyle ?? nextDefaultStyle;
+        if (Workspace is { } ws)
+            ws.ApplyMarkStyleInPlace(styleForWorkspace, updatedTemplate);
+        else
+            UpdateGradingPreviewOverlay();
+    }
+
+    // ----------------------------- 学生基础信息角标拖动（仅正面，所有试卷统一位置） -----------------------------
+
+    private void LayoutStudentInfoHandle()
+    {
+        if (StudentInfoDragHandle is null || StudentInfoTransform is not { } tr || _isDraggingStudentInfo)
+            return;
+
+        var ws = Workspace;
+        if (ws is null || !ws.ShowPreviewSummaryBadge || _lastStudentInfoLayout is not { } layout ||
+            _lastSummaryRenderSize.Width <= 0 || _lastSummaryRenderSize.Height <= 0 ||
+            ws.PreviewDisplayWidth <= 1 || ws.PreviewDisplayHeight <= 1 ||
+            ws.IsSelectingFillInRegion || ws.IsSelectingMatchRegion || ws.IsManualGrading)
+        {
+            StudentInfoDragHandle.IsVisible = false;
+            return;
+        }
+
+        var sx = ws.PreviewDisplayWidth / _lastSummaryRenderSize.Width;
+        var sy = ws.PreviewDisplayHeight / _lastSummaryRenderSize.Height;
+        var left = layout.Bounds.Left * sx;
+        var top = layout.Bounds.Top * sy;
+        var w = Math.Max(40d, layout.Bounds.Width * sx);
+        var h = Math.Max(22d, layout.Bounds.Height * sy);
+
+        StudentInfoDragHandle.Width = w;
+        StudentInfoDragHandle.Height = h;
+        tr.X = Math.Clamp(left, 0d, Math.Max(0d, ws.PreviewDisplayWidth - w));
+        tr.Y = Math.Clamp(top, 0d, Math.Max(0d, ws.PreviewDisplayHeight - h));
+        StudentInfoDragHandle.BorderBrush = SummaryHandleIdleBorder;
+        StudentInfoDragHandle.Background = Brushes.Transparent;
+        if (StudentInfoDragPreview is not null) StudentInfoDragPreview.IsVisible = false;
+        StudentInfoDragHandle.IsVisible = true;
+    }
+
+    private bool IsPointerOverStudentInfoHandle(PointerPressedEventArgs e)
+    {
+        if (StudentInfoDragHandle is not { IsVisible: true }) return false;
+        if (e.Source is Visual v && (ReferenceEquals(v, StudentInfoDragHandle) || v.FindAncestorOfType<Border>() == StudentInfoDragHandle))
+            return true;
+        if (StudentInfoTransform is not { } tr) return false;
+        var pos = e.GetPosition(PreviewSurface);
+        return new Rect(tr.X, tr.Y, StudentInfoDragHandle.Width, StudentInfoDragHandle.Height).Contains(pos);
+    }
+
+    private void OnStudentInfoPointerEntered(object? sender, PointerEventArgs e)
+    {
+        if (StudentInfoDragHandle is null || _isDraggingStudentInfo) return;
+        StudentInfoDragHandle.BorderBrush = StudentHandleHoverBorder;
+        StudentInfoDragHandle.Background = StudentHandleHoverFill;
+    }
+
+    private void OnStudentInfoPointerExited(object? sender, PointerEventArgs e)
+    {
+        if (StudentInfoDragHandle is null || _isDraggingStudentInfo) return;
+        StudentInfoDragHandle.BorderBrush = SummaryHandleIdleBorder;
+        StudentInfoDragHandle.Background = Brushes.Transparent;
+    }
+
+    private void OnStudentInfoPointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (Workspace is not { } ws || StudentInfoDragHandle is null || StudentInfoTransform is not { } tr ||
+            _lastStudentInfoLayout is not { } layout)
+            return;
+        if (!e.GetCurrentPoint(PreviewSurface).Properties.IsLeftButtonPressed)
+            return;
+
+        if (e.ClickCount >= 2)
+        {
+            SaveStudentInfoAnchor(null, null);
+            ws.SetStatus("已将【学生基础信息】位置复位到左上角（所有试卷正面统一生效，背面隐藏）。");
+            e.Handled = true;
+            return;
+        }
+
+        _isDraggingStudentInfo = true;
+        _studentInfoDragStart = e.GetPosition(PreviewSurface);
+        _studentInfoStartOffset = new Point(tr.X, tr.Y);
+
+        UpdateGradingPreviewOverlay(showSummaryOverride: false);
+        PopulateStudentInfoDragPreview(layout, ws.PreviewDisplayWidth);
+        StudentInfoDragHandle.BorderBrush = StudentHandleHoverBorder;
+        StudentInfoDragHandle.Background = SummaryHandleDragFill;
+        StudentInfoDragHandle.IsVisible = true;
+        if (StudentInfoDragPreview is not null) StudentInfoDragPreview.IsVisible = true;
+
+        e.Pointer.Capture(StudentInfoDragHandle);
+        e.Handled = true;
+    }
+
+    private void PopulateStudentInfoDragPreview(GradingMarkRenderer.StudentInfoBadgeLayout layout, double surfaceWidth)
+    {
+        if (StudentInfoPreviewPrimary is null || StudentInfoPreviewDate is null || _lastSummaryRenderSize.Width <= 0)
+            return;
+        var scale = surfaceWidth / _lastSummaryRenderSize.Width;
+        var borderColor = Color.FromArgb(layout.BorderColor.Alpha, layout.BorderColor.Red, layout.BorderColor.Green, layout.BorderColor.Blue);
+        var textColor = Color.FromArgb(layout.TextColor.Alpha, layout.TextColor.Red, layout.TextColor.Green, layout.TextColor.Blue);
+
+        StudentInfoPreviewPrimary.IsVisible = !string.IsNullOrEmpty(layout.PrimaryLine);
+        StudentInfoPreviewPrimary.Text = layout.PrimaryLine;
+        StudentInfoPreviewPrimary.FontSize = Math.Max(9.5d, layout.FontSize * scale);
+        StudentInfoPreviewPrimary.Foreground = new SolidColorBrush(textColor);
+
+        StudentInfoPreviewDate.IsVisible = !string.IsNullOrEmpty(layout.DateLine);
+        StudentInfoPreviewDate.Text = layout.DateLine;
+        StudentInfoPreviewDate.FontSize = Math.Max(8.5d, layout.DateFontSize * scale);
+        StudentInfoPreviewDate.Foreground = new SolidColorBrush(borderColor);
+    }
+
+    private void OnStudentInfoPointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isDraggingStudentInfo || Workspace is not { } ws || StudentInfoDragHandle is null || StudentInfoTransform is not { } tr)
+            return;
+        var cur = e.GetPosition(PreviewSurface);
+        var maxX = Math.Max(0d, ws.PreviewDisplayWidth - StudentInfoDragHandle.Width);
+        var maxY = Math.Max(0d, ws.PreviewDisplayHeight - StudentInfoDragHandle.Height);
+        tr.X = Math.Clamp(_studentInfoStartOffset.X + (cur.X - _studentInfoDragStart.X), 0d, maxX);
+        tr.Y = Math.Clamp(_studentInfoStartOffset.Y + (cur.Y - _studentInfoDragStart.Y), 0d, maxY);
+        e.Handled = true;
+    }
+
+    private void OnStudentInfoPointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isDraggingStudentInfo || Workspace is not { } ws || StudentInfoDragHandle is null || StudentInfoTransform is not { } tr)
+            return;
+
+        _isDraggingStudentInfo = false;
+        e.Pointer.Capture(null);
+
+        if (ws.PreviewDisplayWidth > 1 && ws.PreviewDisplayHeight > 1)
+        {
+            var anchorX = (tr.X + StudentInfoDragHandle.Width / 2d) / ws.PreviewDisplayWidth;
+            var anchorY = (tr.Y + StudentInfoDragHandle.Height / 2d) / ws.PreviewDisplayHeight;
+            SaveStudentInfoAnchor(anchorX, anchorY);
+            ws.SetStatus("已更新【学生基础信息】位置，所有试卷正面统一生效（背面自动隐藏）。");
+        }
+        else
+        {
+            UpdateGradingPreviewOverlay();
+        }
+        e.Handled = true;
+    }
+
+    private void OnStudentInfoPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!_isDraggingStudentInfo) return;
+        _isDraggingStudentInfo = false;
+        UpdateGradingPreviewOverlay();
+    }
+
+    private void SaveStudentInfoAnchor(double? anchorX, double? anchorY)
+    {
+        var currentSettings = _gradingSettingsStore.Load();
+        var nextDefaultStyle = (currentSettings.DefaultMarkStyle ?? GradingMarkStyle.Default)
+            .WithStudentInfoAnchor(anchorX, anchorY);
+        _gradingSettingsStore.TrySave(currentSettings with { DefaultMarkStyle = nextDefaultStyle });
+
+        GradingTemplate? updatedTemplate = null;
+        var activeTemplate = Workspace?.SelectedGradingTemplate;
+        if (activeTemplate is not null)
+        {
+            var nextTemplateStyle = (activeTemplate.MarkStyle ?? nextDefaultStyle)
+                .WithStudentInfoAnchor(anchorX, anchorY);
+            updatedTemplate = activeTemplate with { MarkStyle = nextTemplateStyle };
+            _gradingTemplateStore.Save(updatedTemplate);
+        }
+
+        var styleForWorkspace = updatedTemplate?.MarkStyle ?? nextDefaultStyle;
+        if (Workspace is { } ws)
+            ws.ApplyMarkStyleInPlace(styleForWorkspace, updatedTemplate);
+        else
+            UpdateGradingPreviewOverlay();
     }
 
     // ----------------------------- AI 建议浮层拖动（仅限预览区） -----------------------------
@@ -1684,7 +2189,13 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (ViewModel.IsBusy) return;
 
-        var editor = new GradingTemplateViewModel(_gradingTemplateStore, BuildSamplePage());
+        var expectedPages = Workspace?.Batch.ExpectedPagesPerStudent ?? 1;
+        var samplePages = BuildSamplePages(expectedPages);
+        var editor = new GradingTemplateViewModel(
+            _gradingTemplateStore,
+            samplePage: samplePages.FirstOrDefault(),
+            samplePages: samplePages,
+            expectedPagesPerStudent: expectedPages);
         var flow = new GradingAnswerSheetImportFlow(
             _gradingSettingsStore, _isWalkthrough, PickAnswerSheetAsync, _gradingEngine,
             _gradingEngine as IQuestionRegionDetector);
@@ -1696,6 +2207,56 @@ public partial class HomeworkWindow : Window, IScanImportSink
             _gradingEngine as IQuestionRegionDetector);
         editor.ImportReferencePaperAsync = () => refFlow.RunAsync(editor);
 
+        editor.ImportBlankCardAsync = async () =>
+        {
+            var paths = await PickBlankCardFilesAsync();
+            if (paths.Count == 0)
+            {
+                editor.StatusText = "已取消选择空白答题卡。";
+                return;
+            }
+
+            GradingReferencePaperImporter.ValidateReferenceFiles(paths);
+            var decodedCards = new List<BlankCardPageData>();
+            foreach (var path in paths)
+            {
+                var isPdf = string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase);
+                var pageCount = 1;
+                if (isPdf)
+                {
+                    using var doc = PdfSharp.Pdf.IO.PdfReader.Open(path, PdfSharp.Pdf.IO.PdfDocumentOpenMode.Import);
+                    if (doc.SecuritySettings.IsEncrypted)
+                        throw new HomeworkException("这份空白答题卡 PDF 已加密，请先解除密码保护后再导入。");
+                    pageCount = doc.PageCount;
+                }
+
+                for (var p = 1; p <= pageCount && decodedCards.Count < GradingReferencePaperImporter.MaxPagesPerImport; p++)
+                {
+                    var hwPage = GradingAnswerSheetImporter.ToHomeworkPage(path, p);
+                    using var decoded = await Task.Run(
+                        () => PageImageDecoder.DecodePage(hwPage, GradingReferencePaperImporter.PageMaxEdge, GradingOptions.PdfDpi));
+                    using var encoded = decoded.Bitmap.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 88);
+                    if (encoded is null || encoded.Size <= 0) continue;
+                    decodedCards.Add(new BlankCardPageData(
+                        decodedCards.Count + 1,
+                        encoded.ToArray(),
+                        decoded.Width,
+                        decoded.Height));
+                }
+            }
+
+            if (decodedCards.Count == 0)
+            {
+                editor.StatusText = "未能从所选空白答题卡读取到有效页面。";
+                return;
+            }
+
+            var displayName = paths.Count == 1
+                ? Path.GetFileName(paths[0])
+                : $"{Path.GetFileName(paths[0])} 等 {paths.Count} 个文件";
+            editor.ApplyBlankCardPages(decodedCards, displayName);
+        };
+
         editor.AutoDetectRegionsAsync = async () =>
         {
             var detector = (_gradingEngine as IQuestionRegionDetector)
@@ -1705,29 +2266,42 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 editor.StatusText = "尚未在「批改设置」启用 AI 接口（或配置不完整），暂不能 AI 自动框选；可点「开始框选」手动框选。";
                 return;
             }
-            if (editor.SamplePage is not { } sample || string.IsNullOrWhiteSpace(sample.ImagePath) || !File.Exists(sample.ImagePath))
+            if (editor.SamplePages.Count == 0)
             {
-                editor.StatusText = "请先在工作区选中一页样例（试卷或答题卡），再点「AI 自动框选」。";
+                editor.StatusText = "请先导入空白答题卡或在工作区选中一页样例，再点「AI 自动框选」。";
                 return;
             }
 
-            var hints = editor.UnboxedReferenceQuestions
+            var rawHints = editor.UnboxedReferenceQuestions
                 .Select(q => new GradingQuestionHint(q.Id, q.Label, q.Score, q.Answer))
                 .Concat(editor.Questions.Select(q => new GradingQuestionHint(q.Id, q.Label, q.Score > 0 ? q.Score : null, string.IsNullOrWhiteSpace(q.Answer) ? null : q.Answer)))
                 .GroupBy(h => h.Id, StringComparer.Ordinal)
                 .Select(g => g.First())
                 .ToArray();
-            var page = GradingAnswerSheetImporter.ToHomeworkPage(sample.ImagePath);
-            using var decoded = await Task.Run(
-                () => PageImageDecoder.DecodePage(page, GradingReferencePaperImporter.PageMaxEdge, GradingOptions.PdfDpi));
-            var detected = await detector.DetectRegionsAsync(decoded.Bitmap, hints, editor.WorkMode, CancellationToken.None);
-            if (detected.Count == 0)
+            var hints = GradingQuestionHintHelper.NormalizeForGranularity(rawHints, editor.RegionGranularity);
+
+            var totalApplied = 0;
+            var isMulti = editor.TotalSamplePageCount > 1;
+            for (var i = 0; i < editor.SamplePages.Count; i++)
+            {
+                var pageNo = i + 1;
+                editor.StatusText = editor.SamplePages.Count > 1
+                    ? $"AI 正在分析并框选第 {pageNo}/{editor.SamplePages.Count} 页…"
+                    : "AI 正在分析样例页并自动框选题目区域…";
+                using var bitmap = await Task.Run(
+                    () => SamplePageBitmapLoader.Decode(editor.SamplePages[i], GradingReferencePaperImporter.PageMaxEdge, CancellationToken.None));
+                if (bitmap is null) continue;
+                var detected = await detector.DetectRegionsAsync(bitmap, hints, editor.WorkMode, editor.RegionGranularity, CancellationToken.None);
+                if (detected.Count > 0)
+                    totalApplied += editor.ApplyAutoDetectedRegions(detected, isMulti ? pageNo : null);
+            }
+
+            if (totalApplied == 0)
             {
                 editor.StatusText = "AI 未在当前样例页识别到可用题框；请确认样例页清晰，或点「开始框选」手动框选。";
                 return;
             }
-            var appliedCount = editor.ApplyAutoDetectedRegions(detected);
-            editor.StatusText = $"AI 已自动框选 {appliedCount} 道题目区域；可在左侧拖动微调后再保存。";
+            editor.StatusText = $"AI 已自动框选 {totalApplied} 道题目区域；可在左侧切换页码拖动微调后再保存。";
         };
 
         editor.GenerateDictationAsync = async () =>
@@ -1776,11 +2350,27 @@ public partial class HomeworkWindow : Window, IScanImportSink
         ReloadGradingOptions();
     }
 
-    private GradingSamplePage? BuildSamplePage()
+    private IReadOnlyList<GradingSamplePage> BuildSamplePages(int expectedPagesPerStudent)
     {
-        if (Workspace is not { } ws) return null;
-        return GradingSamplePage.From(
-            ws.SelectedPage, ws.VisiblePages, ws.PreviewImagePath, ws.PreviewPixelWidth, ws.PreviewPixelHeight);
+        if (Workspace is not { } ws) return [];
+        return GradingSamplePage.FromBatch(
+            ws.SelectedPage, ws.VisiblePages, ws.PreviewImagePath, ws.PreviewPixelWidth, ws.PreviewPixelHeight, expectedPagesPerStudent);
+    }
+
+    private async Task<IReadOnlyList<string>> PickBlankCardFilesAsync()
+    {
+        var pickerHost = _activeTemplateDialog ?? (Window)this;
+        var files = await pickerHost.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "选择空白答题卡图片或 PDF",
+            AllowMultiple = true,
+            FileTypeFilter = [AnswerSheetFilter],
+        });
+        return files
+            .Select(f => f.TryGetLocalPath())
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .Cast<string>()
+            .ToArray();
     }
 
     private async Task<string?> PickAnswerSheetAsync()
@@ -1815,24 +2405,45 @@ public partial class HomeworkWindow : Window, IScanImportSink
             .ToArray();
     }
 
+    private GradingSettingsWindow? _gradingSettingsWindow;
+
     private void OnToggleGradingSettings(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.IsBusy) return;
-        if (Workspace is not { } ws) return;
+        if (Workspace is null) return;
 
-        if (ws.IsGradingSettingsOpen)
+        if (_gradingSettingsWindow is { } existing)
         {
-            ws.IsGradingSettingsOpen = false;
+            existing.Close();
+            return;
+        }
+
+        OpenGradingSettingsWindow();
+    }
+
+    private void OpenGradingSettingsWindow()
+    {
+        if (Workspace is not { } ws) return;
+        if (_gradingSettingsWindow is { } existing)
+        {
+            existing.Activate();
             return;
         }
 
         _gradingSettingsViewModel.Load();
+        var window = new GradingSettingsWindow(_gradingSettingsViewModel);
+        window.ProbeRequested += OnProbeGradingParallelism;
+        window.MarkSettingsRequested += OnOpenMarkSettings;
+        window.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_gradingSettingsWindow, window))
+                _gradingSettingsWindow = null;
+            if (Workspace is { } cur)
+                cur.IsGradingSettingsOpen = false;
+        };
+        _gradingSettingsWindow = window;
         ws.IsGradingSettingsOpen = true;
-    }
-
-    private void OnGradingSettingsClose(object? sender, EventArgs e)
-    {
-        if (Workspace is { } ws) ws.IsGradingSettingsOpen = false;
+        window.Show(this);
     }
 
     private void OnOpenMarkSettingsClick(object? sender, RoutedEventArgs e) => OnOpenMarkSettings(sender, e);
@@ -1876,12 +2487,51 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnOpenMasterAgent(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is not { } ws) return;
+        OpenMasterAgentWindow();
+    }
+
+    private void OnResolveTimeoutInMasterAgent(object? sender, RoutedEventArgs e)
+    {
+        if (OpenMasterAgentWindow() is not { } agentVm) return;
+        var summary = Workspace?.LastGradingSummary;
+        var timeoutCount = summary?.TimeoutCount ?? 0;
+        var otherErr = summary?.OtherServiceErrorCount ?? 0;
+
+        var prompt = timeoutCount > 0
+            ? $"本次批改有 {timeoutCount} 道题因请求超时失败" +
+              (otherErr > 0 ? $"（另有 {otherErr} 道题出现接口服务异常）" : string.Empty) +
+              "。请先调用 diagnose_grading_errors 查看详细报错和当前超时/并发/分批参数，告诉我具体原因，帮我优化设置后只补批这些超时或报错的题目。"
+            : $"本次批改有 {summary?.TotalServiceErrorCount ?? 0} 道题出现接口服务异常。请先调用 diagnose_grading_errors 查明详细报错原因，按需调整参数后只补批这些失败题。";
+
+        _ = agentVm.SubmitOrPrefillAsync(prompt);
+    }
+
+    private void OnResolveQuestionErrorInMasterAgent(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Control { DataContext: GradingQuestionRowViewModel row }) return;
+        if (OpenMasterAgentWindow() is not { } agentVm) return;
+
+        var page = Workspace?.SelectedPage;
+        var pageTag = page is null
+            ? "当前页"
+            : $"{page.Label}（{page.StatusText}，pageId={page.Id}）";
+        var errDetail = !string.IsNullOrWhiteSpace(row.Reason) ? row.Reason : row.ReviewReason;
+        var prompt =
+            $"{pageTag} 的第 {row.QuestionId} 题批改失败（{row.VerdictLabel}" +
+            (string.IsNullOrWhiteSpace(errDetail) ? string.Empty : $"：{errDetail}") +
+            "）。请先调用 diagnose_grading_errors 排查这道题及本批次全部超时/接口报错题的原因，帮我优化超时上限和并发/分批参数，再只补批这些失败题。";
+
+        _ = agentVm.SubmitOrPrefillAsync(prompt);
+    }
+
+    private MasterAgentViewModel? OpenMasterAgentWindow()
+    {
+        if (Workspace is not { } ws) return null;
 
         if (_masterAgentWindow is { } existing)
         {
             existing.Activate();
-            return;
+            return existing.DataContext as MasterAgentViewModel;
         }
 
         var agentVm = new MasterAgentViewModel(
@@ -1892,12 +2542,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
             createGradingEngine: s => _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, s),
             createRosterReader: s => _gradingEngine as IRosterMatchReader ?? HomeworkGradingWiring.CreateRosterReader(_isWalkthrough, s),
             reloadGradingOptions: ReloadGradingOptions,
-            onOpenAiSettings: () =>
-            {
-                _gradingSettingsViewModel.Load();
-                ws.IsGradingSettingsOpen = true;
-                Activate();
-            });
+            onOpenAiSettings: () => OpenGradingSettingsWindow());
 
         var window = new MasterAgentWindow(agentVm);
         window.Closed += (_, _) =>
@@ -1907,6 +2552,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         };
         _masterAgentWindow = window;
         window.Show(this);
+        return agentVm;
     }
 
     private async void OnOpenCloudArchive(object? sender, RoutedEventArgs e)

@@ -1090,6 +1090,352 @@ public sealed class HomeworkAnswerCardTests
         Assert.False(Directory.Exists(ansDir));
     }
 
+    [Fact]
+    public async Task BlankCardImport_AndExpectedPages_DriveMultiPageCanvasAndAutoBoxing()
+    {
+        using var store = new TempTemplateStore();
+        var p1Path = Path.Combine(store.Root, "single_sample.png");
+        var refPath = Path.Combine(store.Root, "orig_multi.png");
+        foreach (var path in new[] { p1Path, refPath })
+        {
+            using var bmp = new SKBitmap(200, 300);
+            using var canvas = new SKCanvas(bmp);
+            using var fs = File.Create(path);
+            canvas.Clear(SKColors.White);
+            Assert.True(bmp.Encode(fs, SKEncodedImageFormat.Png, 100));
+        }
+
+        // 1. 跟随「每人应交页数」= 2 显示 2 个分页槽位
+        var vm = new GradingTemplateViewModel(
+            store.Store,
+            samplePage: new GradingSamplePage(p1Path, 200, 300, "第1页"),
+            expectedPagesPerStudent: 2);
+        vm.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+        Assert.Equal(2, vm.TotalSamplePageCount);
+        Assert.True(vm.ShowSamplePageSwitcher);
+        Assert.Equal(2, vm.SamplePageSlots.Count);
+        Assert.True(vm.SamplePageSlots[0].HasImage);
+        Assert.False(vm.SamplePageSlots[1].HasImage);
+
+        vm.CurrentSamplePageNumber = 2;
+        Assert.False(vm.HasSamplePage);
+        Assert.Contains("第 2 页暂无样例", vm.EmptySampleTitleText, StringComparison.Ordinal);
+
+        // 2. 直接导入 2 页空白答题卡 → 立即填满两页并支持多页 AI 自动框选
+        vm.Name = "两页空白答题卡";
+        vm.ApplyBlankCardPages(
+            [
+                new BlankCardPageData(1, MakeTestJpeg(SKColors.White, 220, 300), 220, 300),
+                new BlankCardPageData(2, MakeTestJpeg(SKColors.Ivory, 220, 300), 220, 300),
+            ],
+            "phys-blank.pdf");
+        Assert.Equal(1, vm.CurrentSamplePageNumber);
+        Assert.True(vm.SamplePageSlots[0].HasImage);
+        Assert.True(vm.SamplePageSlots[1].HasImage);
+        Assert.True(vm.HasBlankCardPages);
+
+        var settingsStore = new FileHomeworkGradingSettingsStore(Path.Combine(store.Root, "settings"), new NoopTokenProtector());
+        var reader = new FakeReferenceReader(new ReferencePaperExtraction(
+            "九年级两页测验",
+            [
+                new ExtractedReferenceQuestion("1", "正面第1题", "A", 3d, "选A", ReferencePageNumber: 1),
+                new ExtractedReferenceQuestion("2", "背面第2题", "10", 7d, "算对10", ReferencePageNumber: 2),
+            ]));
+        var call = 0;
+        var multiDetector = new CallbackRegionDetector(_ =>
+        {
+            call++;
+            return call == 1
+                ? [new DetectedQuestionRegion("1", "第1题", new NormalizedRect(0.1, 0.1, 0.7, 0.2))]
+                : [new DetectedQuestionRegion("2", "第2题", new NormalizedRect(0.1, 0.4, 0.7, 0.25))];
+        });
+        var refFlow = new GradingReferencePaperImportFlow(
+            settingsStore, isWalkthrough: true,
+            () => Task.FromResult<IReadOnlyList<string>>([refPath]),
+            reader, multiDetector);
+
+        var outcome = await refFlow.RunAsync(vm);
+        Assert.Equal(GradingReferencePaperImportFlow.ReferenceImportOutcome.Imported, outcome);
+        Assert.Equal(2, call);
+        Assert.Equal(2, vm.Questions.Count);
+        Assert.Equal(1, vm.Questions.Single(q => q.Id == "1").PageNumber);
+        Assert.Equal(2, vm.Questions.Single(q => q.Id == "2").PageNumber);
+
+        // 切页只显示当前页框，选中第 2 页题会自动切画布到第 2 页
+        vm.CurrentSamplePageNumber = 1;
+        Assert.Equal(["1"], vm.CurrentPageQuestions.Select(q => q.Id).ToArray());
+        vm.SelectRegion(vm.Questions.Single(q => q.Id == "2"));
+        Assert.Equal(2, vm.CurrentSamplePageNumber);
+        Assert.Equal(["2"], vm.CurrentPageQuestions.Select(q => q.Id).ToArray());
+
+        // 保存、另存为、重开与删除级联
+        Assert.True(vm.SaveTemplate());
+        var originalId = vm.Id;
+        var reloaded = store.Store.Load(originalId)!;
+        Assert.Equal(2, reloaded.BlankCardPages!.Count);
+
+        var vmReopen = new GradingTemplateViewModel(store.Store);
+        Assert.True(vmReopen.OpenTemplate(originalId));
+        Assert.Equal(2, vmReopen.SamplePages.Count);
+        Assert.Equal(2, vmReopen.TotalSamplePageCount);
+
+        Assert.True(vmReopen.SaveAsTemplate("两页空白答题卡-副本"));
+        Assert.Equal(2, store.Store.LoadBlankCardPageImages(store.Store.Load(vmReopen.Id)!).Count);
+
+        var blankDir = Path.Combine(store.Root, "blank-card-pages", originalId.ToString("N"));
+        Assert.True(Directory.Exists(blankDir));
+        store.Store.Delete(originalId);
+        Assert.False(Directory.Exists(blankDir));
+    }
+
+    [Fact]
+    public void RegionGridAnnotator_PromptGranularity_AndBoxParsing_WorkCorrectly()
+    {
+        using var source = new SKBitmap(400, 300);
+        using (var canvas = new SKCanvas(source))
+            canvas.Clear(SKColors.White);
+
+        using var gridded = GradingRegionGridAnnotator.DrawCoordinateGrid(source);
+        Assert.Equal(source.Width, gridded.Width);
+        Assert.Equal(source.Height, gridded.Height);
+        // 源图未被修改，网格副本确实画出了刻度线。
+        Assert.Equal(SKColors.White, source.GetPixel(200, 150));
+        Assert.NotEqual(SKColors.White, gridded.GetPixel(200, 150));
+
+        var parsed = GradingRegionDetectionPrompt.ParseRegions("""
+            {"regions":[
+              {"id":"1","label":"第1题","score":3,"box":[60,200,260,320]},
+              {"id":"15.1","label":"作图(1)","box_2d":[520,100,660,260]},
+              {"id":"16.1","label":"实验(1)","xyxy":[0.52,0.40,0.90,0.55]},
+              {"id":"17","label":"大题","rect":[520,600,380,120]}
+            ]}
+            """);
+        Assert.Equal(4, parsed.Count);
+        Assert.Equal(0.06d, parsed[0].Rect.X, 6);
+        Assert.Equal(0.20d, parsed[0].Rect.Y, 6);
+        Assert.Equal(0.20d, parsed[0].Rect.Width, 6);
+        Assert.Equal(0.12d, parsed[0].Rect.Height, 6);
+        Assert.Equal(0.14d, parsed[1].Rect.Width, 6);
+        Assert.Equal(0.38d, parsed[2].Rect.Width, 6);
+        Assert.Equal(0.52d, parsed[3].Rect.X, 6);
+        Assert.Equal(0.38d, parsed[3].Rect.Width, 6);
+
+        using var annotated = GradingRegionGridAnnotator.DrawCandidateBoxes(source, parsed);
+        Assert.Equal(source.Width, annotated.Width);
+        Assert.Equal(source.Height, annotated.Height);
+
+        var splitPrompt = GradingRegionDetectionPrompt.BuildUser([], GradingWorkMode.AnswerCard, GradingRegionGranularity.SplitSubQuestions);
+        var wholePrompt = GradingRegionDetectionPrompt.BuildUser([], GradingWorkMode.AnswerCard, GradingRegionGranularity.WholeQuestions);
+        var verifyPrompt = GradingRegionDetectionPrompt.BuildVerifyUser(parsed, [], GradingWorkMode.AnswerCard, GradingRegionGranularity.WholeQuestions);
+        Assert.Contains("选择题", wholePrompt);
+        Assert.Contains("严禁使用小数点题号", wholePrompt);
+        Assert.Contains("计算题", splitPrompt);
+        Assert.Contains("二次精准核对", verifyPrompt);
+        Assert.Contains("15.1", verifyPrompt);
+
+        var refSplit = GradingReferencePaperPrompt.BuildUser([], GradingWorkMode.AnswerCard, null, GradingRegionGranularity.SplitSubQuestions);
+        var refWhole = GradingReferencePaperPrompt.BuildUser([], GradingWorkMode.AnswerCard, null, GradingRegionGranularity.WholeQuestions);
+        var refHints = GradingReferencePaperPrompt.BuildUser(["15.1", "16"], GradingWorkMode.AnswerCard, null, GradingRegionGranularity.WholeQuestions);
+        Assert.Contains("选择题", refWhole);
+        Assert.Contains("严禁使用小数点题号", refWhole);
+        Assert.Contains("计算题", refSplit);
+        Assert.Contains("不要擅自拆分或合并", refHints);
+    }
+
+    [Fact]
+    public void LayoutSplitter_BorderSnapper_AndGranularityRollup_WorkAccurately()
+    {
+        // 1. 横版双栏 A3 合成卡：左右各画一个印刷黑框，中间留干净白缝，外围留扫描白边。
+        using var a3 = new SKBitmap(1000, 700);
+        using (var canvas = new SKCanvas(a3))
+        using (var stroke = new SKPaint { Color = SKColors.Black, Style = SKPaintStyle.Stroke, StrokeWidth = 3 })
+        using (var fill = new SKPaint { Color = SKColors.Black, Style = SKPaintStyle.Fill })
+        {
+            canvas.Clear(SKColors.White);
+            // 左栏内容（x: 90..440, y: 100..600）
+            canvas.DrawRect(90, 100, 350, 500, stroke);
+            for (var y = 140; y <= 560; y += 30)
+                canvas.DrawRect(110, y, 280, 4, fill);
+            // 右栏内容（x: 560..910, y: 100..600）
+            canvas.DrawRect(560, 100, 350, 500, stroke);
+            for (var y = 140; y <= 560; y += 30)
+                canvas.DrawRect(580, y, 280, 4, fill);
+        }
+
+        var panels = GradingRegionLayoutSplitter.SplitIntoPanels(a3);
+        try
+        {
+            Assert.Equal(2, panels.Count);
+            Assert.Contains("左半栏", panels[0].ColumnHint);
+            Assert.Contains("右半栏", panels[1].ColumnHint);
+            Assert.True(panels[0].PageBounds.Width < 0.50d);
+            Assert.True(panels[1].PageBounds.X > 0.48d);
+
+            // 把左栏内框反算回整页坐标应与原黑框高度一致。
+            var mapped = GradingRegionLayoutSplitter.MapPanelRectToPage(
+                panels[0].PageBounds,
+                new NormalizedRect(0.05d, 0.05d, 0.90d, 0.90d));
+            Assert.InRange(mapped.X, 0.05d, 0.14d);
+            Assert.InRange(mapped.X + mapped.Width, 0.40d, 0.48d);
+        }
+        finally
+        {
+            foreach (var p in panels) p.Dispose();
+        }
+
+        // 2. 确定性印刷边框贴合：故意把预测框往内缩偏 12px，应吸合到真实印刷黑框（90..440, 100..600）。
+        var drifted = new DetectedQuestionRegion("19", "计算题", new NormalizedRect(0.104d, 0.160d, 0.324d, 0.680d));
+        var snapped = GradingRegionBoxSnapper.SnapToPrintedBorders(a3, [drifted]);
+        Assert.Single(snapped);
+        Assert.InRange(snapped[0].Rect.X * 1000d, 85d, 93d);
+        Assert.InRange((snapped[0].Rect.X + snapped[0].Rect.Width) * 1000d, 437d, 445d);
+        Assert.InRange(snapped[0].Rect.Y * 700d, 95d, 103d);
+        Assert.InRange((snapped[0].Rect.Y + snapped[0].Rect.Height) * 700d, 597d, 605d);
+
+        // 3. 提示清单折叠与重框向上汇总：19.1 + 19.2 → 19；选择题 1..3 → 1（1-3题）
+        var folded = GradingQuestionHintHelper.NormalizeForGranularity(
+            [
+                new GradingQuestionHint("19.1", "求电压", 2d, "1.5 V"),
+                new GradingQuestionHint("19.2", "求电流", 4d, "0.015 A"),
+            ],
+            GradingRegionGranularity.WholeQuestions);
+        Assert.Single(folded);
+        Assert.Equal("19", folded[0].Id);
+        Assert.Equal(6d, folded[0].Score);
+
+        using var store = new TempTemplateStore();
+        var vm = new GradingTemplateViewModel(store.Store);
+        vm.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+        vm.ApplyAutoDetectedRegions(
+        [
+            new DetectedQuestionRegion("1", "第1题", new NormalizedRect(0.08, 0.20, 0.06, 0.06), 3d, "A"),
+            new DetectedQuestionRegion("2", "第2题", new NormalizedRect(0.15, 0.20, 0.06, 0.06), 3d, "B"),
+            new DetectedQuestionRegion("3", "第3题", new NormalizedRect(0.22, 0.20, 0.06, 0.06), 3d, "C"),
+            new DetectedQuestionRegion("19.1", "计算(1)", new NormalizedRect(0.55, 0.20, 0.35, 0.15), 2d, "1.5 V"),
+            new DetectedQuestionRegion("19.2", "计算(2)", new NormalizedRect(0.55, 0.40, 0.35, 0.15), 4d, "0.015 A"),
+        ]);
+        Assert.Equal(5, vm.Questions.Count);
+
+        vm.ApplyAutoDetectedRegions(
+        [
+            new DetectedQuestionRegion("1", "一、选择题（1-3题）", new NormalizedRect(0.08, 0.20, 0.35, 0.08)),
+            new DetectedQuestionRegion("19", "五、计算题第19题", new NormalizedRect(0.55, 0.20, 0.35, 0.40)),
+        ]);
+        Assert.Equal(["1", "19"], vm.Questions.Select(q => q.Id).ToArray());
+        Assert.Equal(9d, vm.Questions.Single(q => q.Id == "1").Score);
+        Assert.Contains("1.A", vm.Questions.Single(q => q.Id == "1").Answer);
+        Assert.Equal(6d, vm.Questions.Single(q => q.Id == "19").Score);
+        Assert.Contains("19.1", vm.Questions.Single(q => q.Id == "19").Answer);
+    }
+
+    [Fact]
+    public async Task HttpGradingEngine_DetectRegions_RunsTwoPassVerify_AndFallsBackSafely()
+    {
+        using var bmp = new SKBitmap(200, 150);
+        using (var c = new SKCanvas(bmp)) c.Clear(SKColors.White);
+
+        var calls = 0;
+        var handler = new DelegateHttpHandler(_ =>
+        {
+            calls++;
+            var json = calls == 1
+                ? """{"choices":[{"message":{"content":"{\"regions\":[{\"id\":\"9\",\"label\":\"填空第9题\",\"score\":3,\"box\":[60,300,300,380]}]}"}}]}"""
+                : """{"choices":[{"message":{"content":"{\"regions\":[{\"id\":\"9\",\"label\":\"题9\",\"box\":[60,360,300,440]}]}"}}]}""";
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json"),
+            };
+        });
+        var opts = new GradingEngineOptions("http://localhost:1234/v1", "mock-vlm", "test-key", 2000, 30, 0.2);
+        using var engine = new HttpGradingEngine(opts, handler, TimeSpan.Zero);
+
+        var detected = await engine.DetectRegionsAsync(bmp, [], GradingWorkMode.AnswerCard, GradingRegionGranularity.SplitSubQuestions, CancellationToken.None);
+        Assert.Equal(2, calls);
+        Assert.Single(detected);
+        // 二次核对修正了 Y 坐标，同时保留了首轮识别到的题面与分值。
+        Assert.Equal(0.36d, detected[0].Rect.Y, 6);
+        Assert.Equal("填空第9题", detected[0].Label);
+        Assert.Equal(3d, detected[0].Score);
+
+        var fallbackCalls = 0;
+        var fallbackHandler = new DelegateHttpHandler(_ =>
+        {
+            fallbackCalls++;
+            if (fallbackCalls == 2)
+                return new HttpResponseMessage(System.Net.HttpStatusCode.InternalServerError);
+            const string okJson = """{"choices":[{"message":{"content":"{\"regions\":[{\"id\":\"1\",\"label\":\"选择1\",\"box\":[100,200,200,280]}]}"}}]}""";
+            return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+            {
+                Content = new StringContent(okJson, System.Text.Encoding.UTF8, "application/json"),
+            };
+        });
+        using var fallbackEngine = new HttpGradingEngine(opts, fallbackHandler, TimeSpan.Zero);
+        var fallbackRegions = await fallbackEngine.DetectRegionsAsync(bmp, [], GradingWorkMode.AnswerCard, CancellationToken.None);
+        Assert.Single(fallbackRegions);
+        Assert.Equal("1", fallbackRegions[0].Id);
+        Assert.Equal(0.20d, fallbackRegions[0].Rect.Y, 6);
+    }
+
+    [Fact]
+    public void TemplateEditor_ScoreValueAndInlineScoreText_UpdateSummaryAfterAutoBoxAndReopen()
+    {
+        using var store = new TempTemplateStore();
+        var vm = new GradingTemplateViewModel(store.Store);
+        vm.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+        vm.Name = "分值编辑验证";
+        vm.AnswerSource = GradingAnswerSource.AiSolved;
+
+        Assert.True(vm.IsWholeQuestions);
+        vm.RegionGranularity = GradingRegionGranularity.SplitSubQuestions;
+        Assert.True(vm.IsSplitSubQuestions);
+        vm.RegionGranularity = GradingRegionGranularity.WholeQuestions;
+        Assert.True(vm.IsWholeQuestions);
+
+        vm.ApplyAutoDetectedRegions(
+        [
+            new DetectedQuestionRegion("1", "第1题", new NormalizedRect(0.1, 0.1, 0.2, 0.1)),
+            new DetectedQuestionRegion("2", "第2题", new NormalizedRect(0.1, 0.25, 0.2, 0.1)),
+        ]);
+        Assert.Contains("共 0 分", vm.QuestionSummaryText);
+
+        var q1 = vm.Questions.Single(q => q.Id == "1");
+        var q2 = vm.Questions.Single(q => q.Id == "2");
+        q1.ScoreValue = 3.5m;
+        q2.ScoreText = "4分";
+        Assert.Equal(3.5d, q1.Score);
+        Assert.Equal("3.5", q1.ScoreText);
+        Assert.Equal(4d, q2.Score);
+        Assert.Equal(4m, q2.ScoreValue);
+        Assert.Contains("共 7.5 分", vm.QuestionSummaryText);
+
+        // 非法输入不破坏已有分值；清空归零。
+        q2.ScoreText = "abc";
+        Assert.Equal(4d, q2.Score);
+        q2.PageNumberValue = 2m;
+        Assert.Equal(2, q2.PageNumber);
+
+        Assert.True(vm.SaveTemplate());
+        var reopened = new GradingTemplateViewModel(store.Store);
+        Assert.True(reopened.OpenTemplate(vm.Id));
+        var rq1 = reopened.Questions.Single(q => q.Id == "1");
+        rq1.ScoreText = "6";
+        Assert.Contains("共 10 分", reopened.QuestionSummaryText);
+    }
+
+    private sealed class DelegateHttpHandler(Func<HttpRequestMessage, HttpResponseMessage> fn) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(fn(request));
+    }
+
+    private sealed class CallbackRegionDetector(Func<int, IReadOnlyList<DetectedQuestionRegion>> fn) : IQuestionRegionDetector
+    {
+        private int _idx;
+        public Task<IReadOnlyList<DetectedQuestionRegion>> DetectRegionsAsync(
+            SKBitmap samplePage, IReadOnlyList<GradingQuestionHint> hints, GradingWorkMode workMode, CancellationToken token) =>
+            Task.FromResult(fn(++_idx));
+    }
+
     private sealed class InMemorySettingsStore(HomeworkGradingSettings settings) : IHomeworkGradingSettingsStore
     {
         public HomeworkGradingSettings Load() => settings;

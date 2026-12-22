@@ -752,6 +752,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             if (!SetProperty(ref _isSelectingFillInRegion, value)) return;
             OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+            OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         }
     }
 
@@ -799,6 +800,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             OnPropertyChanged(nameof(CanApplyPerPage));
         }
         OnPropertyChanged(nameof(HasSelectedPage));
+        OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         OnPropertyChanged(nameof(HasSelectedPageGrading));
         OnPropertyChanged(nameof(HasSelectedPageAiMatchSuggestion));
         OnPropertyChanged(nameof(HasSelectedPageAiMatchNote));
@@ -2397,6 +2399,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(FillInRegionSummary));
         OnPropertyChanged(nameof(MatchRegion));
         OnPropertyChanged(nameof(HasMatchRegion));
+        OnPropertyChanged(nameof(ShowMatchRegionOverlay));
+        OnPropertyChanged(nameof(ShowPreviewSummaryBadge));
         OnPropertyChanged(nameof(MatchRegionSummary));
         OnPropertyChanged(nameof(CanRunAiMatching));
         OnPropertyChanged(nameof(AiMatchingTip));
@@ -2643,9 +2647,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _aiMatchingEnabled = settings.AiMatchingEnabled;
         GradingTemplates = templates;
 
-        var keep = _selectedGradingTemplate is not null
-                   && templates.Any(t => t.Id == _selectedGradingTemplate.Id);
-        if (!keep) SelectedGradingTemplate = templates.FirstOrDefault();
+        var refreshedTemplate = _selectedGradingTemplate is not null
+            ? templates.FirstOrDefault(t => t.Id == _selectedGradingTemplate.Id)
+            : null;
+        if (refreshedTemplate is not null)
+            _selectedGradingTemplate = refreshedTemplate;
+        else
+            SelectedGradingTemplate = templates.FirstOrDefault();
 
         RebuildManualQuestionRegions();
         RebuildQuestionMajorQuestions();
@@ -2671,6 +2679,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(EffectiveMarkStyle));
         OnPropertyChanged(nameof(EffectiveGradingPolicy));
         OnPropertyChanged(nameof(AnnotationSummaryText));
+        OnPropertyChanged(nameof(ShowPreviewSummaryBadge));
         OnPropertyChanged(nameof(AiMatchingInlineHint));
         OnPropertyChanged(nameof(ShowAiMatchingInlineHint));
         OnPropertyChanged(nameof(GradingInlineHint));
@@ -2701,6 +2710,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             OnPropertyChanged(nameof(CanOpenCloudArchive));
             OnPropertyChanged(nameof(CloudArchiveEntryTip));
             OnPropertyChanged(nameof(ShowBusyOverlay));
+            OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         }
     }
 
@@ -2734,10 +2744,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             if (!SetProperty(ref _isGradingLive, value)) return;
             OnPropertyChanged(nameof(ShowBusyOverlay));
+            OnPropertyChanged(nameof(ShowMatchRegionOverlay));
             OnPropertyChanged(nameof(IsViewingLiveActivePage));
             OnPropertyChanged(nameof(ShowJumpToLivePage));
             OnPropertyChanged(nameof(ActiveLiveCanvasQuestion));
             OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+            OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         }
     }
 
@@ -2851,7 +2863,29 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     }
 
     /// <summary>
-    /// 当前预览页要叠在画布上的标记：空闲时是已提交结果，批改中是该页已算出的实时结果。
+    /// <summary>拖动总分 / 得分率 / 等级制角标后，原地刷新当前样式（不重建列表、不丢滚动与缩放）。</summary>
+    public void ApplyMarkStyleInPlace(GradingMarkStyle style, GradingTemplate? updatedTemplate = null)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        _gradingSettings = _gradingSettings with { DefaultMarkStyle = style };
+        if (updatedTemplate is not null && _selectedGradingTemplate?.Id == updatedTemplate.Id)
+            _selectedGradingTemplate = updatedTemplate;
+        OnPropertyChanged(nameof(EffectiveMarkStyle));
+        OnPropertyChanged(nameof(AnnotationSummaryText));
+    }
+
+    /// <summary>当前预览页的学生基础信息印章内容（姓名 / 学号）。</summary>
+    public GradingStudentStampInfo? PreviewStudentStampInfo =>
+        _selectedPage?.Student is { } student
+            ? new GradingStudentStampInfo(student.Name, student.Number)
+            : null;
+
+    /// <summary>当前预览页是否应展示汇总角标与学生基础信息（仅正面第 1 页展示，背面自动隐藏）。</summary>
+    public bool ShowPreviewSummaryBadge =>
+        _selectedPage is not null
+        && !GradingTemplate.IsBackSidePage(Batch.Pages, _selectedPage.Page, Batch.ExpectedPagesPerStudent);
+
+    /// <summary>当前预览页要叠在画布上的标记：空闲时是已提交结果，批改中是该页已算出的实时结果。</summary>
     /// 每次变化都会通知，窗口据此重画透明标记层。
     /// </summary>
     public IReadOnlyList<GradingResult> PreviewGradingMarks => _previewGradingMarks;
@@ -2867,6 +2901,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             if (!SetProperty(ref _showGradingRegionFrames, value)) return;
             OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+            OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         }
     }
 
@@ -2927,6 +2962,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
         OnPropertyChanged(nameof(PreviewGradingMarks));
         OnPropertyChanged(nameof(HasPreviewGradingMarks));
+        OnPropertyChanged(nameof(PreviewStudentStampInfo));
+        OnPropertyChanged(nameof(ShowPreviewSummaryBadge));
+        OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         OnPropertyChanged(nameof(CanvasGradingItems));
         OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
     }
@@ -3075,11 +3113,21 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _liveVerdictBreakdown = _liveVerdictBreakdown.Add(result);
         if (_liveStopwatch is not null) _liveElapsedText = FormatElapsed(_liveStopwatch.Elapsed);
         NotifyLiveProgress();
-        LiveGradingEntries.Add(new GradingLiveEntry(
+        var liveEntry = new GradingLiveEntry(
             pageOrdinal, _livePageCount, questionOrdinal, _liveQuestionCount,
             _livePageLabels.GetValueOrDefault(pageId, string.Empty), question.Id,
             result.Verdict, result.NeedsManualReview, result.Unstable,
-            result.StudentAnswer, result.Confidence));
+            result.StudentAnswer, result.Confidence, result.Reason);
+        var insertAt = LiveGradingEntries.Count;
+        while (insertAt > 0)
+        {
+            var prev = LiveGradingEntries[insertAt - 1];
+            if (prev.PageIndex < liveEntry.PageIndex
+                || (prev.PageIndex == liveEntry.PageIndex && prev.QuestionIndex <= liveEntry.QuestionIndex))
+                break;
+            insertAt--;
+        }
+        LiveGradingEntries.Insert(insertAt, liveEntry);
         if (LiveGradingEntries.Count > LiveEntryCap) LiveGradingEntries.RemoveAt(0);
 
         // 实时标记按页分桶：不管该页是否正在预览都先记下，只有该页正被预览才叠上画布——
@@ -3092,6 +3140,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         _previewGradingMarks = bucket.Select(i => i.Result).ToArray();
         OnPropertyChanged(nameof(PreviewGradingMarks));
         OnPropertyChanged(nameof(HasPreviewGradingMarks));
+        OnPropertyChanged(nameof(PreviewStudentStampInfo));
+        OnPropertyChanged(nameof(ShowPreviewSummaryBadge));
+        OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         OnPropertyChanged(nameof(CanvasGradingItems));
         OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
     }
@@ -3266,22 +3317,19 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var pagesDone = 0;
         var runClock = Stopwatch.StartNew();
 
-        // 页完成即上报一次百分比；未完成页不重复上报，保持进度单调。
+        // 页完成即上报一次百分比；未完成页不重复上报，且在锁内按严格递增顺序上报，避免并发收尾出现 100 → 50 倒序。
         void MarkPageCompleted(Guid pageId)
         {
-            var reported = false;
-            var percent = 0;
             lock (stateLock)
             {
+                remainingPerPage[pageId] = 0;
                 if (completedPages.Add(pageId))
                 {
                     pagesDone++;
-                    reported = true;
-                    percent = pagesDone * 100 / targets.Count;
+                    var percent = pagesDone * 100 / targets.Count;
+                    progress?.Report(percent);
                 }
-                remainingPerPage[pageId] = 0;
             }
-            if (reported) progress?.Report(percent);
         }
 
         // 单题完成：该页全部题都完成才算页完成。
@@ -3338,8 +3386,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
                             try
                             {
+                                var cropMaxEdge = Math.Min(Math.Max(1, settings.MaxEdge), GradingOptions.GradingCropMaxEdge);
                                 var crop = GradingRegionCropper.Crop(
-                                    decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
+                                    decoded.Bitmap, question.Rect, settings.RegionMargin, cropMaxEdge);
                                 allCrops.Add(crop);
                                 slots.Add(new GradingSlot(page.Id, pageOrdinal, question, ordinal, crop));
                             }
@@ -3443,44 +3492,70 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                     if (current.Count > 0) subBatches.Add(current);
                 }
 
-                async Task ProcessSubBatchAsync(IReadOnlyList<GradingSlot> batch, SemaphoreSlim? gate)
+                var batchDone = new bool[subBatches.Count];
+                var frontier = 0;
+
+                async Task ProcessSubBatchAsync(IReadOnlyList<GradingSlot> batch, int batchIndex, bool updateHeaderOnStart)
                 {
-                    if (gate is not null)
-                    {
-                        try
-                        {
-                            await gate.WaitAsync(token).ConfigureAwait(false);
-                        }
-                        catch (OperationCanceledException) when (token.IsCancellationRequested)
-                        {
-                            runState.Cancelled = true;
-                            return;
-                        }
-                    }
+                    if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
+                    if (runState.AuthFailure is not null) return; // 已鉴权中止：排队的批不再发。
 
-                    try
+                    if (updateHeaderOnStart)
                     {
-                        if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
-                        if (runState.AuthFailure is not null) return; // 已鉴权中止：排队的批不再发。
-
                         var first = batch[0];
                         await RunOnUiSerialAsync(() =>
                         {
                             UpdateLivePage(first.PageId, first.PageOrdinal);
                             UpdateLiveQuestion(first.QuestionOrdinal, first.Question);
                         }).ConfigureAwait(false);
+                    }
 
-                        var items = batch
-                            .Select(slot => new GradingBatchItem(slot.PageId, slot.PageOrdinal, slot.Question, slot.Crop))
-                            .ToList();
+                    var items = batch
+                        .Select(slot => new GradingBatchItem(slot.PageId, slot.PageOrdinal, slot.Question, slot.Crop))
+                        .ToList();
 
-                        IReadOnlyList<GradingBatchResult>? firstPass = null;
-                        Exception? batchFailure = null;
+                    IReadOnlyList<GradingBatchResult>? firstPass = null;
+                    Exception? batchFailure = null;
+                    try
+                    {
+                        firstPass = await engine
+                            .GradeBatchWithContextAsync(items, template.AnswerSource, runContext, token)
+                            .ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
+                    {
+                        runState.Cancelled = true;
+                        return;
+                    }
+                    catch (HomeworkException ex) when (IsGradingAuthRejection(ex))
+                    {
+                        runState.AuthFailure = ex.UserFacingMessage;
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        batchFailure = ex;
+                    }
+
+                    var firstByQuestion = new Dictionary<(Guid PageId, string QuestionId), GradingResult>();
+                    if (firstPass is not null)
+                    {
+                        foreach (var item in firstPass)
+                            firstByQuestion[(item.PageId, item.QuestionId)] = item.Result;
+                    }
+
+                    Dictionary<(Guid PageId, string QuestionId), GradingResult>? secondByQuestion = null;
+                    var secondFailed = false;
+                    if (batchFailure is null && settings.DoublePass)
+                    {
                         try
                         {
-                            firstPass = await engine
+                            var secondPass = await engine
                                 .GradeBatchWithContextAsync(items, template.AnswerSource, runContext, token)
                                 .ConfigureAwait(false);
+                            secondByQuestion = [];
+                            foreach (var item in secondPass)
+                                secondByQuestion[(item.PageId, item.QuestionId)] = item.Result;
                         }
                         catch (OperationCanceledException) when (token.IsCancellationRequested)
                         {
@@ -3492,109 +3567,113 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                             runState.AuthFailure = ex.UserFacingMessage;
                             return;
                         }
-                        catch (Exception ex)
+                        catch (Exception)
                         {
-                            batchFailure = ex;
-                        }
-
-                        var firstByQuestion = new Dictionary<(Guid PageId, string QuestionId), GradingResult>();
-                        if (firstPass is not null)
-                        {
-                            foreach (var item in firstPass)
-                                firstByQuestion[(item.PageId, item.QuestionId)] = item.Result;
-                        }
-
-                        Dictionary<(Guid PageId, string QuestionId), GradingResult>? secondByQuestion = null;
-                        var secondFailed = false;
-                        if (batchFailure is null && settings.DoublePass)
-                        {
-                            try
-                            {
-                                var secondPass = await engine
-                                    .GradeBatchWithContextAsync(items, template.AnswerSource, runContext, token)
-                                    .ConfigureAwait(false);
-                                secondByQuestion = [];
-                                foreach (var item in secondPass)
-                                    secondByQuestion[(item.PageId, item.QuestionId)] = item.Result;
-                            }
-                            catch (OperationCanceledException) when (token.IsCancellationRequested)
-                            {
-                                runState.Cancelled = true;
-                                return;
-                            }
-                            catch (HomeworkException ex) when (IsGradingAuthRejection(ex))
-                            {
-                                runState.AuthFailure = ex.UserFacingMessage;
-                                return;
-                            }
-                            catch (Exception)
-                            {
-                                // 第二遍没能完成印证：第一遍结论已可信，不推翻，只按不一致进人工复核。
-                                secondFailed = true;
-                            }
-                        }
-
-                        foreach (var slot in batch)
-                        {
-                            GradingResult result;
-                            if (batchFailure is not null)
-                            {
-                                result = GradingResult.Unreadable(ErrorText.Describe(batchFailure, "批改"))
-                                    with { Rect = slot.Question.Rect, Score = slot.Question.Score, ShowScore = showScore };
-                            }
-                            else if (!firstByQuestion.TryGetValue((slot.PageId, slot.Question.Id), out var graded))
-                            {
-                                result = GradingResult.Unreadable("模型未返回该题结果")
-                                    with { Rect = slot.Question.Rect, Score = slot.Question.Score, ShowScore = showScore };
-                            }
-                            else if (settings.DoublePass)
-                            {
-                                GradingResult? second = null;
-                                if (secondByQuestion is not null)
-                                    secondByQuestion.TryGetValue((slot.PageId, slot.Question.Id), out second);
-                                graded = secondFailed
-                                    ? graded with { Unstable = true }
-                                    : MergeDoublePass(graded, second);
-                                result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
-                                    with { ShowScore = showScore, MaxScore = slot.Question.Score };
-                            }
-                            else
-                            {
-                                result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
-                                    with { ShowScore = showScore, MaxScore = slot.Question.Score };
-                            }
-
-                            lock (stateLock) results[slot.PageId][slot.Question.Id] = result;
-                            var captured = result;
-                            await RunOnUiSerialAsync(() => AppendLiveEntryIfNotManual(
-                                slot.PageId, slot.PageOrdinal, slot.QuestionOrdinal, slot.Question, captured))
-                                .ConfigureAwait(false);
-                            MarkItemDone(slot.PageId);
+                            // 第二遍没能完成印证：第一遍结论已可信，不推翻，只按不一致进人工复核。
+                            secondFailed = true;
                         }
                     }
-                    finally
+
+                    foreach (var slot in batch)
                     {
-                        gate?.Release();
+                        GradingResult result;
+                        if (batchFailure is not null)
+                        {
+                            result = GradingResult.Unreadable(ErrorText.Describe(batchFailure, "批改"))
+                                with { Rect = slot.Question.Rect, Score = slot.Question.Score, ShowScore = showScore };
+                        }
+                        else if (!firstByQuestion.TryGetValue((slot.PageId, slot.Question.Id), out var graded))
+                        {
+                            result = GradingResult.Unreadable("模型未返回该题结果")
+                                with { Rect = slot.Question.Rect, Score = slot.Question.Score, ShowScore = showScore };
+                        }
+                        else if (settings.DoublePass)
+                        {
+                            GradingResult? second = null;
+                            if (secondByQuestion is not null)
+                                secondByQuestion.TryGetValue((slot.PageId, slot.Question.Id), out second);
+                            graded = secondFailed
+                                ? graded with { Unstable = true }
+                                : MergeDoublePass(graded, second);
+                            result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
+                                with { ShowScore = showScore, MaxScore = slot.Question.Score };
+                        }
+                        else
+                        {
+                            result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
+                                with { ShowScore = showScore, MaxScore = slot.Question.Score };
+                        }
+
+                        lock (stateLock) results[slot.PageId][slot.Question.Id] = result;
+                        var captured = result;
+                        await RunOnUiSerialAsync(() => AppendLiveEntryIfNotManual(
+                            slot.PageId, slot.PageOrdinal, slot.QuestionOrdinal, slot.Question, captured))
+                            .ConfigureAwait(false);
+                        MarkItemDone(slot.PageId);
                     }
+
+                    if (!updateHeaderOnStart)
+                    {
+                        GradingSlot? nextFrontier = null;
+                        lock (stateLock)
+                        {
+                            batchDone[batchIndex] = true;
+                            var prevFrontier = frontier;
+                            while (frontier < subBatches.Count && batchDone[frontier])
+                                frontier++;
+                            if (frontier != prevFrontier && frontier < subBatches.Count && subBatches[frontier].Count > 0)
+                                nextFrontier = subBatches[frontier][0];
+                        }
+                        if (nextFrontier is { } nf)
+                        {
+                            await RunOnUiSerialAsync(() =>
+                            {
+                                UpdateLivePage(nf.PageId, nf.PageOrdinal);
+                                UpdateLiveQuestion(nf.QuestionOrdinal, nf.Question);
+                            }).ConfigureAwait(false);
+                        }
+                    }
+                }
+
+                if (subBatches.Count > 0 && subBatches[0].Count > 0)
+                {
+                    var head = subBatches[0][0];
+                    await RunOnUiSerialAsync(() =>
+                    {
+                        UpdateLivePage(head.PageId, head.PageOrdinal);
+                        UpdateLiveQuestion(head.QuestionOrdinal, head.Question);
+                    }).ConfigureAwait(false);
                 }
 
                 if (parallelism == 1)
                 {
                     // 最高并行 1：严格按规划顺序执行，保持逐题实时日志与取消语义与单批改完全一致。
-                    foreach (var subBatch in subBatches)
+                    for (var bi = 0; bi < subBatches.Count; bi++)
                     {
                         if (runState.Cancelled || runState.AuthFailure is not null) break;
                         if (token.IsCancellationRequested) { runState.Cancelled = true; break; }
-                        await ProcessSubBatchAsync(subBatch, null).ConfigureAwait(false);
+                        await ProcessSubBatchAsync(subBatches[bi], bi, updateHeaderOnStart: true).ConfigureAwait(false);
                     }
                 }
-                else
+                else if (subBatches.Count > 0)
                 {
-                    using var gate = new SemaphoreSlim(parallelism, parallelism);
+                    // 固定并发工作池按 FIFO 顺序（0, 1, 2…）拉取子批：直接调用异步方法使前 N 批按 0→1→2 严格顺序发车，
+                    // 避免 Task.Run 线程调度抢跑乱序；顶部进度页号按最早未完成前沿单调递增，不来回跳号。
+                    var nextIndex = -1;
+                    var workerCount = Math.Min(parallelism, subBatches.Count);
+                    async Task RunWorkerAsync()
+                    {
+                        while (!token.IsCancellationRequested && !runState.Cancelled && runState.AuthFailure is null)
+                        {
+                            var idx = Interlocked.Increment(ref nextIndex);
+                            if (idx >= subBatches.Count) break;
+                            await ProcessSubBatchAsync(subBatches[idx], idx, updateHeaderOnStart: false).ConfigureAwait(false);
+                        }
+                    }
+                    var workers = Enumerable.Range(0, workerCount).Select(_ => RunWorkerAsync()).ToArray();
                     try
                     {
-                        await Task.WhenAll(subBatches.Select(batch => ProcessSubBatchAsync(batch, gate)))
-                            .ConfigureAwait(false);
+                        await Task.WhenAll(workers).ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
@@ -3665,7 +3744,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
             var pageCount = summaryPages.Count;
             var questionTotal = summaryPages.Sum(r => r.Count);
-            var summaryBreakdown = GradingVerdictBreakdown.FromResults(summaryPages.SelectMany(r => r.Values));
+            var allSummaryResults = summaryPages.SelectMany(r => r.Values).ToList();
+            var summaryBreakdown = GradingVerdictBreakdown.FromResults(allSummaryResults);
+            var timeoutCount = allSummaryResults.Count(GradingVerdictOption.IsTimeoutFailure);
+            var serviceErrorCount = allSummaryResults.Count(GradingVerdictOption.IsServiceFailure);
 
             if (pagesToWrite.Count > 0)
             {
@@ -3682,9 +3764,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             }
 
             LastGradingSummary = new GradingCompletionSummary(
-                pageCount, questionTotal, runClock.Elapsed, summaryBreakdown);
-            SetStatus(preservedManualCount > 0
-                ? $"批改完成：{pageCount} 页、{questionTotal} 题（保留老师改判 {preservedManualCount} 处）。"
+                pageCount, questionTotal, runClock.Elapsed, summaryBreakdown, timeoutCount, serviceErrorCount);
+            var statusParts = new List<string>();
+            if (preservedManualCount > 0) statusParts.Add($"保留老师改判 {preservedManualCount} 处");
+            if (timeoutCount > 0) statusParts.Add($"其中 {timeoutCount} 题请求超时，可点「总 Agent 解决超时」排查补批");
+            else if (serviceErrorCount > 0) statusParts.Add($"其中 {serviceErrorCount} 题服务异常，可点「总 Agent 处理异常」排查补批");
+            SetStatus(statusParts.Count > 0
+                ? $"批改完成：{pageCount} 页、{questionTotal} 题（{string.Join("；", statusParts)}）。"
                 : $"批改完成：{pageCount} 页、{questionTotal} 题。");
         }
         finally
@@ -3757,13 +3843,39 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public bool HasMatchRegion => Batch.MatchRegion is not null;
 
+    /// <summary>
+    /// 预览画布上是否展示只读的姓名 / 学号匹配框：
+    /// 处于框选草稿、正在 AI 批改、人工批改、当前页已有批改留痕，或当前页属于学生第 2 页及以上（背面）时均自动隐藏，
+    /// 避免在答题卡背面或批改画面上叠加无关的姓名框。
+    /// </summary>
+    public bool ShowMatchRegionOverlay
+    {
+        get
+        {
+            if (!HasMatchRegion || IsSelectingMatchRegion || IsGradingLive || IsManualGrading)
+                return false;
+            if (HasPreviewGradingMarks)
+                return false;
+            if (_selectedPage is not { } selected)
+                return false;
+            return !IsSelectedPageBackSide(selected.Page);
+        }
+    }
+
+    private bool IsSelectedPageBackSide(HomeworkPage page) =>
+        GradingTemplate.IsBackSidePage(Batch.Pages, page, Batch.ExpectedPagesPerStudent);
+
     public string MatchRegionSummary =>
         Batch.MatchRegion is null ? "匹配区域：未框选" : "匹配区域：已框选";
 
     public bool IsSelectingMatchRegion
     {
         get => _isSelectingMatchRegion;
-        private set => SetProperty(ref _isSelectingMatchRegion, value);
+        private set
+        {
+            if (!SetProperty(ref _isSelectingMatchRegion, value)) return;
+            OnPropertyChanged(nameof(ShowMatchRegionOverlay));
+        }
     }
 
     /// <summary>框选控件双向绑定的草稿矩形；只有点「应用」才写回批次。</summary>
@@ -3851,6 +3963,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         IsSelectingMatchRegion = false;
         OnPropertyChanged(nameof(MatchRegion));
         OnPropertyChanged(nameof(HasMatchRegion));
+        OnPropertyChanged(nameof(ShowMatchRegionOverlay));
+        OnPropertyChanged(nameof(ShowPreviewSummaryBadge));
         OnPropertyChanged(nameof(MatchRegionSummary));
         OnPropertyChanged(nameof(CanRunAiMatching));
         OnPropertyChanged(nameof(AiMatchingTip));
@@ -4768,6 +4882,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             if (!SetProperty(ref _isManualGrading, value)) return;
             OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+            OnPropertyChanged(nameof(ShowMatchRegionOverlay));
             if (value && _isQuestionMajor)
             {
                 // 两个批改界面互斥：进人工批改就退出按题批，避免两套叠加层同时生效。

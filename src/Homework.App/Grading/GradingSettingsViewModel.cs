@@ -48,6 +48,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
     private GradingBatchUnitOption _selectedUnit = BatchUnitOptions[0];
     private int _batchSize = 1;
     private int _maxParallelism = 1;
+    private int _timeoutSeconds = HomeworkGradingSettings.DefaultTimeoutSeconds;
     private string _effort = string.Empty;
 
     public GradingSettingsViewModel(IHomeworkGradingSettingsStore store, Action? onSaved = null)
@@ -127,6 +128,14 @@ public sealed class GradingSettingsViewModel : ObservableObject
             value, HomeworkGradingSettings.MaxParallelismMin, HomeworkGradingSettings.MaxParallelismMax));
     }
 
+    /// <summary>单次 AI 请求超时上限（15–600 秒，默认 180 秒）。</summary>
+    public int TimeoutSeconds
+    {
+        get => _timeoutSeconds;
+        set => SetProperty(ref _timeoutSeconds, Math.Clamp(
+            value, HomeworkGradingSettings.TimeoutSecondsMin, HomeworkGradingSettings.TimeoutSecondsMax));
+    }
+
     /// <summary>思考强度（low / medium / high / max）；留空由服务端决定，请求体不携带 effort 键。</summary>
     public string Effort
     {
@@ -164,6 +173,7 @@ public sealed class GradingSettingsViewModel : ObservableObject
         SelectedUnit = BatchUnitOptions.FirstOrDefault(o => o.Unit == _loaded.BatchUnit) ?? BatchUnitOptions[0];
         BatchSize = _loaded.BatchSize;
         MaxParallelism = _loaded.MaxParallelism;
+        TimeoutSeconds = _loaded.Normalized().TimeoutSeconds;
         Effort = _loaded.Effort;
         StatusText = _loaded.Enabled
             ? "批改已启用；改动后记得保存。"
@@ -183,6 +193,8 @@ public sealed class GradingSettingsViewModel : ObservableObject
         BatchSize = Math.Clamp(BatchSize, HomeworkGradingSettings.BatchSizeMin, HomeworkGradingSettings.BatchSizeMax),
         MaxParallelism = Math.Clamp(
             MaxParallelism, HomeworkGradingSettings.MaxParallelismMin, HomeworkGradingSettings.MaxParallelismMax),
+        TimeoutSeconds = Math.Clamp(
+            TimeoutSeconds, HomeworkGradingSettings.TimeoutSecondsMin, HomeworkGradingSettings.TimeoutSecondsMax),
         Effort = (Effort ?? string.Empty).Trim(),
     };
 

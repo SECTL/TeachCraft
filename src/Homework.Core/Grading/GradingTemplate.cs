@@ -165,7 +165,8 @@ public sealed record GradingTemplate(
     GradingPolicy? Policy = null,
     GradingMarkStyle? MarkStyle = null,
     IReadOnlyList<string>? ReferencePaperPages = null,
-    IReadOnlyList<string>? AnswerSheetPages = null)
+    IReadOnlyList<string>? AnswerSheetPages = null,
+    IReadOnlyList<string>? BlankCardPages = null)
 {
     /// <summary>新建模板时的默认答案来源。</summary>
     public const GradingAnswerSource DefaultAnswerSource = GradingAnswerSource.TeacherAnswerSheet;
@@ -262,6 +263,45 @@ public sealed record GradingTemplate(
                 map[page.Id] = pageNo++;
         }
         return map;
+    }
+
+    /// <summary>
+    /// 判断某页是否为该生试卷/答题卡的背面（第 2 页及以上）。
+    /// 已匹配页按该生已匹配页序判定；未匹配页且「每人应交页数 &gt; 1」时按连续未匹配页偏移取模判定。
+    /// </summary>
+    public static bool IsBackSidePage(
+        IReadOnlyList<Homework.Core.Models.HomeworkPage> pages,
+        Homework.Core.Models.HomeworkPage page,
+        int expectedPagesPerStudent)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        ArgumentNullException.ThrowIfNull(page);
+
+        if (page.StudentId is { } studentId)
+        {
+            var ordered = pages
+                .Where(p => p.StudentId == studentId)
+                .OrderBy(p => p.Index)
+                .ToList();
+            var pos = ordered.FindIndex(p => p.Id == page.Id);
+            return pos > 0;
+        }
+
+        if (expectedPagesPerStudent > 1)
+        {
+            var allOrdered = pages.OrderBy(p => p.Index).ToList();
+            var idx = allOrdered.FindIndex(p => p.Id == page.Id);
+            if (idx > 0)
+            {
+                var runOffset = 0;
+                for (var i = idx - 1; i >= 0 && allOrdered[i].StudentId is null; i--)
+                    runOffset++;
+                if (runOffset % expectedPagesPerStudent != 0)
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>稳定序列化：枚举写成名字，字段顺序由记录声明固定。</summary>

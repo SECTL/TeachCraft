@@ -137,7 +137,9 @@ public sealed record GradingCompletionSummary(
     int PageCount,
     int QuestionCount,
     TimeSpan Elapsed,
-    GradingVerdictBreakdown Breakdown)
+    GradingVerdictBreakdown Breakdown,
+    int TimeoutCount = 0,
+    int ServiceErrorCount = 0)
 {
     public string Headline => $"完成 {PageCount} 页 · {QuestionCount} 题";
 
@@ -151,11 +153,38 @@ public sealed record GradingCompletionSummary(
 
     public string ReviewActionText => $"审查待复核 ({Breakdown.ManualReviewCount} 题)";
 
-    public string BreakdownText =>
-        $"全对 {Breakdown.Correct} · 部分对 {Breakdown.Partial} · 有错 {Breakdown.Incorrect}" +
-        (Breakdown.Blank + Breakdown.Unreadable > 0
-            ? $" · 空白/待审 {Breakdown.Blank + Breakdown.Unreadable}"
-            : string.Empty);
+    public int TotalServiceErrorCount => Math.Max(ServiceErrorCount, TimeoutCount);
+
+    public int OtherServiceErrorCount => Math.Max(0, TotalServiceErrorCount - TimeoutCount);
+
+    public bool HasTimeoutErrors => TimeoutCount > 0;
+
+    public bool HasServiceErrors => TotalServiceErrorCount > 0;
+
+    public string TimeoutAgentActionText => TimeoutCount > 0
+        ? $"总 Agent 解决超时 ({TimeoutCount} 题)"
+        : $"总 Agent 处理异常 ({TotalServiceErrorCount} 题)";
+
+    public string BreakdownText
+    {
+        get
+        {
+            var head = $"全对 {Breakdown.Correct} · 部分对 {Breakdown.Partial} · 有错 {Breakdown.Incorrect}";
+            if (TotalServiceErrorCount == 0)
+            {
+                return Breakdown.Blank + Breakdown.Unreadable > 0
+                    ? $"{head} · 空白/待审 {Breakdown.Blank + Breakdown.Unreadable}"
+                    : head;
+            }
+
+            var parts = new List<string> { head };
+            if (TimeoutCount > 0) parts.Add($"请求超时 {TimeoutCount}");
+            if (OtherServiceErrorCount > 0) parts.Add($"服务异常 {OtherServiceErrorCount}");
+            var remainingOther = Math.Max(0, Breakdown.Blank + Breakdown.Unreadable - TotalServiceErrorCount);
+            if (remainingOther > 0) parts.Add($"空白/看不清 {remainingOther}");
+            return string.Join(" · ", parts);
+        }
+    }
 }
 
 /// <summary>进度表顶部的高频错题 / 待审查芯片。</summary>

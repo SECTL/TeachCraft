@@ -62,6 +62,23 @@
             <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
+        <Style Selector="Button.multi-chip">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="BorderThickness" Value="1.2" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.multi-chip.active">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
     </Window.Styles>
 
     <Grid RowDefinitions="Auto,*,Auto">
@@ -97,27 +114,198 @@
             <Border Grid.Column="0" Background="{StaticResource PaperDeepBrush}"
                     BorderBrush="{StaticResource LineBrush}"
                     BorderThickness="1" CornerRadius="10" Padding="14">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
-                            BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center"
-                            VerticalAlignment="Top">
-                        <Image Source="{Binding DemoPreview}" Stretch="Uniform"
-                               MaxWidth="640"
-                               AutomationProperties.Name="留痕设置演示卷预览" />
-                    </Border>
-                </ScrollViewer>
+                <Grid RowDefinitions="*,Auto" RowSpacing="8">
+                    <ScrollViewer Grid.Row="0" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
+                                BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center"
+                                VerticalAlignment="Top">
+                            <Panel x:Name="DemoPreviewSurface">
+                                <Image x:Name="DemoPreviewImage" Source="{Binding DemoPreview}" Stretch="Uniform"
+                                       MaxWidth="640"
+                                       SizeChanged="OnDemoPreviewSizeChanged"
+                                       AutomationProperties.Name="留痕设置演示卷预览" />
+                                <Border x:Name="DemoStudentInfoHandle"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        Background="Transparent"
+                                        BorderBrush="#005A7A4B" BorderThickness="1.5"
+                                        CornerRadius="6"
+                                        Cursor="SizeAll"
+                                        IsVisible="False"
+                                        ToolTip.Tip="按住拖动【学生基础信息】位置（所有试卷正面统一生效，背面自动隐藏）；双击复位到左上角"
+                                        PointerEntered="OnDemoStudentPointerEntered"
+                                        PointerExited="OnDemoStudentPointerExited"
+                                        PointerPressed="OnDemoStudentPointerPressed"
+                                        PointerMoved="OnDemoStudentPointerMoved"
+                                        PointerReleased="OnDemoStudentPointerReleased"
+                                        PointerCaptureLost="OnDemoStudentPointerCaptureLost"
+                                        AutomationProperties.Name="拖动演示卷学生基础信息位置">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform X="0" Y="0" />
+                                    </Border.RenderTransform>
+                                </Border>
+                                <Border x:Name="DemoSummaryHandle"
+                                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                                        Background="Transparent"
+                                        BorderBrush="#00D97757" BorderThickness="1.5"
+                                        CornerRadius="6"
+                                        Cursor="SizeAll"
+                                        IsVisible="False"
+                                        ToolTip.Tip="按住拖动【作业汇总信息】位置（所有试卷正面统一生效，背面自动隐藏）；双击复位到右上角"
+                                        PointerEntered="OnDemoSummaryPointerEntered"
+                                        PointerExited="OnDemoSummaryPointerExited"
+                                        PointerPressed="OnDemoSummaryPointerPressed"
+                                        PointerMoved="OnDemoSummaryPointerMoved"
+                                        PointerReleased="OnDemoSummaryPointerReleased"
+                                        PointerCaptureLost="OnDemoSummaryPointerCaptureLost"
+                                        AutomationProperties.Name="拖动演示卷总分角标位置">
+                                    <Border.RenderTransform>
+                                        <TranslateTransform X="0" Y="0" />
+                                    </Border.RenderTransform>
+                                </Border>
+                            </Panel>
+                        </Border>
+                    </ScrollViewer>
+                    <TextBlock Grid.Row="1"
+                               Text="【学生基础信息】和【作业汇总信息】可在图中拖动位置（正面统一生效，背面隐藏；双击复位）。"
+                               Classes="helper" FontSize="10.5" TextAlignment="Center" TextWrapping="Wrap" />
+                </Grid>
             </Border>
 
             <!-- 右：留痕样式 + 批改配置 -->
             <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto"
                           HorizontalScrollBarVisibility="Disabled">
                 <StackPanel Spacing="10" Margin="0,0,2,2">
-                    <!-- 1. 总分展示制式 -->
+                    <!-- 1. 学生基础信息（多选） -->
                     <Border Classes="settings-card">
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto">
-                                <TextBlock Text="结果展示制式" Classes="section-title" />
-                                <TextBlock Grid.Column="1" Text="SUMMARY" Classes="eyebrow" />
+                                <TextBlock Text="学生基础信息（多选）" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="STUDENT" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="multi-chip" Classes.active="{Binding ShowStudentName}"
+                                        Content="姓名" Click="OnToggleStudentName"
+                                        AutomationProperties.Name="显示学生姓名" />
+                                <Button Grid.Column="1" Classes="multi-chip" Classes.active="{Binding ShowStudentNumber}"
+                                        Content="学号" Click="OnToggleStudentNumber"
+                                        AutomationProperties.Name="显示学生学号" />
+                                <Button Grid.Column="2" Classes="multi-chip" Classes.active="{Binding ShowGradedDate}"
+                                        Content="打印日期" Click="OnToggleGradedDate"
+                                        AutomationProperties.Name="显示打印日期" />
+                            </Grid>
+                            <TextBlock Text="仅在试卷正面显示；可直接在左侧图或主预览中拖动到统一位置。"
+                                       Classes="helper" FontSize="10" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 2. 作业汇总信息（多选） -->
+                    <Border Classes="settings-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="作业汇总信息（多选）" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="SUMMARY" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="multi-chip" Classes.active="{Binding EffectiveShowSummaryScore}"
+                                        Content="总分" Click="OnToggleSummaryScore"
+                                        AutomationProperties.Name="显示总分" />
+                                <Button Grid.Column="1" Classes="multi-chip" Classes.active="{Binding EffectiveShowSummaryGrade}"
+                                        Content="等级" Click="OnToggleSummaryGrade"
+                                        AutomationProperties.Name="显示等级" />
+                                <Button Grid.Column="2" Classes="multi-chip" Classes.active="{Binding ShowSummaryWrongCount}"
+                                        Content="错误作答数" Click="OnToggleSummaryWrongCount"
+                                        AutomationProperties.Name="显示错误作答数" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="multi-chip" Classes.active="{Binding ShowProcessGradingFrame}"
+                                        Content="过程批改框" Click="OnToggleProcessGradingFrame"
+                                        AutomationProperties.Name="显示过程批改框" />
+                                <Button Grid.Column="1" Classes="multi-chip" Classes.active="{Binding ShowSubjectiveErrorReason}"
+                                        Content="过程批改错因" Click="OnToggleProcessErrorReason"
+                                        AutomationProperties.Name="显示过程批改错因" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="multi-chip" Classes.active="{Binding ShowSummaryAccuracyRate}"
+                                        Content="正确率" Click="OnToggleSummaryAccuracyRate"
+                                        AutomationProperties.Name="显示正确率" />
+                                <Button Grid.Column="1" Classes="multi-chip" Classes.active="{Binding EffectiveShowSummaryScoreRate}"
+                                        Content="得分率" Click="OnToggleSummaryScoreRate"
+                                        AutomationProperties.Name="显示得分率" />
+                            </Grid>
+                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                <Button Grid.Column="0" Classes="link" Content="等级设置 ›"
+                                        Padding="0,2" FontSize="11.5"
+                                        Click="OnToggleGradeEditor"
+                                        AutomationProperties.Name="展开或收起等级设置" />
+                                <TextBlock Grid.Column="1" Text="{Binding GradeThresholdSummary}"
+                                           Classes="helper" FontSize="10" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" HorizontalAlignment="Right" />
+                            </Grid>
+                            <Border IsVisible="{Binding IsGradeEditorOpen}"
+                                    Background="{StaticResource PaperBrush}"
+                                    BorderBrush="{StaticResource LineBrush}"
+                                    BorderThickness="1" CornerRadius="7" Padding="10,8">
+                                <StackPanel Spacing="6">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                        <TextBlock Text="按得分率（%）划分等级" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Classes="ghost" Content="A-E 制" FontSize="10" Padding="6,2"
+                                                Click="OnPresetLetterGrades" />
+                                        <Button Grid.Column="2" Classes="ghost" Content="恢复默认" FontSize="10" Padding="6,2"
+                                                Click="OnResetGradeThresholds" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto,88" ColumnSpacing="6">
+                                        <TextBox Grid.Column="0" Classes="field" Text="{Binding GradeLabel0, Mode=TwoWay}" FontSize="11" />
+                                        <TextBlock Grid.Column="1" Text="≥" VerticalAlignment="Center" Classes="helper" />
+                                        <NumericUpDown Grid.Column="2" Classes="field" Minimum="0" Maximum="100" Increment="5" FormatString="0" Value="{Binding GradeMin0, Mode=TwoWay}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto,88" ColumnSpacing="6">
+                                        <TextBox Grid.Column="0" Classes="field" Text="{Binding GradeLabel1, Mode=TwoWay}" FontSize="11" />
+                                        <TextBlock Grid.Column="1" Text="≥" VerticalAlignment="Center" Classes="helper" />
+                                        <NumericUpDown Grid.Column="2" Classes="field" Minimum="0" Maximum="100" Increment="5" FormatString="0" Value="{Binding GradeMin1, Mode=TwoWay}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto,88" ColumnSpacing="6">
+                                        <TextBox Grid.Column="0" Classes="field" Text="{Binding GradeLabel2, Mode=TwoWay}" FontSize="11" />
+                                        <TextBlock Grid.Column="1" Text="≥" VerticalAlignment="Center" Classes="helper" />
+                                        <NumericUpDown Grid.Column="2" Classes="field" Minimum="0" Maximum="100" Increment="5" FormatString="0" Value="{Binding GradeMin2, Mode=TwoWay}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto,88" ColumnSpacing="6">
+                                        <TextBox Grid.Column="0" Classes="field" Text="{Binding GradeLabel3, Mode=TwoWay}" FontSize="11" />
+                                        <TextBlock Grid.Column="1" Text="≥" VerticalAlignment="Center" Classes="helper" />
+                                        <NumericUpDown Grid.Column="2" Classes="field" Minimum="0" Maximum="100" Increment="5" FormatString="0" Value="{Binding GradeMin3, Mode=TwoWay}" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                        <TextBox Grid.Column="0" Classes="field" Text="{Binding GradeLabel4, Mode=TwoWay}" FontSize="11" />
+                                        <TextBlock Grid.Column="1" Text="其余" VerticalAlignment="Center" Classes="helper" FontSize="10.5" Margin="4,0" />
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 3. 题目批改信息（多选） -->
+                    <Border Classes="settings-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="题目批改信息（多选）" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="QUESTION" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="multi-chip" Classes.active="{Binding ShowMainQuestionScore}"
+                                        Content="大题得分" Click="OnToggleMainQuestionScore"
+                                        AutomationProperties.Name="显示大题得分" />
+                                <Button Grid.Column="1" Classes="multi-chip" Classes.active="{Binding ShowSubQuestionScore}"
+                                        Content="小题得分" Click="OnToggleSubQuestionScore"
+                                        AutomationProperties.Name="显示小题得分" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 4. 结果展示制式（单选快捷切换） -->
+                    <Border Classes="settings-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="快捷制式" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="PRESET" Classes="eyebrow" />
                             </Grid>
                             <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
                                 <Button Grid.Column="0" Classes="mode-card" Classes.active="{Binding IsSummaryScore}"

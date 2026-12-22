@@ -286,9 +286,12 @@ public static class HomeworkExporter
             return;
         }
 
+        var showSummaryBadge = !GradingTemplate.IsBackSidePage(batch.Pages, page, batch.ExpectedPagesPerStudent);
+        var student = page.StudentId is { } sid ? batch.Students.FirstOrDefault(s => s.Id == sid) : null;
+        var studentInfo = student is null ? null : new GradingStudentStampInfo(student.Name, student.Number);
         using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
         using (var canvas = new SKCanvas(decoded.Bitmap))
-            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle);
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle, showSummaryBadge, studentInfo);
 
         using var image = SKImage.FromBitmap(decoded.Bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
@@ -313,13 +316,16 @@ public static class HomeworkExporter
         if (grading is null || grading.Count == 0)
             throw new HomeworkException("批改层导出缺少批改结果，无法生成。");
 
+        var showSummaryBadge = !GradingTemplate.IsBackSidePage(batch.Pages, page, batch.ExpectedPagesPerStudent);
+        var student = page.StudentId is { } sid ? batch.Students.FirstOrDefault(s => s.Id == sid) : null;
+        var studentInfo = student is null ? null : new GradingStudentStampInfo(student.Name, student.Number);
         using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
         using var overlay = new SKBitmap(
             new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(overlay))
         {
             canvas.Clear(SKColors.Transparent);
-            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle);
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle, showSummaryBadge, studentInfo);
         }
 
         using var image = SKImage.FromBitmap(overlay);
@@ -333,11 +339,13 @@ public static class HomeworkExporter
         IReadOnlyDictionary<string, GradingResult> grading,
         int width,
         int height,
-        GradingMarkStyle? markStyle)
+        GradingMarkStyle? markStyle,
+        bool showSummaryBadge,
+        GradingStudentStampInfo? studentInfo)
     {
         if (markStyle is not null)
         {
-            GradingMarkRenderer.DrawPage(canvas, grading, width, height, markStyle);
+            GradingMarkRenderer.DrawPage(canvas, grading, width, height, markStyle, showSummaryBadge: showSummaryBadge, studentInfo: studentInfo);
             return;
         }
 

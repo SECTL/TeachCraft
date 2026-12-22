@@ -56,28 +56,32 @@ public sealed class GradingAnswerSheetImportFlow
                        ?? (engine as IQuestionRegionDetector)
                        ?? HomeworkGradingWiring.CreateRegionDetector(_isWalkthrough, settings);
 
-        // 若还没有框选任何题目，但画布已有样例页且 AI 可用，优先自动框选后再继续导入答案卷。
-        if (editor.Questions.Count == 0)
+        // 若还没有框选任何题目，但画布已有样例/空白答题卡页且 AI 可用，优先逐页自动框选后再继续导入答案卷。
+        if (editor.Questions.Count == 0
+            && editor.SamplePages.Count > 0
+            && detector is not NoopGradingEngine
+            && engine is not NoopGradingEngine)
         {
-            if (editor.SamplePage is { } sample
-                && !string.IsNullOrWhiteSpace(sample.ImagePath)
-                && File.Exists(sample.ImagePath)
-                && detector is not NoopGradingEngine
-                && engine is not NoopGradingEngine)
+            var hints = editor.UnboxedReferenceQuestions
+                .Select(q => new GradingQuestionHint(q.Id, q.Label, q.Score, q.Answer))
+                .ToArray();
+            var isMultiPage = editor.TotalSamplePageCount > 1;
+            for (var i = 0; i < editor.SamplePages.Count; i++)
             {
-                editor.AnswerSheetFeedbackText = "尚未框选题目，AI 正在根据当前样例页自动框选…";
+                token.ThrowIfCancellationRequested();
+                var pageNo = i + 1;
+                editor.AnswerSheetFeedbackText = editor.SamplePages.Count > 1
+                    ? $"尚未框选题目，AI 正在自动框选第 {pageNo}/{editor.SamplePages.Count} 页…"
+                    : "尚未框选题目，AI 正在根据当前样例页自动框选…";
                 editor.StatusText = editor.AnswerSheetFeedbackText;
-                var hints = editor.UnboxedReferenceQuestions
-                    .Select(q => new GradingQuestionHint(q.Id, q.Label, q.Score, q.Answer))
-                    .ToArray();
-                var samplePage = GradingAnswerSheetImporter.ToHomeworkPage(sample.ImagePath);
-                using var sampleDecoded = await Task.Run(
-                    () => PageImageDecoder.DecodePage(samplePage, GradingReferencePaperImporter.PageMaxEdge, GradingOptions.PdfDpi), token)
+                using var sampleBitmap = await Task.Run(
+                    () => SamplePageBitmapLoader.Decode(editor.SamplePages[i], GradingReferencePaperImporter.PageMaxEdge, token), token)
                     .ConfigureAwait(true);
-                var detected = await detector.DetectRegionsAsync(sampleDecoded.Bitmap, hints, editor.WorkMode, token)
+                if (sampleBitmap is null) continue;
+                var detected = await detector.DetectRegionsAsync(sampleBitmap, hints, editor.WorkMode, editor.RegionGranularity, token)
                     .ConfigureAwait(true);
                 if (detected.Count > 0)
-                    editor.ApplyAutoDetectedRegions(detected);
+                    editor.ApplyAutoDetectedRegions(detected, isMultiPage ? pageNo : null);
             }
         }
 

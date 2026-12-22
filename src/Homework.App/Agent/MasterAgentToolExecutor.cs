@@ -90,12 +90,16 @@ public sealed class MasterAgentToolExecutor
             EmptySchema()),
         new(
             "list_pages",
-            "列出批次中的作业页（可按状态筛选），返回每页 pageId、序号、标签、学生姓名/学号/班级、AI匹配建议及各题批改概览。",
+            "列出批次中的作业页（可按状态筛选，含请求超时与接口服务报错页），返回每页 pageId、序号、标签、学生姓名/学号/班级、AI匹配建议及各题批改/超时概览。",
             ObjSchema(new Dictionary<string, JsonObject>
             {
-                ["filter"] = StrEnum("筛选范围", ["all", "matched", "unmatched", "suggested", "needs_review", "ungraded"]),
+                ["filter"] = StrEnum("筛选范围", ["all", "matched", "unmatched", "suggested", "needs_review", "ungraded", "timeout", "service_error"]),
                 ["limit"] = IntProp("最多返回条数（1–200，默认 80）", 1, 200),
             })),
+        new(
+            "diagnose_grading_errors",
+            "扫描当前批次所有批改结果，分类汇总因请求超时、连接失败、HTTP 服务错误、鉴权拒绝、返回解析异常导致的题目及详细报错文本，结合当前超时上限、并发数、分批模式与参考卷页数给出瓶颈诊断与一键调优/补批建议。",
+            EmptySchema()),
         new(
             "search_students",
             "按姓名、学号、班级或未交齐状态检索班级名单，返回 studentId 与已分配页数 / 应交页数。",
@@ -162,7 +166,7 @@ public sealed class MasterAgentToolExecutor
             EmptySchema()),
         new(
             "update_grading_settings",
-            "直接修改 AI 批改与匹配设置（并行上限 MaxParallelism、请求单位 BatchUnit、每批数量 BatchSize、双遍复核 DoublePass、思考深度 Effort、裁边裕度、长边上限、开关等），保存并立即热刷新生效。",
+            "直接修改 AI 批改与匹配设置（超时上限 TimeoutSeconds、并行上限 MaxParallelism、请求单位 BatchUnit、每批数量 BatchSize、双遍复核 DoublePass、思考深度 Effort、裁边裕度、长边上限、开关等），保存并立即热刷新生效。",
             ObjSchema(new Dictionary<string, JsonObject>
             {
                 ["enabled"] = BoolProp("是否启用 AI 批改"),
@@ -171,6 +175,7 @@ public sealed class MasterAgentToolExecutor
                 ["batchUnit"] = StrEnum("批改分批单位", ["Question", "Page", "Paper"]),
                 ["batchSize"] = IntProp("每批合并题/页数（1–50）", 1, 50),
                 ["maxParallelism"] = IntProp("最高并发子任务数（1–200）", 1, 200),
+                ["timeoutSeconds"] = IntProp("单次 AI 请求超时上限（秒，15–600，默认 180）", HomeworkGradingSettings.TimeoutSecondsMin, HomeworkGradingSettings.TimeoutSecondsMax),
                 ["doublePass"] = BoolProp("是否开启双遍一致复核"),
                 ["effort"] = Str("模型思考强度（留空或 none/low/medium/high）"),
                 ["marksOnlyDefault"] = BoolProp("导出是否默认仅标对错符号"),
@@ -180,16 +185,17 @@ public sealed class MasterAgentToolExecutor
             })),
         new(
             "regrade_targets",
-            "按条件筛选页与题目，只裁剪对应题目区域并高并发调用视觉模型重新批改（支持老师临时补充评分要求 customGuidance、最新作业答案与可选覆写人工判分），支持整步撤销。",
+            "按条件筛选页与题目（支持只补批 timeout 请求超时或 service_error 服务报错题），只裁剪对应题目区域并按并发与超时参数调用视觉模型重新批改（支持老师临时补充评分要求 customGuidance、最新作业答案与可选覆写人工判分），支持整步撤销。",
             ObjSchema(new Dictionary<string, JsonObject>
             {
                 ["templateId"] = Str("可选，使用的已布置作业 GUID；默认用当前选中作业"),
                 ["pageIds"] = StrArray("可选，限定要重批的 pageId 列表；省略则遍历所有已匹配学生页"),
                 ["questionIds"] = StrArray("可选，限定要重批的题号列表（如 [\"2\", \"5\"]）；省略则重批当前作业全部题"),
-                ["verdictFilter"] = StrEnum("按现有结论筛选目标题", ["all", "problem", "incorrect", "partial", "needs_review", "ungraded"]),
+                ["verdictFilter"] = StrEnum("按现有结论筛选目标题（timeout=仅请求超时题，service_error=全部超时/网络/HTTP服务失败题）", ["all", "problem", "incorrect", "partial", "needs_review", "ungraded", "timeout", "service_error"]),
                 ["customGuidance"] = Str("可选，老师补充的本轮重批说明或放宽/从严细则，如：等效分数也判全对、步骤对一半给1.5分"),
                 ["overrideManual"] = BoolProp("是否允许覆写老师此前手工改判过的题（默认 false 保护手工结论）"),
                 ["maxParallelismOverride"] = IntProp("可选，临时覆盖本次并发数（1–200）", 1, 200),
+                ["timeoutSecondsOverride"] = IntProp("可选，临时覆盖本次单次请求超时上限（秒，15–600）", HomeworkGradingSettings.TimeoutSecondsMin, HomeworkGradingSettings.TimeoutSecondsMax),
             })),
         new(
             "override_grades",
@@ -293,6 +299,7 @@ public sealed class MasterAgentToolExecutor
             {
                 "get_workspace_overview" => await RunOnUiAsync(GetWorkspaceOverview).ConfigureAwait(false),
                 "list_pages" => await RunOnUiAsync(() => ListPages(args)).ConfigureAwait(false),
+                "diagnose_grading_errors" => await RunOnUiAsync(DiagnoseGradingErrors).ConfigureAwait(false),
                 "search_students" => await RunOnUiAsync(() => SearchStudents(args)).ConfigureAwait(false),
                 "get_page_details" => await RunOnUiAsync(() => GetPageDetails(args)).ConfigureAwait(false),
                 "locate_page_in_ui" => await RunOnUiAsync(() => LocatePageInUi(args)).ConfigureAwait(false),
@@ -371,6 +378,8 @@ public sealed class MasterAgentToolExecutor
             unmatchedCount = b.UnmatchedCount,
             suggestedCount = b.Pages.Count(p => p.MatchSuggestion is { NeedsConfirmation: true }),
             gradedPageCount = b.Pages.Count(p => p.Grading is { Count: > 0 }),
+            timeoutQuestionCount = b.Pages.Sum(p => p.Grading?.Values.Count(GradingVerdictOption.IsTimeoutFailure) ?? 0),
+            serviceErrorQuestionCount = b.Pages.Sum(p => p.Grading?.Values.Count(GradingVerdictOption.IsServiceFailure) ?? 0),
             expectedPagesPerStudent = b.ExpectedPagesPerStudent,
             hasMatchRegion = b.MatchRegion is { IsUsable: true },
             matchRegion = b.MatchRegion,
@@ -423,6 +432,8 @@ public sealed class MasterAgentToolExecutor
                 "suggested" => p.MatchSuggestion is { NeedsConfirmation: true },
                 "needs_review" => p.Grading is not null && p.Grading.Values.Any(r => r.NeedsManualReview),
                 "ungraded" => p.Grading is null || p.Grading.Count == 0,
+                "timeout" => p.Grading is not null && p.Grading.Values.Any(GradingVerdictOption.IsTimeoutFailure),
+                "service_error" => p.Grading is not null && p.Grading.Values.Any(GradingVerdictOption.IsServiceFailure),
                 _ => true,
             })
             .Take(limit)
@@ -444,6 +455,8 @@ public sealed class MasterAgentToolExecutor
                     gradedCount = p.Grading?.Count ?? 0,
                     problemCount = p.Grading?.Values.Count(r => r.Verdict != GradingVerdict.Correct) ?? 0,
                     manualReviewCount = p.Grading?.Values.Count(r => r.NeedsManualReview) ?? 0,
+                    timeoutCount = p.Grading?.Values.Count(GradingVerdictOption.IsTimeoutFailure) ?? 0,
+                    serviceErrorCount = p.Grading?.Values.Count(GradingVerdictOption.IsServiceFailure) ?? 0,
                 };
             })
             .ToList();
@@ -454,6 +467,146 @@ public sealed class MasterAgentToolExecutor
             $"返回 {filtered.Count} 页",
             new { filter, count = filtered.Count, pages = filtered },
             "neutral");
+    }
+
+    private MasterAgentToolOutcome DiagnoseGradingErrors()
+    {
+        var b = _workspace.Batch;
+        var settings = _settingsStore.Load().Normalized();
+        var activeTemplate = _workspace.SelectedGradingTemplate;
+        var studentById = b.Students.ToDictionary(s => s.Id);
+
+        int timeoutCount = 0, networkCount = 0, httpErrorCount = 0, authCount = 0, parseErrorCount = 0, disabledCount = 0, illegibleCount = 0;
+        var affectedPages = new HashSet<Guid>();
+        var serviceItems = new List<object>();
+        var illegibleItems = new List<object>();
+        var reasonCounts = new Dictionary<string, int>(StringComparer.Ordinal);
+
+        foreach (var page in b.Pages.OrderBy(p => p.Index))
+        {
+            if (page.Grading is not { Count: > 0 }) continue;
+            var student = page.StudentId is { } sid && studentById.TryGetValue(sid, out var st) ? st : null;
+
+            foreach (var (qId, res) in page.Grading.OrderBy(kv => kv.Key, GradingStatistics.QuestionIdComparer))
+            {
+                var kind = GradingVerdictOption.ClassifyFailureKind(res);
+                if (kind == "none") continue;
+
+                switch (kind)
+                {
+                    case "timeout": timeoutCount++; break;
+                    case "network": networkCount++; break;
+                    case "http_error": httpErrorCount++; break;
+                    case "auth": authCount++; break;
+                    case "parse_error": parseErrorCount++; break;
+                    case "disabled": disabledCount++; break;
+                    default: illegibleCount++; break;
+                }
+
+                var reasonText = !string.IsNullOrWhiteSpace(res.Reason) ? res.Reason : (res.ReviewReason ?? string.Empty);
+                var entry = new
+                {
+                    pageId = page.Id,
+                    pageIndex = page.Index + 1,
+                    pageLabel = page.UnknownLabel,
+                    studentName = student?.Name,
+                    questionId = qId,
+                    category = kind,
+                    verdictLabel = GradingVerdictOption.LabelFor(res.Verdict, res.Reason, res.ReviewReason),
+                    reason = reasonText,
+                    isManual = res.IsManual,
+                };
+
+                if (kind != "illegible")
+                {
+                    affectedPages.Add(page.Id);
+                    if (serviceItems.Count < 40) serviceItems.Add(entry);
+                    if (!string.IsNullOrWhiteSpace(reasonText))
+                        reasonCounts[reasonText] = reasonCounts.GetValueOrDefault(reasonText, 0) + 1;
+                }
+                else if (illegibleItems.Count < 15)
+                {
+                    illegibleItems.Add(entry);
+                }
+            }
+        }
+
+        var totalServiceErrors = timeoutCount + networkCount + httpErrorCount + authCount + parseErrorCount + disabledCount;
+        var recommendations = new List<string>();
+        var refPageCount = activeTemplate?.ReferencePaperPages?.Count ?? 0;
+
+        if (timeoutCount > 0)
+        {
+            if (settings.TimeoutSeconds < 240)
+                recommendations.Add($"当前单次请求超时上限为 {settings.TimeoutSeconds}s，建议用 update_grading_settings 将 timeoutSeconds 提高到 240–360 秒。");
+            else if (settings.TimeoutSeconds < 420)
+                recommendations.Add($"当前超时上限已设 {settings.TimeoutSeconds}s 仍超时，可视网关耗时调至 360–480 秒，并重点降低并发数减少网关排队。");
+
+            if (settings.MaxParallelism > 4)
+                recommendations.Add($"当前并行上限为 {settings.MaxParallelism}，高并发容易导致中转/推理网关排队超限，建议先将 maxParallelism 降到 2–4。");
+
+            if (settings.BatchUnit == GradingBatchUnit.Paper || settings.BatchSize > 4)
+                recommendations.Add($"当前分批配置为 {settings.BatchUnit}×{settings.BatchSize}，单次请求附带图片较多，建议改为 Question 或缩小 batchSize；补批超时题时直接调用 regrade_targets(verdictFilter=\"timeout\") 按单题发送更稳。");
+
+            if (settings.DoublePass)
+                recommendations.Add("当前开启了双遍复核（DoublePass=true），请求量与耗时翻倍；补批超时题前可先临时关闭或降低并发。");
+
+            if (refPageCount > 4)
+                recommendations.Add($"当前答题卡关联了 {refPageCount} 页原卷参考图，多图上下文会增加模型首字延迟；单题补批时系统已自动将裁图长边压至 1600px 以减轻载荷。");
+
+            recommendations.Add($"调优参数后，调用 regrade_targets(verdictFilter=\"timeout\") 可只重批这 {timeoutCount} 道超时题，不影响已批改成功与老师手工改判的题。");
+        }
+
+        if (networkCount > 0 || httpErrorCount > 0)
+            recommendations.Add("检测到连接或上游 HTTP 报错（如 429/502/503/504），建议降低 maxParallelism 后调用 regrade_targets(verdictFilter=\"service_error\") 重试失败题；若持续 5xx 则需检查网关或切换备用模型。");
+
+        if (authCount > 0)
+            recommendations.Add("存在鉴权/额度拒绝（HTTP 401/403），请提醒老师到「批改设置」核对 API key 与账户余额，不要盲目重试。");
+
+        if (parseErrorCount > 0)
+            recommendations.Add("存在模型返回为空或 JSON 解析失败，可通过 regrade_targets(verdictFilter=\"service_error\") 对异常题单独补批。");
+
+        if (totalServiceErrors == 0)
+            recommendations.Add(illegibleCount > 0
+                ? $"未发现超时或服务接口报错；仅有 {illegibleCount} 题属于真实字迹看不清，可直接人工复核。"
+                : "当前批次未发现请求超时或批改服务报错。");
+
+        var errorSamples = reasonCounts
+            .OrderByDescending(kv => kv.Value)
+            .Take(6)
+            .Select(kv => new { reason = kv.Key, count = kv.Value })
+            .ToList();
+
+        var summaryDetail = totalServiceErrors > 0
+            ? $"超时 {timeoutCount} · 连接 {networkCount} · 服务错 {httpErrorCount} · 返回异常 {parseErrorCount}（涉 {affectedPages.Count} 页）"
+            : (illegibleCount > 0 ? $"无服务故障 · 字迹看不清 {illegibleCount} 题" : "批改服务正常，无超时或报错");
+
+        return Ok(
+            "diagnose_grading_errors",
+            "诊断批改超时与服务异常",
+            summaryDetail,
+            new
+            {
+                totalServiceErrors,
+                affectedPageCount = affectedPages.Count,
+                counts = new
+                {
+                    timeout = timeoutCount,
+                    network = networkCount,
+                    httpError = httpErrorCount,
+                    auth = authCount,
+                    parseError = parseErrorCount,
+                    disabled = disabledCount,
+                    illegible = illegibleCount,
+                },
+                errorSamples,
+                affectedItems = serviceItems,
+                illegibleItems,
+                referencePaperPageCount = refPageCount,
+                settings = RedactSettings(settings),
+                recommendations,
+            },
+            totalServiceErrors > 0 ? "warning" : "neutral");
     }
 
     private MasterAgentToolOutcome SearchStudents(JsonObject args)
@@ -527,6 +680,8 @@ public sealed class MasterAgentToolExecutor
                     referencePageNumber = q?.ReferencePageNumber,
                     referencePageEnd = q?.ReferencePageEnd,
                     verdict = kv.Value.Verdict.ToString(),
+                    verdictLabel = GradingVerdictOption.LabelFor(kv.Value.Verdict, kv.Value.Reason, kv.Value.ReviewReason),
+                    failureKind = GradingVerdictOption.ClassifyFailureKind(kv.Value),
                     score = kv.Value.Score,
                     studentAnswer = kv.Value.StudentAnswer,
                     correctAnswer = kv.Value.CorrectAnswer,
@@ -844,6 +999,11 @@ public sealed class MasterAgentToolExecutor
         var maxParallelism = GetInt(args, "maxParallelism") ?? current.MaxParallelism;
         if (maxParallelism != current.MaxParallelism) changes.Add($"并行={maxParallelism}");
 
+        var timeoutSeconds = GetInt(args, "timeoutSeconds") is { } ts
+            ? Math.Clamp(ts, HomeworkGradingSettings.TimeoutSecondsMin, HomeworkGradingSettings.TimeoutSecondsMax)
+            : current.Normalized().TimeoutSeconds;
+        if (timeoutSeconds != current.Normalized().TimeoutSeconds) changes.Add($"超时={timeoutSeconds}s");
+
         var doublePass = GetBool(args, "doublePass") ?? current.DoublePass;
         if (doublePass != current.DoublePass) changes.Add($"双遍={(doublePass ? "开" : "关")}");
 
@@ -872,6 +1032,7 @@ public sealed class MasterAgentToolExecutor
             BatchUnit = batchUnit,
             BatchSize = batchSize,
             MaxParallelism = maxParallelism,
+            TimeoutSeconds = timeoutSeconds,
             DoublePass = doublePass,
             Effort = effort,
             MarksOnlyDefault = marksOnly,
@@ -954,6 +1115,8 @@ public sealed class MasterAgentToolExecutor
                         "partial" => oldRes is { Verdict: GradingVerdict.Partial },
                         "needs_review" => oldRes is { NeedsManualReview: true },
                         "ungraded" => oldRes is null,
+                        "timeout" => GradingVerdictOption.IsTimeoutFailure(oldRes),
+                        "service_error" => GradingVerdictOption.IsServiceFailure(oldRes),
                         _ => true,
                     };
                     if (!matchedVerdict) continue;
@@ -989,7 +1152,13 @@ public sealed class MasterAgentToolExecutor
         }
 
         var parallelism = Math.Clamp(GetInt(args, "maxParallelismOverride") ?? settings.MaxParallelism, 1, 200);
-        var engine = _createGradingEngine(settings);
+        var timeoutOverride = GetInt(args, "timeoutSecondsOverride") is { } rawTimeout
+            ? Math.Clamp(rawTimeout, HomeworkGradingSettings.TimeoutSecondsMin, HomeworkGradingSettings.TimeoutSecondsMax)
+            : (int?)null;
+        var effectiveSettings = timeoutOverride.HasValue
+            ? (settings with { TimeoutSeconds = timeoutOverride.Value }).Normalized()
+            : settings;
+        var engine = _createGradingEngine(effectiveSettings);
         if (engine is NoopGradingEngine)
             return Fail("regrade_targets", "模型引擎不可用", "请检查模型接口地址、模型名称与 API key 配置。");
 
@@ -1000,6 +1169,7 @@ public sealed class MasterAgentToolExecutor
         try
         {
             onProgress?.Invoke($"正在按题裁剪 {targets.Count} 处作答区域（不传整页）…");
+            var cropMaxEdge = Math.Min(Math.Max(1, effectiveSettings.MaxEdge), GradingOptions.GradingCropMaxEdge);
             foreach (var group in targets.GroupBy(t => t.Page.Id))
             {
                 token.ThrowIfCancellationRequested();
@@ -1010,10 +1180,10 @@ public sealed class MasterAgentToolExecutor
                     continue;
                 }
 
-                using var decoded = PageImageDecoder.DecodePage(page, Math.Clamp(settings.MaxEdge, 800, 6000), GradingOptions.PdfDpi);
+                using var decoded = PageImageDecoder.DecodePage(page, Math.Clamp(effectiveSettings.MaxEdge, 800, 6000), GradingOptions.PdfDpi);
                 foreach (var (_, question, oldRes) in group)
                 {
-                    var bitmap = GradingRegionCropper.Crop(decoded.Bitmap, question.Rect, settings.RegionMargin, settings.MaxEdge);
+                    var bitmap = GradingRegionCropper.Crop(decoded.Bitmap, question.Rect, effectiveSettings.RegionMargin, cropMaxEdge);
                     crops.Add((page, question, bitmap, oldRes));
                 }
             }
@@ -1023,6 +1193,8 @@ public sealed class MasterAgentToolExecutor
 
             var resultsLock = new object();
             var completed = 0;
+            string? authFailure = null;
+            var failedItems = new List<object>();
             var workerStates = new List<ExternalSubagentWorker>();
             var newResults = new Dictionary<(Guid PageId, string QuestionId), GradingResult>();
             var diffs = new List<((Guid PageId, string QuestionId) Key, object Entry)>();
@@ -1035,7 +1207,7 @@ public sealed class MasterAgentToolExecutor
                 template.PaperContext,
                 template.EssayConfig,
                 template.DictationConfig,
-                template.Policy ?? settings.DefaultPolicy,
+                template.Policy ?? effectiveSettings.DefaultPolicy,
                 refImages);
             using var gate = new SemaphoreSlim(parallelism, parallelism);
             var tasks = crops.Select(async (slot, idx) =>
@@ -1044,25 +1216,63 @@ public sealed class MasterAgentToolExecutor
                 try
                 {
                     token.ThrowIfCancellationRequested();
-                    var item = new GradingBatchItem(slot.Page.Id, slot.Page.Index + 1, slot.Question, slot.Crop);
-                    var firstBatch = await engine.GradeBatchWithContextAsync([item], template.AnswerSource, runContext, token).ConfigureAwait(false);
-                    var first = firstBatch.FirstOrDefault(r => r.QuestionId == slot.Question.Id)?.Result
+                    if (Volatile.Read(ref authFailure) is not null)
+                        return;
+
+                    GradingResult first;
+                    try
+                    {
+                        var item = new GradingBatchItem(slot.Page.Id, slot.Page.Index + 1, slot.Question, slot.Crop);
+                        var firstBatch = await engine.GradeBatchWithContextAsync([item], template.AnswerSource, runContext, token).ConfigureAwait(false);
+                        first = firstBatch.FirstOrDefault(r => r.QuestionId == slot.Question.Id)?.Result
                                 ?? GradingResult.Unreadable("模型未返回该题结论") with { Rect = slot.Question.Rect, Score = slot.Question.Score };
 
-                    if (settings.DoublePass)
-                    {
-                        var secondBatch = await engine.GradeBatchWithContextAsync([item], template.AnswerSource, runContext, token).ConfigureAwait(false);
-                        var second = secondBatch.FirstOrDefault(r => r.QuestionId == slot.Question.Id)?.Result;
-                        first = BatchWorkspaceViewModel.CombineDoublePass(first, second);
-                    }
+                        if (effectiveSettings.DoublePass)
+                        {
+                            var secondBatch = await engine.GradeBatchWithContextAsync([item], template.AnswerSource, runContext, token).ConfigureAwait(false);
+                            var second = secondBatch.FirstOrDefault(r => r.QuestionId == slot.Question.Id)?.Result;
+                            first = BatchWorkspaceViewModel.CombineDoublePass(first, second);
+                        }
 
-                    first = BatchWorkspaceViewModel.WithMappedAnswerRect(
-                        first, slot.Question.Rect, settings.RegionMargin) with
+                        first = BatchWorkspaceViewModel.WithMappedAnswerRect(
+                            first, slot.Question.Rect, effectiveSettings.RegionMargin) with
+                        {
+                            Rect = slot.Question.Rect,
+                            ShowScore = template.ScoreMode == GradingScoreMode.Points,
+                            IsManual = false,
+                        };
+                    }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
-                        Rect = slot.Question.Rect,
-                        ShowScore = template.ScoreMode == GradingScoreMode.Points,
-                        IsManual = false,
-                    };
+                        throw;
+                    }
+                    catch (HomeworkException ex) when (ex.UserFacingMessage.Contains("服务拒绝", StringComparison.Ordinal))
+                    {
+                        Interlocked.CompareExchange(ref authFailure, ex.UserFacingMessage, null);
+                        return;
+                    }
+                    catch (Exception ex)
+                    {
+                        var msg = ErrorText.Describe(ex, "批改");
+                        first = GradingResult.Unreadable(msg) with
+                        {
+                            Rect = slot.Question.Rect,
+                            Score = slot.Question.Score,
+                            ShowScore = template.ScoreMode == GradingScoreMode.Points,
+                            IsManual = false,
+                        };
+                        lock (resultsLock)
+                        {
+                            failedItems.Add(new
+                            {
+                                pageId = slot.Page.Id,
+                                pageLabel = slot.Page.UnknownLabel,
+                                questionId = slot.Question.Id,
+                                category = GradingVerdictOption.ClassifyFailureKind(first),
+                                reason = msg,
+                            });
+                        }
+                    }
 
                     lock (resultsLock)
                     {
@@ -1076,6 +1286,7 @@ public sealed class MasterAgentToolExecutor
                             questionId = slot.Question.Id,
                             oldVerdict = slot.OldResult?.Verdict.ToString(),
                             newVerdict = first.Verdict.ToString(),
+                            newVerdictLabel = GradingVerdictOption.LabelFor(first.Verdict, first.Reason, first.ReviewReason),
                             newScore = first.Score,
                             studentAnswer = first.StudentAnswer,
                             reason = first.Reason,
@@ -1087,7 +1298,7 @@ public sealed class MasterAgentToolExecutor
                             workerStates.Add(new ExternalSubagentWorker(
                                 wid,
                                 $"{slot.Page.UnknownLabel}·Q{slot.Question.Id}",
-                                $"{GradingVerdictOption.LabelFor(first.Verdict)} ({completed}/{crops.Count})",
+                                $"{GradingVerdictOption.LabelFor(first.Verdict, first.Reason, first.ReviewReason)} ({completed}/{crops.Count})",
                                 first.NeedsManualReview ? "warning" : "done",
                                 slot.Page.Id));
                         }
@@ -1108,6 +1319,9 @@ public sealed class MasterAgentToolExecutor
             }).ToList();
 
             await Task.WhenAll(tasks).ConfigureAwait(false);
+
+            if (authFailure is not null)
+                return Fail("regrade_targets", "批改服务鉴权失败", authFailure);
 
             var writtenKeys = new HashSet<(Guid PageId, string QuestionId)>();
             var skippedManualInFlight = 0;
@@ -1160,24 +1374,31 @@ public sealed class MasterAgentToolExecutor
             var writtenValues = newResults.Where(kv => writtenKeys.Contains(kv.Key)).Select(kv => kv.Value).ToList();
             var correctNow = writtenValues.Count(r => r.Verdict == GradingVerdict.Correct);
             var reviewNow = writtenValues.Count(r => r.NeedsManualReview);
+            var stillFailedCount = newResults.Values.Count(GradingVerdictOption.IsServiceFailure);
             var focusId = writtenKeys.FirstOrDefault().PageId;
             var appliedDiffs = diffs.Where(d => writtenKeys.Contains(d.Key)).Select(d => d.Entry).Take(40).ToList();
             var detail = $"全对 {correctNow} · 待审 {reviewNow}"
+                + (failedItems.Count > 0 ? $" · 本轮异常 {failedItems.Count}" : "")
                 + (skippedManualInFlight > 0 ? $" · 保留人工改判 {skippedManualInFlight}" : "")
                 + (failedDecode > 0 ? $" · 原图跳过 {failedDecode}" : "");
             return Ok(
                 "regrade_targets",
-                $"并发重批完成（{writtenKeys.Count} 题）",
+                $"并发重批完成（{writtenKeys.Count}/{crops.Count} 题）",
                 detail,
                 new
                 {
+                    attemptedCount = crops.Count,
                     regradedCount = writtenKeys.Count,
+                    failedCount = failedItems.Count,
+                    stillFailedCount,
                     skippedDecodeCount = failedDecode,
                     parallelismUsed = parallelism,
-                    doublePassUsed = settings.DoublePass,
+                    timeoutSecondsUsed = effectiveSettings.TimeoutSeconds,
+                    doublePassUsed = effectiveSettings.DoublePass,
                     diffs = appliedDiffs,
+                    failures = failedItems.Take(20).ToList(),
                 },
-                reviewNow > 0 ? "warning" : (writeOutcome.RecordedInUndo ? "success" : "neutral"),
+                (reviewNow > 0 || failedItems.Count > 0) ? "warning" : (writeOutcome.RecordedInUndo ? "success" : "neutral"),
                 focusId != Guid.Empty ? focusId : null,
                 isUndoable: writeOutcome.RecordedInUndo);
         }
@@ -1735,23 +1956,28 @@ public sealed class MasterAgentToolExecutor
         return await Dispatcher.UIThread.InvokeAsync(func).GetTask().ConfigureAwait(false);
     }
 
-    private static object RedactSettings(HomeworkGradingSettings s) => new
+    private static object RedactSettings(HomeworkGradingSettings s)
     {
-        enabled = s.Enabled,
-        aiMatchingEnabled = s.AiMatchingEnabled,
-        baseUrl = s.BaseUrl,
-        model = s.Model,
-        hasApiKey = !string.IsNullOrWhiteSpace(s.ApiKey),
-        batchUnit = s.BatchUnit.ToString(),
-        batchSize = s.BatchSize,
-        maxParallelism = s.MaxParallelism,
-        doublePass = s.DoublePass,
-        effort = s.Effort,
-        marksOnlyDefault = s.MarksOnlyDefault,
-        confirmBeforeRun = s.ConfirmBeforeRun,
-        regionMargin = s.RegionMargin,
-        maxEdge = s.MaxEdge,
-    };
+        var n = s.Normalized();
+        return new
+        {
+            enabled = n.Enabled,
+            aiMatchingEnabled = n.AiMatchingEnabled,
+            baseUrl = n.BaseUrl,
+            model = n.Model,
+            hasApiKey = !string.IsNullOrWhiteSpace(n.ApiKey),
+            batchUnit = n.BatchUnit.ToString(),
+            batchSize = n.BatchSize,
+            maxParallelism = n.MaxParallelism,
+            timeoutSeconds = n.TimeoutSeconds,
+            doublePass = n.DoublePass,
+            effort = n.Effort,
+            marksOnlyDefault = n.MarksOnlyDefault,
+            confirmBeforeRun = n.ConfirmBeforeRun,
+            regionMargin = n.RegionMargin,
+            maxEdge = n.MaxEdge,
+        };
+    }
 
     private static bool GradingsEqual(
         IReadOnlyDictionary<string, GradingResult>? left,

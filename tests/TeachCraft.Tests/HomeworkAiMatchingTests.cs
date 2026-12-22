@@ -708,7 +708,7 @@ public sealed class HomeworkAiMatchingTests : IDisposable
         Assert.Contains("OnApplyMatchRegion", xaml, StringComparison.Ordinal);
         Assert.Contains("IsSelectingMatchRegion", xaml, StringComparison.Ordinal);
         Assert.Contains("DraftMatchRegion", xaml, StringComparison.Ordinal);
-        Assert.Contains("HasMatchRegion", xaml, StringComparison.Ordinal);
+        Assert.Contains("ShowMatchRegionOverlay", xaml, StringComparison.Ordinal);
         Assert.Contains("MatchRegionSummary", xaml, StringComparison.Ordinal);
         Assert.Contains("确认 AI 建议", xaml, StringComparison.Ordinal);
         Assert.Contains("OnConfirmAiMatchSuggestion", xaml, StringComparison.Ordinal);

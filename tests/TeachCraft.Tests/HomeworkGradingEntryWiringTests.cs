@@ -578,8 +578,10 @@ public sealed class HomeworkGradingEntryWiringTests : IDisposable
         Assert.Contains("Content=\"云存档…\"", xaml, StringComparison.Ordinal);
         Assert.Contains("OnOpenCloudArchive", xaml, StringComparison.Ordinal);
         Assert.Contains("CanOpenCloudArchive", xaml, StringComparison.Ordinal);
-        Assert.Contains("GradingSettingsPanel", xaml, StringComparison.Ordinal);
+        Assert.DoesNotContain("<grading:GradingSettingsPanel", xaml, StringComparison.Ordinal);
         Assert.Contains("IsGradingSettingsOpen", xaml, StringComparison.Ordinal);
+        var code = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml.cs"));
+        Assert.Contains("new GradingSettingsWindow(", code, StringComparison.Ordinal);
 
         // 既有的「模板…」（填涂识别）入口原样保留。
         Assert.Contains("Content=\"模板…\"", xaml, StringComparison.Ordinal);

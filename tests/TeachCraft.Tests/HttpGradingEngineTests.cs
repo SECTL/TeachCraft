@@ -567,6 +567,50 @@ public sealed class HttpGradingEngineTests
         Assert.Contains("Effort=high", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Timeout_DetailedMessageIncludesDiagnosticContextWithoutLeakingApiKey()
+    {
+        using var crop = new SKBitmap(24, 18);
+        var handler = new HangingHandler();
+        var options = Options() with { TimeoutSeconds = 1 };
+        using var engine = new HttpGradingEngine(options, handler, retryBaseDelay: TimeSpan.FromMilliseconds(1));
+
+        var ex = await Assert.ThrowsAsync<HomeworkException>(
+            () => engine.GradeAsync(crop, Question, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None));
+
+        Assert.Contains("超时", ex.Message);
+        Assert.Contains("上限 1s", ex.Message);
+        Assert.Contains("模型 vision-test", ex.Message);
+        Assert.Contains("接口 example.invalid", ex.Message);
+        Assert.Contains("单题 15.2 裁图", ex.Message);
+        Assert.Contains("请求体", ex.Message);
+        Assert.Contains("总控 Agent", ex.Message);
+        Assert.DoesNotContain(ApiKey, ex.Message, StringComparison.Ordinal);
+        Assert.Equal(1, handler.Count);
+    }
+
+    [Fact]
+    public async Task HttpFailure_ExtractsGatewayErrorMessageAndRedactsApiKey()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var badBody = $"{{\"error\":{{\"message\":\"upstream gateway overloaded for key {ApiKey}\"}}}}";
+        var response = new HttpResponseMessage(HttpStatusCode.BadRequest)
+        {
+            Content = new StringContent(badBody, Encoding.UTF8, "application/json"),
+        };
+        var handler = new ScriptedHandler(response);
+        using var engine = Create(handler);
+
+        var ex = await Assert.ThrowsAsync<HomeworkException>(
+            () => engine.GradeAsync(crop, Question, GradingAnswerSource.TeacherAnswerSheet, CancellationToken.None));
+
+        Assert.Contains("HTTP 400", ex.Message);
+        Assert.Contains("upstream gateway overloaded", ex.Message);
+        Assert.Contains("模型 vision-test", ex.Message);
+        Assert.Contains("接口 example.invalid", ex.Message);
+        Assert.DoesNotContain(ApiKey, ex.Message, StringComparison.Ordinal);
+    }
+
     private sealed record RecordedRequest(
         HttpMethod Method, string? Uri, string? Authorization, string Body);
 

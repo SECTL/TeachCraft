@@ -373,7 +373,7 @@ public sealed class GradingTemplateRegionUxTests
         var xaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml"));
 
         Assert.Contains("<controls:GradingRegionOverlay", xaml, StringComparison.Ordinal);
-        Assert.Contains("Regions=\"{Binding Questions}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("Regions=\"{Binding CurrentPageQuestions}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("IsHitTestVisible=\"False\"", xaml, StringComparison.Ordinal);
         // 覆盖层必须画在交互选区控件之下（先声明 = 下层），草稿框才能继续接指针。
         var overlayAt = xaml.IndexOf("GradingRegionOverlay", StringComparison.Ordinal);

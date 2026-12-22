@@ -1580,6 +1580,15 @@
             <Setter Property="MinHeight" Value="30" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
         </Style>
+        <Style Selector="NumericUpDown.field /template/ ButtonSpinner /template/ RepeatButton">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="Padding" Value="0" />
+        </Style>
+        <Style Selector="NumericUpDown.field /template/ TextBox">
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="MinWidth" Value="0" />
+        </Style>
 
         <!-- 统一按钮与分段控件 -->
         <Style Selector="Button.top">
@@ -1873,6 +1882,72 @@
         </Style>
         <Style Selector="Button.review-row:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource WashPressedBrush}" />
+        </Style>
+
+        <!-- 下拉菜单（MenuFlyout）：统一纸墨卡片、字号与悬停水洗底，替换 Fluent 默认灰底大字样式 -->
+        <Style Selector="MenuFlyoutPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="MinWidth" Value="132" />
+        </Style>
+        <Style Selector="MenuFlyoutPresenter Separator">
+            <Setter Property="Background" Value="{StaticResource LineBrush}" />
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="6,4" />
+        </Style>
+        <Style Selector="MenuItem">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="MinHeight" Value="30" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="MenuItem /template/ Border#PART_LayoutRoot">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Margin" Value="1" />
+            <Setter Property="Padding" Value="10,6" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="MenuItem:pointerover /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+        </Style>
+        <Style Selector="MenuItem:selected /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+        </Style>
+        <Style Selector="MenuItem:pressed /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{StaticResource WashPressedBrush}" />
+        </Style>
+        <Style Selector="MenuItem:disabled">
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="MenuItem.danger">
+            <Setter Property="Foreground" Value="{StaticResource SealBrush}" />
+        </Style>
+        <Style Selector="MenuItem.danger /template/ ContentPresenter#PART_HeaderPresenter">
+            <Setter Property="Foreground" Value="{StaticResource SealBrush}" />
+        </Style>
+        <Style Selector="MenuItem.danger:pointerover /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{StaticResource ErrorPillBgBrush}" />
+        </Style>
+        <Style Selector="MenuItem.danger:selected /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{StaticResource ErrorPillBgBrush}" />
+        </Style>
+        <Style Selector="MenuItem.danger:pressed /template/ Border#PART_LayoutRoot">
+            <Setter Property="Background" Value="{StaticResource SelectedPillBgBrush}" />
+        </Style>
+
+        <!-- 栏间拖拽分隔条：平时透明隐身，悬停或拖动时亮起柔和暖色提示 -->
+        <Style Selector="GridSplitter.pane-splitter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Margin" Value="2,16" />
+        </Style>
+        <Style Selector="GridSplitter.pane-splitter:pointerover">
+            <Setter Property="Background" Value="{StaticResource AccentWashBrush}" />
         </Style>
     </Application.Styles>
 </Application>

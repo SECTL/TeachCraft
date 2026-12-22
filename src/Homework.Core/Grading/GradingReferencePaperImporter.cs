@@ -46,6 +46,16 @@ public interface IReferencePaperReader
         string? topicHint,
         CancellationToken token) =>
         ReadPaperAsync(pages, hintQuestionIds, token);
+
+    /// <summary>带小问拆分粒度（统一拆小问或按大题整框）的原卷识读入口；默认回退到旧重载。</summary>
+    Task<ReferencePaperExtraction> ReadPaperWithModeAsync(
+        IReadOnlyList<SKBitmap> pages,
+        IReadOnlyList<string> hintQuestionIds,
+        GradingWorkMode workMode,
+        string? topicHint,
+        GradingRegionGranularity granularity,
+        CancellationToken token) =>
+        ReadPaperWithModeAsync(pages, hintQuestionIds, workMode, topicHint, token);
 }
 
 /// <summary>原试卷识读提示词与 JSON 解析（纯函数）。</summary>
@@ -93,7 +103,11 @@ public static class GradingReferencePaperPrompt
 
     private static readonly Regex IdPattern = new(@"^\d+(\.\d+)?$", RegexOptions.Compiled);
 
-    public static string BuildUser(IReadOnlyList<string> hintQuestionIds, GradingWorkMode workMode = GradingWorkMode.AnswerCard, string? topicHint = null)
+    public static string BuildUser(
+        IReadOnlyList<string> hintQuestionIds,
+        GradingWorkMode workMode = GradingWorkMode.AnswerCard,
+        string? topicHint = null,
+        GradingRegionGranularity granularity = GradingRegionGranularity.WholeQuestions)
     {
         if (workMode == GradingWorkMode.Dictation)
         {
@@ -103,8 +117,13 @@ public static class GradingReferencePaperPrompt
             return $"{topicLine}请识读下面默写 / 听写练习卷截图中的每一条提示与标准答案，按从前到后的顺序输出结构化 JSON。";
         }
         if (hintQuestionIds.Count == 0)
-            return "请识读下面原试卷页面中的全部题目、参考答案、分值与评分要点，并输出结构化 JSON。";
-        return $"答题卡上已框选以下题号：{string.Join("、", hintQuestionIds)}。请重点按这些题号提取原试卷对应的完整题面（含选项/图形条件）、参考答案、分值与评分要点，并输出结构化 JSON。";
+        {
+            var rule = granularity == GradingRegionGranularity.WholeQuestions
+                ? "题块粒度（按大题/整块，全卷严格统一）：①连续客观选择题（如一、选择题 1–7 题）合并为 1 条（id 取首题号如 \"1\"，label 写明「一、选择题（1-7题）」并含各题干与选项要点，answer 逐题列出如「1.B 2.C 3.A…」，score 填选择题合计总分如 21，rubric 注明每题分值与逐题判分规则）；②填空题每道编号题一条（如 8–14）；③作图题、实验题、计算题、解答题、综合能力题一律每道大题合并为 1 条（如 15、16、17、18、19、20、21、22、23，score 为该大题总分，label/answer/rubric 完整保留其全部 (1)(2)(3) 小问与给分点），严禁使用小数点题号，绝不把计算题或综合题拆成 19.1/19.2！"
+                : "题块粒度（拆小题模式，全卷统一）：①连续客观选择题仍合并为 1 条（id 取首题号如 \"1\"，总分合计、答案逐题列明）；②计算题、解答题、证明题、综合能力题等在答题卡上为大片空白作答框的题目，一律保持大题整条（如 19、20、21、22、23，严禁拆成 19.1/19.2，否则裁图看不全学生步骤）；③仅对答题卡上有独立印刷分格或明显独立行位的小问（如作图题 (1)(2)(3)）拆为「大题.1」「大题.2」，保持同类题型统一。";
+            return $"{rule}\n请识读下面原试卷页面中的全部题目、参考答案、分值与评分要点，并输出结构化 JSON。";
+        }
+        return $"答题卡上已框选以下题号：{string.Join("、", hintQuestionIds)}。请严格按这些题号提取原试卷对应的完整题面（含选项/图形条件）、参考答案、分值与评分要点（不要擅自拆分或合并已有题号），并输出结构化 JSON。";
     }
 
     public static ReferencePaperExtraction ParseExtraction(string? content)
@@ -281,7 +300,8 @@ public static class GradingReferencePaperImporter
         IReferencePaperReader reader,
         CancellationToken token,
         GradingWorkMode workMode = GradingWorkMode.AnswerCard,
-        string? topicHint = null)
+        string? topicHint = null,
+        GradingRegionGranularity granularity = GradingRegionGranularity.WholeQuestions)
     {
         ArgumentNullException.ThrowIfNull(paths);
         ArgumentNullException.ThrowIfNull(hintQuestionIds);
@@ -352,7 +372,7 @@ public static class GradingReferencePaperImporter
                     : "原卷文件里没有可读取的页面。");
 
             var extraction = await reader
-                .ReadPaperWithModeAsync(bitmaps, hintQuestionIds, workMode, topicHint, token)
+                .ReadPaperWithModeAsync(bitmaps, hintQuestionIds, workMode, topicHint, granularity, token)
                 .ConfigureAwait(false);
 
             if (string.IsNullOrWhiteSpace(extraction.PaperSummary) && extraction.Questions.Count == 0)

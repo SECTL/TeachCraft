@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
 using Homework.Core.Grading;
 using TeachCraft.Shared;
 
@@ -114,8 +115,23 @@ public sealed partial class GradingTemplateWindow : Window
     private async void OnGenerateDictationList(object? sender, RoutedEventArgs e) =>
         await ViewModel.RunGenerateDictationAsync();
 
+    private async void OnImportBlankCard(object? sender, RoutedEventArgs e) =>
+        await ViewModel.RunImportBlankCardAsync();
+
+    private void OnPickSamplePage(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is SamplePageSlotItem slot)
+            ViewModel.CurrentSamplePageNumber = slot.PageNumber;
+    }
+
     private async void OnAutoDetectRegions(object? sender, RoutedEventArgs e) =>
         await ViewModel.RunAutoDetectRegionsAsync();
+
+    private void OnSplitSubQuestions(object? sender, RoutedEventArgs e) =>
+        ViewModel.RegionGranularity = GradingRegionGranularity.SplitSubQuestions;
+
+    private void OnWholeQuestions(object? sender, RoutedEventArgs e) =>
+        ViewModel.RegionGranularity = GradingRegionGranularity.WholeQuestions;
 
     private void OnShowReferencePreview(object? sender, RoutedEventArgs e)
     {
@@ -168,6 +184,15 @@ public sealed partial class GradingTemplateWindow : Window
     private void OnQuestionIdLostFocus(object? sender, RoutedEventArgs e) =>
         ViewModel.NormalizeQuestionIdChange(ViewModel.SelectedQuestion);
 
+    private void OnQuestionScoreLostFocus(object? sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox box && box.DataContext is GradingQuestionRow row)
+        {
+            row.ScoreText = box.Text ?? string.Empty;
+            box.SetCurrentValue(TextBox.TextProperty, row.ScoreText);
+        }
+    }
+
     private void OnSameLayoutForm(object? sender, RoutedEventArgs e) =>
         ViewModel.AnswerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
 
@@ -188,13 +213,15 @@ public sealed partial class GradingTemplateWindow : Window
 
     private void OnSetAllScores(object? sender, RoutedEventArgs e)
     {
-        var text = this.FindControl<TextBox>("BulkScore")?.Text;
-        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var score))
+        var raw = this.FindControl<TextBox>("BulkScore")?.Text;
+        var text = raw?.Trim().TrimEnd('分', ' ').Trim();
+        if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var score)
+            || !double.IsFinite(score) || score < 0d)
         {
-            ViewModel.StatusText = "请输入有效的分值（数字）。";
+            ViewModel.StatusText = "请输入有效的分值（数字，例如 3 或 2.5）。";
             return;
         }
-        ViewModel.SetAllScores(score);
+        ViewModel.SetAllScores(Math.Min(score, 300d));
     }
 
     private void OnSetAllAnswerSources(object? sender, RoutedEventArgs e)
@@ -249,6 +276,45 @@ public sealed partial class GradingTemplateWindow : Window
             DefaultMarkStyle = result.MarkStyle;
             DefaultAnnotationSettingsSaved?.Invoke(result.Policy, result.MarkStyle);
         }
+    }
+
+    private static readonly FilePickerFileType PackageOpenFilter = new("布置作业共享包")
+    {
+        Patterns = ["*.tcwork.zip", "*.zip", "*.json"],
+    };
+
+    private static readonly FilePickerFileType PackageSaveFilter = new("布置作业共享包 (.tcwork.zip)")
+    {
+        Patterns = ["*.tcwork.zip"],
+    };
+
+    private async void OnImportPackage(object? sender, RoutedEventArgs e)
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "导入布置作业共享包",
+            AllowMultiple = false,
+            FileTypeFilter = [PackageOpenFilter],
+        });
+        if (files.Count == 0) return;
+        var path = files[0].TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+        ViewModel.ImportTemplatePackage(path);
+    }
+
+    private async void OnExportPackage(object? sender, RoutedEventArgs e)
+    {
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出布置作业共享包",
+            SuggestedFileName = ViewModel.SuggestedExportFileName,
+            DefaultExtension = "tcwork.zip",
+            FileTypeChoices = [PackageSaveFilter],
+        });
+        if (file is null) return;
+        var path = file.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+        ViewModel.ExportTemplatePackage(path);
     }
 
     private void OnSave(object? sender, RoutedEventArgs e) => ViewModel.SaveTemplate();

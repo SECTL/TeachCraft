@@ -1,5 +1,8 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -119,7 +122,7 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
                     text = $"【学生答题卡作答区 · 第 {i + 1} 项（页号 {item.PageIndex}，题号 {item.Question.Id}）】",
                 });
             }
-            using var encoded = item.Crop.Encode(SKEncodedImageFormat.Jpeg, 90);
+            using var encoded = item.Crop.Encode(SKEncodedImageFormat.Jpeg, 85);
             var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
             parts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
         }
@@ -136,7 +139,10 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             new { role = "user", content = parts.ToArray() });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 
-        var raw = await PostChatAsync(body, "批改", token).ConfigureAwait(false);
+        var requestDetail = refPages.Count > 0
+            ? $"批内 {items.Count} 题裁图 + 原卷参考图 {refPages.Count} 页"
+            : $"批内 {items.Count} 题裁图";
+        var raw = await PostChatAsync(body, "批改", token, requestDetail).ConfigureAwait(false);
         var content = ReadMessageContent(raw);
         return GradingBatchPrompt.ParseResults(content, items);
     }
@@ -203,7 +209,10 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 
-        var raw = await PostChatAsync(body, "批改", token).ConfigureAwait(false);
+        var requestDetail = refPages.Count > 0
+            ? $"单题 {question.Id} 裁图 + 原卷参考图 {refPages.Count} 页"
+            : $"单题 {question.Id} 裁图";
+        var raw = await PostChatAsync(body, "批改", token, requestDetail).ConfigureAwait(false);
         var content = ReadMessageContent(raw);
         if (content is null || !LooksLikeJson(content))
             return GradingResult.Unreadable("批改服务未返回可解析的批改结果，请人工复核。")
@@ -232,12 +241,14 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
 
     /// <summary>
     /// POST {BaseUrl}/chat/completions：初次请求 + 最多 2 次重试（仅 429/500/502/503/504），
-    /// 401/403 不重试；超时与网络失败转为面向老师的可读中文异常。<paramref name="label"/>
-    /// 只用于文案（「批改」/「AI 匹配」），API key 绝不进异常消息。
+    /// 401/403 不重试；超时与网络失败转为面向老师且含诊断信息的中文异常（等待时长、超时上限、接口主机、
+    /// 携带图片概览、请求体体积与脱敏后的服务端返回摘要），API key 绝不进异常消息。
     /// </summary>
-    private async Task<string> PostChatAsync(string body, string label, CancellationToken token)
+    private async Task<string> PostChatAsync(string body, string label, CancellationToken token, string? requestDetail = null)
     {
         var url = $"{_options.BaseUrl.TrimEnd('/')}/chat/completions";
+        var host = FormatEndpointHost(_options.BaseUrl);
+        var payloadSize = FormatPayloadSize(Encoding.UTF8.GetByteCount(body));
 
         for (var attempt = 0; ; attempt++)
         {
@@ -245,6 +256,7 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _options.ApiKey);
             request.Content = new StringContent(body, Encoding.UTF8, "application/json");
 
+            var watch = Stopwatch.StartNew();
             HttpResponseMessage response;
             try
             {
@@ -256,17 +268,24 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             }
             catch (OperationCanceledException)
             {
-                // HttpClient.Timeout 触发的取消与调用方取消分开：前者是面向老师的可读失败。
-                throw new HomeworkException($"{label}服务请求超时，请稍后重试。");
+                watch.Stop();
+                var waited = watch.Elapsed.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture);
+                var limitText = _options.TimeoutSeconds > 0 ? $"上限 {_options.TimeoutSeconds}s" : "已触发超时";
+                var meta = BuildDiagnosticMeta(host, requestDetail, payloadSize);
+                throw new HomeworkException(
+                    $"{label}服务请求超时（已等待 {waited}s，{limitText}；{meta}）。可降低并行数、调小每批题数，或到「总控 Agent」一键诊断调参并补批超时题。");
             }
-            catch (HttpRequestException)
+            catch (HttpRequestException ex)
             {
                 if (attempt + 1 < MaxAttempts)
                 {
                     await Task.Delay(RetryDelay(attempt, _retryBaseDelay), token).ConfigureAwait(false);
                     continue;
                 }
-                throw new HomeworkException($"无法连接{label}服务，请检查网络后重试。");
+                var netReason = DescribeNetworkFailure(ex);
+                var meta = BuildDiagnosticMeta(host, requestDetail, payloadSize);
+                throw new HomeworkException(
+                    $"无法连接{label}服务（已重试 {MaxAttempts} 次，{netReason}；{meta}），请检查网关或网络后重试。");
             }
 
             if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
@@ -286,11 +305,100 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             using (response)
             {
                 if (!response.IsSuccessStatusCode)
+                {
+                    var snippet = await ReadSafeErrorSnippetAsync(response, token).ConfigureAwait(false);
+                    var meta = BuildDiagnosticMeta(host, requestDetail, payloadSize);
+                    var statusText = string.IsNullOrWhiteSpace(response.ReasonPhrase)
+                        ? $"HTTP {(int)response.StatusCode}"
+                        : $"HTTP {(int)response.StatusCode} {response.ReasonPhrase}";
+                    var detailPart = string.IsNullOrEmpty(snippet) ? string.Empty : $"；服务端返回：{snippet}";
                     throw new HomeworkException(
-                        $"{label}服务请求失败（HTTP {(int)response.StatusCode}），请稍后重试。");
+                        $"{label}服务请求失败（{statusText}；{meta}{detailPart}），请稍后重试。");
+                }
                 return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
             }
         }
+    }
+
+    private string BuildDiagnosticMeta(string host, string? requestDetail, string payloadSize)
+    {
+        var parts = new List<string>(4);
+        if (!string.IsNullOrWhiteSpace(_options.Model))
+            parts.Add($"模型 {_options.Model}");
+        if (!string.IsNullOrWhiteSpace(host))
+            parts.Add($"接口 {host}");
+        if (!string.IsNullOrWhiteSpace(requestDetail))
+            parts.Add(requestDetail);
+        parts.Add($"请求体约 {payloadSize}");
+        return string.Join("，", parts);
+    }
+
+    private static string FormatEndpointHost(string baseUrl) =>
+        Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
+            ? (uri.IsDefaultPort ? uri.Host : $"{uri.Host}:{uri.Port}")
+            : string.Empty;
+
+    private static string FormatPayloadSize(int bytes) =>
+        bytes >= 1024 * 1024
+            ? $"{(bytes / (1024d * 1024d)).ToString("0.0", CultureInfo.InvariantCulture)} MB"
+            : $"{Math.Max(1, bytes / 1024)} KB";
+
+    private string DescribeNetworkFailure(HttpRequestException ex)
+    {
+        if (ex.InnerException is SocketException sock)
+            return $"网络错误 {sock.SocketErrorCode}";
+        if (ex.HttpRequestError != HttpRequestError.Unknown)
+            return $"网络错误 {ex.HttpRequestError}";
+        var raw = RedactSecret(ex.Message);
+        return string.IsNullOrWhiteSpace(raw) ? "连接中断" : (raw.Length <= 80 ? raw : raw[..80] + "…");
+    }
+
+    private async Task<string> ReadSafeErrorSnippetAsync(HttpResponseMessage response, CancellationToken token)
+    {
+        try
+        {
+            var raw = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
+
+            // 优先抽取 OpenAI / 网关常见 {"error":{"message":"..."}} 中的可读错误句。
+            var extracted = raw;
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    if (doc.RootElement.TryGetProperty("error", out var err))
+                    {
+                        if (err.ValueKind == JsonValueKind.Object
+                            && err.TryGetProperty("message", out var msg)
+                            && msg.ValueKind == JsonValueKind.String)
+                            extracted = msg.GetString() ?? raw;
+                        else if (err.ValueKind == JsonValueKind.String)
+                            extracted = err.GetString() ?? raw;
+                    }
+                    else if (doc.RootElement.TryGetProperty("message", out var topMsg)
+                             && topMsg.ValueKind == JsonValueKind.String)
+                    {
+                        extracted = topMsg.GetString() ?? raw;
+                    }
+                }
+            }
+            catch (JsonException) { }
+
+            var clean = RedactSecret(extracted).Replace('\r', ' ').Replace('\n', ' ').Trim();
+            return clean.Length <= 140 ? clean : clean[..140] + "…";
+        }
+        catch
+        {
+            return string.Empty;
+        }
+    }
+
+    private string RedactSecret(string? text)
+    {
+        if (string.IsNullOrEmpty(text)) return string.Empty;
+        if (string.IsNullOrEmpty(_options.ApiKey)) return text;
+        return text.Replace(_options.ApiKey, "***", StringComparison.Ordinal);
     }
 
     /// <summary>只取 choices[0].message.content；字符串或 text 片段数组都接受，结构异常返回 null。</summary>

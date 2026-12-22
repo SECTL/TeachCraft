@@ -583,7 +583,7 @@
                                 AutomationProperties.Name="更多批次操作">
                             <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
-                                    <MenuItem Header="放弃本批次…" Click="OnAbandon"
+                                    <MenuItem Classes="danger" Header="放弃本批次…" Click="OnAbandon"
                                               AutomationProperties.Name="放弃本批次" />
                                 </MenuFlyout>
                             </Button.Flyout>
@@ -794,9 +794,9 @@
                             </StackPanel>
                         </Border>
 
-                    <Grid Grid.Row="1" ColumnDefinitions="272,*,332" ColumnSpacing="14">
+                    <Grid Grid.Row="1" ColumnDefinitions="272,12,*,12,332" ColumnSpacing="0">
                         <!-- ===== 左：作业页列表（按题批模式时让位给题目列表） ===== -->
-                        <Border Grid.Column="0" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
+                        <Border Grid.Column="0" MinWidth="220" MaxWidth="460" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid x:Name="LeftColumnGrid" RowDefinitions="Auto,Auto,Auto,*"
                                   SizeChanged="OnLeftColumnSizeChanged">
                                 <!-- 识别与 AI 工具区：按「学号填涂 → AI 匹配 → 智能批改」三大工序分组成齐整栅格 -->
@@ -819,13 +819,6 @@
                                                         ToolTip.Tip="打开批改/匹配总控 Agent 对话台（自然语言改答案、放宽细则重批、调并行与双遍）"
                                                         AutomationProperties.Name="总控 Agent 入口" />
                                             </Grid>
-
-                                            <!-- 可见性绑在外层容器：其 DataContext 是工作区；面板自身已被
-                                                 code-behind 指到 GradingSettingsViewModel，绑在面板上必失效。
-                                                 放在顶部便于点击上方「批改设置」后立刻看到，无需往下滚动。 -->
-                                            <Border IsVisible="{Binding IsGradingSettingsOpen}">
-                                                <grading:GradingSettingsPanel x:Name="GradingSettingsHost" />
-                                            </Border>
 
                                             <StackPanel Spacing="7" IsEnabled="{Binding HasPages}">
                                                 <!-- ① 学号填涂卡片 -->
@@ -979,7 +972,7 @@
                                     </ScrollViewer>
                                 </Border>
 
-                                <Border Grid.Row="1" Padding="14,10" BorderBrush="{StaticResource LineBrush}"
+                                <Border Grid.Row="1" Padding="14,10,14,0" BorderBrush="{StaticResource LineBrush}"
                                         BorderThickness="0,0,0,1">
                                     <StackPanel Spacing="4">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -991,6 +984,24 @@
                                         </Grid>
                                         <TextBlock Text="先导入作业页" Classes="helper"
                                                    IsVisible="{Binding !HasPages}" />
+                                        <!-- 可拖拽分隔把手：上下拖动调整上方「识别工具」与下方「待处理 / 全部」高度比例，双击恢复自动 -->
+                                        <Border x:Name="LeftSectionSplitter" Height="10" Margin="-14,4,-14,0"
+                                                Background="Transparent" Cursor="SizeNorthSouth"
+                                                ToolTip.Tip="拖动调整上方工具区与下方页列表高度（双击恢复自动）"
+                                                PointerEntered="OnLeftSectionSplitterPointerEntered"
+                                                PointerExited="OnLeftSectionSplitterPointerExited"
+                                                PointerPressed="OnLeftSectionSplitterPointerPressed"
+                                                PointerMoved="OnLeftSectionSplitterPointerMoved"
+                                                PointerReleased="OnLeftSectionSplitterPointerReleased"
+                                                PointerCaptureLost="OnLeftSectionSplitterPointerCaptureLost"
+                                                DoubleTapped="OnLeftSectionSplitterDoubleTapped"
+                                                AutomationProperties.Name="调整识别工具与页列表高度">
+                                            <Border x:Name="LeftSectionSplitterGrip" Width="34" Height="3"
+                                                    CornerRadius="2" HorizontalAlignment="Center"
+                                                    VerticalAlignment="Center"
+                                                    Background="{StaticResource LineStrongBrush}"
+                                                    Opacity="0.6" />
+                                        </Border>
                                     </StackPanel>
                                 </Border>
 
@@ -1162,8 +1173,14 @@
                             </Grid>
                         </Border>
 
+                        <GridSplitter Grid.Column="1" Width="12" Classes="pane-splitter"
+                                      ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                                      IsVisible="{Binding !IsQuestionMajor}"
+                                      ToolTip.Tip="拖动调整左侧栏与预览区宽度"
+                                      AutomationProperties.Name="调整左侧栏宽度" />
+
                         <!-- ===== 中：预览 ===== -->
-                        <Border Grid.Column="1" Classes="workspace-panel" ClipToBounds="True" IsVisible="{Binding !IsQuestionMajor}">
+                        <Border Grid.Column="2" MinWidth="360" Classes="workspace-panel" ClipToBounds="True" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid>
                                 <!-- 空状态 -->
                                 <Border Classes="chart-card"
@@ -1638,6 +1655,13 @@
                                                                VerticalAlignment="Center" TextWrapping="Wrap" />
                                                     <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
                                                                 VerticalAlignment="Center">
+                                                        <Button Classes="primary"
+                                                                Content="{Binding LastGradingSummary.TimeoutAgentActionText}"
+                                                                IsVisible="{Binding LastGradingSummary.HasServiceErrors}"
+                                                                Click="OnResolveTimeoutInMasterAgent"
+                                                                Padding="10,4" FontSize="11"
+                                                                ToolTip.Tip="把本次超时或接口报错题一键转给总控 Agent：自动诊断瓶颈、调优超时/并发并只补批失败题"
+                                                                AutomationProperties.Name="在总控 Agent 中处理超时或服务异常" />
                                                         <Button Classes="ghost accent-outline"
                                                                 Content="{Binding LastGradingSummary.ReviewActionText}"
                                                                 IsVisible="{Binding LastGradingSummary.HasManualReview}"
@@ -1691,10 +1715,10 @@
                                                         IsVisible="{Binding IsSelectingFillInRegion}"
                                                         IsSelectionEnabled="{Binding IsSelectingFillInRegion}"
                                                         Rect="{Binding DraftFillInRegion, Mode=TwoWay}" />
-                                                    <!-- AI 匹配区域（只读展示）：老师框选的姓名 / 学号位置，
-                                                         随批次保存、常驻显示，命中穿透交给页面图像。 -->
+                                                    <!-- AI 匹配区域（只读展示）：仅在正面待匹配页展示姓名 / 学号位置，
+                                                         答题卡背面（第 2 页及以上）及批改状态下自动隐藏，命中穿透交给页面图像。 -->
                                                     <controls:NormalizedRectSelector
-                                                        IsVisible="{Binding HasMatchRegion}"
+                                                        IsVisible="{Binding ShowMatchRegionOverlay}"
                                                         IsHitTestVisible="False"
                                                         IsSelectionEnabled="False"
                                                         Rect="{Binding MatchRegion}" />
@@ -1721,6 +1745,75 @@
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
+                                                    <!-- 统一学生基础信息拖动热区（姓名 / 学号 / 打印日期）：
+                                                         随缩放与平移锁定在纸面坐标，仅正面可见，拖动后所有试卷正面统一同步。 -->
+                                                    <Border x:Name="StudentInfoDragHandle" ZIndex="8"
+                                                            HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                            Background="Transparent"
+                                                            BorderBrush="Transparent" BorderThickness="1.5"
+                                                            CornerRadius="6"
+                                                            Cursor="SizeAll"
+                                                            IsVisible="False"
+                                                            ToolTip.Tip="按住拖动【学生基础信息】统一位置（背面自动隐藏）；双击复位到左上角"
+                                                            PointerEntered="OnStudentInfoPointerEntered"
+                                                            PointerExited="OnStudentInfoPointerExited"
+                                                            PointerPressed="OnStudentInfoPointerPressed"
+                                                            PointerMoved="OnStudentInfoPointerMoved"
+                                                            PointerReleased="OnStudentInfoPointerReleased"
+                                                            PointerCaptureLost="OnStudentInfoPointerCaptureLost"
+                                                            AutomationProperties.Name="拖动学生基础信息位置">
+                                                        <Border.RenderTransform>
+                                                            <TranslateTransform X="0" Y="0" />
+                                                        </Border.RenderTransform>
+                                                        <StackPanel x:Name="StudentInfoDragPreview"
+                                                                    IsVisible="False"
+                                                                    HorizontalAlignment="Left"
+                                                                    VerticalAlignment="Center"
+                                                                    Margin="6,3"
+                                                                    Spacing="1">
+                                                            <TextBlock x:Name="StudentInfoPreviewPrimary"
+                                                                       FontWeight="SemiBold" />
+                                                            <TextBlock x:Name="StudentInfoPreviewDate" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <!-- 统一汇总角标拖动热区（分数制 / 得分率 / 等级制 / 日期）：
+                                                         随缩放与平移锁定在纸面坐标，仅正面可见，拖动后所有试卷正面统一同步。 -->
+                                                    <Border x:Name="SummaryBadgeDragHandle" ZIndex="8"
+                                                            HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                            Background="Transparent"
+                                                            BorderBrush="Transparent" BorderThickness="1.5"
+                                                            CornerRadius="6"
+                                                            Cursor="SizeAll"
+                                                            IsVisible="False"
+                                                            ToolTip.Tip="按住拖动调整所有试卷的统一位置（背面自动隐藏）；双击复位到右上角"
+                                                            PointerEntered="OnSummaryBadgePointerEntered"
+                                                            PointerExited="OnSummaryBadgePointerExited"
+                                                            PointerPressed="OnSummaryBadgePointerPressed"
+                                                            PointerMoved="OnSummaryBadgePointerMoved"
+                                                            PointerReleased="OnSummaryBadgePointerReleased"
+                                                            PointerCaptureLost="OnSummaryBadgePointerCaptureLost"
+                                                            AutomationProperties.Name="拖动总分角标位置">
+                                                        <Border.RenderTransform>
+                                                            <TranslateTransform X="0" Y="0" />
+                                                        </Border.RenderTransform>
+                                                        <StackPanel x:Name="SummaryBadgeDragPreview"
+                                                                    IsVisible="False"
+                                                                    HorizontalAlignment="Center"
+                                                                    VerticalAlignment="Center"
+                                                                    Spacing="1">
+                                                            <TextBlock x:Name="SummaryBadgePreviewText"
+                                                                       FontWeight="Bold"
+                                                                       HorizontalAlignment="Center" />
+                                                            <Border x:Name="SummaryBadgePreviewLine1" Height="2"
+                                                                    HorizontalAlignment="Stretch" CornerRadius="1" />
+                                                            <Border x:Name="SummaryBadgePreviewLine2" Height="1.5"
+                                                                    Margin="3,0,2,0"
+                                                                    HorizontalAlignment="Stretch" CornerRadius="1" />
+                                                            <TextBlock x:Name="SummaryBadgePreviewDate"
+                                                                       HorizontalAlignment="Center"
+                                                                       Margin="0,3,0,0" />
+                                                        </StackPanel>
+                                                    </Border>
                                                 </Panel>
                                             </ScrollViewer>
                                             <!-- 预览区 AI 匹配建议/原因浮层卡片：支持仅在预览区内自由拖动（含局部区域原图对照） -->
@@ -1858,7 +1951,7 @@
                                                         </ItemsControl>
                                                         <TextBlock Text="分值" Classes="field-label"
                                                                    VerticalAlignment="Center" Margin="6,0,0,0" />
-                                                        <NumericUpDown Classes="field" Width="84" Minimum="0" Maximum="1000"
+                                                        <NumericUpDown Classes="field" Width="108" Minimum="0" Maximum="1000"
                                                                        Increment="0.5" VerticalAlignment="Center"
                                                                        Value="{Binding PendingManualScore, Mode=TwoWay}"
                                                                        AutomationProperties.Name="人工批改分值" />
@@ -1960,8 +2053,14 @@
                             </Grid>
                         </Border>
 
+                        <GridSplitter Grid.Column="3" Width="12" Classes="pane-splitter"
+                                      ResizeDirection="Columns" ResizeBehavior="PreviousAndNext"
+                                      IsVisible="{Binding !IsQuestionMajor}"
+                                      ToolTip.Tip="拖动调整预览区与右侧栏宽度"
+                                      AutomationProperties.Name="调整右侧栏宽度" />
+
                         <!-- ===== 右：学生匹配与逐题复核 ===== -->
-                        <Border Grid.Column="2" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
+                        <Border Grid.Column="4" MinWidth="250" MaxWidth="520" Classes="workspace-panel" IsVisible="{Binding !IsQuestionMajor}">
                             <Grid x:Name="RightColumnGrid" RowDefinitions="*,Auto">
                                 <Grid Grid.Row="0" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto"
                                       ClipToBounds="True"
@@ -2321,28 +2420,38 @@
                                                                                        TextWrapping="Wrap" />
                                                                         </Grid>
 
-                                                                        <!-- 页脚：置信度微距条 + 五值改判下拉 -->
+                                                                        <!-- 页脚：置信度微距条 / 异常转总 Agent + 五值改判下拉 -->
                                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                                                            <Grid Grid.Column="0" ColumnDefinitions="*,Auto" ColumnSpacing="6"
-                                                                                  IsVisible="{Binding HasConfidence}"
-                                                                                  VerticalAlignment="Center">
-                                                                                <controls:ConfidenceMeter Grid.Column="0"
-                                                                                    Height="4"
-                                                                                    Ratio="{Binding ConfidenceRatio}"
-                                                                                    FillBrush="{Binding ConfidenceFillBrush}"
-                                                                                    VerticalAlignment="Center" />
-                                                                                <StackPanel Grid.Column="1"
-                                                                                            Orientation="Horizontal"
-                                                                                            Spacing="3" VerticalAlignment="Center">
-                                                                                    <TextBlock Text="置信度" FontSize="10.5"
-                                                                                               Foreground="{StaticResource MutedBrush}"
-                                                                                               VerticalAlignment="Center" />
-                                                                                    <TextBlock Text="{Binding ConfidencePercentText}"
-                                                                                               FontFamily="{StaticResource MonoFont}"
-                                                                                               FontSize="10.5"
-                                                                                               Foreground="{StaticResource InkSoftBrush}"
-                                                                                               VerticalAlignment="Center" />
-                                                                                </StackPanel>
+                                                                            <Grid Grid.Column="0" VerticalAlignment="Center">
+                                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6"
+                                                                                      IsVisible="{Binding HasConfidence}"
+                                                                                      VerticalAlignment="Center">
+                                                                                    <controls:ConfidenceMeter Grid.Column="0"
+                                                                                        Height="4"
+                                                                                        Ratio="{Binding ConfidenceRatio}"
+                                                                                        FillBrush="{Binding ConfidenceFillBrush}"
+                                                                                        VerticalAlignment="Center" />
+                                                                                    <StackPanel Grid.Column="1"
+                                                                                                Orientation="Horizontal"
+                                                                                                Spacing="3" VerticalAlignment="Center">
+                                                                                        <TextBlock Text="置信度" FontSize="10.5"
+                                                                                                   Foreground="{StaticResource MutedBrush}"
+                                                                                                   VerticalAlignment="Center" />
+                                                                                        <TextBlock Text="{Binding ConfidencePercentText}"
+                                                                                                   FontFamily="{StaticResource MonoFont}"
+                                                                                                   FontSize="10.5"
+                                                                                                   Foreground="{StaticResource InkSoftBrush}"
+                                                                                                   VerticalAlignment="Center" />
+                                                                                    </StackPanel>
+                                                                                </Grid>
+                                                                                <Button Classes="ghost accent-outline"
+                                                                                        Content="{Binding AgentResolveText}"
+                                                                                        IsVisible="{Binding IsServiceFailure}"
+                                                                                        Click="OnResolveQuestionErrorInMasterAgent"
+                                                                                        HorizontalAlignment="Left"
+                                                                                        Padding="8,3" FontSize="10.5"
+                                                                                        ToolTip.Tip="在总控 Agent 中排查该题（及本批所有超时/报错题）并自动调优补批"
+                                                                                        AutomationProperties.Name="在总控 Agent 中处理该题异常" />
                                                                             </Grid>
                                                                             <ComboBox Grid.Column="1" Classes="field"
                                                                                       Width="78" FontSize="10.5"
@@ -2369,7 +2478,7 @@
                         </Border>
 
                         <!-- ===== 按题批：同一题、全班一起批 ===== -->
-                        <Border Grid.Column="0" Grid.ColumnSpan="3" Classes="workspace-panel"
+                        <Border Grid.Column="0" Grid.ColumnSpan="5" Classes="workspace-panel"
                                 IsVisible="{Binding IsQuestionMajor}" Padding="14">
                             <Grid ColumnDefinitions="216,*,272" ColumnSpacing="12">
                                 <!-- 左：题目列表（题号 + 已批 N / 共 M 进度条） -->
@@ -2581,7 +2690,7 @@
                         </Border>
 
                         <!-- ===== 班级进度表：学生 × 提交 × 批改进度 × 错题 × 待审查 × 导出 × 去批 ===== -->
-                        <Border Grid.Column="0" Grid.ColumnSpan="3" Classes="workspace-panel"
+                        <Border Grid.Column="0" Grid.ColumnSpan="5" Classes="workspace-panel"
                                 IsVisible="{Binding IsProgressView}" Padding="14">
                             <Grid RowDefinitions="Auto,*,Auto">
                                 <Grid Grid.Row="0" ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="10"

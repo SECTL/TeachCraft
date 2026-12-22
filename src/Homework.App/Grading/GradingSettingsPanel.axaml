@@ -113,23 +113,23 @@
                                   SelectedItem="{Binding SelectedUnit, Mode=TwoWay}"
                                   AutomationProperties.Name="请求单位" />
                     </StackPanel>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                        <TextBlock Grid.Column="0" Text="{Binding BatchSizeLabel}" Classes="field-label"
-                                   VerticalAlignment="Center" TextWrapping="Wrap" />
-                        <NumericUpDown Grid.Column="1" Classes="field" Width="88" Minimum="1" Maximum="50"
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="{Binding BatchSizeLabel}" Classes="field-label"
+                                   TextWrapping="Wrap" />
+                        <NumericUpDown Classes="field" HorizontalAlignment="Stretch" Minimum="1" Maximum="50"
                                        Increment="1" FormatString="0"
                                        Value="{Binding BatchSize, Mode=TwoWay}"
                                        AutomationProperties.Name="每组请求数" />
-                    </Grid>
-                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
-                          ToolTip.Tip="AI 批改与 AI 匹配共用的最大并发请求数（1–200）">
-                        <TextBlock Grid.Column="0" Text="最高并行数（1–200）" Classes="field-label"
-                                   VerticalAlignment="Center" TextWrapping="Wrap" />
-                        <NumericUpDown Grid.Column="1" Classes="field" Width="88" Minimum="1" Maximum="200"
+                    </StackPanel>
+                    <StackPanel Spacing="3"
+                                ToolTip.Tip="AI 批改与 AI 匹配共用的最大并发请求数（1–200）">
+                        <TextBlock Text="最高并行数（1–200）" Classes="field-label"
+                                   TextWrapping="Wrap" />
+                        <NumericUpDown Classes="field" HorizontalAlignment="Stretch" Minimum="1" Maximum="200"
                                        Increment="1" FormatString="0"
                                        Value="{Binding MaxParallelism, Mode=TwoWay}"
                                        AutomationProperties.Name="最高并行数" />
-                    </Grid>
+                    </StackPanel>
                     <StackPanel Spacing="3">
                         <TextBlock Text="effort（思考强度，留空由服务端决定）" Classes="field-label"
                                    TextWrapping="Wrap" />

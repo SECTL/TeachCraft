@@ -25,29 +25,23 @@ public sealed class HomeworkGradingSettingsLayoutTests
         return at;
     }
 
-    // ----------------------------- ① 可见性绑定在外层容器 -----------------------------
+    // ----------------------------- ① 批改设置已拆为独立弹窗 -----------------------------
 
     [Fact]
     public void GradingSettingsPanel_ElementDoesNotCarryVisibilityBinding()
     {
         var xaml = WindowXaml();
-        var panelAt = IndexOfOrFail(xaml, "<grading:GradingSettingsPanel", "批改设置面板元素");
-        var panelEnd = IndexOfOrFail(xaml[panelAt..], "/>", "面板自闭合标记") + panelAt;
-        var panelElement = xaml[panelAt..(panelEnd + 2)];
-
-        Assert.DoesNotContain("IsGradingSettingsOpen", panelElement, StringComparison.Ordinal);
+        Assert.DoesNotContain("<grading:GradingSettingsPanel", xaml, StringComparison.Ordinal);
     }
 
     [Fact]
     public void VisibilityBinding_WrapsThePanel_BeforeIt()
     {
         var xaml = WindowXaml();
-        var panelAt = IndexOfOrFail(xaml, "<grading:GradingSettingsPanel", "批改设置面板元素");
-        var wrapperAt = IndexOfOrFail(
-            xaml, "IsVisible=\"{Binding IsGradingSettingsOpen}\"", "外层容器的可见性绑定");
-
-        Assert.True(wrapperAt < panelAt,
-            "可见性绑定必须挂在面板的外层容器上（其 DataContext 是工作区），而不是面板自身。");
+        var code = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml.cs"));
+        Assert.Contains("Classes.active=\"{Binding IsGradingSettingsOpen}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("new GradingSettingsWindow(_gradingSettingsViewModel)", code, StringComparison.Ordinal);
+        Assert.DoesNotContain("GradingSettingsHost", xaml, StringComparison.Ordinal);
     }
 
     // ----------------------------- ② 识别工具区限高可滚 -----------------------------

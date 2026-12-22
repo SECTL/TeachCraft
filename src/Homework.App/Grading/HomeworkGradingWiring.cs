@@ -10,7 +10,7 @@ namespace Homework.App.Grading
     /// </summary>
     public static class HomeworkGradingWiring
     {
-        public const int DefaultTimeoutSeconds = 60;
+        public const int DefaultTimeoutSeconds = HomeworkGradingSettings.DefaultTimeoutSeconds;
         public const int ReferenceTimeoutSeconds = 180;
         public const double DefaultTemperature = 0.2;
 
@@ -18,7 +18,8 @@ namespace Homework.App.Grading
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
-            return (IGradingEngine?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler)
+            var timeout = settings.Normalized().TimeoutSeconds;
+            return (IGradingEngine?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler, timeout)
                 ?? new NoopGradingEngine();
         }
 
@@ -31,7 +32,8 @@ namespace Homework.App.Grading
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
-            return (IRosterMatchReader?)TryCreateHttpEngine(isWalkthrough, settings.AiMatchingEnabled, settings, handler)
+            var timeout = settings.Normalized().TimeoutSeconds;
+            return (IRosterMatchReader?)TryCreateHttpEngine(isWalkthrough, settings.AiMatchingEnabled, settings, handler, timeout)
                 ?? new NoopGradingEngine();
         }
 
@@ -40,8 +42,9 @@ namespace Homework.App.Grading
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
+            var timeout = Math.Max(ReferenceTimeoutSeconds, settings.Normalized().TimeoutSeconds);
             return (IReferencePaperReader?)TryCreateHttpEngine(
-                isWalkthrough, settings.Enabled, settings, handler, ReferenceTimeoutSeconds)
+                isWalkthrough, settings.Enabled, settings, handler, timeout)
                 ?? new NoopGradingEngine();
         }
 
@@ -50,8 +53,9 @@ namespace Homework.App.Grading
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
+            var timeout = Math.Max(ReferenceTimeoutSeconds, settings.Normalized().TimeoutSeconds);
             return (IQuestionRegionDetector?)TryCreateHttpEngine(
-                isWalkthrough, settings.Enabled, settings, handler, ReferenceTimeoutSeconds)
+                isWalkthrough, settings.Enabled, settings, handler, timeout)
                 ?? new NoopGradingEngine();
         }
 
@@ -60,7 +64,8 @@ namespace Homework.App.Grading
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
-            return (IDictationGenerator?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler)
+            var timeout = settings.Normalized().TimeoutSeconds;
+            return (IDictationGenerator?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler, timeout)
                 ?? new NoopGradingEngine();
         }
 
@@ -99,9 +104,10 @@ namespace Homework.App.Grading
                 return new NoopMasterAgentLlmClient();
             }
 
+            var timeout = Math.Max(120, settings.Normalized().TimeoutSeconds);
             var options = new GradingEngineOptions(
                 settings.BaseUrl, settings.Model, settings.ApiKey, settings.MaxEdge,
-                TimeoutSeconds: 120, DefaultTemperature, settings.Effort);
+                TimeoutSeconds: timeout, DefaultTemperature, settings.Effort);
             return new HttpMasterAgentLlmClient(options, handler ?? SharedHandlers.Default);
         }
     }

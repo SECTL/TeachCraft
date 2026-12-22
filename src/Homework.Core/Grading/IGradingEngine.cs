@@ -81,6 +81,9 @@ public static class GradingOptions
 
     /// <summary>单个批量请求最多携带的裁图数；App 负责把更大的批拆小，Core 只处理给定项。</summary>
     public const int MaxImagesPerRequest = 10;
+
+    /// <summary>单题裁图发往视觉模型的长边上限；保证手写清晰同时避免 4000px 大图拖垮多图批量请求导致超时。</summary>
+    public const int GradingCropMaxEdge = 1600;
 }
 
 /// <summary>AI 默写/听写清单生成接口；仅在用户在「布置作业 · 默写/听写」显式点 AI 生成时调用。</summary>

@@ -73,7 +73,7 @@ public sealed class GradingReferencePaperImportFlow
 
         var hintIds = editor.Questions.Select(q => q.Id).ToArray();
         var extraction = await GradingReferencePaperImporter
-            .ImportAsync(paths, hintIds, reader, token, editor.WorkMode, editor.DictationTopic)
+            .ImportAsync(paths, hintIds, reader, token, editor.WorkMode, editor.DictationTopic, editor.RegionGranularity)
             .ConfigureAwait(true);
 
         var displayName = paths.Count == 1
@@ -81,33 +81,43 @@ public sealed class GradingReferencePaperImportFlow
             : $"{Path.GetFileName(paths[0])} 等 {paths.Count} 个文件";
         editor.ApplyReferenceExtraction(extraction, displayName);
 
-        // 若当前在答题卡模式、画布已有样例页且还没有任何题框，自动让 AI 根据原卷题目在样例页上框选区域。
+        // 若当前在答题卡模式、画布已有样例/空白答题卡页且还没有任何题框，自动让 AI 逐页根据原卷框选作答区。
         var detector = _detectorOverride
             ?? (reader as IQuestionRegionDetector)
             ?? HomeworkGradingWiring.CreateRegionDetector(_isWalkthrough, settings);
         if (editor.WorkMode == GradingWorkMode.AnswerCard
             && editor.Questions.Count == 0
             && extraction.Questions.Count > 0
-            && editor.SamplePage is { } sample
-            && !string.IsNullOrWhiteSpace(sample.ImagePath)
-            && File.Exists(sample.ImagePath)
+            && editor.SamplePages.Count > 0
             && detector is not NoopGradingEngine)
         {
-            editor.ReferencePaperFeedbackText = $"已提取 {extraction.Questions.Count} 题，AI 正在根据原卷自动框选样例页上的作答区…";
-            editor.StatusText = editor.ReferencePaperFeedbackText;
             var hints = extraction.Questions
                 .Select(q => new GradingQuestionHint(q.Id, q.Label, q.Score, q.Answer))
                 .ToArray();
-            var page = GradingAnswerSheetImporter.ToHomeworkPage(sample.ImagePath);
-            using var decoded = await Task.Run(
-                () => PageImageDecoder.DecodePage(page, GradingReferencePaperImporter.PageMaxEdge, GradingOptions.PdfDpi), token)
-                .ConfigureAwait(true);
-            var detected = await detector.DetectRegionsAsync(decoded.Bitmap, hints, editor.WorkMode, token)
-                .ConfigureAwait(true);
-            if (detected.Count > 0)
+            var appliedTotal = 0;
+            var isMultiPage = editor.TotalSamplePageCount > 1;
+            for (var i = 0; i < editor.SamplePages.Count; i++)
             {
-                var appliedCount = editor.ApplyAutoDetectedRegions(detected);
-                var msg = $"已识读原卷 {extraction.Questions.Count} 题并生成预览图；AI 自动框选了 {appliedCount} 道作答区，可在左侧拖动微调后再保存。";
+                token.ThrowIfCancellationRequested();
+                var pageNo = i + 1;
+                editor.ReferencePaperFeedbackText = editor.SamplePages.Count > 1
+                    ? $"已提取 {extraction.Questions.Count} 题，AI 正在自动框选第 {pageNo}/{editor.SamplePages.Count} 页答题卡作答区…"
+                    : $"已提取 {extraction.Questions.Count} 题，AI 正在根据原卷自动框选样例页上的作答区…";
+                editor.StatusText = editor.ReferencePaperFeedbackText;
+
+                using var bitmap = await Task.Run(
+                    () => SamplePageBitmapLoader.Decode(editor.SamplePages[i], GradingReferencePaperImporter.PageMaxEdge, token), token)
+                    .ConfigureAwait(true);
+                if (bitmap is null) continue;
+
+                var detected = await detector.DetectRegionsAsync(bitmap, hints, editor.WorkMode, editor.RegionGranularity, token)
+                    .ConfigureAwait(true);
+                if (detected.Count > 0)
+                    appliedTotal += editor.ApplyAutoDetectedRegions(detected, isMultiPage ? pageNo : null);
+            }
+            if (appliedTotal > 0)
+            {
+                var msg = $"已识读原卷 {extraction.Questions.Count} 题并生成预览图；AI 自动框选了 {appliedTotal} 道作答区，可在左侧切换页码拖动微调后再保存。";
                 editor.ReferencePaperFeedbackText = msg;
                 editor.StatusText = msg;
                 return ReferenceImportOutcome.Imported;
