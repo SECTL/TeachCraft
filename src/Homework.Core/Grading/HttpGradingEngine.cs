@@ -14,7 +14,7 @@ namespace Homework.Core.Grading;
 /// 便于测试桩接管、绝不自行建默认 handler。
 /// <para>API key 只进 Authorization 头，不进任何异常消息、日志或 ToString。</para>
 /// </summary>
-public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IDictationGenerator, IDisposable
+public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IQuestionRegionDetector, IDictationGenerator, IDisposable
 {
     /// <summary>与原型一致：初次请求 + 2 次重试，总共最多 3 次。</summary>
     private const int MaxAttempts = 3;

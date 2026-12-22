@@ -4,12 +4,14 @@ using System.Text.RegularExpressions;
 using Homework.Core.Models;
 using Homework.Core.Pages;
 using Homework.Core.Recognition;
+using PdfSharp.Pdf.IO;
 using SkiaSharp;
+using TeachCraft.Shared;
 
 namespace Homework.Core.Grading;
 
-/// <summary>答案卷导入后的一行确认项：题号、题面、读到的答案（null 表示未读到）。</summary>
-public sealed record GradingAnswerSheetRow(string QuestionId, string Label, string? Answer)
+/// <summary>答案卷导入后的一行确认项：题号、题面、读到的答案（null 表示未读到）及可选分值。</summary>
+public sealed record GradingAnswerSheetRow(string QuestionId, string Label, string? Answer, double? Score = null)
 {
     /// <summary>是否读到了这道题的答案；未读到的题由界面标成「未读到」。</summary>
     public bool IsRead => Answer is not null;
@@ -17,6 +19,12 @@ public sealed record GradingAnswerSheetRow(string QuestionId, string Label, stri
     /// <summary>确认列表的状态文案。</summary>
     public string StatusText => IsRead ? "已读到" : "未读到";
 }
+
+/// <summary>答案卷完整导入结果：逐题答案 + 可选分值 + 答案卷页预览 JPEG（供编辑器预览与保存）。</summary>
+public sealed record AnswerSheetImportResult(
+    IReadOnlyDictionary<string, string> Answers,
+    IReadOnlyDictionary<string, double> Scores,
+    IReadOnlyList<byte[]> PageJpegs);
 
 /// <summary>
 /// 答案卷导入与按题号对齐。按 <see cref="GradingTemplate.ResolveLayoutMode"/> 分两条路：
@@ -50,10 +58,28 @@ public static class GradingAnswerSheetImporter
         @"^\s*(?:[-*•]\s*)?(?:第\s*|题号\s*)?(?<id>\d+(?:[.．]\d+)?)\s*(?:题)?\s*(?:[.、:：．)）]\s*|\s+)(?<answer>.*)$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
+    private static readonly Regex TrailingScoreMarker = new(
+        @"\s*[（(\[【]\s*(?:满分\s*|共\s*)?(?<score>\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    private static readonly Regex LeadingScoreMarker = new(
+        @"^\s*[（(\[【]\s*(?:满分\s*|共\s*)?(?<score>\d+(?:\.\d+)?)\s*分\s*[）)\]】]\s*",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
     /// <summary>
     /// 导入一份答案卷并返回 questionId → 答案文本。缺题不会出现在字典里，后面的题仍按自己的题号对齐。
     /// </summary>
     public static async Task<IReadOnlyDictionary<string, string>> ImportAsync(
+        string answerPagePath,
+        GradingTemplate template,
+        IGradingEngine engine,
+        CancellationToken token) =>
+        (await ImportWithDetailsAsync(answerPagePath, template, engine, token).ConfigureAwait(false)).Answers;
+
+    /// <summary>
+    /// 导入一份答案卷（图片或最多 12 页 PDF），同时提取答案、卷面分值与每页预览图 JPEG。
+    /// </summary>
+    public static async Task<AnswerSheetImportResult> ImportWithDetailsAsync(
         string answerPagePath,
         GradingTemplate template,
         IGradingEngine engine,
@@ -67,53 +93,138 @@ public static class GradingAnswerSheetImporter
             throw new HomeworkException("本次作业里还没有题目，无法按题号对齐答案卷。");
         token.ThrowIfCancellationRequested();
 
-        var page = ToHomeworkPage(answerPagePath);
-        using var decoded = await Task.Run(
-            () => PageImageDecoder.DecodePage(page, PageMaxEdge, GradingOptions.PdfDpi), token)
-            .ConfigureAwait(false);
+        var isPdf = string.Equals(Path.GetExtension(answerPagePath), ".pdf", StringComparison.OrdinalIgnoreCase);
+        var pageNumbers = new List<int>();
+        if (isPdf)
+        {
+            int pageCount;
+            try
+            {
+                using var doc = PdfReader.Open(answerPagePath, PdfDocumentOpenMode.Import);
+                if (doc.SecuritySettings.IsEncrypted)
+                    throw new HomeworkException("这份答案卷 PDF 已加密，请先解除密码保护后再导入。");
+                pageCount = Math.Min(doc.PageCount, MaxImagesPerImport);
+            }
+            catch (HomeworkException) { throw; }
+            catch (Exception ex)
+            {
+                throw new HomeworkException(ErrorText.Describe(ex, "读取答案卷 PDF"), ex);
+            }
+            for (var p = 1; p <= pageCount; p++)
+                pageNumbers.Add(p);
+        }
+        else
+        {
+            pageNumbers.Add(1);
+        }
 
-        var source = template.AnswerSource == GradingAnswerSource.AiSolved
-            ? GradingAnswerSource.TeacherAnswerSheet
-            : template.AnswerSource;
-        var answers = template.ResolveLayoutMode() == GradingAnswerSheetForm.SameLayoutAsPaper
-            ? await ReadByRegionAsync(decoded.Bitmap, template, engine, source, token).ConfigureAwait(false)
-            : await ReadWholePageAsync(decoded.Bitmap, template, engine, source, token).ConfigureAwait(false);
-        if (answers.Count == 0)
-            throw new HomeworkException("没有读到任何答案，请检查答案卷是否清晰、题号是否与布置的作业一致。");
-        return answers;
+        var decodedPages = new List<Homework.Core.Pages.DecodedPageImage>(pageNumbers.Count);
+        try
+        {
+            foreach (var pNo in pageNumbers)
+            {
+                token.ThrowIfCancellationRequested();
+                var page = ToHomeworkPage(answerPagePath, pNo);
+                var decoded = await Task.Run(
+                    () => PageImageDecoder.DecodePage(page, PageMaxEdge, GradingOptions.PdfDpi), token)
+                    .ConfigureAwait(false);
+                decodedPages.Add(decoded);
+            }
+
+            if (decodedPages.Count == 0)
+                throw new HomeworkException("答案卷文件里没有可读取的页面。");
+
+            var previewJpegs = new List<byte[]>(decodedPages.Count);
+            foreach (var decoded in decodedPages)
+            {
+                using var encoded = decoded.Bitmap.Encode(SKEncodedImageFormat.Jpeg, 85);
+                if (encoded is not null && encoded.Size > 0)
+                    previewJpegs.Add(encoded.ToArray());
+            }
+
+            var source = template.AnswerSource == GradingAnswerSource.AiSolved
+                ? GradingAnswerSource.TeacherAnswerSheet
+                : template.AnswerSource;
+
+            var answers = new Dictionary<string, string>(StringComparer.Ordinal);
+            var scores = new Dictionary<string, double>(StringComparer.Ordinal);
+            if (template.ResolveLayoutMode() == GradingAnswerSheetForm.SameLayoutAsPaper)
+            {
+                var (a, s) = await ReadByRegionAsync(decodedPages[0].Bitmap, template, engine, source, token).ConfigureAwait(false);
+                answers = a;
+                scores = s;
+            }
+            else
+            {
+                foreach (var decoded in decodedPages)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var (pageAnswers, pageScores) = await ReadWholePageAsync(decoded.Bitmap, template, engine, source, token).ConfigureAwait(false);
+                    foreach (var kv in pageAnswers)
+                        answers.TryAdd(kv.Key, kv.Value);
+                    foreach (var kv in pageScores)
+                        scores.TryAdd(kv.Key, kv.Value);
+                }
+            }
+
+            if (answers.Count == 0)
+                throw new HomeworkException("没有读到任何答案，请检查答案卷是否清晰、题号是否与布置的作业一致。");
+            return new AnswerSheetImportResult(answers, scores, previewJpegs);
+        }
+        finally
+        {
+            foreach (var d in decodedPages)
+                d.Dispose();
+        }
     }
 
     /// <summary>
-    /// 导入后的确认列表：模板顺序逐题给出「已读到 / 未读到」，老师可先改再写回模板。
+    /// 导入后的确认列表：模板顺序逐题给出「已读到 / 未读到」与可选分值，老师可先改再写回模板。
     /// </summary>
     public static IReadOnlyList<GradingAnswerSheetRow> BuildConfirmationRows(
-        GradingTemplate template, IReadOnlyDictionary<string, string> answers)
+        GradingTemplate template,
+        IReadOnlyDictionary<string, string> answers,
+        IReadOnlyDictionary<string, double>? scores = null)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(answers);
 
         return template.Questions
-            .Select(question => new GradingAnswerSheetRow(
-                question.Id,
-                question.Label,
-                answers.TryGetValue(question.Id, out var answer) ? CleanAnswer(answer) : null))
+            .Select(question =>
+            {
+                double? score = scores is not null && scores.TryGetValue(question.Id, out var sc) && sc > 0
+                    ? sc
+                    : (question.Score > 0 ? question.Score : null);
+                return new GradingAnswerSheetRow(
+                    question.Id,
+                    question.Label,
+                    answers.TryGetValue(question.Id, out var answer) ? CleanAnswer(answer) : null,
+                    score);
+            })
             .ToArray();
     }
 
     /// <summary>
-    /// 老师确认后把答案写进模板：只覆盖真正读到的题，未读到的题保留原有答案（绝不借用邻题答案）。
+    /// 老师确认后把答案（及可选分值）写进模板：只覆盖真正读到/确认的题，未读到的题保留原有值（绝不借用邻题答案）。
     /// </summary>
     public static GradingTemplate ApplyAnswers(
-        GradingTemplate template, IReadOnlyDictionary<string, string> answers)
+        GradingTemplate template,
+        IReadOnlyDictionary<string, string> answers,
+        IReadOnlyDictionary<string, double>? scores = null)
     {
         ArgumentNullException.ThrowIfNull(template);
         ArgumentNullException.ThrowIfNull(answers);
 
         var questions = template.Questions
-            .Select(question => answers.TryGetValue(question.Id, out var answer) &&
-                                CleanAnswer(answer) is { } text
-                ? question with { Answer = text }
-                : question)
+            .Select(question =>
+            {
+                var updated = question;
+                if (answers.TryGetValue(question.Id, out var answer) && CleanAnswer(answer) is { } text)
+                    updated = updated with { Answer = text };
+                if (scores is not null && scores.TryGetValue(question.Id, out var score) && score > 0 && double.IsFinite(score))
+                    updated = updated with { Score = score };
+                return updated;
+            })
             .ToArray();
         return template with { Questions = questions };
     }
@@ -168,11 +279,16 @@ public static class GradingAnswerSheetImporter
     /// 缩进的续行并入上一题，顶格的无关文字忽略——宁可漏读，也不猜它属于哪一题。
     /// </summary>
     internal static IReadOnlyDictionary<string, string> ParseNumberedAnswers(
+        string? text, IReadOnlyList<GradingQuestion> questions) =>
+        ParseNumberedAnswersAndScores(text, questions).Answers;
+
+    internal static (Dictionary<string, string> Answers, Dictionary<string, double> Scores) ParseNumberedAnswersAndScores(
         string? text, IReadOnlyList<GradingQuestion> questions)
     {
         ArgumentNullException.ThrowIfNull(questions);
         var answers = new Dictionary<string, string>(StringComparer.Ordinal);
-        if (string.IsNullOrWhiteSpace(text) || questions.Count == 0) return answers;
+        var scores = new Dictionary<string, double>(StringComparer.Ordinal);
+        if (string.IsNullOrWhiteSpace(text) || questions.Count == 0) return (answers, scores);
 
         var known = new HashSet<string>(questions.Select(question => question.Id), StringComparer.Ordinal);
         string? previousId = null;
@@ -202,9 +318,11 @@ public static class GradingAnswerSheetImporter
                     continue;
                 }
 
-                var answer = CleanAnswer(match.Groups["answer"].Value);
+                var (answer, score) = ExtractScoreAndAnswer(match.Groups["answer"].Value);
                 if (answer is not null && !answers.ContainsKey(id))
                     answers[id] = answer;
+                if (score is > 0 && !scores.ContainsKey(id))
+                    scores[id] = score.Value;
                 previousId = id;
                 continue;
             }
@@ -218,10 +336,39 @@ public static class GradingAnswerSheetImporter
             }
         }
 
-        return answers;
+        return (answers, scores);
     }
 
-    private static async Task<Dictionary<string, string>> ReadByRegionAsync(
+    private static (string? Answer, double? Score) ExtractScoreAndAnswer(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return (null, null);
+        var text = raw.Trim();
+        double? score = null;
+
+        var trailing = TrailingScoreMarker.Match(text);
+        if (trailing.Success &&
+            double.TryParse(trailing.Groups["score"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var tScore) &&
+            tScore > 0 && double.IsFinite(tScore))
+        {
+            score = tScore;
+            text = text[..trailing.Index].Trim();
+        }
+        else
+        {
+            var leading = LeadingScoreMarker.Match(text);
+            if (leading.Success &&
+                double.TryParse(leading.Groups["score"].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var lScore) &&
+                lScore > 0 && double.IsFinite(lScore))
+            {
+                score = lScore;
+                text = text[leading.Length..].Trim();
+            }
+        }
+
+        return (CleanAnswer(text), score);
+    }
+
+    private static async Task<(Dictionary<string, string> Answers, Dictionary<string, double> Scores)> ReadByRegionAsync(
         SKBitmap page,
         GradingTemplate template,
         IGradingEngine engine,
@@ -229,6 +376,7 @@ public static class GradingAnswerSheetImporter
         CancellationToken token)
     {
         var answers = new Dictionary<string, string>(StringComparer.Ordinal);
+        var scores = new Dictionary<string, double>(StringComparer.Ordinal);
         foreach (var question in template.Questions)
         {
             token.ThrowIfCancellationRequested();
@@ -241,14 +389,17 @@ public static class GradingAnswerSheetImporter
                     token)
                 .ConfigureAwait(false);
 
-            if (CleanAnswer(result.StudentAnswer) is { } answer)
+            var (answer, score) = ExtractScoreAndAnswer(result.StudentAnswer);
+            if (answer is not null)
                 answers[question.Id] = answer;
+            if (score is > 0)
+                scores[question.Id] = score.Value;
         }
 
-        return answers;
+        return (answers, scores);
     }
 
-    private static async Task<Dictionary<string, string>> ReadWholePageAsync(
+    private static async Task<(Dictionary<string, string> Answers, Dictionary<string, double> Scores)> ReadWholePageAsync(
         SKBitmap page,
         GradingTemplate template,
         IGradingEngine engine,
@@ -262,11 +413,10 @@ public static class GradingAnswerSheetImporter
                 token)
             .ConfigureAwait(false);
 
-        return new Dictionary<string, string>(
-            ParseNumberedAnswers(result.StudentAnswer, template.Questions), StringComparer.Ordinal);
+        return ParseNumberedAnswersAndScores(result.StudentAnswer, template.Questions);
     }
 
-    internal static HomeworkPage ToHomeworkPage(string path, int sourcePageNumber = 1) => new()
+    public static HomeworkPage ToHomeworkPage(string path, int sourcePageNumber = 1) => new()
     {
         SourcePath = path,
         Kind = string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase)

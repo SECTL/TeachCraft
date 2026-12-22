@@ -1673,6 +1673,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
     /// </summary>
     public Func<Task<string?>>? AnswerSheetPickerOverride { get; set; }
     public Func<Task<IReadOnlyList<string>>>? ReferencePaperPickerOverride { get; set; }
+    private Grading.GradingTemplateWindow? _activeTemplateDialog;
 
     /// <summary>
     /// 布置作业编辑器入口：每次打开都注入真实的答案卷与原试卷识读回调，
@@ -1685,12 +1686,49 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         var editor = new GradingTemplateViewModel(_gradingTemplateStore, BuildSamplePage());
         var flow = new GradingAnswerSheetImportFlow(
-            _gradingSettingsStore, _isWalkthrough, PickAnswerSheetAsync, _gradingEngine);
+            _gradingSettingsStore, _isWalkthrough, PickAnswerSheetAsync, _gradingEngine,
+            _gradingEngine as IQuestionRegionDetector);
         editor.ImportAnswerSheetAsync = () => flow.RunAsync(editor);
 
         var refFlow = new GradingReferencePaperImportFlow(
-            _gradingSettingsStore, _isWalkthrough, PickReferencePaperFilesAsync, _gradingEngine as IReferencePaperReader);
+            _gradingSettingsStore, _isWalkthrough, PickReferencePaperFilesAsync,
+            _gradingEngine as IReferencePaperReader,
+            _gradingEngine as IQuestionRegionDetector);
         editor.ImportReferencePaperAsync = () => refFlow.RunAsync(editor);
+
+        editor.AutoDetectRegionsAsync = async () =>
+        {
+            var detector = (_gradingEngine as IQuestionRegionDetector)
+                ?? HomeworkGradingWiring.CreateRegionDetector(_isWalkthrough, _gradingSettingsStore.Load());
+            if (detector is NoopGradingEngine)
+            {
+                editor.StatusText = "尚未在「批改设置」启用 AI 接口（或配置不完整），暂不能 AI 自动框选；可点「开始框选」手动框选。";
+                return;
+            }
+            if (editor.SamplePage is not { } sample || string.IsNullOrWhiteSpace(sample.ImagePath) || !File.Exists(sample.ImagePath))
+            {
+                editor.StatusText = "请先在工作区选中一页样例（试卷或答题卡），再点「AI 自动框选」。";
+                return;
+            }
+
+            var hints = editor.UnboxedReferenceQuestions
+                .Select(q => new GradingQuestionHint(q.Id, q.Label, q.Score, q.Answer))
+                .Concat(editor.Questions.Select(q => new GradingQuestionHint(q.Id, q.Label, q.Score > 0 ? q.Score : null, string.IsNullOrWhiteSpace(q.Answer) ? null : q.Answer)))
+                .GroupBy(h => h.Id, StringComparer.Ordinal)
+                .Select(g => g.First())
+                .ToArray();
+            var page = GradingAnswerSheetImporter.ToHomeworkPage(sample.ImagePath);
+            using var decoded = await Task.Run(
+                () => PageImageDecoder.DecodePage(page, GradingReferencePaperImporter.PageMaxEdge, GradingOptions.PdfDpi));
+            var detected = await detector.DetectRegionsAsync(decoded.Bitmap, hints, editor.WorkMode, CancellationToken.None);
+            if (detected.Count == 0)
+            {
+                editor.StatusText = "AI 未在当前样例页识别到可用题框；请确认样例页清晰，或点「开始框选」手动框选。";
+                return;
+            }
+            var appliedCount = editor.ApplyAutoDetectedRegions(detected);
+            editor.StatusText = $"AI 已自动框选 {appliedCount} 道题目区域；可在左侧拖动微调后再保存。";
+        };
 
         editor.GenerateDictationAsync = async () =>
         {
@@ -1726,7 +1764,15 @@ public partial class HomeworkWindow : Window, IScanImportSink
             var latest = _gradingSettingsStore.Load() with { DefaultPolicy = policy, DefaultMarkStyle = style };
             _gradingSettingsStore.TrySave(latest);
         };
-        await window.ShowDialog<bool>(this);
+        _activeTemplateDialog = window;
+        try
+        {
+            await window.ShowDialog<bool>(this);
+        }
+        finally
+        {
+            _activeTemplateDialog = null;
+        }
         ReloadGradingOptions();
     }
 
@@ -1741,7 +1787,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (AnswerSheetPickerOverride is { } pick) return await pick();
 
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var pickerHost = _activeTemplateDialog ?? (Window)this;
+        var files = await pickerHost.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "选择答案卷",
             AllowMultiple = false,
@@ -1754,7 +1801,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (ReferencePaperPickerOverride is { } pick) return await pick();
 
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        var pickerHost = _activeTemplateDialog ?? (Window)this;
+        var files = await pickerHost.StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
             Title = "选择原试卷图片或 PDF",
             AllowMultiple = true,

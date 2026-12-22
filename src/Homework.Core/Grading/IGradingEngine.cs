@@ -94,7 +94,7 @@ public interface IDictationGenerator
 }
 
 /// <summary>批改未启用时的默认引擎：恒返回可复核的 Unreadable 与空读数，且尊重取消。</summary>
-public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IDictationGenerator
+public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader, IReferencePaperReader, IQuestionRegionDetector, IDictationGenerator
 {
     public Task<GradingResult> GradeAsync(
         SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
@@ -121,5 +121,12 @@ public sealed class NoopGradingEngine : IGradingEngine, IRosterMatchReader, IRef
     {
         token.ThrowIfCancellationRequested();
         return Task.FromResult<IReadOnlyList<DictationItem>>([]);
+    }
+
+    public Task<IReadOnlyList<DetectedQuestionRegion>> DetectRegionsAsync(
+        SKBitmap samplePage, IReadOnlyList<GradingQuestionHint> hints, GradingWorkMode workMode, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        return Task.FromResult<IReadOnlyList<DetectedQuestionRegion>>([]);
     }
 }

@@ -11,6 +11,7 @@ namespace Homework.App.Grading
     public static class HomeworkGradingWiring
     {
         public const int DefaultTimeoutSeconds = 60;
+        public const int ReferenceTimeoutSeconds = 180;
         public const double DefaultTemperature = 0.2;
 
         public static IGradingEngine Create(
@@ -39,7 +40,18 @@ namespace Homework.App.Grading
             bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
         {
             ArgumentNullException.ThrowIfNull(settings);
-            return (IReferencePaperReader?)TryCreateHttpEngine(isWalkthrough, settings.Enabled, settings, handler)
+            return (IReferencePaperReader?)TryCreateHttpEngine(
+                isWalkthrough, settings.Enabled, settings, handler, ReferenceTimeoutSeconds)
+                ?? new NoopGradingEngine();
+        }
+
+        /// <summary>AI 自动框选题目区域引擎唯一装配点：未开启 AI、走查模式或接口配置不全时恒返回 Noop（零网络请求）。</summary>
+        public static IQuestionRegionDetector CreateRegionDetector(
+            bool isWalkthrough, HomeworkGradingSettings settings, HttpMessageHandler? handler = null)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+            return (IQuestionRegionDetector?)TryCreateHttpEngine(
+                isWalkthrough, settings.Enabled, settings, handler, ReferenceTimeoutSeconds)
                 ?? new NoopGradingEngine();
         }
 
@@ -53,7 +65,8 @@ namespace Homework.App.Grading
         }
 
         private static HttpGradingEngine? TryCreateHttpEngine(
-            bool isWalkthrough, bool gateEnabled, HomeworkGradingSettings settings, HttpMessageHandler? handler)
+            bool isWalkthrough, bool gateEnabled, HomeworkGradingSettings settings,
+            HttpMessageHandler? handler, int timeoutSeconds = DefaultTimeoutSeconds)
         {
             if (isWalkthrough
                 || !gateEnabled
@@ -64,7 +77,7 @@ namespace Homework.App.Grading
 
             var options = new GradingEngineOptions(
                 settings.BaseUrl, settings.Model, settings.ApiKey, settings.MaxEdge,
-                DefaultTimeoutSeconds, DefaultTemperature, settings.Effort);
+                timeoutSeconds, DefaultTemperature, settings.Effort);
             return new HttpGradingEngine(options, handler ?? SharedHandlers.Default);
         }
 

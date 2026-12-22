@@ -114,6 +114,24 @@ public sealed partial class GradingTemplateWindow : Window
     private async void OnGenerateDictationList(object? sender, RoutedEventArgs e) =>
         await ViewModel.RunGenerateDictationAsync();
 
+    private async void OnAutoDetectRegions(object? sender, RoutedEventArgs e) =>
+        await ViewModel.RunAutoDetectRegionsAsync();
+
+    private void OnShowReferencePreview(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is ReferencePreviewItem item)
+            ViewModel.ShowReferencePreview(item);
+    }
+
+    private void OnShowAnswerSheetPreview(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is ReferencePreviewItem item)
+            ViewModel.ShowAnswerSheetPreview(item);
+    }
+
+    private void OnShowSampleCanvas(object? sender, RoutedEventArgs e) =>
+        ViewModel.ShowSampleCanvas();
+
     private void OnStartSelection(object? sender, RoutedEventArgs e) => ViewModel.StartRegionSelection();
     private void OnApplyRegion(object? sender, RoutedEventArgs e) => ViewModel.ApplyDraftRegion();
     private void OnFinishSelection(object? sender, RoutedEventArgs e) => ViewModel.FinishRegionSelection();

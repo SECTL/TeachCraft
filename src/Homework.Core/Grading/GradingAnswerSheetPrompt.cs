@@ -32,7 +32,7 @@ public static class GradingAnswerSheetPrompt
         return TranscriptionRule + "\n"
             + $"题号：{question.Id}\n"
             + $"题面：{question.Label}\n"
-            + "请把卷面上这道题的答案原样写进 student_answer；卷面没有作答就留空。";
+            + "请把卷面上这道题的答案原样写进 student_answer；若卷面同时标明了本题分值，请在末尾附上「（X分）」，例如「B（3分）」；卷面没有作答就留空。";
     }
 
     /// <summary>独立答案文档时，整页送模型并问「按题号输出每题答案」。</summary>
@@ -47,7 +47,7 @@ public static class GradingAnswerSheetPrompt
         return TranscriptionRule + "\n"
             + "卷面上按题号排布了以下题目：\n"
             + listing + "\n"
-            + "请按题号逐行输出每道题的答案，格式为「题号. 答案」，例如「1. 100」。\n"
+            + "请按题号逐行输出每道题的答案，格式为「题号. 答案」，若卷面标明了分值请写成「题号. 答案（X分）」，例如「1. 100（3分）」；没标分值就不要编造分值。\n"
             + "只输出卷面上真正有作答的题号；某题没作答就不要输出该行，绝不要把上一题的答案挪到下一题。\n"
             + "把所有行原样写进 student_answer。";
     }

@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Avalonia;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -190,17 +191,35 @@ public sealed partial class GradingQuestionRow : ObservableObject
             question.Rubric, question.PageNumber, question.ReferencePageNumber, question.ReferencePageEnd);
 }
 
-/// <summary>答案卷确认列表的一行：题号 / 题面 / 可编辑答案 / 读取状态。</summary>
+/// <summary>原卷或答案卷的预览页条目（内存 JPEG 或本机路径），供缩略图与画布预览共用。</summary>
+public sealed record ReferencePreviewItem(
+    int PageNumber,
+    string Label,
+    string CacheKey,
+    byte[]? JpegBytes = null,
+    string? FilePath = null);
+
+/// <summary>画布当前预览来源。</summary>
+public enum TemplateCanvasPreviewKind
+{
+    Sample,
+    ReferencePaper,
+    AnswerSheet,
+}
+
+/// <summary>答案卷确认列表的一行：题号 / 题面 / 可编辑答案 / 可编辑分值 / 读取状态。</summary>
 public sealed partial class GradingImportRow : ObservableObject
 {
     private string _answer;
+    private string _scoreText;
 
-    public GradingImportRow(string questionId, string label, string? answer, bool isRead)
+    public GradingImportRow(string questionId, string label, string? answer, bool isRead, double? score = null)
     {
         QuestionId = questionId;
         Label = label;
         _answer = answer ?? string.Empty;
         IsRead = isRead;
+        _scoreText = score is > 0 ? score.Value.ToString("0.##", CultureInfo.InvariantCulture) : string.Empty;
     }
 
     public string QuestionId { get; }
@@ -212,6 +231,22 @@ public sealed partial class GradingImportRow : ObservableObject
     {
         get => _answer;
         set => SetProperty(ref _answer, value);
+    }
+
+    /// <summary>导入器读到的分值（可编辑；留空表示保持原有分值）。</summary>
+    public string ScoreText
+    {
+        get => _scoreText;
+        set => SetProperty(ref _scoreText, value);
+    }
+
+    public double? TryParseScore()
+    {
+        if (string.IsNullOrWhiteSpace(_scoreText)) return null;
+        return double.TryParse(_scoreText.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out var s)
+               && s > 0 && double.IsFinite(s)
+            ? s
+            : null;
     }
 
     public bool IsRead { get; }
@@ -239,7 +274,16 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private string _referencePaperName = string.Empty;
     private IReadOnlyList<string> _referencePaperPages = [];
     private IReadOnlyList<byte[]>? _pendingReferencePageImages;
+    private IReadOnlyList<string> _answerSheetPages = [];
+    private IReadOnlyList<byte[]>? _pendingAnswerSheetPageImages;
+    private string _answerSheetName = string.Empty;
     private bool _isReferencePaperBusy;
+    private string _referencePaperFeedbackText = string.Empty;
+    private bool _isAnswerSheetBusy;
+    private string _answerSheetFeedbackText = string.Empty;
+    private bool _isAutoDetectBusy;
+    private TemplateCanvasPreviewKind _activePreviewKind = TemplateCanvasPreviewKind.Sample;
+    private ReferencePreviewItem? _activePreviewItem;
     private string _statusText = string.Empty;
     private GradingQuestionRow? _selectedQuestion;
     private NormalizedRect? _draftRect;
@@ -250,6 +294,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private int _currentStep = 1;
     private Func<Task>? _importAnswerSheetAsync;
     private Func<Task>? _importReferencePaperAsync;
+    private Func<Task>? _autoDetectRegionsAsync;
     private Func<Task>? _generateDictationAsync;
     private readonly Dictionary<string, ExtractedReferenceQuestion> _extractedByQuestionId = new(StringComparer.Ordinal);
     private EssaySubject _essaySubject = EssaySubject.Chinese;
@@ -563,7 +608,136 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     public bool IsReferencePaperBusy
     {
         get => _isReferencePaperBusy;
-        private set => SetProperty(ref _isReferencePaperBusy, value);
+        private set
+        {
+            if (!SetProperty(ref _isReferencePaperBusy, value)) return;
+            OnPropertyChanged(nameof(ReferencePaperButtonText));
+            OnPropertyChanged(nameof(CanAutoDetectRegions));
+        }
+    }
+
+    public string ReferencePaperButtonText => _isReferencePaperBusy ? "AI 识读中…" : "识读原卷…";
+
+    public string ReferencePaperFeedbackText
+    {
+        get => _referencePaperFeedbackText;
+        set
+        {
+            if (SetProperty(ref _referencePaperFeedbackText, value))
+                OnPropertyChanged(nameof(HasReferencePaperFeedback));
+        }
+    }
+
+    public bool HasReferencePaperFeedback => !string.IsNullOrWhiteSpace(_referencePaperFeedbackText);
+
+    public ObservableCollection<ReferencePreviewItem> ReferencePaperPreviews { get; } = [];
+    public bool HasReferencePaperPreviews => ReferencePaperPreviews.Count > 0;
+
+    public bool IsAnswerSheetBusy
+    {
+        get => _isAnswerSheetBusy;
+        private set
+        {
+            if (!SetProperty(ref _isAnswerSheetBusy, value)) return;
+            OnPropertyChanged(nameof(AnswerSheetButtonText));
+            OnPropertyChanged(nameof(CanAutoDetectRegions));
+        }
+    }
+
+    public string AnswerSheetButtonText => _isAnswerSheetBusy ? "读取中…" : "导入答案卷…";
+
+    public string AnswerSheetFeedbackText
+    {
+        get => _answerSheetFeedbackText;
+        set
+        {
+            if (SetProperty(ref _answerSheetFeedbackText, value))
+                OnPropertyChanged(nameof(HasAnswerSheetFeedback));
+        }
+    }
+
+    public bool HasAnswerSheetFeedback => !string.IsNullOrWhiteSpace(_answerSheetFeedbackText);
+
+    public string AnswerSheetName
+    {
+        get => _answerSheetName;
+        private set => SetProperty(ref _answerSheetName, value);
+    }
+
+    public ObservableCollection<ReferencePreviewItem> AnswerSheetPreviews { get; } = [];
+    public bool HasAnswerSheetPreviews => AnswerSheetPreviews.Count > 0;
+
+    public bool IsAutoDetectBusy
+    {
+        get => _isAutoDetectBusy;
+        private set
+        {
+            if (!SetProperty(ref _isAutoDetectBusy, value)) return;
+            OnPropertyChanged(nameof(AutoDetectButtonText));
+            OnPropertyChanged(nameof(CanAutoDetectRegions));
+        }
+    }
+
+    public string AutoDetectButtonText => _isAutoDetectBusy ? "AI 框选中…" : "AI 自动框选";
+    public bool CanAutoDetectRegions => HasSamplePage && !_isAutoDetectBusy && !_isReferencePaperBusy && !_isAnswerSheetBusy;
+
+    public Func<Task>? AutoDetectRegionsAsync
+    {
+        get => _autoDetectRegionsAsync;
+        set => SetProperty(ref _autoDetectRegionsAsync, value);
+    }
+
+    public TemplateCanvasPreviewKind ActivePreviewKind
+    {
+        get => _activePreviewKind;
+        private set
+        {
+            if (!SetProperty(ref _activePreviewKind, value)) return;
+            OnPropertyChanged(nameof(IsViewingSampleCanvas));
+            OnPropertyChanged(nameof(IsViewingReferencePreview));
+            OnPropertyChanged(nameof(ActivePreviewBannerText));
+        }
+    }
+
+    public ReferencePreviewItem? ActivePreviewItem
+    {
+        get => _activePreviewItem;
+        private set
+        {
+            if (SetProperty(ref _activePreviewItem, value))
+                OnPropertyChanged(nameof(ActivePreviewBannerText));
+        }
+    }
+
+    public bool IsViewingSampleCanvas => _activePreviewKind == TemplateCanvasPreviewKind.Sample;
+    public bool IsViewingReferencePreview => _activePreviewKind != TemplateCanvasPreviewKind.Sample && _activePreviewItem is not null;
+    public string ActivePreviewBannerText => _activePreviewItem is null
+        ? string.Empty
+        : _activePreviewKind switch
+        {
+            TemplateCanvasPreviewKind.ReferencePaper => $"正在预览：原卷 {_activePreviewItem.Label}（点击右侧「返回样例画布」继续框选）",
+            TemplateCanvasPreviewKind.AnswerSheet => $"正在预览：答案卷 {_activePreviewItem.Label}（点击右侧「返回样例画布」继续框选）",
+            _ => string.Empty,
+        };
+
+    public void ShowReferencePreview(ReferencePreviewItem? item)
+    {
+        if (item is null) return;
+        ActivePreviewItem = item;
+        ActivePreviewKind = TemplateCanvasPreviewKind.ReferencePaper;
+    }
+
+    public void ShowAnswerSheetPreview(ReferencePreviewItem? item)
+    {
+        if (item is null) return;
+        ActivePreviewItem = item;
+        ActivePreviewKind = TemplateCanvasPreviewKind.AnswerSheet;
+    }
+
+    public void ShowSampleCanvas()
+    {
+        ActivePreviewItem = null;
+        ActivePreviewKind = TemplateCanvasPreviewKind.Sample;
     }
 
     public bool IsPaperMode => _workMode == GradingWorkMode.Paper;
@@ -916,6 +1090,14 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _referencePaperName = string.Empty;
         _referencePaperPages = [];
         _pendingReferencePageImages = null;
+        _answerSheetPages = [];
+        _pendingAnswerSheetPageImages = null;
+        _answerSheetName = string.Empty;
+        _referencePaperFeedbackText = string.Empty;
+        _answerSheetFeedbackText = string.Empty;
+        ReferencePaperPreviews.Clear();
+        AnswerSheetPreviews.Clear();
+        ShowSampleCanvas();
         _extractedByQuestionId.Clear();
         UnboxedReferenceQuestions.Clear();
         _essaySubject = EssaySubject.Chinese;
@@ -984,6 +1166,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         var previousName = _name;
         var previousPages = _referencePaperPages;
         var previousPending = _pendingReferencePageImages;
+        var previousAnsPages = _answerSheetPages;
+        var previousAnsPending = _pendingAnswerSheetPageImages;
         _name = name.Trim();
         _id = Guid.NewGuid();
         if (_pendingReferencePageImages is null && previousPages.Count > 0)
@@ -997,12 +1181,25 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             }
             _referencePaperPages = [];
         }
+        if (_pendingAnswerSheetPageImages is null && previousAnsPages.Count > 0)
+        {
+            var prevTemplate = _store.Load(previousId);
+            if (prevTemplate is not null)
+            {
+                var existingAns = _store.LoadAnswerSheetPageImages(prevTemplate);
+                if (existingAns.Count > 0)
+                    _pendingAnswerSheetPageImages = existingAns.Select(p => p.JpegBytes).ToArray();
+            }
+            _answerSheetPages = [];
+        }
         if (!SaveTemplate())
         {
             _id = previousId;
             _name = previousName;
             _referencePaperPages = previousPages;
             _pendingReferencePageImages = previousPending;
+            _answerSheetPages = previousAnsPages;
+            _pendingAnswerSheetPageImages = previousAnsPending;
             return false;
         }
         return true;
@@ -1031,6 +1228,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             }
         }
 
+        if (_pendingAnswerSheetPageImages is { Count: > 0 } pendingAnsImages)
+        {
+            var savedAnsPages = _store.SaveAnswerSheetPages(_id, pendingAnsImages);
+            if (!string.IsNullOrEmpty(_store.LastError))
+            {
+                StatusText = _store.LastError;
+                return false;
+            }
+            if (savedAnsPages.Count > 0)
+            {
+                _answerSheetPages = savedAnsPages;
+                template = template! with { AnswerSheetPages = savedAnsPages };
+            }
+        }
+
         _store.Save(template!);
         if (!string.IsNullOrEmpty(_store.LastError))
         {
@@ -1039,6 +1251,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
 
         _pendingReferencePageImages = null;
+        _pendingAnswerSheetPageImages = null;
         OnPropertyChanged(nameof(ReferencePaperPageCount));
         OnPropertyChanged(nameof(ReferencePaperStatusText));
 
@@ -1203,7 +1416,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             dictationConfig,
             _policy,
             _markStyle,
-            _referencePaperPages.Count > 0 ? _referencePaperPages : null);
+            _referencePaperPages.Count > 0 ? _referencePaperPages : null,
+            _answerSheetPages.Count > 0 ? _answerSheetPages : null);
 
         try
         {
@@ -1235,6 +1449,14 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _referencePaperName = template.ReferencePaperName ?? string.Empty;
         _referencePaperPages = template.ReferencePaperPages ?? [];
         _pendingReferencePageImages = null;
+        _answerSheetPages = template.AnswerSheetPages ?? [];
+        _pendingAnswerSheetPageImages = null;
+        _answerSheetName = _answerSheetPages.Count > 0 ? $"已保存答案卷（{_answerSheetPages.Count} 页）" : string.Empty;
+        _referencePaperFeedbackText = string.Empty;
+        _answerSheetFeedbackText = string.Empty;
+        ShowSampleCanvas();
+        RebuildReferencePreviewsFromStore(template);
+        RebuildAnswerSheetPreviewsFromStore(template);
         _extractedByQuestionId.Clear();
         UnboxedReferenceQuestions.Clear();
 
@@ -1546,26 +1768,174 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         var callback = ImportReferencePaperAsync;
         if (callback is null)
         {
-            StatusText = "原卷识读尚未启用；可直接填写下方「原卷背景」与每道题的原卷题面及标准答案。";
+            const string msg = "原卷识读尚未启用；可直接填写下方「原卷背景」与每道题的原卷题面及标准答案。";
+            ReferencePaperFeedbackText = msg;
+            StatusText = msg;
             return;
         }
 
         IsReferencePaperBusy = true;
         try
         {
-            StatusText = IsDictationMode
+            var startMsg = IsDictationMode
                 ? "正在识读默写 / 听写参考卷条目…"
-                : "正在识读原试卷题目、答案与评分要点…";
+                : "正在准备调用 AI 识读原试卷题目、答案与分值…";
+            ReferencePaperFeedbackText = startMsg;
+            StatusText = startMsg;
             await callback();
         }
         catch (Exception ex)
         {
-            StatusText = ErrorText.Describe(ex, "识读原卷");
+            var errMsg = ErrorText.Describe(ex, "识读原卷");
+            ReferencePaperFeedbackText = errMsg;
+            StatusText = errMsg;
         }
         finally
         {
             IsReferencePaperBusy = false;
         }
+    }
+
+    /// <summary>触发 AI 根据当前画布样例页（及已识读的原卷题目清单）自动框选作答区域。</summary>
+    public async Task RunAutoDetectRegionsAsync()
+    {
+        var callback = AutoDetectRegionsAsync;
+        if (callback is null)
+        {
+            StatusText = "AI 自动框选尚未启用；请在主窗口「批改设置」开启 AI 接口，或点「开始框选」手动框选。";
+            return;
+        }
+        if (!HasSamplePage)
+        {
+            StatusText = "请先在工作区选中一页样例（答题卡或试卷），再使用「AI 自动框选」。";
+            return;
+        }
+
+        IsAutoDetectBusy = true;
+        try
+        {
+            StatusText = "AI 正在分析样例页并自动框选题目区域…";
+            await callback();
+        }
+        catch (Exception ex)
+        {
+            StatusText = ErrorText.Describe(ex, "AI 自动框选");
+        }
+        finally
+        {
+            IsAutoDetectBusy = false;
+        }
+    }
+
+    /// <summary>
+    /// 把 AI 自动框选的结果写入当前题目列表：若已存在同题号则更新区域与缺失字段，
+    /// 否则新建题框并自动合并已识读原卷的完整题干 / 答案 / 分值 / 细则 / 原卷页码。
+    /// </summary>
+    public int ApplyAutoDetectedRegions(IReadOnlyList<DetectedQuestionRegion> detected)
+    {
+        ArgumentNullException.ThrowIfNull(detected);
+        var count = 0;
+        foreach (var item in detected)
+        {
+            if (string.IsNullOrWhiteSpace(item.Id) || !QuestionIdPattern.IsMatch(item.Id.Trim()))
+                continue;
+            var id = item.Id.Trim();
+            var rect = item.Rect.Clamp();
+            if (!rect.IsUsable) continue;
+
+            _extractedByQuestionId.TryGetValue(id, out var extracted);
+            var existing = Questions.FirstOrDefault(q => string.Equals(q.Id, id, StringComparison.Ordinal));
+            if (existing is not null)
+            {
+                existing.Rect = rect;
+                if (IsDefaultQuestionLabel(existing.Label, existing.Id))
+                    existing.Label = extracted?.Label ?? item.Label;
+                if (string.IsNullOrWhiteSpace(existing.Answer))
+                    existing.Answer = extracted?.Answer ?? item.Answer ?? string.Empty;
+                if (existing.Score <= 0 && (extracted?.Score ?? item.Score) is > 0 and var sc)
+                    existing.Score = sc;
+                if (string.IsNullOrWhiteSpace(existing.Rubric))
+                    existing.Rubric = extracted?.Rubric ?? item.Rubric ?? string.Empty;
+                if (extracted?.ReferencePageNumber is > 0 && existing.ReferencePageNumber is null)
+                {
+                    existing.ReferencePageNumber = extracted.ReferencePageNumber;
+                    existing.ReferencePageEnd = extracted.ReferencePageEnd;
+                }
+            }
+            else
+            {
+                var label = extracted?.Label ?? item.Label;
+                var answer = extracted?.Answer ?? item.Answer;
+                var score = extracted?.Score ?? item.Score ?? 0d;
+                var rubric = extracted?.Rubric ?? item.Rubric;
+                var row = AddRegion(rect, id, label, Math.Max(0d, score), answer, rubric);
+                if (extracted?.ReferencePageNumber is > 0)
+                {
+                    row.ReferencePageNumber = extracted.ReferencePageNumber;
+                    row.ReferencePageEnd = extracted.ReferencePageEnd;
+                }
+            }
+            RemoveUnboxedReferenceQuestion(id);
+            count++;
+        }
+
+        SortQuestionsById();
+        if (Questions.Count > 0 && SelectedQuestion is null)
+            SelectRegion(Questions[0]);
+        NotifySaveGate();
+        RaiseSummaryProperties();
+        return count;
+    }
+
+    public void ApplyAnswerSheetPreviewPages(IReadOnlyList<byte[]> jpegPages, string? displayName = null)
+    {
+        ArgumentNullException.ThrowIfNull(jpegPages);
+        _pendingAnswerSheetPageImages = jpegPages.Count > 0 ? jpegPages.ToArray() : null;
+        if (!string.IsNullOrWhiteSpace(displayName))
+            AnswerSheetName = displayName.Trim();
+
+        AnswerSheetPreviews.Clear();
+        for (var i = 0; i < jpegPages.Count; i++)
+        {
+            var bytes = jpegPages[i];
+            if (bytes is null || bytes.Length == 0) continue;
+            AnswerSheetPreviews.Add(new ReferencePreviewItem(
+                i + 1,
+                $"第 {i + 1} 页",
+                $"ans-mem-{_id:N}-{i + 1}-{bytes.Length}-{Guid.NewGuid():N}",
+                JpegBytes: bytes));
+        }
+        OnPropertyChanged(nameof(HasAnswerSheetPreviews));
+    }
+
+    private void RebuildReferencePreviewsFromStore(GradingTemplate template)
+    {
+        ReferencePaperPreviews.Clear();
+        var paths = _store.ResolveReferencePagePaths(template);
+        for (var i = 0; i < paths.Count; i++)
+        {
+            ReferencePaperPreviews.Add(new ReferencePreviewItem(
+                i + 1,
+                $"第 {i + 1} 页",
+                $"ref-file-{template.Id:N}-{i + 1}-{paths[i]}",
+                FilePath: paths[i]));
+        }
+        OnPropertyChanged(nameof(HasReferencePaperPreviews));
+    }
+
+    private void RebuildAnswerSheetPreviewsFromStore(GradingTemplate template)
+    {
+        AnswerSheetPreviews.Clear();
+        var paths = _store.ResolveAnswerSheetPagePaths(template);
+        for (var i = 0; i < paths.Count; i++)
+        {
+            AnswerSheetPreviews.Add(new ReferencePreviewItem(
+                i + 1,
+                $"第 {i + 1} 页",
+                $"ans-file-{template.Id:N}-{i + 1}-{paths[i]}",
+                FilePath: paths[i]));
+        }
+        OnPropertyChanged(nameof(HasAnswerSheetPreviews));
     }
 
     /// <summary>
@@ -1600,7 +1970,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
 
         if (extraction.ReferencePageJpegs is { Count: > 0 } pageJpegs)
+        {
             _pendingReferencePageImages = pageJpegs.ToArray();
+            ReferencePaperPreviews.Clear();
+            for (var i = 0; i < pageJpegs.Count; i++)
+            {
+                var bytes = pageJpegs[i];
+                if (bytes is null || bytes.Length == 0) continue;
+                ReferencePaperPreviews.Add(new ReferencePreviewItem(
+                    i + 1,
+                    $"第 {i + 1} 页",
+                    $"ref-mem-{_id:N}-{i + 1}-{bytes.Length}-{Guid.NewGuid():N}",
+                    JpegBytes: bytes));
+            }
+            OnPropertyChanged(nameof(HasReferencePaperPreviews));
+        }
         OnPropertyChanged(nameof(ReferencePaperPageCount));
         OnPropertyChanged(nameof(ReferencePaperStatusText));
 
@@ -1804,17 +2188,27 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         var callback = ImportAnswerSheetAsync;
         if (callback is null)
         {
-            StatusText = "答案卷导入尚未启用；请先逐题填写答案，或选择「老师写在作业上」。";
+            const string msg = "答案卷导入尚未启用；请先逐题填写答案，或选择「老师写在作业上」。";
+            AnswerSheetFeedbackText = msg;
+            StatusText = msg;
             return;
         }
 
+        IsAnswerSheetBusy = true;
         try
         {
+            AnswerSheetFeedbackText = "正在准备导入答案卷…";
             await callback();
         }
         catch (Exception ex)
         {
-            StatusText = ErrorText.Describe(ex, "导入答案卷");
+            var errMsg = ErrorText.Describe(ex, "导入答案卷");
+            AnswerSheetFeedbackText = errMsg;
+            StatusText = errMsg;
+        }
+        finally
+        {
+            IsAnswerSheetBusy = false;
         }
     }
 
@@ -1831,7 +2225,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(rows);
         ImportRows.Clear();
         foreach (var row in rows)
-            ImportRows.Add(new GradingImportRow(row.QuestionId, row.Label, row.Answer, row.IsRead));
+            ImportRows.Add(new GradingImportRow(row.QuestionId, row.Label, row.Answer, row.IsRead, row.Score));
         OnPropertyChanged(nameof(HasImportRows));
         _importConfirmation = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         StatusText = "答案卷已读取，请逐题核对或修改，确认后写入作业。";
@@ -1858,14 +2252,25 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         .GroupBy(r => r.QuestionId, StringComparer.Ordinal)
         .ToDictionary(g => g.Key, g => g.First().Answer, StringComparer.Ordinal);
 
-    /// <summary>把 ApplyAnswers 之后的答案写回草稿行；只改 Answer，不动区域 / 题号 / 分值。</summary>
+    /// <summary>老师确认 / 改写后的分值 → 题号字典；留空或无效值等于保持原分值。</summary>
+    public IReadOnlyDictionary<string, double> CollectImportedScores() => ImportRows
+        .Select(r => (r.QuestionId, Score: r.TryParseScore()))
+        .Where(x => x.Score is > 0)
+        .GroupBy(x => x.QuestionId, StringComparer.Ordinal)
+        .ToDictionary(g => g.Key, g => g.First().Score!.Value, StringComparer.Ordinal);
+
+    /// <summary>把 ApplyAnswers 之后的答案与分值写回草稿行；不动区域 / 题号。</summary>
     public void ApplyImportedAnswers(GradingTemplate applied)
     {
         foreach (var row in Questions)
         {
             var question = applied.Questions.FirstOrDefault(q => q.Id == row.Id);
             if (question is not null)
+            {
                 row.Answer = question.Answer ?? string.Empty;
+                if (question.Score > 0)
+                    row.Score = question.Score;
+            }
         }
     }
 
@@ -1916,6 +2321,19 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(ReferencePaperName));
         OnPropertyChanged(nameof(HasReferencePaper));
         OnPropertyChanged(nameof(ReferencePaperStatusText));
+        OnPropertyChanged(nameof(ReferencePaperPageCount));
+        OnPropertyChanged(nameof(ReferencePaperButtonText));
+        OnPropertyChanged(nameof(HasReferencePaperFeedback));
+        OnPropertyChanged(nameof(HasReferencePaperPreviews));
+        OnPropertyChanged(nameof(AnswerSheetButtonText));
+        OnPropertyChanged(nameof(HasAnswerSheetFeedback));
+        OnPropertyChanged(nameof(HasAnswerSheetPreviews));
+        OnPropertyChanged(nameof(AnswerSheetName));
+        OnPropertyChanged(nameof(AutoDetectButtonText));
+        OnPropertyChanged(nameof(CanAutoDetectRegions));
+        OnPropertyChanged(nameof(IsViewingSampleCanvas));
+        OnPropertyChanged(nameof(IsViewingReferencePreview));
+        OnPropertyChanged(nameof(ActivePreviewBannerText));
         OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
         OnPropertyChanged(nameof(EssaySubject));
         OnPropertyChanged(nameof(IsChineseEssay));

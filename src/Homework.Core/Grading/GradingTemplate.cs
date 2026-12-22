@@ -164,7 +164,8 @@ public sealed record GradingTemplate(
     DictationGradingConfig? DictationConfig = null,
     GradingPolicy? Policy = null,
     GradingMarkStyle? MarkStyle = null,
-    IReadOnlyList<string>? ReferencePaperPages = null)
+    IReadOnlyList<string>? ReferencePaperPages = null,
+    IReadOnlyList<string>? AnswerSheetPages = null)
 {
     /// <summary>新建模板时的默认答案来源。</summary>
     public const GradingAnswerSource DefaultAnswerSource = GradingAnswerSource.TeacherAnswerSheet;

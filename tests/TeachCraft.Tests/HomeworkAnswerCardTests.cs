@@ -925,6 +925,171 @@ public sealed class HomeworkAnswerCardTests
         Assert.Equal("image/jpeg", mcpResult.Images[1].MimeType);
     }
 
+    private sealed class FakeRegionDetector(IReadOnlyList<DetectedQuestionRegion> regions) : IQuestionRegionDetector
+    {
+        public int CallCount { get; private set; }
+        public IReadOnlyList<GradingQuestionHint>? LastHints { get; private set; }
+
+        public Task<IReadOnlyList<DetectedQuestionRegion>> DetectRegionsAsync(
+            SKBitmap samplePage,
+            IReadOnlyList<GradingQuestionHint> hints,
+            GradingWorkMode workMode,
+            CancellationToken token)
+        {
+            CallCount++;
+            LastHints = hints;
+            return Task.FromResult(regions);
+        }
+    }
+
+    private sealed class FakeAnswerSheetEngine(string replyText) : IGradingEngine
+    {
+        public int CallCount { get; private set; }
+
+        public Task<GradingResult> GradeAsync(
+            SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
+        {
+            CallCount++;
+            return Task.FromResult(new GradingResult(
+                GradingVerdict.Correct, replyText, null, null, 0.99,
+                "transcribed", "fake", DateTimeOffset.UtcNow, question.Rect, question.Score));
+        }
+    }
+
+    [Fact]
+    public void RegionDetectionPrompt_AndAnswerScoreParser_WorkCorrectly()
+    {
+        var regions = GradingRegionDetectionPrompt.ParseRegions("""
+            {"regions":[
+              {"id":"1","label":"选择第1题","score":3,"rect":[0.06,0.12,0.40,0.08]},
+              {"id":"2","label":"填空第2题","score":"4.5","bbox":{"x":0.06,"y":0.25,"width":0.80,"height":0.10}},
+              {"id":"1","label":"重复题号忽略","rect":[0.1,0.5,0.2,0.2]},
+              {"id":"bad","label":"非法题号忽略","rect":[0.1,0.5,0.2,0.2]},
+              {"id":"3","label":"过小区域忽略","rect":[0.1,0.5,0.001,0.001]}
+            ]}
+            """);
+        Assert.Equal(2, regions.Count);
+        Assert.Equal("1", regions[0].Id);
+        Assert.Equal(3d, regions[0].Score);
+        Assert.Equal("2", regions[1].Id);
+        Assert.Equal(4.5d, regions[1].Score);
+
+        var questions = new GradingQuestion[]
+        {
+            new("1", "q1", new NormalizedRect(0.1, 0.1, 0.3, 0.1), null, 0),
+            new("2", "q2", new NormalizedRect(0.1, 0.2, 0.3, 0.1), null, 0),
+            new("3", "q3", new NormalizedRect(0.1, 0.3, 0.3, 0.1), null, 2),
+        };
+        var (answers, scores) = GradingAnswerSheetImporter.ParseNumberedAnswersAndScores(
+            "1. B（3分）\n2. 需要 3 分钟 [5分]\n3. 100", questions);
+        Assert.Equal("B", answers["1"]);
+        Assert.Equal(3d, scores["1"]);
+        Assert.Equal("需要 3 分钟", answers["2"]);
+        Assert.Equal(5d, scores["2"]);
+        Assert.Equal("100", answers["3"]);
+        Assert.False(scores.ContainsKey("3"));
+    }
+
+    [Fact]
+    public async Task ReferenceAndAnswerSheetFlows_AutoBox_Preview_AndSaveScores()
+    {
+        using var store = new TempTemplateStore();
+        var samplePath = Path.Combine(store.Root, "sample_card.png");
+        var refPath = Path.Combine(store.Root, "orig_paper.png");
+        var ansPath = Path.Combine(store.Root, "answer_sheet.png");
+        foreach (var path in new[] { samplePath, refPath, ansPath })
+        {
+            using var bmp = new SKBitmap(200, 300);
+            using var canvas = new SKCanvas(bmp);
+            using var fs = File.Create(path);
+            canvas.Clear(SKColors.White);
+            Assert.True(bmp.Encode(fs, SKEncodedImageFormat.Png, 100));
+        }
+
+        var settingsDir = Path.Combine(store.Root, "settings");
+        var settingsStore = new FileHomeworkGradingSettingsStore(settingsDir, new NoopTokenProtector());
+        var sample = new GradingSamplePage(samplePath, 200, 300, "答题卡样张");
+
+        // 1. 识读原卷：有样例页且未框题时自动框选 + 生成原卷预览图 + 带出分值
+        var vm = new GradingTemplateViewModel(store.Store, sample);
+        vm.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+        vm.Name = "物理测试";
+        var reader = new FakeReferenceReader(new ReferencePaperExtraction(
+            "九年级物理测验",
+            [
+                new ExtractedReferenceQuestion("1", "原卷第1题", "B", 3d, "选B得3分", ReferencePageNumber: 1),
+                new ExtractedReferenceQuestion("2", "原卷第2题", null, 5d, "写步骤", ReferencePageNumber: 1),
+            ],
+            ReferencePageJpegs: [MakeTestJpeg(SKColors.WhiteSmoke)]));
+        var detector = new FakeRegionDetector([
+            new DetectedQuestionRegion("1", "第1题", new NormalizedRect(0.08, 0.10, 0.80, 0.15)),
+            new DetectedQuestionRegion("2", "第2题", new NormalizedRect(0.08, 0.30, 0.80, 0.25)),
+        ]);
+        var refFlow = new GradingReferencePaperImportFlow(
+            settingsStore, isWalkthrough: true,
+            () => Task.FromResult<IReadOnlyList<string>>([refPath]),
+            reader, detector);
+
+        var refOutcome = await refFlow.RunAsync(vm);
+        Assert.Equal(GradingReferencePaperImportFlow.ReferenceImportOutcome.Imported, refOutcome);
+        Assert.Equal(1, detector.CallCount);
+        Assert.Equal(2, vm.Questions.Count);
+        Assert.Equal(3d, vm.Questions[0].Score);
+        Assert.Equal(5d, vm.Questions[1].Score);
+        Assert.Equal("原卷第1题", vm.Questions[0].Label);
+        Assert.Empty(vm.UnboxedReferenceQuestions);
+        Assert.Single(vm.ReferencePaperPreviews);
+        Assert.Contains("自动框选了 2 道", vm.ReferencePaperFeedbackText, StringComparison.Ordinal);
+
+        // 预览切换：切到原卷预览隐藏样例画布框选层，返回样例画布恢复
+        vm.ShowReferencePreview(vm.ReferencePaperPreviews[0]);
+        Assert.True(vm.IsViewingReferencePreview);
+        Assert.False(vm.IsViewingSampleCanvas);
+        vm.ShowSampleCanvas();
+        Assert.True(vm.IsViewingSampleCanvas);
+
+        // 2. 答案卷导入：无需事先手动框题，AI 先自动框选，再读出答案 + 分值 + 生成并保存答案卷预览图
+        var vm2 = new GradingTemplateViewModel(store.Store, sample);
+        vm2.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+        vm2.AnswerSheetForm = GradingAnswerSheetForm.SeparateDocument;
+        vm2.Name = "物理测试2";
+        var detector2 = new FakeRegionDetector([
+            new DetectedQuestionRegion("1", "第1题", new NormalizedRect(0.08, 0.10, 0.80, 0.15)),
+            new DetectedQuestionRegion("2", "第2题", new NormalizedRect(0.08, 0.30, 0.80, 0.25)),
+        ]);
+        var ansEngine = new FakeAnswerSheetEngine("1. C（3分）\n2. 10Ω（7分）");
+        var ansFlow = new GradingAnswerSheetImportFlow(
+            settingsStore, isWalkthrough: true,
+            () => Task.FromResult<string?>(ansPath),
+            ansEngine, detector2);
+
+        var runTask = ansFlow.RunAsync(vm2);
+        for (var i = 0; i < 40 && vm2.ImportRows.Count < 2; i++)
+            await Task.Delay(25);
+        Assert.Equal(1, detector2.CallCount);
+        Assert.Equal(2, vm2.ImportRows.Count);
+        Assert.Equal("3", vm2.ImportRows[0].ScoreText);
+        Assert.Equal("7", vm2.ImportRows[1].ScoreText);
+        Assert.Single(vm2.AnswerSheetPreviews);
+        vm2.ConfirmImport();
+        var ansOutcome = await runTask;
+
+        Assert.Equal(GradingAnswerSheetImportFlow.ImportOutcome.Saved, ansOutcome);
+        var saved = store.Store.Load(vm2.Id)!;
+        Assert.Equal("C", saved.Questions[0].Answer);
+        Assert.Equal(3d, saved.Questions[0].Score);
+        Assert.Equal("10Ω", saved.Questions[1].Answer);
+        Assert.Equal(7d, saved.Questions[1].Score);
+        Assert.Single(saved.AnswerSheetPages!);
+        Assert.Single(store.Store.ResolveAnswerSheetPagePaths(saved));
+
+        // 删除模板时级联清理答案卷预览目录
+        var ansDir = Path.Combine(store.Root, "answer-sheet-pages", vm2.Id.ToString("N"));
+        Assert.True(Directory.Exists(ansDir));
+        store.Store.Delete(vm2.Id);
+        Assert.False(Directory.Exists(ansDir));
+    }
+
     private sealed class InMemorySettingsStore(HomeworkGradingSettings settings) : IHomeworkGradingSettingsStore
     {
         public HomeworkGradingSettings Load() => settings;

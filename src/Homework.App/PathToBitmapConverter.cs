@@ -97,6 +97,92 @@ public sealed class PathToBitmapConverter : IValueConverter
     }
 }
 
+/// <summary>内存 JPEG 字节或文件路径 → 位图（供「布置作业」的原卷 / 答案卷缩略图与画布预览使用）。</summary>
+public sealed class ReferencePreviewImageConverter : IValueConverter
+{
+    private const int MaxThumbCache = 48;
+    private const int ThumbDecodeHeight = 160;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, Bitmap> _cache = new(StringComparer.Ordinal);
+    private readonly LinkedList<string> _lru = new();
+
+    public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
+    {
+        if (value is null) return null;
+        var isThumb = string.Equals(parameter as string, "thumb", StringComparison.OrdinalIgnoreCase);
+
+        if (value is Grading.ReferencePreviewItem item)
+        {
+            var key = $"{(isThumb ? "t" : "f")}:{item.CacheKey}";
+            lock (_gate)
+            {
+                if (_cache.TryGetValue(key, out var hit))
+                {
+                    Touch(key);
+                    return hit;
+                }
+            }
+
+            Bitmap? bitmap = null;
+            try
+            {
+                if (item.JpegBytes is { Length: > 0 } bytes)
+                {
+                    using var ms = new MemoryStream(bytes, writable: false);
+                    bitmap = isThumb
+                        ? Bitmap.DecodeToHeight(ms, ThumbDecodeHeight, BitmapInterpolationMode.MediumQuality)
+                        : new Bitmap(ms);
+                }
+                else if (!string.IsNullOrWhiteSpace(item.FilePath) && File.Exists(item.FilePath))
+                {
+                    using var fs = new FileStream(item.FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    bitmap = isThumb
+                        ? Bitmap.DecodeToHeight(fs, ThumbDecodeHeight, BitmapInterpolationMode.MediumQuality)
+                        : new Bitmap(fs);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+
+            if (bitmap is null) return null;
+            lock (_gate)
+            {
+                if (_cache.TryGetValue(key, out var existing))
+                {
+                    bitmap.Dispose();
+                    Touch(key);
+                    return existing;
+                }
+
+                _cache[key] = bitmap;
+                _lru.AddLast(key);
+                while (_lru.Count > MaxThumbCache)
+                {
+                    var oldest = _lru.First!.Value;
+                    _lru.RemoveFirst();
+                    _cache.Remove(oldest);
+                }
+            }
+            return bitmap;
+        }
+
+        return null;
+    }
+
+    public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
+        throw new NotSupportedException();
+
+    private void Touch(string key)
+    {
+        var node = _lru.Find(key);
+        if (node is null) return;
+        _lru.Remove(node);
+        _lru.AddLast(node);
+    }
+}
+
 /// <summary>选中的页 → 「第 N 张」标签。N 取物理 Index + 1，删页后仍与列表顺序一致。</summary>
 public sealed class PageIndexConverter : IValueConverter
 {

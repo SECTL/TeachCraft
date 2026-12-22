@@ -13,6 +13,7 @@
         Background="{StaticResource PaperBrush}">
     <Window.Resources>
         <app:PathToBitmapConverter x:Key="PathToBitmap" />
+        <app:ReferencePreviewImageConverter x:Key="RefPreviewToBitmap" />
     </Window.Resources>
 
     <Grid RowDefinitions="Auto,*,Auto">
@@ -206,8 +207,8 @@
                     <Border Grid.Row="1" Classes="chart-card" ClipToBounds="True">
                         <Panel>
                             <!-- 样例页按宽高比折算成固定逻辑宽的画布：Image 与框选层共用同一图像坐标系。 -->
-                            <Viewbox Stretch="Uniform" IsVisible="{Binding HasSamplePage}">
-                                <Grid Width="1000" Height="{Binding SampleCanvasHeight}">
+                            <Viewbox Stretch="Uniform" IsVisible="{Binding IsViewingSampleCanvas}">
+                                <Grid Width="1000" Height="{Binding SampleCanvasHeight}" IsVisible="{Binding HasSamplePage}">
                                     <Image Source="{Binding SamplePageImagePath, Converter={StaticResource PathToBitmap}}"
                                            Stretch="Fill"
                                            AutomationProperties.Name="样例页图片" />
@@ -221,12 +222,31 @@
                                         AutomationProperties.Name="题目区域框选" />
                                 </Grid>
                             </Viewbox>
+                            <!-- 原卷 / 答案卷高清预览层（隐藏框选层，避免误把答题卡题框画到原卷上） -->
+                            <Grid RowDefinitions="Auto,*" IsVisible="{Binding IsViewingReferencePreview}">
+                                <Border Grid.Row="0" Classes="panel" Padding="10,6" Margin="8,8,8,0">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <TextBlock Text="{Binding ActivePreviewBannerText}" Classes="helper"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <Button Grid.Column="1" Classes="accent-outline" Content="返回样例画布"
+                                                Padding="10,4" Click="OnShowSampleCanvas"
+                                                AutomationProperties.Name="返回样例画布" />
+                                    </Grid>
+                                </Border>
+                                <Viewbox Grid.Row="1" Stretch="Uniform" Margin="8">
+                                    <Image Source="{Binding ActivePreviewItem, Converter={StaticResource RefPreviewToBitmap}}"
+                                           Stretch="Uniform"
+                                           AutomationProperties.Name="原卷或答案卷预览图" />
+                                </Viewbox>
+                            </Grid>
                             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="6"
                                         IsVisible="{Binding !HasSamplePage}">
                                 <TextBlock Text="先在批次里选中一页作为样例" Classes="section-title"
-                                           TextAlignment="Center" />
+                                           TextAlignment="Center"
+                                           IsVisible="{Binding IsViewingSampleCanvas}" />
                                 <TextBlock Text="回到工作区选中一页作业（或答题卡），再点「布置作业…」，这一页就会显示在这里供框选。"
-                                           Classes="helper" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="340" />
+                                           Classes="helper" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="340"
+                                           IsVisible="{Binding IsViewingSampleCanvas}" />
                             </StackPanel>
                         </Panel>
                     </Border>
@@ -234,7 +254,11 @@
                     <!-- 单行画布操作栏 -->
                     <Grid Grid.Row="2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6">
-                            <Button Classes="primary" Content="开始框选" Click="OnStartSelection"
+                            <Button Classes="primary" Content="{Binding AutoDetectButtonText}"
+                                    Click="OnAutoDetectRegions"
+                                    IsEnabled="{Binding CanAutoDetectRegions}"
+                                    AutomationProperties.Name="AI自动框选" />
+                            <Button Classes="accent-outline" Content="开始框选" Click="OnStartSelection"
                                     IsEnabled="{Binding CanSelectRegion}"
                                     AutomationProperties.Name="开始框选" />
                             <Button Classes="accent-outline" Content="添加区域" Click="OnApplyRegion"
@@ -333,13 +357,48 @@
                                             </Grid>
                                         </Border>
                                     </StackPanel>
-                                    <Button Grid.Column="2" Classes="accent-outline" Content="导入答案卷…"
+                                    <Button Grid.Column="2" Classes="accent-outline"
+                                            Content="{Binding AnswerSheetButtonText}"
                                             VerticalAlignment="Bottom"
+                                            IsEnabled="{Binding !IsAnswerSheetBusy}"
                                             Click="OnImportAnswerSheet"
                                             IsVisible="{Binding ShowImportAnswerSheet}"
                                             AutomationProperties.Name="导入答案卷" />
                                 </Grid>
                                 <TextBlock Text="{Binding AnswerSourceHint}" Classes="helper" TextWrapping="Wrap" />
+                                <Border Classes="chart-card" Padding="8,6" IsVisible="{Binding HasAnswerSheetFeedback}">
+                                    <TextBlock Text="{Binding AnswerSheetFeedbackText}" Classes="helper"
+                                               TextWrapping="Wrap" AutomationProperties.Name="答案卷读取状态" />
+                                </Border>
+                                <StackPanel Spacing="4" IsVisible="{Binding HasAnswerSheetPreviews}">
+                                    <TextBlock Text="答案卷预览（点击在左侧放大查看）" Classes="field-label" />
+                                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                        <ItemsControl ItemsSource="{Binding AnswerSheetPreviews}">
+                                            <ItemsControl.ItemsPanel>
+                                                <ItemsPanelTemplate>
+                                                    <StackPanel Orientation="Horizontal" Spacing="6" />
+                                                </ItemsPanelTemplate>
+                                            </ItemsControl.ItemsPanel>
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="grading:ReferencePreviewItem">
+                                                    <Button Classes="ghost" Padding="4"
+                                                            Click="OnShowAnswerSheetPreview" Tag="{Binding}"
+                                                            ToolTip.Tip="{Binding Label}">
+                                                        <StackPanel Spacing="3">
+                                                            <Border Classes="chart-card" Padding="2" Width="62" Height="84" ClipToBounds="True">
+                                                                <Image Source="{Binding Converter={StaticResource RefPreviewToBitmap}, ConverterParameter=thumb}"
+                                                                       Stretch="Uniform" />
+                                                            </Border>
+                                                            <TextBlock Text="{Binding Label}" FontSize="10"
+                                                                       HorizontalAlignment="Center"
+                                                                       Foreground="{StaticResource MutedBrush}" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+                                </StackPanel>
                             </StackPanel>
 
                             <!-- 留痕设置摘要 + 实时预览弹窗入口 -->
@@ -597,12 +656,47 @@
                                                TextTrimming="CharacterEllipsis" />
                                 </StackPanel>
                                 <Button Grid.Column="1" Classes="accent-outline"
-                                        Content="识读原卷…"
+                                        Content="{Binding ReferencePaperButtonText}"
                                         VerticalAlignment="Center"
                                         IsEnabled="{Binding !IsReferencePaperBusy}"
                                         Click="OnImportReferencePaper"
                                         AutomationProperties.Name="识读原卷" />
                             </Grid>
+
+                            <Border Classes="chart-card" Padding="8,6" IsVisible="{Binding HasReferencePaperFeedback}">
+                                <TextBlock Text="{Binding ReferencePaperFeedbackText}" Classes="helper"
+                                           TextWrapping="Wrap" AutomationProperties.Name="原卷识读状态" />
+                            </Border>
+
+                            <StackPanel Spacing="4" IsVisible="{Binding HasReferencePaperPreviews}">
+                                <TextBlock Text="原卷预览（点击在左侧放大查看）" Classes="field-label" />
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                                    <ItemsControl ItemsSource="{Binding ReferencePaperPreviews}">
+                                        <ItemsControl.ItemsPanel>
+                                            <ItemsPanelTemplate>
+                                                <StackPanel Orientation="Horizontal" Spacing="6" />
+                                            </ItemsPanelTemplate>
+                                        </ItemsControl.ItemsPanel>
+                                        <ItemsControl.ItemTemplate>
+                                            <DataTemplate x:DataType="grading:ReferencePreviewItem">
+                                                <Button Classes="ghost" Padding="4"
+                                                        Click="OnShowReferencePreview" Tag="{Binding}"
+                                                        ToolTip.Tip="{Binding Label}">
+                                                    <StackPanel Spacing="3">
+                                                        <Border Classes="chart-card" Padding="2" Width="62" Height="84" ClipToBounds="True">
+                                                            <Image Source="{Binding Converter={StaticResource RefPreviewToBitmap}, ConverterParameter=thumb}"
+                                                                   Stretch="Uniform" />
+                                                        </Border>
+                                                        <TextBlock Text="{Binding Label}" FontSize="10"
+                                                                   HorizontalAlignment="Center"
+                                                                   Foreground="{StaticResource MutedBrush}" />
+                                                    </StackPanel>
+                                                </Button>
+                                            </DataTemplate>
+                                        </ItemsControl.ItemTemplate>
+                                    </ItemsControl>
+                                </ScrollViewer>
+                            </StackPanel>
 
                             <TextBox Classes="field" AcceptsReturn="True" TextWrapping="Wrap"
                                      MinHeight="46" MaxHeight="76"
@@ -610,7 +704,7 @@
                                      PlaceholderText="原卷背景与说明（如学科、题型分布与答题要求；也可点右上角识读原卷自动提取）"
                                      AutomationProperties.Name="原卷背景说明" />
 
-                            <TextBlock Text="识读时会把原卷页图保存到本机；批改答题卡时会随题附带原卷参考图给模型核对题面与图形，不会改动原文件。"
+                            <TextBlock Text="识读时会把原卷页图保存到本机；若画布已有样例页且未框题，AI 会自动尝试框选；批改答题卡时会随题附带原卷参考图。"
                                        Classes="helper" FontSize="10.5" TextWrapping="Wrap" />
 
                             <!-- 识读原卷后待在答题卡框区的题号芯片：Grid 约束宽度使 WrapPanel 正常换行 -->
@@ -634,6 +728,10 @@
                                                             <TextBlock Text="{Binding Id, StringFormat='第{0}题'}"
                                                                        FontSize="11" FontWeight="SemiBold"
                                                                        Foreground="{StaticResource AccentDeepBrush}" />
+                                                            <TextBlock Text="{Binding Score, StringFormat='{}{0:0.##}分'}"
+                                                                       FontSize="10.5" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource InkBrush}"
+                                                                       IsVisible="{Binding Score, Converter={x:Static ObjectConverters.IsNotNull}}" />
                                                             <TextBlock Text="{Binding Answer}" FontSize="11"
                                                                        MaxWidth="110" TextTrimming="CharacterEllipsis"
                                                                        Foreground="{StaticResource MutedBrush}" />
@@ -714,7 +812,7 @@
                                                  AutomationProperties.Name="答案卷确认列表">
                                             <ListBox.ItemTemplate>
                                                 <DataTemplate x:DataType="grading:GradingImportRow">
-                                                    <Grid ColumnDefinitions="54,*,52" ColumnSpacing="4">
+                                                    <Grid ColumnDefinitions="50,*,58,48" ColumnSpacing="4">
                                                         <Button Classes="question-cell" Content="{Binding QuestionId}"
                                                                 IsEnabled="False" MinWidth="34" MinHeight="26" Padding="8,2"
                                                                 AutomationProperties.Name="确认题号" />
@@ -722,7 +820,11 @@
                                                                  Text="{Binding Answer, Mode=TwoWay}"
                                                                  PlaceholderText="标准答案（可留空）"
                                                                  AutomationProperties.Name="确认答案" />
-                                                        <TextBlock Grid.Column="2" Text="{Binding StatusText}"
+                                                        <TextBox Grid.Column="2" Classes="field"
+                                                                 Text="{Binding ScoreText, Mode=TwoWay}"
+                                                                 PlaceholderText="分值"
+                                                                 AutomationProperties.Name="确认分值" />
+                                                        <TextBlock Grid.Column="3" Text="{Binding StatusText}"
                                                                    Classes="helper" VerticalAlignment="Center" />
                                                     </Grid>
                                                 </DataTemplate>

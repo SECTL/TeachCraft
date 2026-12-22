@@ -69,4 +69,33 @@ public sealed partial class HttpGradingEngine
         var raw = await PostChatAsync(body, "生成默写清单", token).ConfigureAwait(false);
         return GradingDictationListHelper.ParseGeneratedItems(ReadMessageContent(raw));
     }
+
+    public async Task<IReadOnlyList<DetectedQuestionRegion>> DetectRegionsAsync(
+        SKBitmap samplePage,
+        IReadOnlyList<GradingQuestionHint> hints,
+        GradingWorkMode workMode,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(samplePage);
+        ArgumentNullException.ThrowIfNull(hints);
+        token.ThrowIfCancellationRequested();
+
+        using var encoded = samplePage.Encode(SKEncodedImageFormat.Jpeg, 88);
+        var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
+        var payload = BuildPayload(
+            new { role = "system", content = GradingRegionDetectionPrompt.System },
+            new
+            {
+                role = "user",
+                content = new object[]
+                {
+                    new { type = "text", text = GradingRegionDetectionPrompt.BuildUser(hints, workMode) },
+                    new { type = "image_url", image_url = new { url = imageUrl } },
+                },
+            });
+        var body = JsonSerializer.Serialize(payload, WireOptions);
+
+        var raw = await PostChatAsync(body, "AI 自动框选", token).ConfigureAwait(false);
+        return GradingRegionDetectionPrompt.ParseRegions(ReadMessageContent(raw));
+    }
 }
