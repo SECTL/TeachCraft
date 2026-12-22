@@ -1,0 +1,143 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:TeachCraft.App.ViewModels"
+             xmlns:cls="using:TeachCraft.Core.Classroom"
+             x:DataType="vm:ClassroomLinkViewModel"
+             x:Class="TeachCraft.App.Views.ClassroomLinkPanelView">
+    <StackPanel Spacing="0">
+        <!-- 04 官方 SECTL 云同步（教室端） -->
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="04" Classes="settings-sec-num" />
+                <TextBlock Text="教室端联动 · 官方 SECTL 云" Classes="settings-sec-title" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="CLOUD SYNC" Classes="eyebrow" VerticalAlignment="Center" />
+        </Grid>
+        <Border Classes="card" Padding="18,16" CornerRadius="10" Margin="0,0,0,18">
+            <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                    <TextBlock Grid.Column="0" Classes="settings-row-desc" Text="{Binding CloudStatusText}"
+                               TextWrapping="Wrap" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Classes="primary" Content="刷新云端列表"
+                            FontSize="12" Padding="13,7" Click="OnRefreshCloudList" IsEnabled="{Binding CanUseCloud}" />
+                </Grid>
+
+                <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                <WrapPanel Orientation="Horizontal">
+                    <Button Classes="ghost" Content="发布座位表快照…" FontSize="12" Padding="12,6" Margin="0,0,8,6"
+                            Click="OnPublishSeatGrid" IsEnabled="{Binding CanUseCloud}" />
+                    <Button Classes="ghost" Content="发布课程表快照…" FontSize="12" Padding="12,6" Margin="0,0,8,6"
+                            Click="OnPublishClassBlock" IsEnabled="{Binding CanUseCloud}" />
+                    <Button Classes="ghost" Content="发布年级课表总览…" FontSize="12" Padding="12,6" Margin="0,0,8,6"
+                            Click="OnPublishGradeWeave" IsEnabled="{Binding CanUseCloud}" />
+                    <Button Classes="ghost" Content="发布作业登记快照…" FontSize="12" Padding="12,6" Margin="0,0,8,6"
+                            Click="OnPublishHomework" IsEnabled="{Binding CanUseCloud}" />
+                    <Button Classes="ghost" Content="拉取作业提交快照" FontSize="12" Padding="12,6" Margin="0,0,8,6"
+                            Click="OnPullHomeworkFromCloud" IsEnabled="{Binding CanUseCloud}" />
+                </WrapPanel>
+
+                <Border Classes="settings-tile">
+                    <StackPanel Spacing="6">
+                        <TextBlock Text="已同步的官方云快照" Classes="settings-kv-key" FontSize="11" />
+                        <ItemsControl ItemsSource="{Binding CloudDocs}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:ClassroomCloudDocRow">
+                                    <Grid ColumnDefinitions="120,*,Auto" ColumnSpacing="10" Margin="0,2">
+                                        <TextBlock Grid.Column="0" Text="{Binding ModuleLabel}" Classes="settings-mono-val" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Name}" FontSize="12" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource InkBrush}" />
+                                        <TextBlock Grid.Column="2" Text="{Binding MetaText}" Classes="settings-mono-val" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+
+        <!-- 05 局域网直连（教室端无外网兜底） -->
+        <Grid ColumnDefinitions="*,Auto" Margin="0,0,0,10">
+            <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="9" VerticalAlignment="Center">
+                <TextBlock Text="05" Classes="settings-sec-num" />
+                <TextBlock Text="教室端局域网直连" Classes="settings-sec-title" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Text="LAN DIRECT" Classes="eyebrow" VerticalAlignment="Center" />
+        </Grid>
+        <Border Classes="card" Padding="18,16" CornerRadius="10">
+            <StackPanel Spacing="12">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                    <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                        <TextBlock Text="启用局域网直连" Classes="settings-row-title" />
+                        <TextBlock Text="默认关闭，零轮询；配对码仅放 X-Display-Token 请求头（无外网兜底，当前开放科目与作业提交只读读取；座位表与课表请走上方官方云通道）。"
+                                   Classes="settings-row-desc" />
+                    </StackPanel>
+                    <ToggleSwitch Grid.Column="1" IsChecked="{Binding LanEnabled, Mode=TwoWay}"
+                                  OnContent="已开启" OffContent="已关闭" VerticalAlignment="Center" />
+                </Grid>
+
+                <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                <Grid ColumnDefinitions="*,180" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" Spacing="5">
+                        <TextBlock Text="教室端 IP:端口" Classes="settings-kv-key" FontSize="11.5" />
+                        <TextBox Text="{Binding ManualEndpoint, Mode=TwoWay}"
+                                 PlaceholderText="例如 192.168.1.20:53921"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                 Height="34" MinHeight="34" Padding="10,0"
+                                 VerticalContentAlignment="Center" IsEnabled="{Binding LanEnabled}" />
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="5">
+                        <TextBlock Text="6 位配对码" Classes="settings-kv-key" FontSize="11.5" />
+                        <TextBox Text="{Binding PairingCode, Mode=TwoWay}" MaxLength="6"
+                                 PlaceholderText="ABC234"
+                                 FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                 Height="34" MinHeight="34" Padding="10,0"
+                                 VerticalContentAlignment="Center" IsEnabled="{Binding LanEnabled}" />
+                    </StackPanel>
+                </Grid>
+
+                <WrapPanel Orientation="Horizontal">
+                    <Button Classes="primary" Content="发现教室端" FontSize="12" Padding="13,7" Margin="0,0,8,6"
+                            Click="OnDiscoverLan" IsEnabled="{Binding LanEnabled}" />
+                    <Button Classes="ghost" Content="配对并读科目" FontSize="12" Padding="13,7" Margin="0,0,8,6"
+                            Click="OnPairLan" IsEnabled="{Binding LanEnabled}" />
+                    <Button Classes="ghost" Content="拉取所选科目" FontSize="12" Padding="13,7" Margin="0,0,8,6"
+                            Click="OnFetchLanBoard" IsEnabled="{Binding LanEnabled}" />
+                    <Button Classes="ghost" Content="导出当前名单 xlsx" FontSize="12" Padding="13,7" Margin="0,0,8,6"
+                            Click="OnExportBoard" IsEnabled="{Binding CanExportBoard}" />
+                </WrapPanel>
+
+                <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
+                    <StackPanel Grid.Column="0" Spacing="5">
+                        <TextBlock Text="已发现设备" Classes="settings-kv-key" FontSize="11" />
+                        <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding SelectedDevice, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch" Height="34" IsEnabled="{Binding LanEnabled}">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="cls:DiscoveredClassroomDisplay">
+                                    <TextBlock Text="{Binding Endpoint}" FontSize="12" />
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1" Spacing="5">
+                        <TextBlock Text="科目" Classes="settings-kv-key" FontSize="11" />
+                        <ComboBox ItemsSource="{Binding Subjects}" SelectedItem="{Binding SelectedSubject, Mode=TwoWay}"
+                                  HorizontalAlignment="Stretch" Height="34" IsEnabled="{Binding LanEnabled}" />
+                    </StackPanel>
+                </Grid>
+
+                <Border Classes="settings-tile">
+                    <StackPanel Spacing="4">
+                        <TextBlock Text="{Binding BoardSummaryText}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{StaticResource InkBrush}" />
+                        <TextBlock Text="{Binding StatusText}" Classes="settings-row-desc" FontSize="11.5" />
+                        <TextBlock Text="{Binding ErrorText}" IsVisible="{Binding HasError}"
+                                   Foreground="{StaticResource DangerBrush}" FontSize="11.5" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

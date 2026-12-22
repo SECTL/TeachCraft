@@ -182,7 +182,8 @@ internal static class TeachCraftMcpHomeworkSync
 
         var useBuiltin = TeachCraftMcpTools.GetBool(args, "useBuiltinWhenAvailable") ?? true;
         var bringToFront = TeachCraftMcpTools.GetBool(args, "bringToFront") ?? true;
-        Guid? templateId = Guid.TryParse(TeachCraftMcpTools.GetString(args, "templateId"), out var tid) ? tid : null;
+        var templateIdRaw = TeachCraftMcpTools.GetString(args, "templateId");
+        Guid? templateId = Guid.TryParse(templateIdRaw, out var tid) ? tid : null;
         var liveClient = env.ResolveLiveClient();
 
         var openResp = await liveClient.TrySendAsync(
@@ -197,6 +198,27 @@ internal static class TeachCraftMcpHomeworkSync
         var liveUiConnected = openResp is { Ok: true };
         var builtinAvailable = liveUiConnected
             && (openResp!.Data?["hasAiGradeConfigured"]?.GetValue<bool>() ?? false);
+
+        var templateStore = new FileGradingTemplateStore(env.TemplatesDirectory);
+        var template = TeachCraftMcpTools.ResolveTemplate(templateStore, batch, templateIdRaw);
+        var settingsStore = new FileHomeworkGradingSettingsStore(Path.GetDirectoryName(env.BatchesDirectory));
+        var currentSettings = settingsStore.Load();
+        var (effectivePolicy, effectiveStyle, hasPrefOverride) = MergeAnnotationOverrides(
+            args,
+            template?.Policy ?? currentSettings.DefaultPolicy ?? GradingPolicy.Default,
+            template?.MarkStyle ?? currentSettings.DefaultMarkStyle ?? GradingMarkStyle.Default);
+
+        if (hasPrefOverride)
+        {
+            if (template is not null)
+            {
+                templateStore.Save(template with { Policy = effectivePolicy, MarkStyle = effectiveStyle });
+            }
+            if (TeachCraftMcpTools.GetBool(args, "savePreferencesAsDefault") == true || template is null)
+            {
+                settingsStore.TrySave(currentSettings with { DefaultPolicy = effectivePolicy, DefaultMarkStyle = effectiveStyle });
+            }
+        }
 
         if (useBuiltin && builtinAvailable)
         {
@@ -252,12 +274,33 @@ internal static class TeachCraftMcpHomeworkSync
             executedInApp = false,
             mode = "workbuddy_live_visual",
             liveUiConnected,
+            currentGradingPreferences = new
+            {
+                policy = effectivePolicy,
+                policySummary = effectivePolicy.Summary(),
+                markStyle = effectiveStyle,
+                markStyleSummary = effectiveStyle.Summary(),
+            },
+            askUserBeforeGrading = new
+            {
+                requiredIfUnspecified = true,
+                questions = new[]
+                {
+                    "解答题批改方式：按步骤批（ByStep）还是按答案批（ByAnswer）？",
+                    "客观题错题标记：仅批对错（VerdictOnly）还是标正确答案（ShowCorrectAnswer）？",
+                    "解答题错题标记：仅批对错 / 标错因分析 / 标步骤得分明细 / 标正确答案？",
+                    "留痕给分：不标分数（None）、强调得分如 +5（EarnedPoints）还是强调扣分如 -5（DeductedPoints）？",
+                    "结果展示制式：分数制（Score）、得分率（Rate）、等级制（Grade）还是不展示（None）？",
+                    "对错样式与日期：保持默认（绿/橙/红）、传统全红笔（ClassicRed）或其他配色？是否标注批改日期？",
+                },
+                hint = "若用户尚未指定以上留痕与批改配置，请先简短询问用户（用户说「按默认 / 常用设置」即可直接沿用 currentGradingPreferences）；确认后再在 homework_apply_ai_gradings 中一并传入。",
+            },
             workflow = new
             {
                 doNotCopyFilesToTempDir = true,
                 inspectTool = "homework_inspect_live_page",
                 commitTool = "homework_apply_ai_gradings",
-                instruction = "禁止复制图片到临时目录！请并行子代理直接调用 homework_inspect_live_page(mode:\"templateQuestions\" 或 \"fullPage\") 在内存获图并实时切换软件当前页，识别后立即调用 homework_apply_ai_gradings 写入当前软件画布与撤销栈（同时尽量传入 cropAnswerRect 或 answerRect 定位学生答案，使勾叉留痕直接打在答案上）。",
+                instruction = "禁止复制图片到临时目录！请并行子代理直接调用 homework_inspect_live_page(mode:\"templateQuestions\" 或 \"fullPage\") 在内存获图并实时切换软件当前页。若作业为答题卡模式（workMode:\"AnswerCard\"），务必同时核对返回的 referencePaperImages（原卷参考图：看懂题干/选项/几何图/电路图/图像/表格，绝不当作学生作答）以及 paperContext / questionLabel / standardAnswer / rubric，再对照学生答题卡截图判定。识别后立即调用 homework_apply_ai_gradings 写入当前软件画布与撤销栈（同时尽量传入 cropAnswerRect 或 answerRect 定位学生答案，并按所选批改策略填写 errorReason / stepBreakdown / expectedAnswer / maxScore）。",
             },
             details,
         });
@@ -429,6 +472,8 @@ internal static class TeachCraftMcpHomeworkSync
         var images = new List<McpImageContent>();
         var items = new List<object>();
         var skipped = new List<object>();
+        var inspectedQuestions = new List<GradingQuestion>();
+        var referencePaperImagesMeta = new List<object>();
 
         foreach (var page in targets)
         {
@@ -464,12 +509,35 @@ internal static class TeachCraftMcpHomeworkSync
                 }
                 else if (string.Equals(effectiveMode, "templateQuestions", StringComparison.OrdinalIgnoreCase) && template is not null)
                 {
-                    foreach (var question in template.Questions)
+                    var studentPageNo = 1;
+                    if (template.HasMultiPageQuestions && page.StudentId is Guid sid)
                     {
-                        if (!question.Rect.IsUsable) continue;
+                        var siblings = batch.Pages
+                            .Where(p => p.StudentId == sid)
+                            .OrderBy(p => p.Index)
+                            .Select(p => p.Id)
+                            .ToList();
+                        var idx = siblings.IndexOf(page.Id);
+                        if (idx >= 0) studentPageNo = idx + 1;
+                    }
+                    var pageQuestions = template.QuestionsForPage(studentPageNo);
+                    foreach (var question in pageQuestions)
+                    {
+                        if (!question.Rect.IsUsable)
+                        {
+                            skipped.Add(new
+                            {
+                                pageId = page.Id,
+                                index = page.Index + 1,
+                                questionId = question.Id,
+                                reason = "题目区域尺寸不可用，已跳过裁图。",
+                            });
+                            continue;
+                        }
                         using var crop = GradingRegionCropper.Crop(
                             decoded.Bitmap, question.Rect, RosterMatchOptions.MarginRatio, maxEdge);
                         images.Add(new McpImageContent("image/png", EncodePngBase64(crop)));
+                        inspectedQuestions.Add(question);
                         items.Add(new
                         {
                             imageIndex = images.Count - 1,
@@ -478,6 +546,9 @@ internal static class TeachCraftMcpHomeworkSync
                             label = page.UnknownLabel,
                             questionId = question.Id,
                             questionLabel = question.Label,
+                            pageNumber = question.PageNumber,
+                            referencePageNumber = question.ReferencePageNumber,
+                            referencePageEnd = question.ReferencePageEnd,
                             standardAnswer = question.Answer,
                             rubric = question.Rubric,
                             workMode = template.WorkMode.ToString(),
@@ -515,6 +586,26 @@ internal static class TeachCraftMcpHomeworkSync
             }
         }
 
+        if (string.Equals(effectiveMode, "templateQuestions", StringComparison.OrdinalIgnoreCase)
+            && template is { WorkMode: GradingWorkMode.AnswerCard }
+            && inspectedQuestions.Count > 0)
+        {
+            var refStore = new FileGradingTemplateStore(env.TemplatesDirectory);
+            var savedRefImages = refStore.LoadReferencePageImages(template);
+            var selectedRefImages = GradingReferencePaperImporter.SelectPagesForQuestions(savedRefImages, inspectedQuestions);
+            foreach (var refPage in selectedRefImages)
+            {
+                images.Add(new McpImageContent("image/jpeg", Convert.ToBase64String(refPage.JpegBytes)));
+                referencePaperImagesMeta.Add(new
+                {
+                    imageIndex = images.Count - 1,
+                    pageNumber = refPage.PageNumber,
+                    role = "original_exam_paper",
+                    note = "原卷参考图：仅用于看懂原卷题干、选项、几何图、电路图、图像与表格条件；不是学生作答。",
+                });
+            }
+        }
+
         var metaPayload = new
         {
             batchId = batch.Id,
@@ -523,6 +614,9 @@ internal static class TeachCraftMcpHomeworkSync
             modeFallbackNote,
             liveUiFocused = focusResp is { Ok: true },
             inMemoryImageCount = images.Count,
+            hasReferencePaperImages = referencePaperImagesMeta.Count > 0,
+            referencePaperPageCount = template?.ReferencePaperPages?.Count ?? 0,
+            referencePaperImages = referencePaperImagesMeta,
             tempFilesCreated = 0,
             items,
             skipped,
@@ -625,6 +719,7 @@ internal static class TeachCraftMcpHomeworkSync
                 workMode = t.WorkMode.ToString(),
                 paperContext = t.PaperContext,
                 referencePaperName = t.ReferencePaperName,
+                referencePaperPageCount = t.ReferencePaperPages?.Count ?? 0,
                 essayConfig = t.EssayConfig,
                 dictationConfig = t.DictationConfig,
                 answerSource = t.AnswerSource.ToString(),
@@ -637,6 +732,9 @@ internal static class TeachCraftMcpHomeworkSync
                     standardAnswer = q.Answer,
                     rubric = q.Rubric,
                     maxScore = q.Score,
+                    pageNumber = q.PageNumber,
+                    referencePageNumber = q.ReferencePageNumber,
+                    referencePageEnd = q.ReferencePageEnd,
                     region = SerializeRect(q.Rect),
                 }).ToArray(),
             })
@@ -826,6 +924,13 @@ internal static class TeachCraftMcpHomeworkSync
                             label = page.UnknownLabel,
                             questionId = question.Id,
                             questionLabel = question.Label,
+                            pageNumber = question.PageNumber,
+                            referencePageNumber = question.ReferencePageNumber,
+                            referencePageEnd = question.ReferencePageEnd,
+                            standardAnswer = question.Answer,
+                            rubric = question.Rubric,
+                            workMode = template.WorkMode.ToString(),
+                            paperContext = template.PaperContext,
                             imagePath = dest,
                             pixelWidth = crop.Width,
                             pixelHeight = crop.Height,
@@ -879,6 +984,14 @@ internal static class TeachCraftMcpHomeworkSync
                     "success"),
             ]);
 
+        IReadOnlyList<string> referencePaperImagePaths = [];
+        if (string.Equals(mode, "templateQuestions", StringComparison.OrdinalIgnoreCase)
+            && template is { WorkMode: GradingWorkMode.AnswerCard })
+        {
+            var refStore = new FileGradingTemplateStore(env.TemplatesDirectory);
+            referencePaperImagePaths = refStore.ResolveReferencePagePaths(template);
+        }
+
         return McpToolCallResult.Json(new
         {
             batchId = batch.Id,
@@ -887,6 +1000,8 @@ internal static class TeachCraftMcpHomeworkSync
             outputDirectory = outDir,
             preparedCount = items.Count,
             skippedCount = skipped.Count,
+            referencePaperPageCount = template?.ReferencePaperPages?.Count ?? 0,
+            referencePaperImagePaths,
             items,
             skipped,
         });
@@ -1247,6 +1362,23 @@ internal static class TeachCraftMcpHomeworkSync
         var templateIdRaw = TeachCraftMcpTools.GetString(args, "templateId");
         Guid? templateId = Guid.TryParse(templateIdRaw, out var parsedTid) ? parsedTid : null;
 
+        var applyTemplateStore = new FileGradingTemplateStore(env.TemplatesDirectory);
+        var applySettingsStore = new FileHomeworkGradingSettingsStore(Path.GetDirectoryName(env.BatchesDirectory));
+        var applyTemplate = TeachCraftMcpTools.ResolveTemplate(applyTemplateStore, batch, templateIdRaw)
+            ?? TeachCraftMcpTools.SafeListTemplates(applyTemplateStore).FirstOrDefault();
+        var applySettings = applySettingsStore.Load();
+        var (mergedPolicy, mergedStyle, applyHasPrefOverride) = MergeAnnotationOverrides(
+            args,
+            applyTemplate?.Policy ?? applySettings.DefaultPolicy ?? GradingPolicy.Default,
+            applyTemplate?.MarkStyle ?? applySettings.DefaultMarkStyle ?? GradingMarkStyle.Default);
+        if (applyHasPrefOverride)
+        {
+            if (applyTemplate is not null)
+                applyTemplateStore.Save(applyTemplate with { Policy = mergedPolicy, MarkStyle = mergedStyle });
+            else
+                applySettingsStore.TrySave(applySettings with { DefaultPolicy = mergedPolicy, DefaultMarkStyle = mergedStyle });
+        }
+
         var liveResp = await env.ResolveLiveClient().TrySendAsync(
             new HomeworkLiveRequest(
                 Action: HomeworkLiveActions.ApplyLiveGradings,
@@ -1350,6 +1482,86 @@ internal static class TeachCraftMcpHomeworkSync
             skipped = applyResult.Skipped,
             summaryText,
         });
+    }
+
+    private static (GradingPolicy Policy, GradingMarkStyle Style, bool HasOverride) MergeAnnotationOverrides(
+        JsonObject args,
+        GradingPolicy basePolicy,
+        GradingMarkStyle baseStyle)
+    {
+        var policy = basePolicy;
+        var style = baseStyle;
+        var changed = false;
+
+        if (TryParseEnum<GradingSubjectiveStrategy>(TeachCraftMcpTools.GetString(args, "subjectiveStrategy"), out var strategy))
+        {
+            policy = policy with { SubjectiveStrategy = strategy };
+            changed = true;
+        }
+        if (TryParseEnum<GradingObjectiveWrongMark>(TeachCraftMcpTools.GetString(args, "objectiveWrongMark"), out var objWrong))
+        {
+            policy = policy with { ObjectiveWrongMark = objWrong };
+            style = style with { ShowObjectiveCorrectAnswer = objWrong == GradingObjectiveWrongMark.ShowCorrectAnswer };
+            changed = true;
+        }
+        if (TryParseEnum<GradingSubjectiveWrongMark>(TeachCraftMcpTools.GetString(args, "subjectiveWrongMark"), out var subjWrong))
+        {
+            policy = policy with { SubjectiveWrongMark = subjWrong };
+            style = style with
+            {
+                ShowSubjectiveErrorReason = subjWrong == GradingSubjectiveWrongMark.ShowErrorReason,
+                ShowStepScores = subjWrong == GradingSubjectiveWrongMark.ShowStepScoreBreakdown,
+                ShowSubjectiveCorrectAnswer = subjWrong == GradingSubjectiveWrongMark.ShowCorrectAnswer,
+            };
+            changed = true;
+        }
+        if (TryParseEnum<GradingScoreCalloutMode>(TeachCraftMcpTools.GetString(args, "scoreCalloutMode"), out var callout))
+        {
+            policy = policy with { ScoreCalloutMode = callout };
+            style = style with { ScoreCalloutMode = callout };
+            changed = true;
+        }
+        if (TryParseEnum<GradingSummaryDisplayMode>(TeachCraftMcpTools.GetString(args, "summaryDisplayMode"), out var summaryMode))
+        {
+            style = style with { SummaryDisplayMode = summaryMode };
+            changed = true;
+        }
+        var palette = TeachCraftMcpTools.GetString(args, "markPalette");
+        if (!string.IsNullOrWhiteSpace(palette))
+        {
+            style = style.WithPalette(palette);
+            changed = true;
+        }
+        if (TryParseEnum<CorrectMarkStroke>(TeachCraftMcpTools.GetString(args, "correctStroke"), out var cs))
+        {
+            style = style with { CorrectStroke = cs };
+            changed = true;
+        }
+        if (TryParseEnum<PartialMarkStroke>(TeachCraftMcpTools.GetString(args, "partialStroke"), out var ps))
+        {
+            style = style with { PartialStroke = ps };
+            changed = true;
+        }
+        if (TryParseEnum<IncorrectMarkStroke>(TeachCraftMcpTools.GetString(args, "incorrectStroke"), out var ic))
+        {
+            style = style with { IncorrectStroke = ic };
+            changed = true;
+        }
+        if (TeachCraftMcpTools.GetBool(args, "showGradedDate") is bool showDate)
+        {
+            style = style with { ShowGradedDate = showDate };
+            changed = true;
+        }
+
+        return (policy, style, changed);
+    }
+
+    private static bool TryParseEnum<TEnum>(string? raw, out TEnum value) where TEnum : struct, Enum
+    {
+        if (!string.IsNullOrWhiteSpace(raw) && Enum.TryParse(raw.Trim(), ignoreCase: true, out value) && Enum.IsDefined(value))
+            return true;
+        value = default;
+        return false;
     }
 
     private static string EncodePngBase64(SKBitmap bitmap)

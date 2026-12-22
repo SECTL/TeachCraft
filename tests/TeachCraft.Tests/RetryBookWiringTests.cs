@@ -19,8 +19,8 @@ public sealed class RetryBookWiringTests
     public void Catalog_RegistersRetryBookAsTheNinthApp()
     {
         Assert.Equal("retrybook", ToolDescriptionCatalog.RetryBookKey);
-        Assert.Equal(9, ToolDescriptionCatalog.AppKeys.Count);
-        Assert.Equal(ToolDescriptionCatalog.RetryBookKey, ToolDescriptionCatalog.AppKeys[^1]);
+        Assert.Equal(10, ToolDescriptionCatalog.AppKeys.Count);
+        Assert.Equal(ToolDescriptionCatalog.SubmitBoardKey, ToolDescriptionCatalog.AppKeys[^1]);
 
         var description = ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.RetryBookKey);
         Assert.NotNull(description);
@@ -34,15 +34,15 @@ public sealed class RetryBookWiringTests
     {
         var vm = new MainViewModel(showOobe: false);
 
-        Assert.Equal("14 件工具 · 9 件常备", vm.ToolboxCountLabel);
-        Assert.Equal("23", vm.TotalWorkspaceCountLabel);
-        Assert.Equal("09", vm.PinnedCountLabel);
-        Assert.Contains("9 APPS", vm.VersionLine);
+        Assert.Equal("14 件工具 · 10 件常备", vm.ToolboxCountLabel);
+        Assert.Equal("24", vm.TotalWorkspaceCountLabel);
+        Assert.Equal("10", vm.PinnedCountLabel);
+        Assert.Contains("10 APPS", vm.VersionLine);
 
         vm.SetSection("apps");
-        Assert.Contains("9 件独立常备应用", vm.CurrentViewSubtitle);
+        Assert.Contains("10 件独立常备应用", vm.CurrentViewSubtitle);
         vm.SetSection("all");
-        Assert.Contains("9 件案头常备与 14 件即用小工具", vm.CurrentViewSubtitle);
+        Assert.Contains("10 件案头常备与 14 件即用小工具", vm.CurrentViewSubtitle);
     }
 
     [Fact]
@@ -97,9 +97,9 @@ public sealed class RetryBookWiringTests
         var text = string.Join("\n", OobeContent.Steps.Select(s =>
             string.Join("\n", s.Title, s.Lead, s.Body, string.Join("\n", s.Bullets))));
 
-        Assert.Contains("9 件常备应用", text);
-        Assert.Contains("九件常备应用各管一件事", text);
-        Assert.Contains("分晓、归位、时序、织序、竞名、辑册、成卷、制式、温题", text);
+        Assert.Contains("10 件常备应用", text);
+        Assert.Contains("十件常备应用各管一件事", text);
+        Assert.Contains("分晓、归位、时序、织序、竞名、辑册、成卷、制式、温题、交册", text);
         Assert.DoesNotContain("八件常备应用各管一件事", text);
     }
 

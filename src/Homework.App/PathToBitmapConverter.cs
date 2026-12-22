@@ -19,21 +19,30 @@ namespace Homework.App;
 public sealed class PathToBitmapConverter : IValueConverter
 {
     private const int MaxCache = 32;
+    private const int MaxThumbCache = 256;
+    private const int ThumbDecodeHeight = 128;
 
     private readonly object _gate = new();
     private readonly Dictionary<string, Bitmap> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly LinkedList<string> _lru = new();
+    private readonly Dictionary<string, Bitmap> _thumbCache = new(StringComparer.OrdinalIgnoreCase);
+    private readonly LinkedList<string> _thumbLru = new();
 
     public object? Convert(object? value, Type targetType, object? parameter, CultureInfo culture)
     {
         if (value is not string path || string.IsNullOrWhiteSpace(path)) return null;
         if (!File.Exists(path)) return null;
 
+        var isThumb = string.Equals(parameter as string, "thumb", StringComparison.OrdinalIgnoreCase);
+        var cache = isThumb ? _thumbCache : _cache;
+        var lru = isThumb ? _thumbLru : _lru;
+        var maxEntries = isThumb ? MaxThumbCache : MaxCache;
+
         lock (_gate)
         {
-            if (_cache.TryGetValue(path, out var cached))
+            if (cache.TryGetValue(path, out var cached))
             {
-                Touch(path);
+                Touch(lru, path);
                 return cached;
             }
         }
@@ -43,7 +52,9 @@ public sealed class PathToBitmapConverter : IValueConverter
         {
             using var stream = new FileStream(
                 path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            bitmap = new Bitmap(stream);
+            bitmap = isThumb
+                ? Bitmap.DecodeToHeight(stream, ThumbDecodeHeight, BitmapInterpolationMode.MediumQuality)
+                : new Bitmap(stream);
         }
         catch
         {
@@ -54,20 +65,20 @@ public sealed class PathToBitmapConverter : IValueConverter
         lock (_gate)
         {
             // 并发下另一个线程可能已经载入同一路径，只保留一份。
-            if (_cache.TryGetValue(path, out var existing))
+            if (cache.TryGetValue(path, out var existing))
             {
                 bitmap.Dispose();
-                Touch(path);
+                Touch(lru, path);
                 return existing;
             }
 
-            _cache[path] = bitmap;
-            _lru.AddLast(path);
-            while (_lru.Count > MaxCache)
+            cache[path] = bitmap;
+            lru.AddLast(path);
+            while (lru.Count > maxEntries)
             {
-                var oldest = _lru.First!.Value;
-                _lru.RemoveFirst();
-                _cache.Remove(oldest);
+                var oldest = lru.First!.Value;
+                lru.RemoveFirst();
+                cache.Remove(oldest);
             }
         }
 
@@ -77,12 +88,12 @@ public sealed class PathToBitmapConverter : IValueConverter
     public object? ConvertBack(object? value, Type targetType, object? parameter, CultureInfo culture) =>
         throw new NotSupportedException();
 
-    private void Touch(string path)
+    private static void Touch(LinkedList<string> lru, string path)
     {
-        var node = _lru.Find(path);
+        var node = lru.Find(path);
         if (node is null) return;
-        _lru.Remove(node);
-        _lru.AddLast(node);
+        lru.Remove(node);
+        lru.AddLast(node);
     }
 }
 

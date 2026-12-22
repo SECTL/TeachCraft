@@ -307,7 +307,10 @@ public static class HomeworkExternalSyncApplicator
                     ShowScore: showScore,
                     IsManual: false,
                     AnswerRect: answerRect,
-                    SubMarks: subMarks);
+                    SubMarks: subMarks,
+                    MaxScore: ReadDouble(rObj, "maxScore") ?? ReadDouble(rObj, "max_score") ?? templateQ?.Score,
+                    StepBreakdown: ReadString(rObj, "stepBreakdown") ?? ReadString(rObj, "step_breakdown"),
+                    IsObjective: ReadBool(rObj, "isObjective") ?? ReadBool(rObj, "is_objective"));
 
                 if (nextDict.TryGetValue(qid, out var prevResult) && GradingResultValuesEqual(prevResult, result))
                     continue;
@@ -435,6 +438,9 @@ public static class HomeworkExternalSyncApplicator
             && left.ShowScore == right.ShowScore
             && left.IsManual == right.IsManual
             && left.AnswerRect == right.AnswerRect
+            && Nullable.Equals(left.MaxScore, right.MaxScore)
+            && string.Equals(left.StepBreakdown, right.StepBreakdown, StringComparison.Ordinal)
+            && Nullable.Equals(left.IsObjective, right.IsObjective)
             && SubMarksEqual(left.SubMarks, right.SubMarks);
     }
 

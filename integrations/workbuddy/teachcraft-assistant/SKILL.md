@@ -55,11 +55,23 @@ description: 操作本机「知微 · TeachCraft」教师工具箱与「辑册 �
 
 ### 2. 软件内可视化协同 AI 批改（含题框标注与逐题复核可视化）
 
+0. **批改前先询问用户的留痕与批改设置（若用户尚未明确指定）**：
+   - 在启动批改或调用 `homework_apply_ai_gradings` 之前，先简要询问用户以下偏好（用户回答「按默认 / 用常用设置」则直接沿用 `homework_visual_ai_grade` 返回的 `currentGradingPreferences`）：
+     - **批改配置**：
+       - 解答题批改：`按步骤批`（`ByStep`） / `按答案批`（`ByAnswer`）
+       - 客观题错题标记：`仅批对错`（`VerdictOnly`） / `标正确答案`（`ShowCorrectAnswer`）
+       - 解答题错题标记：`仅批对错`（`VerdictOnly`） / `标错因分析`（`ShowErrorReason`） / `标步骤得分明细`（`ShowStepScoreBreakdown`） / `标正确答案`（`ShowCorrectAnswer`）
+       - 留痕给分：`不标分数`（`None`） / `强调得分如 +5`（`EarnedPoints`） / `强调扣分如 -5`（`DeductedPoints`）
+     - **留痕样式**：
+       - 结果展示制式：`分数制`（`Score`） / `得分率`（`Rate`） / `等级制`（`Grade`） / `不展示`（`None`）
+       - 对错笔迹与配色：默认（绿/橙/红）、传统全红笔（`ClassicRed`）、暖橙（`WarmCoral`）或批阅蓝（`TeacherBlue`），以及正确/半对/错误笔迹风格（`correctStroke` / `partialStroke` / `incorrectStroke`）
+       - 批改日期开关：是否在留痕汇总下方标注批改日期（`showGradedDate`）
+   - 将用户确认的选择一并传入 `homework_visual_ai_grade`（如需存为本机常用默认设置则传 `savePreferencesAsDefault: true`）与 `homework_apply_ai_gradings`。
 1. 第一时间调用 `homework_visual_ai_grade`（拉起或切入软件内「辑册」目标批次）：
    - 若返回 `executedInApp: true`（`mode: "software_builtin"`），软件已在当前画布完成原生逐题批改并高亮错题框，直接汇报结果。
 2. 若返回 `mode: "workbuddy_live_visual"`，按并行子代理规则向用户确认后并发拆分页面：
-   - SubAgent 调用 `homework_inspect_live_page`（`mode: "templateQuestions"` 或尚未布置作业时 `"fullPage"`）在内存看图并同步切换软件当前页（禁止复制到临时文件夹）；若作业为答题卡模式（`workMode: "AnswerCard"`），务必结合返回的 `paperContext`、`questionLabel`、`standardAnswer`、`rubric` 理解原卷题意后再对照答题卡截图判定。
-   - 每完成几页立即流式调用 `homework_apply_ai_gradings`（传 `templateId`、`keepRunning`），把每页每题 `verdict`（`Correct`/`Partial`/`Incorrect`/`Blank`/`Unreadable`）、`readAnswer`、`expectedAnswer`、`errorReason`、`confidence`、`needsManualReview`、**学生手写答案位置**（`cropAnswerRect` 或整页 `answerRect`），以及当大题包含多个小问/填空时的 **`subMarks`**（`[{label, verdict, cropAnswerRect/answerRect}, ...]`）实时写入软件画布与撤销栈，让大题里每一小题都单独把勾叉打在对应答案上。
+   - SubAgent 调用 `homework_inspect_live_page`（`mode: "templateQuestions"` 或尚未布置作业时 `"fullPage"`）在内存看图并同步切换软件当前页（禁止复制到临时文件夹）；若作业为答题卡模式（`workMode: "AnswerCard"`），务必结合返回的 `referencePaperImages`（原卷参考图：核对几何图/电路图/函数图像/表格/选项条件，绝不当作学生作答）、`paperContext`、`questionLabel`、`standardAnswer`、`rubric` 理解原卷题意后再对照学生答题卡截图判定；遇到作图题/实物连线题/电路图补全题时，**只要连接拓扑、量程、极性、滑片方向、不交叉等全部符合题目要求，等效连接同样判 `Correct`**，但对连接端点/量程/交叉有任何不确定必须置 `needsManualReview: true` 并说明原因。
+   - 每完成几页立即流式调用 `homework_apply_ai_gradings`（传 `templateId`、`keepRunning` 及用户确认的留痕/批改参数），把每页每题 `verdict`（`Correct`/`Partial`/`Incorrect`/`Blank`/`Unreadable`）、`readAnswer`、`expectedAnswer`、`errorReason`、`stepBreakdown`（选择步骤得分明细时必填）、`maxScore`、`isObjective`、`confidence`、`needsManualReview`、**学生手写答案位置**（`cropAnswerRect` 或整页 `answerRect`），以及当大题包含多个小问/填空时的 **`subMarks`**（`[{label, verdict, cropAnswerRect/answerRect}, ...]`）实时写入软件画布与撤销栈，让大题里每一小题都单独把勾叉打在对应答案上。
 
 ### 3. 每日作业收齐与缺交巡检
 

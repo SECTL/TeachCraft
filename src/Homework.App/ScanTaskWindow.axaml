@@ -5,8 +5,8 @@
         x:Class="Homework.App.ScanTaskWindow"
         x:DataType="scan:ScanTaskViewModel"
         Title="扫描任务"
-        Width="820" Height="780"
-        MinWidth="720" MinHeight="640"
+        Width="960" Height="720"
+        MinWidth="820" MinHeight="620"
         WindowStartupLocation="CenterOwner"
         Background="{StaticResource PaperBrush}">
     <Window.Styles>
@@ -20,33 +20,76 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="13,11" />
         </Style>
-        <Style Selector="Border.received-row">
+        <Style Selector="Border.status-strip">
+            <Setter Property="Background" Value="{StaticResource PaperBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="10,8" />
+        </Style>
+        <Style Selector="Border.action-band">
             <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="0,1,0,0" />
+            <Setter Property="CornerRadius" Value="0,0,9,9" />
+            <Setter Property="Padding" Value="16,12" />
+        </Style>
+        <Style Selector="Border.rail-card">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="14,12" />
+        </Style>
+        <Style Selector="Border.received-row">
+            <Setter Property="Background" Value="{StaticResource PaperBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="Margin" Value="0,0,0,5" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="Margin" Value="0,0,0,6" />
+        </Style>
+        <Style Selector="Border.status-dot">
+            <Setter Property="Width" Value="7" />
+            <Setter Property="Height" Value="7" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Background" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.status-dot.live">
+            <Setter Property="Background" Value="{StaticResource AccentBrush}" />
+        </Style>
+        <Style Selector="Border.step-badge">
+            <Setter Property="Width" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="CornerRadius" Value="9" />
+            <Setter Property="Background" Value="{StaticResource WashDeepBrush}" />
+            <Setter Property="VerticalAlignment" Value="Top" />
+            <Setter Property="Margin" Value="0,1,0,0" />
         </Style>
     </Window.Styles>
 
     <Grid RowDefinitions="Auto,*,Auto">
-        <!-- 标题与两种接收方式 -->
+        <!-- ==================== 顶栏：标题 + 三模式切换 ==================== -->
         <Border Grid.Row="0" Classes="dialog-header">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
-                <StackPanel Spacing="3">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="扫描任务" Classes="section-title" FontSize="18" />
-                        <TextBlock Text="SCAN TASK" Classes="eyebrow" />
+                        <TextBlock Text="SCAN TASK" Classes="eyebrow" VerticalAlignment="Center" />
                     </StackPanel>
-                    <TextBlock Text="从复印机直接扫描，或接收发送到这台电脑的扫描件" Classes="helper" />
+                    <TextBlock Text="支持本地驱动、局域网 eSCL 免驱扫描仪与收件文件夹，扫完自动导入批次"
+                               Classes="helper" />
                 </StackPanel>
-                <Border Grid.Column="1" Classes="segmented" Width="216" VerticalAlignment="Center">
-                    <Grid ColumnDefinitions="*,*">
+                <Border Grid.Column="1" Classes="segmented" Width="312" VerticalAlignment="Center">
+                    <Grid ColumnDefinitions="*,*,*">
                         <Button Grid.Column="0" Classes="segment" Classes.active="{Binding IsDirectMode}"
                                 Content="直接扫描" Click="OnSwitchDirect"
                                 AutomationProperties.Name="直接扫描" />
-                        <Button Grid.Column="1" Classes="segment" Classes.active="{Binding IsInboxMode}"
+                        <Button Grid.Column="1" Classes="segment" Classes.active="{Binding IsEsclMode}"
+                                Content="eSCL 网络" Click="OnSwitchEscl"
+                                AutomationProperties.Name="eSCL 网络扫描" />
+                        <Button Grid.Column="2" Classes="segment" Classes.active="{Binding IsInboxMode}"
                                 Content="收件文件夹" Click="OnSwitchInbox"
                                 AutomationProperties.Name="收件文件夹" />
                     </Grid>
@@ -54,46 +97,34 @@
             </Grid>
         </Border>
 
-        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                      HorizontalScrollBarVisibility="Disabled">
-            <StackPanel Spacing="12" Margin="16,12">
-                <!-- 两种方式共用的落点 + 模式分区，放在统一 workspace-panel 里用细分割线隔开 -->
-                <Border Classes="workspace-panel">
-                    <StackPanel>
-                        <Border Classes="inspector-section">
-                            <StackPanel Spacing="6">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Text="导入到" Classes="section-title" />
-                                    <TextBlock Grid.Column="1" Text="DESTINATION" Classes="eyebrow" />
-                                </Grid>
-                                <CheckBox Content="导入到当前批次（没有则新建）"
-                                          IsChecked="{Binding ImportToCurrent, Mode=TwoWay}"
-                                          IsEnabled="{Binding HasCurrentBatch}" FontSize="11.5"
-                                          AutomationProperties.Name="导入到当前批次" />
-                                <TextBlock Text="关闭窗口不会停止接收；收件文件夹与扫描设置会保存在本机。"
-                                           Classes="helper" />
-                            </StackPanel>
-                        </Border>
+        <!-- ==================== 主体：双栏工作台 ==================== -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,268" ColumnSpacing="12" Margin="16,12">
+            <!-- 左栏：当前模式设置与操作 -->
+            <ScrollViewer Grid.Column="0" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="12" Margin="0,0,2,2">
 
-                        <!-- ==================== 直接扫描 ==================== -->
-                        <StackPanel x:Name="DirectScanSection" IsVisible="{Binding IsDirectMode}">
-                            <Border Classes="inspector-divider" />
-                            <shared:PaperSectionReveal IsExpanded="{Binding !IsWindows}" ResponseSeconds="0.16">
-                                <Border Classes="inspector-section">
-                                    <Border Classes="notice">
-                                        <StackPanel Spacing="7">
-                                            <TextBlock Text="当前平台不支持直接扫描" Classes="section-title" />
-                                            <TextBlock Text="直接扫描使用 Windows 的 WIA 接口。macOS / Linux 请用系统扫描应用把文件保存到收件文件夹，软件会自动接收。"
-                                                       Classes="helper" />
-                                            <Button Classes="ghost top" Content="改用收件文件夹" Click="OnSwitchInbox"
-                                                    HorizontalAlignment="Left"
-                                                    AutomationProperties.Name="改用收件文件夹" />
-                                        </StackPanel>
-                                    </Border>
-                                </Border>
-                            </shared:PaperSectionReveal>
+                    <!-- ==================== 模式一：直接扫描（WIA） ==================== -->
+                    <StackPanel x:Name="DirectScanSection" IsVisible="{Binding IsDirectMode}" Spacing="12">
+                        <shared:PaperSectionReveal IsExpanded="{Binding !IsWindows}" ResponseSeconds="0.16">
+                            <Border Classes="notice">
+                                <StackPanel Spacing="7">
+                                    <TextBlock Text="当前平台不支持直接扫描" Classes="section-title" />
+                                    <TextBlock Text="直接扫描使用 Windows WIA 接口。macOS / Linux 可切换到「eSCL 网络」或「收件文件夹」。"
+                                               Classes="helper" TextWrapping="Wrap" />
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <Button Classes="ghost top" Content="切换到 eSCL 网络" Click="OnSwitchEscl"
+                                                AutomationProperties.Name="切换到 eSCL 网络" />
+                                        <Button Classes="ghost top" Content="改用收件文件夹" Click="OnSwitchInbox"
+                                                AutomationProperties.Name="改用收件文件夹" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </shared:PaperSectionReveal>
 
-                            <StackPanel IsVisible="{Binding IsWindows}">
+                        <Border Classes="workspace-panel" IsVisible="{Binding IsWindows}">
+                            <StackPanel>
+                                <!-- 设备选择 -->
                                 <Border Classes="inspector-section">
                                     <StackPanel Spacing="8">
                                         <Grid ColumnDefinitions="*,Auto">
@@ -108,18 +139,23 @@
                                             <Button Grid.Column="1" Classes="ghost top" Content="刷新"
                                                     Click="OnRefreshScanners"
                                                     IsEnabled="{Binding CanRefreshScanners}"
+                                                    Padding="14,6"
                                                     AutomationProperties.Name="刷新扫描仪" />
                                         </Grid>
-                                        <TextBlock Text="{Binding CapabilityHint}" Classes="helper" />
+                                        <Border Classes="status-strip">
+                                            <TextBlock Text="{Binding CapabilityHint}" Classes="helper"
+                                                       TextWrapping="Wrap" />
+                                        </Border>
                                     </StackPanel>
                                 </Border>
 
                                 <Border Classes="inspector-divider" />
 
+                                <!-- 参数矩阵 -->
                                 <Border Classes="inspector-section">
                                     <StackPanel Spacing="10">
                                         <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="扫描设置" Classes="section-title" />
+                                            <TextBlock Text="扫描参数" Classes="section-title" />
                                             <TextBlock Grid.Column="1" Text="OPTIONS" Classes="eyebrow" />
                                         </Grid>
                                         <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto,Auto"
@@ -148,22 +184,26 @@
                                                           SelectedItem="{Binding SelectedColorMode, Mode=TwoWay}"
                                                           AutomationProperties.Name="色彩" />
                                             </StackPanel>
-                                            <StackPanel Grid.Row="2" Grid.ColumnSpan="2" Spacing="4">
+                                            <StackPanel Grid.Row="2" Spacing="4">
                                                 <TextBlock Text="页面" Classes="field-label" />
                                                 <ComboBox Classes="field" ItemsSource="{Binding PageLimitOptions}"
                                                           SelectedItem="{Binding SelectedPageLimit, Mode=TwoWay}"
                                                           IsEnabled="{Binding CanChoosePageLimit}"
                                                           AutomationProperties.Name="页面" />
                                             </StackPanel>
+                                            <TextBlock Grid.Row="2" Grid.Column="1"
+                                                       Text="{Binding PageLimitHint}"
+                                                       Classes="helper"
+                                                       VerticalAlignment="Center"
+                                                       Margin="0,17,0,0"
+                                                       TextWrapping="Wrap" />
                                         </Grid>
-                                        <TextBlock Text="{Binding PageLimitHint}" Classes="helper" />
                                     </StackPanel>
                                 </Border>
 
-                                <Border Classes="inspector-divider" />
-
-                                <Border Classes="inspector-section">
-                                    <StackPanel Spacing="9">
+                                <!-- 操作栏 -->
+                                <Border Classes="action-band">
+                                    <StackPanel Spacing="8">
                                         <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                                             <TextBlock Text="{Binding ScanStatus}" Classes="helper"
                                                        VerticalAlignment="Center" TextWrapping="Wrap" />
@@ -172,151 +212,645 @@
                                                     AutomationProperties.Name="取消扫描" />
                                             <Button Grid.Column="2" Classes="primary top"
                                                     Content="{Binding ScanButtonText}" Click="OnStartScan"
-                                                    IsEnabled="{Binding CanScan}" Padding="16,7"
+                                                    IsEnabled="{Binding CanScan}" Padding="18,8"
                                                     AutomationProperties.Name="开始扫描" />
                                         </Grid>
                                         <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsScanning}" Height="3" />
-                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
-                                            <Button Classes="ghost top"
-                                                    Content="{Binding DriverUiScanButtonText}"
-                                                    Click="OnAcquireWithDriverUi"
-                                                    IsEnabled="{Binding CanDriverUiScan}"
-                                                    AutomationProperties.Name="用驱动界面扫描" />
-                                            <TextBlock Grid.Column="1" Classes="helper" VerticalAlignment="Center"
-                                                       Text="用扫描仪自带界面设置稿台玻璃 / 色彩 / DPI，扫完自动导入批次。" />
-                                        </Grid>
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-                        </StackPanel>
+                        </Border>
 
-                        <!-- ==================== 收件文件夹 ==================== -->
-                        <StackPanel x:Name="InboxScanSection" IsVisible="{Binding IsInboxMode}">
-                            <Border Classes="inspector-divider" />
+                        <!-- 备用方式：驱动自带界面 -->
+                        <Border Classes="rail-card" IsVisible="{Binding IsWindows}">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                                <StackPanel Spacing="3" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Spacing="8">
+                                        <TextBlock Text="驱动界面扫描" Classes="subhead" />
+                                        <TextBlock Text="FALLBACK" Classes="eyebrow" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Text="当驱动未暴露完整参数时，直接打开扫描仪自带界面设置稿台玻璃、色彩与分辨率，扫完自动导入。"
+                                               Classes="helper" TextWrapping="Wrap" />
+                                </StackPanel>
+                                <Button Grid.Column="1" Classes="ghost top"
+                                        Content="{Binding DriverUiScanButtonText}"
+                                        Click="OnAcquireWithDriverUi"
+                                        IsEnabled="{Binding CanDriverUiScan}"
+                                        VerticalAlignment="Center"
+                                        Padding="14,7"
+                                        AutomationProperties.Name="用驱动界面扫描" />
+                            </Grid>
+                        </Border>
+                    </StackPanel>
 
+                    <!-- ==================== 模式二：eSCL / Mopria 网络扫描 ==================== -->
+                    <StackPanel x:Name="EsclScanSection" IsVisible="{Binding IsEsclMode}" Spacing="12">
+                        <!-- 卡片 1：连接与设备 -->
+                        <Border Classes="workspace-panel">
                             <Border Classes="inspector-section">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnDefinitions="*,Auto">
-                                        <TextBlock Text="收件文件夹" Classes="section-title" />
-                                        <TextBlock Grid.Column="1" Text="INBOX" Classes="eyebrow" />
+                                <StackPanel Spacing="10">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                            <TextBlock Text="连接与设备" Classes="section-title" />
+                                            <TextBlock Text="eSCL / MOPRIA" Classes="eyebrow" VerticalAlignment="Center" />
+                                        </StackPanel>
+                                        <Button Grid.Column="1" Classes="ghost top"
+                                                Content="{Binding EsclDiscoverButtonText}"
+                                                Click="OnDiscoverEscl"
+                                                IsEnabled="{Binding CanEsclDiscover}"
+                                                Padding="10,5"
+                                                AutomationProperties.Name="局域网发现 eSCL 扫描仪" />
+                                        <Button Grid.Column="2" Classes="ghost top"
+                                                Content="{Binding EsclCheckButtonText}"
+                                                Click="OnCheckEsclStatus"
+                                                IsEnabled="{Binding CanEsclCheck}"
+                                                Padding="10,5"
+                                                AutomationProperties.Name="检测扫描仪状态与能力" />
                                     </Grid>
-                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
-                                        <TextBox Classes="field" Text="{Binding InboxFolder}" IsReadOnly="True"
-                                                 ToolTip.Tip="{Binding InboxFolder}"
-                                                 AutomationProperties.Name="收件文件夹" />
-                                        <Button Grid.Column="1" Classes="ghost top" Content="选择…"
-                                                Click="OnPickFolder"
-                                                AutomationProperties.Name="选择收件文件夹" />
-                                        <Button Grid.Column="2" Classes="ghost top" Content="打开"
-                                                Click="OnOpenFolder"
-                                                AutomationProperties.Name="打开收件文件夹" />
+
+                                    <StackPanel Spacing="4" IsVisible="{Binding HasEsclDiscoveredDevices}">
+                                        <TextBlock Text="已发现设备" Classes="field-label" />
+                                        <ComboBox Classes="field"
+                                                  ItemsSource="{Binding EsclDiscoveredDevices}"
+                                                  SelectedItem="{Binding SelectedEsclDiscoveredDevice, Mode=TwoWay}"
+                                                  PlaceholderText="选择局域网发现的扫描仪"
+                                                  AutomationProperties.Name="已发现的 eSCL 扫描仪" />
+                                    </StackPanel>
+
+                                    <Grid ColumnDefinitions="92,*,72,96" ColumnSpacing="8">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="协议" Classes="field-label" />
+                                            <ComboBox Classes="field"
+                                                      ItemsSource="{Binding EsclSchemeOptions}"
+                                                      SelectedItem="{Binding SelectedEsclScheme, Mode=TwoWay}"
+                                                      AutomationProperties.Name="eSCL 协议" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="4">
+                                            <TextBlock Text="主机名 / IP 地址" Classes="field-label" />
+                                            <TextBox Classes="field"
+                                                     Text="{Binding EsclHost, Mode=TwoWay}"
+                                                     PlaceholderText="scanner.local 或局域网 IP"
+                                                     AutomationProperties.Name="扫描仪主机名或 IP" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="2" Spacing="4">
+                                            <TextBlock Text="端口" Classes="field-label" />
+                                            <TextBox Classes="field"
+                                                     Text="{Binding EsclPortText, Mode=TwoWay}"
+                                                     PlaceholderText="默认"
+                                                     AutomationProperties.Name="eSCL 端口" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="3" Spacing="4">
+                                            <TextBlock Text="服务路径" Classes="field-label" />
+                                            <TextBox Classes="field"
+                                                     Text="{Binding EsclRootPath, Mode=TwoWay}"
+                                                     PlaceholderText="/eSCL"
+                                                     AutomationProperties.Name="eSCL 服务路径" />
+                                        </StackPanel>
                                     </Grid>
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                        <TextBlock Text="{Binding InboxStatus}" Classes="helper"
-                                                   VerticalAlignment="Center" TextWrapping="Wrap" />
-                                        <Button Grid.Column="1" Classes="primary top"
-                                                Content="{Binding WatchButtonText}" Click="OnToggleWatch"
-                                                IsEnabled="{Binding CanWatch}" Padding="16,7"
-                                                AutomationProperties.Name="开始或停止接收" />
+
+                                    <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                                        <StackPanel Spacing="4">
+                                            <TextBlock Text="用户名（可选 Basic 认证）" Classes="field-label" />
+                                            <TextBox Classes="field"
+                                                     Text="{Binding EsclUsername, Mode=TwoWay}"
+                                                     PlaceholderText="无认证请留空"
+                                                     AutomationProperties.Name="eSCL 用户名" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="4">
+                                            <TextBlock Text="密码（可选，仅本次会话）" Classes="field-label" />
+                                            <TextBox Classes="field"
+                                                     Text="{Binding EsclPassword, Mode=TwoWay}"
+                                                     PasswordChar="•"
+                                                     PlaceholderText="不写入本机配置"
+                                                     AutomationProperties.Name="eSCL 密码" />
+                                        </StackPanel>
                                     </Grid>
+
+                                    <WrapPanel Orientation="Horizontal">
+                                        <CheckBox Content="绕过系统代理（推荐）"
+                                                  IsChecked="{Binding EsclBypassProxy, Mode=TwoWay}"
+                                                  Margin="0,0,18,2" FontSize="11.5"
+                                                  AutomationProperties.Name="绕过系统代理" />
+                                        <CheckBox Content="忽略 HTTPS 自签名证书"
+                                                  IsChecked="{Binding EsclIgnoreCertificateErrors, Mode=TwoWay}"
+                                                  Margin="0,0,0,2" FontSize="11.5"
+                                                  AutomationProperties.Name="忽略 HTTPS 自签名证书" />
+                                    </WrapPanel>
+
+                                    <Border Classes="status-strip">
+                                        <StackPanel Spacing="3">
+                                            <TextBlock Text="{Binding EsclConnectionStatus}"
+                                                       Classes="helper" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding EsclCapabilitiesSummary}"
+                                                       Classes="helper" TextWrapping="Wrap"
+                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                       IsVisible="{Binding HasEsclCapabilitiesSummary}" />
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </Border>
+                        </Border>
 
-                            <Border Classes="inspector-divider" />
+                        <!-- 卡片 2：扫描参数 + 协议高级 + 操作栏 -->
+                        <Border Classes="workspace-panel">
+                            <StackPanel>
+                                <Border Classes="inspector-section">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="扫描与输出设置" Classes="section-title" />
+                                            <TextBlock Grid.Column="1" Text="OPTIONS" Classes="eyebrow" />
+                                        </Grid>
 
-                            <Border Classes="inspector-section">
-                                <StackPanel Spacing="8">
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                        <StackPanel Spacing="2">
-                                            <StackPanel Orientation="Horizontal" Spacing="8">
-                                                <TextBlock Text="接收记录" Classes="section-title" />
-                                                <TextBlock Text="{Binding ReceivedCountText}" Classes="eyebrow" />
+                                        <Grid ColumnDefinitions="*,*,*" RowDefinitions="Auto,Auto,Auto"
+                                              ColumnSpacing="10" RowSpacing="10">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="扫描来源" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclSourceOptions}"
+                                                          SelectedItem="{Binding SelectedEsclSource, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 扫描来源" />
                                             </StackPanel>
+                                            <StackPanel Grid.Column="1" Spacing="4">
+                                                <TextBlock Text="原稿尺寸" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclPageSizeOptions}"
+                                                          SelectedItem="{Binding SelectedEsclPageSize, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 原稿尺寸" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2" Spacing="4">
+                                                <TextBlock Text="分辨率" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclResolutionOptions}"
+                                                          SelectedItem="{Binding SelectedEsclResolution, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 分辨率" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="1" Spacing="4">
+                                                <TextBlock Text="色彩模式" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclColorModeOptions}"
+                                                          SelectedItem="{Binding SelectedEsclColorMode, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 色彩模式" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="1" Grid.Column="1" Spacing="4">
+                                                <TextBlock Text="扫描用途" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclIntentOptions}"
+                                                          SelectedItem="{Binding SelectedEsclIntent, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 扫描用途" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="1" Grid.Column="2" Spacing="4">
+                                                <TextBlock Text="设备返回格式" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclDocumentFormatOptions}"
+                                                          SelectedItem="{Binding SelectedEsclDocumentFormat, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 文档格式" />
+                                            </StackPanel>
+
+                                            <StackPanel Grid.Row="2" Spacing="4">
+                                                <TextBlock Text="页数限制" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclPageLimitOptions}"
+                                                          SelectedItem="{Binding SelectedEsclPageLimit, Mode=TwoWay}"
+                                                          IsEnabled="{Binding CanChooseEsclPageLimit}"
+                                                          AutomationProperties.Name="eSCL 页数限制" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4">
+                                                <TextBlock Text="最多页数" Classes="field-label" />
+                                                <TextBox Classes="field"
+                                                         Text="{Binding EsclMaxPagesOverrideText, Mode=TwoWay}"
+                                                         IsEnabled="{Binding CanChooseEsclMaxPagesOverride}"
+                                                         PlaceholderText="留空按安全上限"
+                                                         AutomationProperties.Name="eSCL 最多页数" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Row="2" Grid.Column="2" Spacing="4">
+                                                <TextBlock Text="方向校正" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclRotateOptions}"
+                                                          SelectedItem="{Binding SelectedEsclRotate, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 方向校正" />
+                                            </StackPanel>
+                                        </Grid>
+
+                                        <shared:PaperSectionReveal IsExpanded="{Binding IsEsclCustomPageSize}" ResponseSeconds="0.16">
+                                            <Border Classes="status-strip">
+                                                <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="8">
+                                                    <StackPanel Spacing="3">
+                                                        <TextBlock Text="X 偏移 (mm)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclCustomXOffsetMmText, Mode=TwoWay}"
+                                                                 AutomationProperties.Name="自定义 X 偏移毫米" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Spacing="3">
+                                                        <TextBlock Text="Y 偏移 (mm)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclCustomYOffsetMmText, Mode=TwoWay}"
+                                                                 AutomationProperties.Name="自定义 Y 偏移毫米" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" Spacing="3">
+                                                        <TextBlock Text="宽度 (mm)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclCustomWidthMmText, Mode=TwoWay}"
+                                                                 AutomationProperties.Name="自定义宽度毫米" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="3" Spacing="3">
+                                                        <TextBlock Text="高度 (mm)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclCustomHeightMmText, Mode=TwoWay}"
+                                                                 AutomationProperties.Name="自定义高度毫米" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </Border>
+                                        </shared:PaperSectionReveal>
+
+                                        <shared:PaperSectionReveal IsExpanded="{Binding IsEsclCustomResolution}" ResponseSeconds="0.16">
+                                            <StackPanel Spacing="4" MaxWidth="220" HorizontalAlignment="Left">
+                                                <TextBlock Text="自定义分辨率 (75–1200 dpi)" Classes="field-label" />
+                                                <TextBox Classes="field" Text="{Binding EsclCustomResolutionText, Mode=TwoWay}"
+                                                         PlaceholderText="输入 75–1200"
+                                                         AutomationProperties.Name="自定义分辨率 dpi" />
+                                            </StackPanel>
+                                        </shared:PaperSectionReveal>
+
+                                        <Grid ColumnDefinitions="*,1.8*" ColumnSpacing="10">
+                                            <StackPanel Spacing="4">
+                                                <TextBlock Text="保存 / 导入方式" Classes="field-label" />
+                                                <ComboBox Classes="field"
+                                                          ItemsSource="{Binding EsclOutputModeOptions}"
+                                                          SelectedItem="{Binding SelectedEsclOutputMode, Mode=TwoWay}"
+                                                          AutomationProperties.Name="eSCL 输出方式" />
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="1" Spacing="4">
+                                                <TextBlock Text="保存目录（留空使用软件默认目录）" Classes="field-label" />
+                                                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                                    <TextBox Classes="field"
+                                                             Text="{Binding EsclOutputDirectory, Mode=TwoWay}"
+                                                             PlaceholderText="默认：TeachCraft\Homework\Scans"
+                                                             AutomationProperties.Name="eSCL 保存目录" />
+                                                    <Button Grid.Column="1" Classes="ghost top" Content="选择…"
+                                                            Click="OnPickEsclOutputDir"
+                                                            AutomationProperties.Name="选择 eSCL 保存目录" />
+                                                    <Button Grid.Column="2" Classes="ghost top" Content="打开"
+                                                            Click="OnOpenEsclOutputDir"
+                                                            AutomationProperties.Name="打开 eSCL 保存目录" />
+                                                </Grid>
+                                            </StackPanel>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Classes="inspector-divider" />
+
+                                <!-- 协议与高级（可折叠） -->
+                                <Border Classes="inspector-section">
+                                    <StackPanel Spacing="9">
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                            <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                <TextBlock Text="协议与高级选项" Classes="subhead" />
+                                                <TextBlock Text="ADVANCED" Classes="eyebrow" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                            <Button Grid.Column="1" Classes="ghost top" Content="重置默认"
+                                                    Click="OnResetEsclDefaults"
+                                                    AutomationProperties.Name="重置 eSCL 参数为通用默认" />
+                                            <Button Grid.Column="2" Classes="ghost top"
+                                                    Content="{Binding EsclAdvancedToggleText}"
+                                                    Click="OnToggleEsclAdvanced"
+                                                    AutomationProperties.Name="展开或收起 eSCL 高级选项" />
+                                        </Grid>
+
+                                        <shared:PaperSectionReveal IsExpanded="{Binding EsclAdvancedExpanded}" ResponseSeconds="0.16">
+                                            <StackPanel Spacing="10">
+                                                <Grid ColumnDefinitions="*,*" ColumnSpacing="10">
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock Text="eSCL 协议版本（pwg:Version）" Classes="field-label" />
+                                                        <ComboBox Classes="field"
+                                                                  ItemsSource="{Binding EsclProtocolVersionOptions}"
+                                                                  SelectedItem="{Binding SelectedEsclProtocolVersion, Mode=TwoWay}"
+                                                                  AutomationProperties.Name="eSCL 协议版本" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Spacing="4">
+                                                        <TextBlock Text="旋转后 JPEG 质量 (40–100)" Classes="field-label" />
+                                                        <TextBox Classes="field"
+                                                                 Text="{Binding EsclPdfJpegQualityText, Mode=TwoWay}"
+                                                                 AutomationProperties.Name="旋转后 JPEG 质量" />
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="5">
+                                                    <CheckBox Content="附加 DocumentFormatExt"
+                                                              IsChecked="{Binding EsclIncludeDocumentFormatExt, Mode=TwoWay}"
+                                                              FontSize="11.5" />
+                                                    <CheckBox Grid.Column="1" Content="发送 ScanRegions"
+                                                              IsChecked="{Binding EsclIncludeScanRegions, Mode=TwoWay}"
+                                                              FontSize="11.5" />
+                                                    <CheckBox Grid.Row="1" Content="单面显式发送 Duplex=false"
+                                                              IsChecked="{Binding EsclSendDuplexFalseWhenSimplex, Mode=TwoWay}"
+                                                              FontSize="11.5" />
+                                                    <CheckBox Grid.Row="1" Grid.Column="1" Content="完成后删除设备任务 (DELETE)"
+                                                              IsChecked="{Binding EsclDeleteJobWhenFinished, Mode=TwoWay}"
+                                                              FontSize="11.5" />
+                                                </Grid>
+
+                                                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="8">
+                                                    <StackPanel Spacing="4">
+                                                        <TextBlock Text="JPEG 压缩因子" Classes="field-label" />
+                                                        <TextBox Classes="field"
+                                                                 Text="{Binding EsclCompressionFactorText, Mode=TwoWay}"
+                                                                 PlaceholderText="留空不发送" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Spacing="4">
+                                                        <TextBlock Text="亮度" Classes="field-label" />
+                                                        <TextBox Classes="field"
+                                                                 Text="{Binding EsclBrightnessText, Mode=TwoWay}"
+                                                                 PlaceholderText="留空不发送" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" Spacing="4">
+                                                        <TextBlock Text="对比度" Classes="field-label" />
+                                                        <TextBox Classes="field"
+                                                                 Text="{Binding EsclContrastText, Mode=TwoWay}"
+                                                                 PlaceholderText="留空不发送" />
+                                                    </StackPanel>
+                                                </Grid>
+
+                                                <Grid ColumnDefinitions="*,*,*,*" RowDefinitions="Auto,Auto"
+                                                      ColumnSpacing="8" RowSpacing="8">
+                                                    <StackPanel Spacing="3">
+                                                        <TextBlock Text="连接超时(秒)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclConnectTimeoutText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Spacing="3">
+                                                        <TextBlock Text="状态超时(秒)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclStatusTimeoutText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="2" Spacing="3">
+                                                        <TextBlock Text="建任务(秒)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclCreateJobTimeoutText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="3" Spacing="3">
+                                                        <TextBlock Text="单页超时(秒)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclDocumentTimeoutText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Row="1" Spacing="3">
+                                                        <TextBlock Text="网络重试" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclTransportRetryText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Row="1" Grid.Column="1" Spacing="3">
+                                                        <TextBlock Text="轮询上限" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclMaxWaitPollsText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Row="1" Grid.Column="2" Spacing="3">
+                                                        <TextBlock Text="轮询间隔(ms)" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclPollIntervalMsText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Row="1" Grid.Column="3" Spacing="3">
+                                                        <TextBlock Text="安全页上限" Classes="field-label" />
+                                                        <TextBox Classes="field" Text="{Binding EsclMaxSafetyPagesText, Mode=TwoWay}" />
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+                                        </shared:PaperSectionReveal>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 操作栏 -->
+                                <Border Classes="action-band">
+                                    <StackPanel Spacing="8">
+                                        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                                            <TextBlock Text="{Binding EsclScanStatus}" Classes="helper"
+                                                       VerticalAlignment="Center" TextWrapping="Wrap" />
+                                            <Button Grid.Column="1" Classes="ghost top" Content="打开保存位置"
+                                                    Click="OnOpenEsclLastOutput"
+                                                    IsVisible="{Binding HasEsclLastOutput}"
+                                                    AutomationProperties.Name="打开 eSCL 保存位置" />
+                                            <Button Grid.Column="2" Classes="ghost top" Content="取消"
+                                                    Click="OnCancelEsclScan"
+                                                    IsVisible="{Binding IsEsclScanning}"
+                                                    AutomationProperties.Name="取消 eSCL 扫描" />
+                                            <Button Grid.Column="3" Classes="primary top"
+                                                    Content="{Binding EsclScanButtonText}"
+                                                    Click="OnStartEsclScan"
+                                                    IsEnabled="{Binding CanEsclScan}"
+                                                    Padding="18,8"
+                                                    AutomationProperties.Name="开始 eSCL 扫描" />
+                                        </Grid>
+                                        <ProgressBar IsIndeterminate="True" IsVisible="{Binding IsEsclScanning}" Height="3" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 卡片 3：运行日志 -->
+                        <Border Classes="rail-card">
+                            <StackPanel Spacing="7">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Text="运行日志" Classes="subhead" />
+                                        <TextBlock Text="LOG" Classes="eyebrow" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="ghost top" Content="清空"
+                                            Click="OnClearEsclLog"
+                                            Padding="10,4"
+                                            AutomationProperties.Name="清空 eSCL 运行日志" />
+                                </Grid>
+                                <TextBox Text="{Binding EsclLogText}"
+                                         IsReadOnly="True"
+                                         AcceptsReturn="True"
+                                         TextWrapping="Wrap"
+                                         FontFamily="{StaticResource MonoFont}"
+                                         FontSize="10.5"
+                                         Height="104"
+                                         ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                         PlaceholderText="点击「局域网发现」「检测状态 / 读取能力」或「开始 eSCL 扫描」后，这里会显示请求与页面进度。"
+                                         AutomationProperties.Name="eSCL 运行日志" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ==================== 模式三：收件文件夹 ==================== -->
+                    <StackPanel x:Name="InboxScanSection" IsVisible="{Binding IsInboxMode}" Spacing="12">
+                        <Border Classes="workspace-panel">
+                            <StackPanel>
+                                <Border Classes="inspector-section">
+                                    <StackPanel Spacing="10">
+                                        <Grid ColumnDefinitions="*,Auto">
+                                            <TextBlock Text="收件文件夹" Classes="section-title" />
+                                            <TextBlock Grid.Column="1" Text="INBOX" Classes="eyebrow" />
+                                        </Grid>
+                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                            <TextBox Classes="field" Text="{Binding InboxFolder}" IsReadOnly="True"
+                                                     ToolTip.Tip="{Binding InboxFolder}"
+                                                     AutomationProperties.Name="收件文件夹" />
+                                            <Button Grid.Column="1" Classes="ghost top" Content="选择…"
+                                                    Click="OnPickFolder"
+                                                    AutomationProperties.Name="选择收件文件夹" />
+                                            <Button Grid.Column="2" Classes="ghost top" Content="打开"
+                                                    Click="OnOpenFolder"
+                                                    AutomationProperties.Name="打开收件文件夹" />
+                                        </Grid>
+                                        <TextBlock Text="监听开启后，新落盘的 PDF / PNG / JPG / BMP 会自动导入；旧文件请点「导入现有文件」。"
+                                                   Classes="helper" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Classes="action-band">
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+                                            <Border Classes="status-dot" Classes.live="{Binding IsWatching}" />
+                                            <TextBlock Text="{Binding InboxStatus}" Classes="helper"
+                                                       VerticalAlignment="Center" TextWrapping="Wrap" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Classes="ghost top" Content="导入现有文件"
                                                 Click="OnImportExisting"
                                                 IsEnabled="{Binding !IsImporting}"
                                                 AutomationProperties.Name="导入现有文件" />
+                                        <Button Grid.Column="2" Classes="primary top"
+                                                Content="{Binding WatchButtonText}" Click="OnToggleWatch"
+                                                IsEnabled="{Binding CanWatch}" Padding="18,8"
+                                                AutomationProperties.Name="开始或停止接收" />
                                     </Grid>
-                                    <TextBlock Text="还没有收到扫描件。开始接收后，新文件会自动出现在这里。"
-                                               Classes="helper" IsVisible="{Binding IsEmptyInbox}" />
-                                    <ScrollViewer MaxHeight="148" VerticalScrollBarVisibility="Auto"
-                                                  HorizontalScrollBarVisibility="Disabled"
-                                                  IsVisible="{Binding HasReceivedFiles}">
-                                        <ItemsControl x:Name="ReceivedItems" ItemsSource="{Binding ReceivedFiles}">
-                                            <ItemsControl.ItemTemplate>
-                                                <DataTemplate x:DataType="scan:ScanInboxItem">
-                                                    <Border Classes="received-row">
-                                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
-                                                            <StackPanel Spacing="2">
-                                                                <TextBlock Text="{Binding FileName}" FontSize="11.5"
-                                                                           FontWeight="SemiBold"
-                                                                           Foreground="{StaticResource InkBrush}"
-                                                                           TextTrimming="CharacterEllipsis" />
-                                                                <TextBlock Text="{Binding DetailText}" Classes="helper"
-                                                                           Classes.error="{Binding IsError}"
-                                                                           TextWrapping="Wrap" />
-                                                            </StackPanel>
-                                                            <StackPanel Grid.Column="1" Spacing="3"
-                                                                        HorizontalAlignment="Right">
-                                                                <TextBlock Text="{Binding TimeText}"
-                                                                           FontFamily="{StaticResource MonoFont}"
-                                                                           FontSize="9.5"
-                                                                           Foreground="{StaticResource MutedBrush}" />
-                                                                <TextBlock Text="{Binding SizeText}" FontSize="9.5"
-                                                                           Foreground="{StaticResource MutedBrush}"
-                                                                           HorizontalAlignment="Right" />
-                                                            </StackPanel>
-                                                        </Grid>
-                                                    </Border>
-                                                </DataTemplate>
-                                            </ItemsControl.ItemTemplate>
-                                        </ItemsControl>
-                                    </ScrollViewer>
-                                </StackPanel>
-                            </Border>
-
-                            <Border Classes="inspector-divider" />
-
-                            <Border Classes="inspector-section">
-                                <Border Classes="chart-card">
-                                    <StackPanel Spacing="6">
-                                        <Grid ColumnDefinitions="*,Auto">
-                                            <TextBlock Text="在复印机上怎么发" Classes="subhead" />
-                                            <TextBlock Grid.Column="1" Text="SMB / FOLDER" Classes="eyebrow" />
-                                        </Grid>
-                                        <TextBlock Text="地址簿新增「文件夹」目标，主机填本机名，共享名填共享文件夹；扫描选 PDF / 300 dpi / 单面 / A4。"
-                                                   Classes="helper" />
-                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                            <TextBlock Text="{Binding InboxFolder}"
-                                                       FontFamily="{StaticResource MonoFont}" FontSize="10"
-                                                       Foreground="{StaticResource InkSoftBrush}"
-                                                       TextTrimming="CharacterEllipsis"
-                                                       VerticalAlignment="Center" />
-                                            <Button Grid.Column="1" Classes="ghost top" Content="复制路径"
-                                                    Click="OnCopyFolder"
-                                                    AutomationProperties.Name="复制收件文件夹路径" />
-                                        </Grid>
-                                        <TextBlock Text="共享文件夹由系统负责；知微只读本地路径。"
-                                                   Classes="helper" />
-                                    </StackPanel>
                                 </Border>
-                            </Border>
-                        </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- SMB 引导卡 -->
+                        <Border Classes="rail-card">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="在复印机上怎么发" Classes="subhead" />
+                                    <TextBlock Grid.Column="1" Text="SMB / FOLDER" Classes="eyebrow" />
+                                </Grid>
+                                <StackPanel Spacing="7">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <Border Classes="step-badge">
+                                            <TextBlock Text="1" FontSize="9.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="把下方文件夹设为局域网共享，确保复印机账号有写入权限。"
+                                                   Classes="helper" TextWrapping="Wrap" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <Border Classes="step-badge">
+                                            <TextBlock Text="2" FontSize="9.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="在复印机地址簿新增「文件夹」目标，主机填本机名，共享名填目录名。"
+                                                   Classes="helper" TextWrapping="Wrap" />
+                                    </Grid>
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <Border Classes="step-badge">
+                                            <TextBlock Text="3" FontSize="9.5" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                        </Border>
+                                        <TextBlock Grid.Column="1" Text="建议在复印机上选择 PDF / 300 dpi / A4，扫完即自动出现在右侧接收记录。"
+                                                   Classes="helper" TextWrapping="Wrap" />
+                                    </Grid>
+                                </StackPanel>
+                                <Border Classes="status-strip">
+                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                        <TextBlock Text="{Binding InboxFolder}"
+                                                   FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                                   Foreground="{StaticResource InkSoftBrush}"
+                                                   TextTrimming="CharacterEllipsis"
+                                                   VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Classes="ghost top" Content="复制路径"
+                                                Click="OnCopyFolder"
+                                                Padding="10,4"
+                                                AutomationProperties.Name="复制收件文件夹路径" />
+                                    </Grid>
+                                </Border>
+                                <TextBlock Text="共享文件夹由系统负责；知微只读本地路径。"
+                                           Classes="helper" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+
+            <!-- 右栏：常驻导入目标 + 实时接收记录 -->
+            <Grid Grid.Column="1" RowDefinitions="Auto,*" RowSpacing="12">
+                <Border Grid.Row="0" Classes="rail-card">
+                    <StackPanel Spacing="7">
+                        <Grid ColumnDefinitions="*,Auto">
+                            <TextBlock Text="导入目标" Classes="section-title" />
+                            <TextBlock Grid.Column="1" Text="TARGET" Classes="eyebrow" />
+                        </Grid>
+                        <CheckBox Content="导入到当前批次（没有则新建）"
+                                  IsChecked="{Binding ImportToCurrent, Mode=TwoWay}"
+                                  IsEnabled="{Binding HasCurrentBatch}" FontSize="11.5"
+                                  AutomationProperties.Name="导入到当前批次" />
+                        <TextBlock Text="关闭窗口会停止收件监听；设置会自动保存。"
+                                   Classes="helper" TextWrapping="Wrap" />
                     </StackPanel>
                 </Border>
-            </StackPanel>
-        </ScrollViewer>
 
+                <Border Grid.Row="1" Classes="rail-card">
+                    <Grid RowDefinitions="Auto,*" RowSpacing="8">
+                        <Grid Grid.Row="0" ColumnDefinitions="*,Auto">
+                            <TextBlock Text="接收记录" Classes="section-title" />
+                            <TextBlock Grid.Column="1" Text="{Binding ReceivedCountText}"
+                                       Classes="eyebrow" VerticalAlignment="Center" />
+                        </Grid>
+
+                        <Border Grid.Row="1" Classes="status-strip" IsVisible="{Binding IsEmptyInbox}"
+                                VerticalAlignment="Top" Padding="12,18">
+                            <StackPanel Spacing="4" HorizontalAlignment="Center">
+                                <TextBlock Text="还没有收到扫描件" FontSize="11.5"
+                                           FontWeight="SemiBold"
+                                           Foreground="{StaticResource InkSoftBrush}"
+                                           HorizontalAlignment="Center" />
+                                <TextBlock Text="开始扫描或开启接收后，导入结果会实时列在这里。"
+                                           Classes="helper" TextAlignment="Center" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Disabled"
+                                      IsVisible="{Binding HasReceivedFiles}">
+                            <ItemsControl x:Name="ReceivedItems" ItemsSource="{Binding ReceivedFiles}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="scan:ScanInboxItem">
+                                        <Border Classes="received-row">
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                                <StackPanel Spacing="2">
+                                                    <TextBlock Text="{Binding FileName}" FontSize="11.5"
+                                                               FontWeight="SemiBold"
+                                                               Foreground="{StaticResource InkBrush}"
+                                                               TextTrimming="CharacterEllipsis" />
+                                                    <TextBlock Text="{Binding DetailText}" Classes="helper"
+                                                               Classes.error="{Binding IsError}"
+                                                               TextWrapping="Wrap" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Spacing="2"
+                                                            HorizontalAlignment="Right">
+                                                    <TextBlock Text="{Binding TimeText}"
+                                                               FontFamily="{StaticResource MonoFont}"
+                                                               FontSize="9.5"
+                                                               Foreground="{StaticResource MutedBrush}" />
+                                                    <TextBlock Text="{Binding SizeText}" FontSize="9.5"
+                                                               Foreground="{StaticResource MutedBrush}"
+                                                               HorizontalAlignment="Right" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </Grid>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- ==================== 底栏：单一状态行 + 关闭 ==================== -->
         <Border Grid.Row="2" Classes="dialog-footer">
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
-                <StackPanel Spacing="2">
-                    <TextBlock Text="{Binding StatusText}" FontSize="11"
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StatusText}" FontSize="11.5"
                                Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap" />
-                    <TextBlock Text="所有扫描件只写到这台电脑；不会上传。" Classes="helper" />
+                    <TextBlock Text="扫描件保存在本机；仅 eSCL 会连接你填写的局域网扫描仪。"
+                               Classes="helper" />
                 </StackPanel>
                 <Button Grid.Column="1" Classes="ghost top" Content="关闭" Click="OnClose"
-                        Padding="14,7" IsCancel="True"
+                        Padding="16,7" IsCancel="True" VerticalAlignment="Center"
                         AutomationProperties.Name="关闭" />
             </Grid>
         </Border>

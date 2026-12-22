@@ -106,6 +106,8 @@ private readonly List<ToolItemViewModel> _teachTools;
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.FormLedgerKey)!, "FormLedger"),
         new(ToolDescriptionCatalog.RetryBookKey, "温题",
             ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.RetryBookKey)!, "RetryBook"),
+        new(ToolDescriptionCatalog.SubmitBoardKey, "交册",
+            ToolDescriptionCatalog.ForApp(ToolDescriptionCatalog.SubmitBoardKey)!, "SubmitBoard"),
     };
 
     public AppCardViewModel GradeStripCard => _appCards[0];
@@ -117,6 +119,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public AppCardViewModel PaperCraftCard => _appCards[6];
     public AppCardViewModel FormLedgerCard => _appCards[7];
     public AppCardViewModel RetryBookCard => _appCards[8];
+    public AppCardViewModel SubmitBoardCard => _appCards[9];
 
     public bool IsGradeStripVisible { get; private set; } = true;
     public bool IsSeatGridVisible { get; private set; } = true;
@@ -127,6 +130,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool IsPaperCraftVisible { get; private set; } = true;
     public bool IsFormLedgerVisible { get; private set; } = true;
     public bool IsRetryBookVisible { get; private set; } = true;
+    public bool IsSubmitBoardVisible { get; private set; } = true;
     public bool HasPinnedResults { get; private set; } = true;
 
     public MainViewModel()
@@ -190,8 +194,13 @@ private readonly List<ToolItemViewModel> _teachTools;
 
         Control = controlRuntime ?? ControlRuntime.Disabled;
         ControlCenter = new ControlViewModel(Control, Cloud);
+        ClassroomLink = new ClassroomLinkViewModel(Cloud);
         if (Cloud.Account is { } acct)
-            acct.StateChanged += (_, _) => ControlCenter.Refresh();
+            acct.StateChanged += (_, _) =>
+            {
+                ControlCenter.Refresh();
+                ClassroomLink.RefreshCloudStatus();
+            };
 
         WorkBuddy = new WorkBuddyViewModel(workBuddyIntegrator);
 
@@ -301,6 +310,7 @@ private readonly List<ToolItemViewModel> _teachTools;
 
     /// <summary>集控中心面板状态机。</summary>
     public ControlViewModel ControlCenter { get; }
+    public ClassroomLinkViewModel ClassroomLink { get; }
 
     /// <summary>WorkBuddy 一键接入面板状态机。</summary>
     public WorkBuddyViewModel WorkBuddy { get; }
@@ -383,7 +393,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     [ObservableProperty] private IBrush _statusBrush = Moss;
 
     /// <summary>状态栏默认/复位文案。默认文案与复位文案必须是同一个常量，否则用完面板后旧口径会复活。</summary>
-    public const string DefaultStatusText = "本机处理 · 联网仅限更新、账号与云同步、集控、AI 批改、Agent 模型连接";
+    public const string DefaultStatusText = "本机处理 · 联网仅限更新、账号与云同步、集控、AI 批改、Agent 模型连接、局域网联动";
 
     /// <summary>是否有可用新版本。与 StatusText 分开，提示条是独立的一块视觉。</summary>
     [ObservableProperty] private bool _isUpdateAvailable;
@@ -459,7 +469,7 @@ private readonly List<ToolItemViewModel> _teachTools;
     public bool ShowPinnedSection => HasPinnedResults && (HasSearchText || IsAllActive || IsAppsOnlyActive);
     public bool ShowRow1Apps => IsGradeStripVisible || IsHomeworkVisible || IsPaperCraftVisible;
     public bool ShowRow3Apps => IsFormLedgerVisible;
-    public bool ShowRow4Apps => IsRetryBookVisible;
+    public bool ShowRow4Apps => IsRetryBookVisible || IsSubmitBoardVisible;
     public bool ShowRow2Apps => IsSeatGridVisible || IsClassBlockVisible || IsGradeWeaveVisible || IsMeetRosterVisible;
     public bool ShowToolsSection => HasAnyToolResults && (HasSearchText || !IsAppsOnlyActive);
     public bool ShowImageGroup => HasImageResults && (SelectedToolCategory is "all" or "image");
@@ -1253,13 +1263,14 @@ private readonly List<ToolItemViewModel> _teachTools;
         IsPaperCraftVisible = Matches(PaperCraftCard, query);
         IsFormLedgerVisible = Matches(FormLedgerCard, query);
         IsRetryBookVisible = Matches(RetryBookCard, query);
+        IsSubmitBoardVisible = Matches(SubmitBoardCard, query);
         HasPinnedResults = IsGradeStripVisible || IsSeatGridVisible || IsClassBlockVisible ||
                            IsGradeWeaveVisible || IsMeetRosterVisible || IsHomeworkVisible || IsPaperCraftVisible ||
-                           IsFormLedgerVisible || IsRetryBookVisible;
+                           IsFormLedgerVisible || IsRetryBookVisible || IsSubmitBoardVisible;
         _visibleAppCardCount = new[]
         {
             IsGradeStripVisible, IsSeatGridVisible, IsClassBlockVisible, IsGradeWeaveVisible, IsMeetRosterVisible,
-            IsHomeworkVisible, IsPaperCraftVisible, IsFormLedgerVisible, IsRetryBookVisible,
+            IsHomeworkVisible, IsPaperCraftVisible, IsFormLedgerVisible, IsRetryBookVisible, IsSubmitBoardVisible,
         }.Count(visible => visible);
 
         OnPropertyChanged(nameof(IsGradeStripVisible));
@@ -1271,6 +1282,7 @@ private readonly List<ToolItemViewModel> _teachTools;
         OnPropertyChanged(nameof(IsPaperCraftVisible));
         OnPropertyChanged(nameof(IsFormLedgerVisible));
         OnPropertyChanged(nameof(IsRetryBookVisible));
+        OnPropertyChanged(nameof(IsSubmitBoardVisible));
         OnPropertyChanged(nameof(HasPinnedResults));
         OnPropertyChanged(nameof(PinnedCountLabel));
     }

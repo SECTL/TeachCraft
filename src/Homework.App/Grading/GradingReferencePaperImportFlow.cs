@@ -45,7 +45,7 @@ public sealed class GradingReferencePaperImportFlow
             return ReferenceImportOutcome.NoFile;
         }
 
-        GradingAnswerSheetImporter.ValidateSourceFiles(paths);
+        GradingReferencePaperImporter.ValidateReferenceFiles(paths);
 
         var reader = _readerOverride
             ?? HomeworkGradingWiring.CreateReferencePaperReader(_isWalkthrough, _settingsStore.Load());

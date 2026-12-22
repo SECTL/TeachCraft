@@ -20,6 +20,9 @@ public sealed partial class GradingSettingsPanel : UserControl
     /// <summary>自动检测并行上限的请求；宿主窗口负责确认弹窗、忙碌、引擎装配与保存。</summary>
     public event EventHandler? ProbeRequested;
 
+    /// <summary>打开「留痕与批改设置」弹窗的请求。</summary>
+    public event EventHandler? MarkSettingsRequested;
+
     private GradingSettingsViewModel? Settings => DataContext as GradingSettingsViewModel;
 
     private void OnSave(object? sender, RoutedEventArgs e) => Settings?.Save();
@@ -29,4 +32,7 @@ public sealed partial class GradingSettingsPanel : UserControl
 
     private void OnProbe(object? sender, RoutedEventArgs e) =>
         ProbeRequested?.Invoke(this, EventArgs.Empty);
+
+    private void OnMarkSettings(object? sender, RoutedEventArgs e) =>
+        MarkSettingsRequested?.Invoke(this, EventArgs.Empty);
 }

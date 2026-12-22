@@ -17,11 +17,11 @@
 2. **SECTL 账号接入**：当用户在「账号与云同步」完成登录后，可先调 `GET /control/api/sites` 读取地点列表，再通过 `POST /control/api/device/enroll`（`Authorization: Bearer <token>` + `siteId` + `platform` + `deviceName` + `machine`）直接接入，免填配对码。
 3. **设备自助**：`POST /control/api/device/tree`（班级树）、`POST /control/api/device/assign`（归属班级）、`POST /control/api/device/seats`（本班座签几何与标签，不含姓名）、`POST /control/api/device/unenroll`（退出并清理本机凭证）。
 
-## 三、能力与隐私红线
+## 三、能力与官方云传输边界
 
-声明能力固定为以下 8 项：
+声明能力已扩展以支持官方 SECTL 云传输（`server/control-hub/protocol.mjs` 对齐 **12 项**命令）：
 
-- 控制类：`seatgrid.open`（`view?: teacher|student`）、`seatgrid.view`（`view`）、`seatgrid.project`（`on`）、`seatgrid.exam`（`on`, `columns?: 4..8`）、`classblock.show`（`class_name?: <=20`）。
-- 只读摘要类：`seatgrid.read`、`classblock.read`、`gradeweave.read`。
+- 桌面工具箱基础 8 项：`seatgrid.open`（`view?: teacher|student`）、`seatgrid.view`（`view`）、`seatgrid.project`（`on`）、`seatgrid.exam`（`on`, `columns?: 4..8`）、`classblock.show`（`class_name?: <=20`）、`seatgrid.read`、`classblock.read`、`gradeweave.read`。
+- 教室端扩展 4 项：`homework.board.open`、`homework.board.read`、`classroom.sync`（通知教室端从官方 SECTL 云拉取最新快照）、`roster.read`（最低 `admin` 角色，官方授权读取班级名单）。
 
-**绝对禁止**：不声明 `roster.*`、`draw.*`、`grades*`、`meetroster.*`；不关闭/伪造命名管道；任何查询或回执都不得返回学生姓名、学号、成绩、教师单节课明细或原始文档路径。所有触碰窗口 / ViewModel 的操作经 `TeachCraftAppControlHost` 通过 `Dispatcher.UIThread.InvokeAsync` 调度回 UI 线程，并在 `DeferredReply` 下异步 `ReportAsync`，避免阻塞 WebSocket 接收循环。
+**策略更新（2026-12-20）**：经**官方 SECTL 账号登录 / 集控中心**授权的云传输通道，**允许**在角色权限与用户开关控制下同步学生姓名、学号、座位表（含日常/考场快照）、课程表、课表总览与作业提交数据；仍严禁向未经授权的第三方服务或默认关闭的模型端点发送学生数据，且不声明 `draw.lock`、不伪造命名管道。所有触碰窗口 / ViewModel 的操作仍经 `Dispatcher.UIThread.InvokeAsync` 调度回 UI 线程，并在 `DeferredReply` 下异步 `ReportAsync`，避免阻塞 WebSocket 接收循环。

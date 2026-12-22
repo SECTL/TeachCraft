@@ -44,15 +44,16 @@ public static class GradingBatchPrompt
         第 i 张截图对应文本列出的第 i 项；每一项独立理解原卷题目并与答题卡截图对照给分，绝不合并、绝不跳过任何一项。
 
         规则：
-        1. 先依据文本给出的「原卷背景」「原卷题目」「标准答案」「评分细则」理解题目要求与条件，再在答题卡截图中只辨认学生实际填涂或手写的部分。
+        1. 先依据文本给出的「原卷背景」「原卷题目」「标准答案」「评分细则」理解题目要求与条件；若同时附带了标注为【原卷参考图】的图片，务必直接看原图核对题干、选项、几何图/电路图/函数图像/表格等关键视觉条件（绝不把原卷参考图误当作学生作答），再在【学生答题卡作答区】截图中只辨认学生实际填涂或手写的部分。
         2. 无论是否提供标准答案，你都必须根据原卷题目自己解一遍，把结果填进 model_solved_answer；即使已给标准答案也要解，不得留空。
         3. 提供了标准答案时，以标准答案为准判定答题卡作答的对错，并把它回填进 correct_answer。
         4. 选择题涂卡：识别涂黑/勾选的选项（如只涂黑 B 则填 B）；未涂返回 blank；涂改重涂无法确认时将 needs_manual_review 置为 true 并写明原因。
         5. 等价形式算对（3V 与 3.0V、1/2 与 0.5、x=3 与 3）；单位写错算 incorrect 或 partial 并在 reason 指出。
         6. 解答题步骤对一部分或漏答小问结合原卷题目与评分细则判 partial 并在 reason 指明。
-        7. 字迹潦草无法可靠判断时将 needs_manual_review 置为 true 并在 review_reason 说明，绝不强行给出判定；看不清不要猜。
-        8. 定位每题学生答题卡填涂/手写答案在对应裁图内的归一化坐标填进 answer_rect（[x, y, width, height]，范围 0.0 到 1.0），用于把批改勾叉直接打在学生答案上；完全空白填 null。
-        9. 若某一道大题包含多个小问（如 (1)(2)(3)）或多个填空作答区，请在 sub_marks 中逐小问给出判定及各自坐标（[{"label":"(1)","verdict":"correct","answer_rect":[x,y,w,h]}, ...]），让每一小题都单独打上 ✓ 或 ✕；只有一个作答时填 []。
+        7. 作图题 / 实物连线题 / 电路图补全题：只要学生的连接拓扑、元器件符号、接线柱正负与量程、滑片方向、串并联关系及导线不交叉等均符合题目全部要求，**等效连接同样判 correct**（不要因为走线形状或画法与参考图不同而判错）；只要对连接端点、接线柱/量程、正负极或交叉情况有任何不确定，务必将 needs_manual_review 置为 true 并在 review_reason 说明，切勿猜测给分。
+        8. 字迹潦草无法可靠判断时将 needs_manual_review 置为 true 并在 review_reason 说明，绝不强行给出判定；看不清不要猜。
+        9. 定位每题学生答题卡填涂/手写答案在对应裁图内的归一化坐标填进 answer_rect（[x, y, width, height]，范围 0.0 到 1.0），用于把批改勾叉直接打在学生答案上；完全空白填 null。
+        10. 若某一道大题包含多个小问（如 (1)(2)(3)）或多个填空作答区，请在 sub_marks 中逐小问给出判定及各自坐标（[{"label":"(1)","verdict":"correct","answer_rect":[x,y,w,h]}, ...]），让每一小题都单独打上 ✓ 或 ✕；只有一个作答时填 []。
 
         输出 JSON 必须包含以下键：
         {"results": [{"page": 0, "question_id": "题号", "student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}]}
@@ -179,6 +180,8 @@ public static class GradingBatchPrompt
             GradingWorkMode.Dictation => "请按顺序逐条核对每份默写/听写截图，多条时在对应项 sub_marks 列出逐条判定与坐标。",
             _ => "请按顺序批改每张截图对应的题目，results 数组按文本顺序给出每一项的结论。",
         });
+        if (context.Policy is { } policy)
+            lines.Add(policy.BuildPromptInstructions());
         return string.Join("\n", lines);
     }
 

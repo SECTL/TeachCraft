@@ -305,7 +305,7 @@
                                         <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
                                             <TextBlock Classes="settings-row-title" Text="本机优先与联网说明" />
                                             <TextBlock Classes="settings-row-desc"
-                                                       Text="查看五处由你明确开启的联网能力，以及本机文件处理的隐私边界。" />
+                                                       Text="查看六处由你明确开启的联网能力，以及本机文件处理的隐私边界。" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Classes="ghost" Content="查看本机优先与联网说明"
                                                 FontSize="12" Padding="13,7" VerticalAlignment="Center"
@@ -414,6 +414,9 @@
                         <!-- ============ 集控与设备 ============ -->
                         <StackPanel x:Name="ControlSectionPanel" IsVisible="{Binding Settings.IsControlDeviceSection}" Spacing="0">
                             <views:ControlPanelView x:Name="ControlPanelHost" DataContext="{Binding ControlCenter}" />
+                            <views:ClassroomLinkPanelView x:Name="ClassroomLinkPanelHost"
+                                                          DataContext="{Binding ClassroomLink}"
+                                                          Margin="0,20,0,0" />
                         </StackPanel>
 
                         <!-- ============ 协同与扩展 ============ -->
@@ -435,9 +438,9 @@
                             <Border Classes="card" Padding="18,15" CornerRadius="10">
                                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                                     <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
-                                        <TextBlock Classes="settings-row-title" Text="五处可选联网边界" />
+                                        <TextBlock Classes="settings-row-title" Text="六处可选联网边界" />
                                         <TextBlock Classes="settings-row-desc"
-                                                   Text="联网只有五处，都由你明确开启；关闭时不建立连接、不发送任何信息。" />
+                                                   Text="联网只有六处，都由你明确开启；关闭时不建立连接、不发送任何信息。" />
                                     </StackPanel>
                                     <Button Grid.Column="1" Classes="ghost" Content="查看本机优先与联网说明"
                                             FontSize="12" Padding="13,7" VerticalAlignment="Center"

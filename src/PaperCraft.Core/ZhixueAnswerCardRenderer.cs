@@ -487,7 +487,7 @@ public static class ZhixueAnswerCardRenderer
 
                             var norm = BuildUsableNormalizedRect(
                                 optAX - 16f, baseY - 10f, colStepX - 8f, rowStep, sheetW, sheetH);
-                            collectedBoxes.Add(ToGradingQuestion(q, norm));
+                            collectedBoxes.Add(ToGradingQuestion(q, norm, sheetNo));
                         }
                     }
                 }
@@ -644,7 +644,7 @@ public static class ZhixueAnswerCardRenderer
                             if (recordedIds.Add(q.Id))
                             {
                                 var norm = BuildUsableNormalizedRect(lx, lineY - 20f, lineEnd - lx, rowStep, sheetW, sheetH);
-                                collectedBoxes.Add(ToGradingQuestion(q, norm));
+                                collectedBoxes.Add(ToGradingQuestion(q, norm, sheetNo));
                             }
                         }
                     }
@@ -680,7 +680,7 @@ public static class ZhixueAnswerCardRenderer
                     if (recordedIds.Add(mq.Id))
                     {
                         var norm = BuildUsableNormalizedRect(x0 + 4f, top, SubWidthPt - 8f, Math.Max(rowStep, bot - top), sheetW, sheetH);
-                        collectedBoxes.Add(ToGradingQuestion(mq, norm));
+                        collectedBoxes.Add(ToGradingQuestion(mq, norm, sheetNo));
                     }
                 }
 
@@ -880,7 +880,7 @@ public static class ZhixueAnswerCardRenderer
                     }
 
                     var norm = BuildUsableNormalizedRect(x0, cursorY, SubWidthPt, qH, sheetW, sheetH);
-                    collectedBoxes.Add(ToGradingQuestion(q, norm));
+                    collectedBoxes.Add(ToGradingQuestion(q, norm, sheetNo));
 
                     cursorY += qH;
                     idx++;
@@ -980,7 +980,7 @@ public static class ZhixueAnswerCardRenderer
 
                 if (!recordedFirst)
                 {
-                    collectedBoxes.Add(ToGradingQuestion(q, BuildUsableNormalizedRect(x0, boxTop, SubWidthPt, outerH, sheetW, sheetH)));
+                    collectedBoxes.Add(ToGradingQuestion(q, BuildUsableNormalizedRect(x0, boxTop, SubWidthPt, outerH, sheetW, sheetH), sheetNo));
                     recordedFirst = true;
                 }
 
@@ -1030,7 +1030,7 @@ public static class ZhixueAnswerCardRenderer
                 }
             }
 
-            collectedBoxes.Add(ToGradingQuestion(q, BuildUsableNormalizedRect(x0, boxTop, SubWidthPt, boxH, sheetW, sheetH)));
+            collectedBoxes.Add(ToGradingQuestion(q, BuildUsableNormalizedRect(x0, boxTop, SubWidthPt, boxH, sheetW, sheetH), sheetNo));
             cursorY = boxTop + boxH + 11.2f;
         }
 
@@ -1354,7 +1354,7 @@ public static class ZhixueAnswerCardRenderer
         return $"{items[0].Id}~{items[^1].Id}";
     }
 
-    private static GradingQuestion ToGradingQuestion(ParsedExamQuestion q, NormalizedRect rect)
+    private static GradingQuestion ToGradingQuestion(ParsedExamQuestion q, NormalizedRect rect, int pageNumber)
     {
         var fullStem = string.IsNullOrWhiteSpace(q.OptionsText)
             ? q.Stem
@@ -1365,7 +1365,8 @@ public static class ZhixueAnswerCardRenderer
             rect,
             string.IsNullOrWhiteSpace(q.Answer) ? null : q.Answer.Trim(),
             q.Score > 0 ? q.Score : 3d,
-            string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim());
+            string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim(),
+            PageNumber: Math.Max(1, pageNumber));
     }
 
     private static NormalizedRect BuildUsableNormalizedRect(

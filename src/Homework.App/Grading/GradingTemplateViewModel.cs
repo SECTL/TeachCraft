@@ -78,10 +78,14 @@ public sealed partial class GradingQuestionRow : ObservableObject
     private double _score;
     private string _rubric;
     private NormalizedRect _rect;
+    private int? _pageNumber;
+    private int? _referencePageNumber;
+    private int? _referencePageEnd;
     private bool _isSelected;
 
     public GradingQuestionRow(
-        string id, string label, NormalizedRect rect, string? answer, double score, string? rubric = null)
+        string id, string label, NormalizedRect rect, string? answer, double score,
+        string? rubric = null, int? pageNumber = null, int? referencePageNumber = null, int? referencePageEnd = null)
     {
         _id = id;
         _label = label;
@@ -89,6 +93,9 @@ public sealed partial class GradingQuestionRow : ObservableObject
         _answer = answer ?? string.Empty;
         _score = score;
         _rubric = rubric ?? string.Empty;
+        _pageNumber = pageNumber;
+        _referencePageNumber = referencePageNumber;
+        _referencePageEnd = referencePageEnd;
     }
 
     public string Id
@@ -148,6 +155,24 @@ public sealed partial class GradingQuestionRow : ObservableObject
     /// <summary>小问在题目列表里缩进一格，视觉上落在大题之下。</summary>
     public Thickness ListIndent => IsSubQuestion ? new Thickness(14, 0, 0, 0) : default;
 
+    public int? PageNumber
+    {
+        get => _pageNumber;
+        set => SetProperty(ref _pageNumber, value);
+    }
+
+    public int? ReferencePageNumber
+    {
+        get => _referencePageNumber;
+        set => SetProperty(ref _referencePageNumber, value);
+    }
+
+    public int? ReferencePageEnd
+    {
+        get => _referencePageEnd;
+        set => SetProperty(ref _referencePageEnd, value);
+    }
+
     public GradingQuestion ToQuestion() =>
         new(
             Id.Trim(),
@@ -155,10 +180,14 @@ public sealed partial class GradingQuestionRow : ObservableObject
             Rect,
             string.IsNullOrWhiteSpace(Answer) ? null : Answer,
             Score,
-            string.IsNullOrWhiteSpace(Rubric) ? null : Rubric.Trim());
+            string.IsNullOrWhiteSpace(Rubric) ? null : Rubric.Trim(),
+            PageNumber,
+            ReferencePageNumber,
+            ReferencePageEnd);
 
     public static GradingQuestionRow FromQuestion(GradingQuestion question) =>
-        new(question.Id, question.Label, question.Rect, question.Answer, question.Score, question.Rubric);
+        new(question.Id, question.Label, question.Rect, question.Answer, question.Score,
+            question.Rubric, question.PageNumber, question.ReferencePageNumber, question.ReferencePageEnd);
 }
 
 /// <summary>答案卷确认列表的一行：题号 / 题面 / 可编辑答案 / 读取状态。</summary>
@@ -208,6 +237,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private GradingWorkMode _workMode;
     private string _paperContext = string.Empty;
     private string _referencePaperName = string.Empty;
+    private IReadOnlyList<string> _referencePaperPages = [];
+    private IReadOnlyList<byte[]>? _pendingReferencePageImages;
     private bool _isReferencePaperBusy;
     private string _statusText = string.Empty;
     private GradingQuestionRow? _selectedQuestion;
@@ -234,6 +265,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private string _dictationGuidance = string.Empty;
     private string _dictationInputText = string.Empty;
     private bool _isDictationBusy;
+    private GradingPolicy? _policy;
+    private GradingMarkStyle? _markStyle;
 
     private static readonly NormalizedRect FullPageWritingRect = new(0.05d, 0.08d, 0.90d, 0.86d);
 
@@ -563,9 +596,24 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         : "题面";
 
     public bool HasReferencePaper => !string.IsNullOrWhiteSpace(_referencePaperName);
-    public string ReferencePaperStatusText => HasReferencePaper
-        ? $"已识读参考卷：{_referencePaperName}"
-        : (IsDictationMode ? "上传手写答案卷或空白默写卷，自动提取各条目" : "可导入原卷图片 / PDF，自动提取每题题干、答案与细则");
+    public int ReferencePaperPageCount => _pendingReferencePageImages?.Count ?? _referencePaperPages.Count;
+    public string ReferencePaperStatusText
+    {
+        get
+        {
+            if (HasReferencePaper)
+            {
+                if (_pendingReferencePageImages is { Count: > 0 } pending)
+                    return $"已识读原卷（{pending.Count} 页，保存后持久化）：{_referencePaperName}";
+                if (_referencePaperPages.Count > 0)
+                    return $"已保存原卷图（{_referencePaperPages.Count} 页）：{_referencePaperName}";
+                return $"已识读参考卷：{_referencePaperName}";
+            }
+            return IsDictationMode
+                ? "上传手写答案卷或空白默写卷，自动提取各条目"
+                : "可导入原卷图片 / PDF，自动提取每题题干、答案并保存原卷页图";
+        }
+    }
 
     public ObservableCollection<ExtractedReferenceQuestion> UnboxedReferenceQuestions { get; } = [];
     public bool HasUnboxedReferenceQuestions => UnboxedReferenceQuestions.Count > 0;
@@ -773,6 +821,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
     public void SelectWorkModeAndEnterSettings(GradingWorkMode mode)
     {
+        var previousMode = _workMode;
         WorkMode = mode;
         if (mode == GradingWorkMode.Essay)
         {
@@ -788,6 +837,19 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             if (_name is "新布置作业" or "未命名作业")
                 Name = IsEnglishDictation ? "英语听写练习" : "语文默写练习";
         }
+        else if (mode == GradingWorkMode.AnswerCard)
+        {
+            if (previousMode != GradingWorkMode.AnswerCard)
+            {
+                AnswerSource = GradingAnswerSource.TeacherAnswerSheet;
+                AnswerSheetForm = GradingAnswerSheetForm.SeparateDocument;
+            }
+        }
+        else if (previousMode == GradingWorkMode.Essay)
+        {
+            AnswerSource = GradingTemplate.DefaultAnswerSource;
+            AnswerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
+        }
         SetStep(2);
         StatusText = mode switch
         {
@@ -802,6 +864,45 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
     // ------------------------------ 模板生命周期 ------------------------------
 
+    public GradingPolicy? Policy
+    {
+        get => _policy;
+        set
+        {
+            if (!SetProperty(ref _policy, value)) return;
+            OnPropertyChanged(nameof(AnnotationSummaryText));
+        }
+    }
+
+    public GradingMarkStyle? MarkStyle
+    {
+        get => _markStyle;
+        set
+        {
+            if (!SetProperty(ref _markStyle, value)) return;
+            OnPropertyChanged(nameof(AnnotationSummaryText));
+        }
+    }
+
+    public string AnnotationSummaryText
+    {
+        get
+        {
+            var policy = _policy ?? GradingPolicy.Default;
+            var style = _markStyle ?? GradingMarkStyle.Default;
+            return $"{style.Summary()}  ·  {GradingAnnotationText.SubjectiveStrategyLabel(policy.SubjectiveStrategy)}";
+        }
+    }
+
+    public void SetAnnotationSettings(GradingPolicy? policy, GradingMarkStyle? markStyle)
+    {
+        _policy = policy;
+        _markStyle = markStyle;
+        OnPropertyChanged(nameof(Policy));
+        OnPropertyChanged(nameof(MarkStyle));
+        OnPropertyChanged(nameof(AnnotationSummaryText));
+    }
+
     public void NewTemplate()
     {
         _id = Guid.NewGuid();
@@ -813,6 +914,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _workMode = GradingWorkMode.Paper;
         _paperContext = string.Empty;
         _referencePaperName = string.Empty;
+        _referencePaperPages = [];
+        _pendingReferencePageImages = null;
         _extractedByQuestionId.Clear();
         UnboxedReferenceQuestions.Clear();
         _essaySubject = EssaySubject.Chinese;
@@ -827,6 +930,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _dictationTopic = string.Empty;
         _dictationGuidance = string.Empty;
         _dictationInputText = string.Empty;
+        _policy = null;
+        _markStyle = null;
         DictationItems.Clear();
         Questions.Clear();
         SelectedQuestion = null;
@@ -877,12 +982,27 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
 
         var previousId = _id;
         var previousName = _name;
+        var previousPages = _referencePaperPages;
+        var previousPending = _pendingReferencePageImages;
         _name = name.Trim();
         _id = Guid.NewGuid();
+        if (_pendingReferencePageImages is null && previousPages.Count > 0)
+        {
+            var prevTemplate = _store.Load(previousId);
+            if (prevTemplate is not null)
+            {
+                var existingImgs = _store.LoadReferencePageImages(prevTemplate);
+                if (existingImgs.Count > 0)
+                    _pendingReferencePageImages = existingImgs.Select(p => p.JpegBytes).ToArray();
+            }
+            _referencePaperPages = [];
+        }
         if (!SaveTemplate())
         {
             _id = previousId;
             _name = previousName;
+            _referencePaperPages = previousPages;
+            _pendingReferencePageImages = previousPending;
             return false;
         }
         return true;
@@ -896,6 +1016,21 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             return false;
         }
 
+        if (_pendingReferencePageImages is { Count: > 0 } pendingImages)
+        {
+            var savedPages = _store.SaveReferencePages(_id, pendingImages);
+            if (!string.IsNullOrEmpty(_store.LastError))
+            {
+                StatusText = _store.LastError;
+                return false;
+            }
+            if (savedPages.Count > 0)
+            {
+                _referencePaperPages = savedPages;
+                template = template! with { ReferencePaperPages = savedPages };
+            }
+        }
+
         _store.Save(template!);
         if (!string.IsNullOrEmpty(_store.LastError))
         {
@@ -903,7 +1038,22 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             return false;
         }
 
-        StatusText = $"已保存作业「{template!.Name}」（{template.Questions.Count} 题）。";
+        _pendingReferencePageImages = null;
+        OnPropertyChanged(nameof(ReferencePaperPageCount));
+        OnPropertyChanged(nameof(ReferencePaperStatusText));
+
+        var missingAnswerNote = string.Empty;
+        if (template!.WorkMode != GradingWorkMode.Essay && template.AnswerSource != GradingAnswerSource.AiSolved)
+        {
+            var blankIds = template.Questions
+                .Where(q => string.IsNullOrWhiteSpace(q.Answer))
+                .Select(q => q.Id)
+                .ToArray();
+            if (blankIds.Length > 0)
+                missingAnswerNote = $"（注意：第 {string.Join("、", blankIds)} 题未填答案，批改时将由模型自行解题）";
+        }
+
+        StatusText = $"已保存作业「{template.Name}」（{template.Questions.Count} 题）。{missingAnswerNote}";
         LoadTemplates();
         return true;
     }
@@ -1050,7 +1200,10 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             string.IsNullOrWhiteSpace(_paperContext) ? null : _paperContext.Trim(),
             string.IsNullOrWhiteSpace(_referencePaperName) ? null : _referencePaperName.Trim(),
             essayConfig,
-            dictationConfig);
+            dictationConfig,
+            _policy,
+            _markStyle,
+            _referencePaperPages.Count > 0 ? _referencePaperPages : null);
 
         try
         {
@@ -1080,6 +1233,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _workMode = template.WorkMode;
         _paperContext = template.PaperContext ?? string.Empty;
         _referencePaperName = template.ReferencePaperName ?? string.Empty;
+        _referencePaperPages = template.ReferencePaperPages ?? [];
+        _pendingReferencePageImages = null;
         _extractedByQuestionId.Clear();
         UnboxedReferenceQuestions.Clear();
 
@@ -1098,6 +1253,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _dictationTopic = dict?.SourceTopic ?? string.Empty;
         _dictationGuidance = dict?.CustomGuidance ?? string.Empty;
         _dictationInputText = string.Empty;
+        _policy = template.Policy;
+        _markStyle = template.MarkStyle;
         DictationItems.Clear();
         if (dict?.Items is { Count: > 0 } savedItems)
         {
@@ -1172,6 +1329,11 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
                 row.Score = sc;
             if (!string.IsNullOrWhiteSpace(extracted.Rubric))
                 row.Rubric = extracted.Rubric;
+            if (extracted.ReferencePageNumber is > 0)
+            {
+                row.ReferencePageNumber = extracted.ReferencePageNumber;
+                row.ReferencePageEnd = extracted.ReferencePageEnd;
+            }
             RemoveUnboxedReferenceQuestion(questionId);
         }
 
@@ -1260,7 +1422,42 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     {
         if (!Questions.Remove(row)) return;
         if (ReferenceEquals(_selectedQuestion, row)) SelectedQuestion = null;
+
+        if (_extractedByQuestionId.TryGetValue(row.Id, out var extracted)
+            && !UnboxedReferenceQuestions.Any(q => string.Equals(q.Id, row.Id, StringComparison.Ordinal)))
+        {
+            UnboxedReferenceQuestions.Add(extracted);
+            SortUnboxedReferenceQuestions();
+            OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
+        }
+
+        if (!IsSelectingRegion)
+            PendingRegionId = UnboxedReferenceQuestions.FirstOrDefault()?.Id ?? NextId();
+
         NotifySaveGate();
+    }
+
+    public void NormalizeQuestionIdChange(GradingQuestionRow? row)
+    {
+        if (row is null) return;
+        var trimmed = row.Id.Trim();
+        if (trimmed.Length == 0 || !QuestionIdPattern.IsMatch(trimmed))
+        {
+            StatusText = $"题号“{trimmed}”格式不正确：只能用数字和单个点号（如 1、1.1、2.3）。";
+            return;
+        }
+
+        if (Questions.Any(q => !ReferenceEquals(q, row) && string.Equals(q.Id.Trim(), trimmed, StringComparison.Ordinal)))
+        {
+            StatusText = $"题号“{trimmed}”已存在，题号必须全局唯一。";
+            return;
+        }
+
+        if (!string.Equals(row.Id, trimmed, StringComparison.Ordinal))
+            row.Id = trimmed;
+        SortQuestionsById();
+        if (!IsSelectingRegion)
+            PendingRegionId = UnboxedReferenceQuestions.FirstOrDefault()?.Id ?? NextId();
     }
 
     public void RemoveSelectedRegion()
@@ -1356,7 +1553,9 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         IsReferencePaperBusy = true;
         try
         {
-            StatusText = "正在识读原试卷题目、答案与评分要点…";
+            StatusText = IsDictationMode
+                ? "正在识读默写 / 听写参考卷条目…"
+                : "正在识读原试卷题目、答案与评分要点…";
             await callback();
         }
         catch (Exception ex)
@@ -1392,11 +1591,20 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         }
 
         if (!string.IsNullOrWhiteSpace(extraction.PaperSummary))
-            PaperContext = extraction.PaperSummary;
+        {
+            var incomingSummary = extraction.PaperSummary.Trim();
+            if (string.IsNullOrWhiteSpace(PaperContext))
+                PaperContext = incomingSummary;
+            else if (!PaperContext.Contains(incomingSummary, StringComparison.Ordinal))
+                PaperContext = $"{PaperContext.TrimEnd()}\n{incomingSummary}";
+        }
+
+        if (extraction.ReferencePageJpegs is { Count: > 0 } pageJpegs)
+            _pendingReferencePageImages = pageJpegs.ToArray();
+        OnPropertyChanged(nameof(ReferencePaperPageCount));
+        OnPropertyChanged(nameof(ReferencePaperStatusText));
 
         var matchedCount = 0;
-        _extractedByQuestionId.Clear();
-        UnboxedReferenceQuestions.Clear();
 
         foreach (var q in extraction.Questions)
         {
@@ -1404,30 +1612,75 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             var existing = Questions.FirstOrDefault(row => string.Equals(row.Id, q.Id, StringComparison.Ordinal));
             if (existing is not null)
             {
-                existing.Label = q.Label;
+                if (IsDefaultQuestionLabel(existing.Label, existing.Id))
+                    existing.Label = q.Label;
                 if (!string.IsNullOrWhiteSpace(q.Answer))
                     existing.Answer = q.Answer;
                 if (q.Score is { } sc && sc > 0 && existing.Score <= 0)
                     existing.Score = sc;
                 if (!string.IsNullOrWhiteSpace(q.Rubric))
                     existing.Rubric = q.Rubric;
+                if (q.ReferencePageNumber is > 0)
+                {
+                    existing.ReferencePageNumber = q.ReferencePageNumber;
+                    existing.ReferencePageEnd = q.ReferencePageEnd;
+                }
+                RemoveUnboxedReferenceQuestion(q.Id);
                 matchedCount++;
             }
             else
             {
+                RemoveUnboxedReferenceQuestion(q.Id);
                 UnboxedReferenceQuestions.Add(q);
             }
         }
 
+        SortUnboxedReferenceQuestions();
         OnPropertyChanged(nameof(HasUnboxedReferenceQuestions));
         RaiseSummaryProperties();
 
         if (UnboxedReferenceQuestions.Count > 0 && Questions.Count == 0 && !IsSelectingRegion)
             PendingRegionId = UnboxedReferenceQuestions[0].Id;
 
+        var extras = new List<string>(2);
+        if (extraction.SkippedPageCount > 0)
+            extras.Add($"超出 {GradingReferencePaperImporter.MaxPagesPerImport} 页上限，已跳过 {extraction.SkippedPageCount} 页，可分批继续识读");
+        if (extraction.SkippedQuestionCount > 0)
+            extras.Add($"跳过 {extraction.SkippedQuestionCount} 个非标准或重复题号");
+        var extraText = extras.Count == 0 ? string.Empty : $"（{string.Join("；", extras)}）";
+
         StatusText = UnboxedReferenceQuestions.Count > 0
-            ? $"已从原卷提取 {extraction.Questions.Count} 题（对齐 {matchedCount} 题）；点下方待框选题号芯片即可在答题卡框区。"
-            : $"已从原卷提取并同步 {matchedCount} 道题的题面、标准答案与细则。";
+            ? $"已从原卷提取 {extraction.Questions.Count} 题（对齐 {matchedCount} 题）；点下方待框选题号芯片即可在答题卡框区。{extraText}"
+            : $"已从原卷提取并同步 {matchedCount} 道题的题面、标准答案与细则。{extraText}";
+    }
+
+    public void DismissUnboxedReferenceQuestion(ExtractedReferenceQuestion? question)
+    {
+        if (question is null) return;
+        _extractedByQuestionId.Remove(question.Id);
+        RemoveUnboxedReferenceQuestion(question.Id);
+        if (!IsSelectingRegion)
+            PendingRegionId = UnboxedReferenceQuestions.FirstOrDefault()?.Id ?? NextId();
+    }
+
+    private static bool IsDefaultQuestionLabel(string? label, string id)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return true;
+        var trimmed = label.Trim();
+        return string.Equals(trimmed, $"题{id}", StringComparison.Ordinal)
+            || string.Equals(trimmed, $"第 {id} 题", StringComparison.Ordinal)
+            || string.Equals(trimmed, $"第{id}题", StringComparison.Ordinal);
+    }
+
+    private void SortUnboxedReferenceQuestions()
+    {
+        var ordered = UnboxedReferenceQuestions.OrderBy(q => ParseNumber(q.Id)).ToArray();
+        if (ordered.SequenceEqual(UnboxedReferenceQuestions)) return;
+        for (var i = 0; i < ordered.Length; i++)
+        {
+            if (!ReferenceEquals(UnboxedReferenceQuestions[i], ordered[i]))
+                UnboxedReferenceQuestions.Move(UnboxedReferenceQuestions.IndexOf(ordered[i]), i);
+        }
     }
 
     public void BeginBoxReferenceQuestion(ExtractedReferenceQuestion? question)

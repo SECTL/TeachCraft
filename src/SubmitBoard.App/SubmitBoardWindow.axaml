@@ -1,0 +1,382 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:SubmitBoard.App"
+        xmlns:cls="using:TeachCraft.Core.Classroom"
+        x:Class="SubmitBoard.App.SubmitBoardWindow"
+        x:DataType="app:SubmitBoardViewModel"
+        Title="交册 · SubmitBoard"
+        Width="1360" Height="880"
+        MinWidth="1040" MinHeight="640"
+        WindowStartupLocation="CenterScreen"
+        Background="{StaticResource PaperBrush}">
+
+    <!-- 复用 SeatGrid（归位）控件语言：panel / inspector-section / segmented / segment / chart-card / mode / field / eyebrow / subhead -->
+    <Window.Styles>
+        <Style Selector="Border.panel">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector="Border.inspector-section">
+            <Setter Property="Padding" Value="16,14,16,16" />
+        </Style>
+        <Style Selector="Border.inspector-divider">
+            <Setter Property="Height" Value="1" />
+            <Setter Property="Margin" Value="16,0" />
+            <Setter Property="Background" Value="{StaticResource LineBrush}" />
+        </Style>
+        <Style Selector="TextBlock.eyebrow">
+            <Setter Property="FontFamily" Value="{StaticResource MonoFont}" />
+            <Setter Property="FontSize" Value="9" />
+            <Setter Property="LetterSpacing" Value="1.4" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="TextBlock.subhead">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="LetterSpacing" Value="0.6" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+        <Style Selector="Button.tool">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="FontSize" Value="11.5" />
+        </Style>
+        <Style Selector="Border.segmented">
+            <Setter Property="Background" Value="{StaticResource PaperDeepBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="3" />
+        </Style>
+        <Style Selector="Button.segment">
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="6,5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+        </Style>
+        <Style Selector="Button.segment:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.segment.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.segment.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Border.chart-card">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="22" />
+            <Setter Property="ClipToBounds" Value="True" />
+        </Style>
+        <Style Selector="TextBlock.section-title">
+            <Setter Property="FontFamily" Value="{StaticResource SerifFont}" />
+            <Setter Property="FontSize" Value="17" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="TextBlock.helper">
+            <Setter Property="FontSize" Value="10.5" />
+            <Setter Property="LineHeight" Value="16" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="TextWrapping" Value="Wrap" />
+        </Style>
+        <Style Selector="TextBox.field">
+            <Setter Property="Background" Value="#FCFBF7" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="MinHeight" Value="30" />
+        </Style>
+        <Style Selector="Button.mode">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Padding" Value="11,5" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="CornerRadius" Value="5" />
+        </Style>
+        <Style Selector="Button.mode.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="#F1EEE5" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+            <Setter Property="BorderBrush" Value="#D6D1C4" />
+        </Style>
+        <Style Selector="Button.sub-card">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Stretch" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto" Margin="20,16,20,14" RowSpacing="12">
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Classes="panel" Padding="18,12">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
+                <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="12" VerticalAlignment="Center">
+                    <TextBlock Text="SUBMITBOARD" Classes="eyebrow" />
+                    <TextBlock Text="交册 · 作业提交" Classes="section-title" />
+                    <Border Background="{StaticResource HighlightBrush}" BorderBrush="{StaticResource HighlightLineBrush}"
+                            BorderThickness="1" CornerRadius="4" Padding="7,2" IsVisible="{Binding IsDemo}" VerticalAlignment="Center">
+                        <TextBlock Text="演示数据" FontSize="10.5" Foreground="{StaticResource AccentDeepBrush}" />
+                    </Border>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Classes="ghost" Content="教室联动设置 →" Padding="11,6" FontSize="11.5"
+                            Click="OnOpenSettingsClick" />
+                    <Button Classes="primary" Content="导出 6 列 xlsx" Padding="13,6" FontSize="11.5"
+                            Click="OnExportClick" IsEnabled="{Binding CanExport}" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 主区：左侧 SeatGrid 同款 chart-card + 右侧 300px SeatGrid 同款 inspector panel -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,300" ColumnSpacing="14">
+            <Border Grid.Column="0" Classes="chart-card">
+                <Grid RowDefinitions="Auto,Auto,*" RowSpacing="14">
+                    <!-- 班级 / 日期 / 计数摘要 -->
+                    <Grid Grid.Row="0" ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <StackPanel Grid.Column="0" Spacing="3">
+                            <TextBlock Text="{Binding BoardHeadline}" FontFamily="{StaticResource SerifFont}"
+                                       FontSize="22" FontWeight="Medium" Foreground="{StaticResource InkBrush}" />
+                            <TextBlock Text="{Binding SummaryLine}" FontSize="12" Foreground="{StaticResource MutedBrush}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Border Background="{StaticResource PaperDeepBrush}" BorderBrush="{StaticResource LineBrush}"
+                                    BorderThickness="1" CornerRadius="6" Padding="10,5">
+                                <TextBlock Text="{Binding BoardDate}" FontFamily="{StaticResource MonoFont}"
+                                           FontSize="11" Foreground="{StaticResource InkSoftBrush}" />
+                            </Border>
+                            <Border Background="#EEF4EC" BorderBrush="#C4D7BE"
+                                    BorderThickness="1" CornerRadius="6" Padding="10,5">
+                                <TextBlock FontFamily="{StaticResource MonoFont}" FontSize="11" Foreground="#466439">
+                                    <Run Text="已交率 " /><Run Text="{Binding CompletionText}" FontWeight="SemiBold" />
+                                </TextBlock>
+                            </Border>
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 科目 pills（复用 SeatGrid Button.mode） -->
+                    <ItemsControl Grid.Row="1" ItemsSource="{Binding SubjectPills}" IsVisible="{Binding HasData}">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel Orientation="Horizontal" />
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="app:SubjectPillItem">
+                                <Button Classes="mode" Classes.active="{Binding IsSelected}"
+                                        Content="{Binding Name}" Margin="0,0,8,4"
+                                        Tag="{Binding Name}" Click="OnSubjectPillClick" />
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+
+                    <!-- 提交状态卡片网格（复用 SeatGrid 座位卡排布） -->
+                    <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasData}">
+                        <ItemsControl ItemsSource="{Binding VisibleCards}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="5" ColumnSpacing="10" RowSpacing="10" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="app:SubmissionCardViewModel">
+                                    <Button Classes="sub-card" Click="OnCardClick">
+                                        <Border Background="{Binding CardBackground}"
+                                                BorderBrush="{Binding CardBorderBrush}"
+                                                BorderThickness="1" CornerRadius="8" Padding="12,10">
+                                            <StackPanel Spacing="4">
+                                                <Grid ColumnDefinitions="Auto,*">
+                                                    <TextBlock Grid.Column="0" Text="{Binding NumberText}"
+                                                               FontFamily="{StaticResource MonoFont}" FontSize="10"
+                                                               Foreground="{StaticResource MutedBrush}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding StateLabel}"
+                                                               FontSize="10.5" FontWeight="SemiBold"
+                                                               HorizontalAlignment="Right"
+                                                               Foreground="{Binding StateBrush}" />
+                                                </Grid>
+                                                <TextBlock Text="{Binding StudentName}"
+                                                           FontFamily="{StaticResource SerifFont}" FontSize="16"
+                                                           FontWeight="Medium" Foreground="{StaticResource InkBrush}"
+                                                           HorizontalAlignment="Center" Margin="0,2,0,0" />
+                                                <TextBlock Text="{Binding RecordedText}"
+                                                           FontFamily="{StaticResource MonoFont}" FontSize="9.5"
+                                                           Foreground="{StaticResource MutedBrush}"
+                                                           HorizontalAlignment="Center" />
+                                            </StackPanel>
+                                        </Border>
+                                    </Button>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+
+                    <!-- 诚实空态 -->
+                    <Border Grid.Row="2" IsVisible="{Binding ShowEmptyState}"
+                            Background="{StaticResource WashBrush}" BorderBrush="{StaticResource LineBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="28">
+                        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="12" MaxWidth="420">
+                            <TextBlock Text="NO BOARD LOADED" Classes="eyebrow" HorizontalAlignment="Center" />
+                            <TextBlock Text="尚未载入作业提交记录" FontFamily="{StaticResource SerifFont}"
+                                       FontSize="20" Foreground="{StaticResource InkBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Classes="helper" HorizontalAlignment="Center" TextAlignment="Center"
+                                       Text="可从右侧选择官方 SECTL 云、局域网直连或导入本地 JSON 快照；未接入教室端时可点击加载演示预览查看版式。" />
+                            <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Center" Margin="0,6,0,0">
+                                <Button Classes="primary" Content="从官方云拉取" Click="OnPullCloudClick" />
+                                <Button Classes="ghost" Content="导入 JSON…" Click="OnImportJsonClick" />
+                                <Button Classes="ghost" Content="加载演示预览" Click="OnLoadDemoClick" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </Grid>
+            </Border>
+
+            <!-- 右侧检查面板（完全对齐 SeatGrid Inspector 结构） -->
+            <Border Grid.Column="1" Classes="panel">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Spacing="0">
+                        <!-- 01 数据来源 -->
+                        <Border Classes="inspector-section">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="数据来源" Classes="subhead" />
+                                    <TextBlock Grid.Column="1" Text="01 · SOURCE" Classes="eyebrow" />
+                                </Grid>
+                                <Border Classes="segmented">
+                                    <UniformGrid Columns="3">
+                                        <Button Classes="segment" Classes.active="{Binding IsCloudSource}"
+                                                Content="官方云" Tag="cloud" Click="OnSourceTabClick" />
+                                        <Button Classes="segment" Classes.active="{Binding IsLanSource}"
+                                                Content="局域网" Tag="lan" Click="OnSourceTabClick" />
+                                        <Button Classes="segment" Classes.active="{Binding IsLocalSource}"
+                                                Content="本地" Tag="local" Click="OnSourceTabClick" />
+                                    </UniformGrid>
+                                </Border>
+
+                                <!-- 官方云 -->
+                                <StackPanel Spacing="8" IsVisible="{Binding IsCloudSource}">
+                                    <TextBlock Classes="helper" Text="{Binding CloudHintText}" />
+                                    <Button Classes="primary tool" Content="从官方 SECTL 云拉取" Click="OnPullCloudClick" />
+                                    <Button Classes="ghost tool" Content="回传当前作业板到云端" Click="OnPublishCloudClick" />
+                                </StackPanel>
+
+                                <!-- 局域网 -->
+                                <StackPanel Spacing="8" IsVisible="{Binding IsLanSource}">
+                                    <Grid ColumnDefinitions="*,Auto">
+                                        <TextBlock Grid.Column="0" Text="局域网直连" Classes="helper" VerticalAlignment="Center" />
+                                        <ToggleSwitch Grid.Column="1" IsChecked="{Binding LanEnabled, Mode=TwoWay}"
+                                                      OnContent="开" OffContent="关" />
+                                    </Grid>
+                                    <TextBox Classes="field" PlaceholderText="IP:53921"
+                                             Text="{Binding ManualEndpoint, Mode=TwoWay}" IsEnabled="{Binding LanEnabled}" />
+                                    <TextBox Classes="field" MaxLength="6" PlaceholderText="6 位配对码（X-Display-Token）"
+                                             Text="{Binding PairingCode, Mode=TwoWay}" IsEnabled="{Binding LanEnabled}" />
+                                    <UniformGrid Columns="2" ColumnSpacing="6">
+                                        <Button Classes="ghost tool" Content="发现教室端" Click="OnDiscoverLanClick"
+                                                IsEnabled="{Binding LanEnabled}" />
+                                        <Button Classes="primary tool" Content="配对读科目" Click="OnPairLanClick"
+                                                IsEnabled="{Binding LanEnabled}" />
+                                    </UniformGrid>
+                                    <ComboBox Classes="field" ItemsSource="{Binding LanSubjects}"
+                                              SelectedItem="{Binding SelectedLanSubject, Mode=TwoWay}"
+                                              PlaceholderText="选择拉取科目" IsEnabled="{Binding LanEnabled}" />
+                                    <Button Classes="primary tool" Content="拉取所选科目" Click="OnFetchLanClick"
+                                            IsEnabled="{Binding LanEnabled}" />
+                                </StackPanel>
+
+                                <!-- 本地 -->
+                                <StackPanel Spacing="8" IsVisible="{Binding IsLocalSource}">
+                                    <TextBlock Classes="helper" Text="支持导入教室端导出的作业板快照 JSON（camelCase 契约）。" />
+                                    <Button Classes="primary tool" Content="导入快照 JSON…" Click="OnImportJsonClick" />
+                                    <Button Classes="ghost tool" Content="加载演示预览" Click="OnLoadDemoClick" />
+                                </StackPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="inspector-divider" />
+
+                        <!-- 02 筛选与排序 -->
+                        <Border Classes="inspector-section">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="筛选与排序" Classes="subhead" />
+                                    <TextBlock Grid.Column="1" Text="02 · FILTER" Classes="eyebrow" />
+                                </Grid>
+                                <Border Classes="segmented">
+                                    <UniformGrid Columns="4">
+                                        <Button Classes="segment" Classes.active="{Binding IsFilterAll}"
+                                                Content="全部" Tag="all" Click="OnFilterClick" />
+                                        <Button Classes="segment" Classes.active="{Binding IsFilterSubmitted}"
+                                                Content="已交" Tag="submitted" Click="OnFilterClick" />
+                                        <Button Classes="segment" Classes.active="{Binding IsFilterPending}"
+                                                Content="待登" Tag="pending" Click="OnFilterClick" />
+                                        <Button Classes="segment" Classes.active="{Binding IsFilterMissing}"
+                                                Content="未交" Tag="missing" Click="OnFilterClick" />
+                                    </UniformGrid>
+                                </Border>
+                                <TextBox Classes="field" PlaceholderText="按姓名或学号筛选…"
+                                         Text="{Binding SearchText, Mode=TwoWay}" />
+                                <UniformGrid Columns="3" ColumnSpacing="6">
+                                    <Button Classes="mode" Classes.active="{Binding IsSortNumber}"
+                                            Content="按学号" Tag="number" HorizontalContentAlignment="Center" Click="OnSortClick" />
+                                    <Button Classes="mode" Classes.active="{Binding IsSortName}"
+                                            Content="按姓名" Tag="name" HorizontalContentAlignment="Center" Click="OnSortClick" />
+                                    <Button Classes="mode" Classes.active="{Binding IsSortMissingFirst}"
+                                            Content="未交优先" Tag="missing" HorizontalContentAlignment="Center" Click="OnSortClick" />
+                                </UniformGrid>
+                                <TextBlock Classes="helper" Text="轻点任意学生卡可循环切换「未交 / 已交 / 待登记」，修改仅在当前视图生效；如需同步请点击回传或导出 xlsx。" />
+                            </StackPanel>
+                        </Border>
+
+                        <Border Classes="inspector-divider" />
+
+                        <!-- 03 统计与操作 -->
+                        <Border Classes="inspector-section">
+                            <StackPanel Spacing="10">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Grid.Column="0" Text="导出与联动" Classes="subhead" />
+                                    <TextBlock Grid.Column="1" Text="03 · EXPORT" Classes="eyebrow" />
+                                </Grid>
+                                <Button Classes="primary tool" Content="导出 6 列 Excel (.xlsx)"
+                                        Click="OnExportClick" IsEnabled="{Binding CanExport}" />
+                                <Button Classes="ghost tool" Content="前往设置 · 教室端联动"
+                                        Click="OnOpenSettingsClick" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+
+        <!-- 底栏 -->
+        <Border Grid.Row="2" Classes="panel" Padding="14,9">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <TextBlock Grid.Column="0" Text="{Binding StatusText}" Classes="helper" VerticalAlignment="Center" />
+                <TextBlock Grid.Column="1" Text="{Binding ErrorText}" IsVisible="{Binding HasError}"
+                           Foreground="{StaticResource SealBrush}" FontSize="11.5" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

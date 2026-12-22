@@ -48,7 +48,10 @@ public sealed record GradingResult(
     bool ShowScore = true,
     bool IsManual = false,
     NormalizedRect? AnswerRect = null,
-    IReadOnlyList<GradingSubMark>? SubMarks = null)
+    IReadOnlyList<GradingSubMark>? SubMarks = null,
+    double? MaxScore = null,
+    string? StepBreakdown = null,
+    bool? IsObjective = null)
 {
     /// <summary>落笔优先锚定区域：已知学生作答框时直接落在答案上，否则回退到整道题区域。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -139,7 +142,10 @@ public sealed record GradingResult(
                 NeedsManualReview: needsReview,
                 ReviewReason: reviewReason,
                 AnswerRect: answerRect,
-                SubMarks: subMarks);
+                SubMarks: subMarks,
+                MaxScore: ReadDouble(root, "max_score") ?? ReadDouble(root, "maxScore"),
+                StepBreakdown: ReadString(root, "step_breakdown") ?? ReadString(root, "stepBreakdown"),
+                IsObjective: ReadBool(root, "is_objective") ?? ReadBool(root, "isObjective"));
         }
         catch (Exception)
         {

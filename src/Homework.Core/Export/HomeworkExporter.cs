@@ -148,7 +148,7 @@ public static class HomeworkExporter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var entry = plan.Entries[i];
-                    WriteEntry(entry, batch, transaction.GetStagedPath(relatives[i]), writeOverride, pdfSources);
+                    WriteEntry(entry, batch, transaction.GetStagedPath(relatives[i]), writeOverride, pdfSources, options.MarkStyle);
                     written++;
                     completed++;
                     if (total > 0) progress?.Report(completed * 100 / total);
@@ -224,7 +224,8 @@ public static class HomeworkExporter
         HomeworkBatch batch,
         string stagedPath,
         Action<HomeworkExportEntry, string>? writeOverride,
-        PdfSourceCache pdfSources)
+        PdfSourceCache pdfSources,
+        GradingMarkStyle? markStyle)
     {
         if (writeOverride is not null)
         {
@@ -249,11 +250,11 @@ public static class HomeworkExporter
                 break;
 
             case HomeworkExportEntryKind.GradedPage:
-                WriteGradedPage(entry, batch, stagedPath, pdfSources);
+                WriteGradedPage(entry, batch, stagedPath, pdfSources, markStyle);
                 break;
 
             case HomeworkExportEntryKind.MarksOverlay:
-                WriteMarksOverlay(entry, batch, stagedPath);
+                WriteMarksOverlay(entry, batch, stagedPath, markStyle);
                 break;
 
             default:
@@ -266,7 +267,8 @@ public static class HomeworkExporter
     /// 已批改的页用与识别相同的解码上限取整页位图，再逐题画标记后编码为 PNG。
     /// </summary>
     private static void WriteGradedPage(
-        HomeworkExportEntry entry, HomeworkBatch batch, string target, PdfSourceCache pdfSources)
+        HomeworkExportEntry entry, HomeworkBatch batch, string target, PdfSourceCache pdfSources,
+        GradingMarkStyle? markStyle)
     {
         var page = entry.PageId.HasValue
             ? batch.Pages.FirstOrDefault(p => p.Id == entry.PageId.Value)
@@ -286,7 +288,7 @@ public static class HomeworkExporter
 
         using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
         using (var canvas = new SKCanvas(decoded.Bitmap))
-            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height);
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle);
 
         using var image = SKImage.FromBitmap(decoded.Bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
@@ -298,7 +300,8 @@ public static class HomeworkExporter
     /// 透明批改层：与 <see cref="WriteGradedPage"/> 共用同一次解码调用与同一套落笔坐标，
     /// 但只把标记画到透明底上，绝不画页面、题目或背景。
     /// </summary>
-    private static void WriteMarksOverlay(HomeworkExportEntry entry, HomeworkBatch batch, string target)
+    private static void WriteMarksOverlay(
+        HomeworkExportEntry entry, HomeworkBatch batch, string target, GradingMarkStyle? markStyle)
     {
         var page = entry.PageId.HasValue
             ? batch.Pages.FirstOrDefault(p => p.Id == entry.PageId.Value)
@@ -316,7 +319,7 @@ public static class HomeworkExporter
         using (var canvas = new SKCanvas(overlay))
         {
             canvas.Clear(SKColors.Transparent);
-            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height);
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle);
         }
 
         using var image = SKImage.FromBitmap(overlay);
@@ -329,8 +332,15 @@ public static class HomeworkExporter
         SKCanvas canvas,
         IReadOnlyDictionary<string, GradingResult> grading,
         int width,
-        int height)
+        int height,
+        GradingMarkStyle? markStyle)
     {
+        if (markStyle is not null)
+        {
+            GradingMarkRenderer.DrawPage(canvas, grading, width, height, markStyle);
+            return;
+        }
+
         foreach (var result in grading
                      .OrderBy(pair => pair.Key, StringComparer.Ordinal)
                      .Select(pair => pair.Value))

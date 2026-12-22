@@ -24,6 +24,9 @@ public static class CommandPaletteKeys
     /// </summary>
     public const string RosterLibraryApp = "rosters";
 
+    /// <summary>教室端联动窗口（官方 SECTL 云传输 + 局域网直连兜底）。</summary>
+    public const string ClassroomLinkApp = "classroom-link";
+
     public const string AccountPanel = "account";
     public const string UpdatePanel = "update";
     public const string SecurityPanel = "security";

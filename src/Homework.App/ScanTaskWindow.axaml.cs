@@ -114,9 +114,21 @@ public partial class ScanTaskWindow : Window
     {
         if (!_viewModel.IsDirectMode)
         {
+            PaperEntrance.CancelCascade(EsclScanSection);
             PaperEntrance.CancelCascade(InboxScanSection);
             _viewModel.SwitchToDirect();
             PaperEntrance.RunStaggeredCascade(DirectScanSection, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        }
+    }
+
+    private void OnSwitchEscl(object? sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.IsEsclMode)
+        {
+            PaperEntrance.CancelCascade(DirectScanSection);
+            PaperEntrance.CancelCascade(InboxScanSection);
+            _viewModel.SwitchToEscl();
+            PaperEntrance.RunStaggeredCascade(EsclScanSection, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
         }
     }
 
@@ -125,8 +137,85 @@ public partial class ScanTaskWindow : Window
         if (!_viewModel.IsInboxMode)
         {
             PaperEntrance.CancelCascade(DirectScanSection);
+            PaperEntrance.CancelCascade(EsclScanSection);
             _viewModel.SwitchToInbox();
             PaperEntrance.RunStaggeredCascade(InboxScanSection, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+        }
+    }
+
+    // ----------------------------- eSCL 网络扫描 -----------------------------
+
+    private async void OnDiscoverEscl(object? sender, RoutedEventArgs e) =>
+        await _viewModel.DiscoverEsclDevicesAsync();
+
+    private async void OnCheckEsclStatus(object? sender, RoutedEventArgs e) =>
+        await _viewModel.CheckEsclStatusAsync();
+
+    private async void OnStartEsclScan(object? sender, RoutedEventArgs e)
+    {
+        _preferencesStore.TrySave(_viewModel.ToPreferences());
+        await _viewModel.EsclScanAsync();
+    }
+
+    private void OnCancelEsclScan(object? sender, RoutedEventArgs e) =>
+        _viewModel.CancelEsclScan();
+
+    private void OnToggleEsclAdvanced(object? sender, RoutedEventArgs e) =>
+        _viewModel.ToggleEsclAdvanced();
+
+    private void OnResetEsclDefaults(object? sender, RoutedEventArgs e) =>
+        _viewModel.ResetEsclOptionsToDefault();
+
+    private void OnClearEsclLog(object? sender, RoutedEventArgs e) =>
+        _viewModel.ClearEsclLog();
+
+    private async void OnPickEsclOutputDir(object? sender, RoutedEventArgs e)
+    {
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "选择 eSCL 扫描保存目录",
+            AllowMultiple = false,
+        });
+
+        var folder = folders.Count > 0 ? folders[0].TryGetLocalPath() : null;
+        if (string.IsNullOrWhiteSpace(folder)) return;
+
+        _viewModel.EsclOutputDirectory = folder;
+        _preferencesStore.TrySave(_viewModel.ToPreferences());
+    }
+
+    private async void OnOpenEsclOutputDir(object? sender, RoutedEventArgs e)
+    {
+        var dir = string.IsNullOrWhiteSpace(_viewModel.EsclOutputDirectory)
+            ? Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "TeachCraft", "Homework", "Scans")
+            : _viewModel.EsclOutputDirectory;
+        await OpenDirectoryAsync(dir);
+    }
+
+    private async void OnOpenEsclLastOutput(object? sender, RoutedEventArgs e)
+    {
+        var target = _viewModel.EsclLastOutputPath;
+        if (string.IsNullOrWhiteSpace(target)) return;
+
+        var dir = File.Exists(target) ? Path.GetDirectoryName(target) : target;
+        if (!string.IsNullOrWhiteSpace(dir))
+            await OpenDirectoryAsync(dir);
+    }
+
+    private async Task OpenDirectoryAsync(string directory)
+    {
+        try
+        {
+            Directory.CreateDirectory(directory);
+            var launcher = TopLevel.GetTopLevel(this)?.Launcher;
+            if (launcher is not null)
+                await launcher.LaunchDirectoryInfoAsync(new DirectoryInfo(directory));
+        }
+        catch (Exception ex)
+        {
+            _viewModel.SetStatus(ErrorText.Describe(ex, "打开文件夹"));
         }
     }
 

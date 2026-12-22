@@ -15,12 +15,17 @@ public sealed record ExtractedReferenceQuestion(
     string Label,
     string? Answer,
     double? Score,
-    string? Rubric);
+    string? Rubric,
+    int? ReferencePageNumber = null,
+    int? ReferencePageEnd = null);
 
-/// <summary>原试卷整体识读结果：试卷背景摘要 + 逐题信息清单。</summary>
+/// <summary>原试卷整体识读结果：试卷背景摘要 + 逐题信息清单 + 跳过统计 + 可选原卷参考图 JPEG（仅内存，不随 JSON 序列化）。</summary>
 public sealed record ReferencePaperExtraction(
     string PaperSummary,
-    IReadOnlyList<ExtractedReferenceQuestion> Questions)
+    IReadOnlyList<ExtractedReferenceQuestion> Questions,
+    int SkippedPageCount = 0,
+    int SkippedQuestionCount = 0,
+    IReadOnlyList<byte[]>? ReferencePageJpegs = null)
 {
     public static readonly ReferencePaperExtraction Empty = new(string.Empty, []);
 }
@@ -54,13 +59,15 @@ public static class GradingReferencePaperPrompt
         1. 用 1–3 句话总结整份原卷背景放进 paper_summary（例如学科、题型分布、统一作答/评分说明）。
         2. 逐题提取原卷上全部试题放入 questions 数组：
            - id：标准题号，只能是数字或「大题.小问」格式（如 "1"、"2"、"15.1"），必须与卷面题号对齐；
+           - page_number：该题位于本次上传原卷图片中的起始页码（从 1 开始的整数，不确定填 null）；
+           - page_end：若该题跨页（例如题干在上一页、配图/表格/小问在下一页），填结束页码（从 1 开始的整数，单页题填 null）；
            - label：完整清晰的题面描述。选择题必须包含题干与 A/B/C/D 选项要点；含几何图/电路图/图像/表格的题必须把图中的关键已知条件与数值描述清楚，确保后续模型不看原图、只看此文字与学生答题卡也能准确判分；
            - answer：标准答案；若原卷附带答案则直接抄录，若未附答案则认真推导出准确的参考答案（无法确定填 null）；
            - score：满分分值（数字，卷面未标明可填 null）；
-           - rubric：简明评分细则（如选择题给分规则、填空等效写法或解答题分步给分点，没有可填 null）。
+           - rubric：简明评分细则（如选择题给分规则、填空等效写法或解答题分步给分点；作图/实物连线题请写清全部约束条件并注明“符合题目要求的等效连接亦可”，没有可填 null）。
 
         输出 JSON 必须严格符合以下格式：
-        {"paper_summary": "八年级数学周测原卷，1-4为单选每题3分，5-6为解答题。", "questions": [{"id": "1", "label": "（单选）下列一次函数经过一、二、四象限的是（ ）。A. y=x+1 B. y=-x+2 C. y=x-1 D. y=-x-2", "answer": "B", "score": 3, "rubric": "涂对B得3分"}]}
+        {"paper_summary": "八年级数学周测原卷，1-4为单选每题3分，5-6为解答题。", "questions": [{"id": "1", "page_number": 1, "page_end": null, "label": "（单选）下列一次函数经过一、二、四象限的是（ ）。A. y=x+1 B. y=-x+2 C. y=x-1 D. y=-x-2", "answer": "B", "score": 3, "rubric": "涂对B得3分"}]}
 
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
         """;
@@ -124,6 +131,7 @@ public static class GradingReferencePaperPrompt
 
             var list = new List<ExtractedReferenceQuestion>();
             var seen = new HashSet<string>(StringComparer.Ordinal);
+            var skippedQuestions = 0;
             if (root.TryGetProperty("questions", out var qArr) && qArr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var item in qArr.EnumerateArray())
@@ -134,7 +142,10 @@ public static class GradingReferencePaperPrompt
                         ?? ReadString(item, "questionId");
                     var id = rawId?.Trim();
                     if (string.IsNullOrEmpty(id) || !IdPattern.IsMatch(id) || !seen.Add(id))
+                    {
+                        skippedQuestions++;
                         continue;
+                    }
 
                     var label = (ReadString(item, "label")
                         ?? ReadString(item, "stem")
@@ -148,12 +159,34 @@ public static class GradingReferencePaperPrompt
                     var score = ReadScore(item);
                     var rubricRaw = ReadString(item, "rubric") ?? ReadString(item, "grading_rubric");
                     var rubric = string.IsNullOrWhiteSpace(rubricRaw) ? null : rubricRaw.Trim();
+                    var refPage = ReadPositiveInt(item, "page_number")
+                        ?? ReadPositiveInt(item, "reference_page")
+                        ?? ReadPositiveInt(item, "page");
+                    var refPageEnd = ReadPositiveInt(item, "page_end")
+                        ?? ReadPositiveInt(item, "reference_page_end");
+                    if (item.TryGetProperty("page_numbers", out var pnArr) && pnArr.ValueKind == JsonValueKind.Array)
+                    {
+                        var nums = new List<int>();
+                        foreach (var el in pnArr.EnumerateArray())
+                        {
+                            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var pn) && pn >= 1)
+                                nums.Add(pn);
+                        }
+                        if (nums.Count > 0)
+                        {
+                            refPage ??= nums.Min();
+                            var maxPn = nums.Max();
+                            if (maxPn > refPage.Value) refPageEnd = maxPn;
+                        }
+                    }
+                    if (refPage is null || (refPageEnd is { } re && re <= refPage.Value))
+                        refPageEnd = null;
 
-                    list.Add(new ExtractedReferenceQuestion(id, label, answer, score, rubric));
+                    list.Add(new ExtractedReferenceQuestion(id, label, answer, score, rubric, refPage, refPageEnd));
                 }
             }
 
-            return new ReferencePaperExtraction(summary.Trim(), list);
+            return new ReferencePaperExtraction(summary.Trim(), list, SkippedQuestionCount: skippedQuestions);
         }
         catch (JsonException)
         {
@@ -177,16 +210,70 @@ public static class GradingReferencePaperPrompt
             return parsed;
         return null;
     }
+
+    private static int? ReadPositiveInt(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out var e)) return null;
+        if (e.ValueKind == JsonValueKind.Number && e.TryGetInt32(out var n) && n >= 1)
+            return n;
+        if (e.ValueKind == JsonValueKind.String &&
+            int.TryParse(e.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) &&
+            parsed >= 1)
+            return parsed;
+        return null;
+    }
 }
 
 /// <summary>
-/// 原试卷识读编排：校验原卷图片/PDF → 解码最多前 6 页 → 调用 <see cref="IReferencePaperReader"/> → 返回提取结果。
+/// 原试卷识读编排：校验原卷图片/PDF → 解码最多前 12 页 → 调用 <see cref="IReferencePaperReader"/> → 返回提取结果。
 /// 只由用户在「布置作业 · 答题卡模式」点击「识读原卷…」显式触发，不写盘、不接触学生作业页。
 /// </summary>
 public static class GradingReferencePaperImporter
 {
-    public const int MaxPagesPerImport = 6;
+    public const int MaxPagesPerImport = 12;
     public const int PageMaxEdge = 2000;
+    public const int MaxFilesPerImport = GradingAnswerSheetImporter.MaxImagesPerImport;
+
+    /// <summary>校验原卷 / 参考卷文件：给出专属提示文案，不与「答案卷」混淆。</summary>
+    public static void ValidateReferenceFiles(IReadOnlyCollection<string> paths)
+    {
+        ArgumentNullException.ThrowIfNull(paths);
+        if (paths.Count == 0)
+            throw new HomeworkException("请先选择原卷 / 参考卷文件。");
+        if (paths.Count > MaxFilesPerImport)
+            throw new HomeworkException(
+                $"原卷 / 参考卷一次最多选择 {MaxFilesPerImport} 个文件，当前选择了 {paths.Count} 个，请分批识读。");
+
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path))
+                throw new HomeworkException("请先选择原卷 / 参考卷文件。");
+            if (!File.Exists(path))
+                throw new HomeworkException($"找不到原卷 / 参考卷文件：{Path.GetFileName(path)}");
+
+            var length = new FileInfo(path).Length;
+            switch (Path.GetExtension(path).ToLowerInvariant())
+            {
+                case ".pdf":
+                    if (length > GradingAnswerSheetImporter.MaxPdfBytes)
+                        throw new HomeworkException(
+                            $"原卷 / 参考卷 PDF 不能超过 10 MB（当前 {(length / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture)} MB），请压缩后再识读。");
+                    break;
+                case ".png":
+                case ".jpg":
+                case ".jpeg":
+                case ".webp":
+                case ".bmp":
+                    if (length > GradingAnswerSheetImporter.MaxImageBytes)
+                        throw new HomeworkException(
+                            $"原卷 / 参考卷图片不能超过 5 MB（当前 {(length / 1024d / 1024d).ToString("0.0", CultureInfo.InvariantCulture)} MB），请压缩后再识读。");
+                    break;
+                default:
+                    throw new HomeworkException(
+                        $"原卷 / 参考卷只支持 PNG / JPG / WebP / BMP 图片或 PDF，当前文件：{Path.GetFileName(path)}");
+            }
+        }
+    }
 
     public static async Task<ReferencePaperExtraction> ImportAsync(
         IReadOnlyList<string> paths,
@@ -200,16 +287,16 @@ public static class GradingReferencePaperImporter
         ArgumentNullException.ThrowIfNull(hintQuestionIds);
         ArgumentNullException.ThrowIfNull(reader);
 
-        GradingAnswerSheetImporter.ValidateSourceFiles(paths);
+        ValidateReferenceFiles(paths);
         token.ThrowIfCancellationRequested();
 
         var decodedPages = new List<DecodedPageImage>();
         var bitmaps = new List<SKBitmap>();
+        var skippedPages = 0;
         try
         {
             foreach (var path in paths)
             {
-                if (bitmaps.Count >= MaxPagesPerImport) break;
                 token.ThrowIfCancellationRequested();
 
                 if (string.Equals(Path.GetExtension(path), ".pdf", StringComparison.OrdinalIgnoreCase))
@@ -218,15 +305,23 @@ public static class GradingReferencePaperImporter
                     try
                     {
                         using var doc = PdfReader.Open(path, PdfDocumentOpenMode.Import);
+                        if (doc.SecuritySettings.IsEncrypted)
+                            throw new HomeworkException("这份原卷 PDF 已加密，请先解除密码保护后再识读。");
                         pageCount = doc.PageCount;
                     }
+                    catch (HomeworkException) { throw; }
                     catch (Exception ex)
                     {
                         throw new HomeworkException(ErrorText.Describe(ex, "读取原卷 PDF"), ex);
                     }
 
-                    for (var p = 1; p <= pageCount && bitmaps.Count < MaxPagesPerImport; p++)
+                    for (var p = 1; p <= pageCount; p++)
                     {
+                        if (bitmaps.Count >= MaxPagesPerImport)
+                        {
+                            skippedPages++;
+                            continue;
+                        }
                         var page = GradingAnswerSheetImporter.ToHomeworkPage(path, p);
                         var decoded = await Task.Run(
                             () => PageImageDecoder.DecodePage(page, PageMaxEdge, GradingOptions.PdfDpi), token)
@@ -237,6 +332,11 @@ public static class GradingReferencePaperImporter
                 }
                 else
                 {
+                    if (bitmaps.Count >= MaxPagesPerImport)
+                    {
+                        skippedPages++;
+                        continue;
+                    }
                     var page = GradingAnswerSheetImporter.ToHomeworkPage(path, 1);
                     var decoded = await Task.Run(
                         () => PageImageDecoder.DecodePage(page, PageMaxEdge, GradingOptions.PdfDpi), token)
@@ -247,22 +347,88 @@ public static class GradingReferencePaperImporter
             }
 
             if (bitmaps.Count == 0)
-                throw new HomeworkException("原卷文件里没有可读取的页面。");
+                throw new HomeworkException(workMode == GradingWorkMode.Dictation
+                    ? "默写参考卷里没有可读取的页面。"
+                    : "原卷文件里没有可读取的页面。");
 
-            var extraction = workMode == GradingWorkMode.Dictation
-                ? await reader.ReadPaperWithModeAsync(bitmaps, hintQuestionIds, workMode, topicHint, token).ConfigureAwait(false)
-                : await reader.ReadPaperAsync(bitmaps, hintQuestionIds, token).ConfigureAwait(false);
+            var extraction = await reader
+                .ReadPaperWithModeAsync(bitmaps, hintQuestionIds, workMode, topicHint, token)
+                .ConfigureAwait(false);
 
             if (string.IsNullOrWhiteSpace(extraction.PaperSummary) && extraction.Questions.Count == 0)
-                throw new HomeworkException("未能从参考卷识读出条目信息；请确认图片清晰，或直接手填/粘贴内容。");
+                throw new HomeworkException(workMode == GradingWorkMode.Dictation
+                    ? "未能从默写参考卷识读出条目信息；请确认图片清晰，或直接手填/粘贴内容。"
+                    : "未能从原卷识读出题目信息；请确认图片清晰，或直接填写原卷背景与题目。");
 
-            return extraction;
+            IReadOnlyList<byte[]>? referencePageJpegs = null;
+            if (workMode == GradingWorkMode.AnswerCard)
+            {
+                var jpegs = new List<byte[]>(bitmaps.Count);
+                foreach (var bmp in bitmaps)
+                {
+                    using var encoded = bmp.Encode(SKEncodedImageFormat.Jpeg, 90);
+                    if (encoded is not null && encoded.Size > 0)
+                        jpegs.Add(encoded.ToArray());
+                }
+                if (jpegs.Count > 0)
+                    referencePageJpegs = jpegs;
+            }
+
+            return extraction with
+            {
+                SkippedPageCount = extraction.SkippedPageCount + skippedPages,
+                ReferencePageJpegs = referencePageJpegs,
+            };
         }
         finally
         {
             foreach (var d in decodedPages)
                 d.Dispose();
         }
+    }
+
+    /// <summary>
+    /// 按批改请求内的题目挑选需要附带的原卷参考图：
+    /// 若所有题都标注了有效的 <see cref="GradingQuestion.ReferencePageNumber"/> 且命中已存页图，则按去重升序只附对应页；
+    /// 否则（如成卷导出或未标页码的老模板）附全部已存原卷页（上限 <see cref="MaxPagesPerImport"/>），避免漏看跨题共用图形。
+    /// </summary>
+    public static IReadOnlyList<ReferencePageImage> SelectPagesForQuestions(
+        IReadOnlyList<ReferencePageImage>? allPages,
+        IReadOnlyList<GradingQuestion> questions)
+    {
+        if (allPages is not { Count: > 0 }) return [];
+
+        var byPage = new Dictionary<int, ReferencePageImage>(allPages.Count);
+        foreach (var p in allPages)
+        {
+            if (p.PageNumber >= 1 && p.JpegBytes is { Length: > 0 })
+                byPage[p.PageNumber] = p;
+        }
+        if (byPage.Count == 0) return [];
+
+        var allMapped = questions.Count > 0;
+        var needed = new SortedSet<int>();
+        foreach (var q in questions)
+        {
+            if (q.ReferencePageNumber is { } rp && byPage.ContainsKey(rp))
+            {
+                var end = q.ReferencePageEnd is { } re && re >= rp ? re : rp;
+                for (var p = rp; p <= end; p++)
+                {
+                    if (byPage.ContainsKey(p))
+                        needed.Add(p);
+                }
+            }
+            else
+            {
+                allMapped = false;
+            }
+        }
+
+        if (allMapped && needed.Count > 0)
+            return needed.Take(MaxPagesPerImport).Select(p => byPage[p]).ToArray();
+
+        return byPage.OrderBy(kv => kv.Key).Take(MaxPagesPerImport).Select(kv => kv.Value).ToArray();
     }
 }
 

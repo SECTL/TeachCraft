@@ -1,0 +1,384 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:grading="using:Homework.App.Grading"
+        x:Class="Homework.App.Grading.GradingMarkSettingsWindow"
+        x:DataType="grading:GradingMarkSettingsViewModel"
+        Title="留痕与批改设置"
+        Width="1120" Height="760"
+        MinWidth="960" MinHeight="640"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+    <Window.Styles>
+        <Style Selector="Button.mode-card">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="8,9" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.mode-card.active">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+        </Style>
+        <Style Selector="Button.swatch">
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="2" />
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.swatch.active">
+            <Setter Property="BorderBrush" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Border.swatch-dot">
+            <Setter Property="Width" Value="16" />
+            <Setter Property="Height" Value="16" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="Border.settings-card">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="14,12" />
+        </Style>
+        <Style Selector="Button.choice-pill">
+            <Setter Property="Background" Value="{StaticResource PaperBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="9,4" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+        </Style>
+        <Style Selector="Button.choice-pill.active">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Classes="dialog-header">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="留痕与批改设置" Classes="section-title" FontSize="18" />
+                        <TextBlock Text="ANNOTATION &amp; POLICY" Classes="eyebrow" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="左侧演示卷实时联动；用于画布预览、导出批改图与 WorkBuddy。AI 接口与并行数在「批改设置」中配置。"
+                               Classes="helper" />
+                </StackPanel>
+                <CheckBox Grid.Column="1" Content="存为常用设置"
+                          IsChecked="{Binding SaveAsDefault, Mode=TwoWay}"
+                          VerticalAlignment="Center" FontSize="11.5"
+                          AutomationProperties.Name="存为常用设置" />
+                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                    <Button Classes="ghost top" Content="取消" Click="OnCancel"
+                            Padding="14,7" IsCancel="True"
+                            AutomationProperties.Name="取消" />
+                    <Button Classes="primary top" Content="确认应用" Click="OnConfirm"
+                            Padding="18,7" IsDefault="True"
+                            AutomationProperties.Name="确认应用留痕与批改设置" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- 主体：左演示卷 + 右设置栏 -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,420" ColumnSpacing="14" Margin="16,12">
+            <!-- 左：演示卷实时预览 -->
+            <Border Grid.Column="0" Background="{StaticResource PaperDeepBrush}"
+                    BorderBrush="{StaticResource LineBrush}"
+                    BorderThickness="1" CornerRadius="10" Padding="14">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
+                            BorderThickness="1" CornerRadius="4" HorizontalAlignment="Center"
+                            VerticalAlignment="Top">
+                        <Image Source="{Binding DemoPreview}" Stretch="Uniform"
+                               MaxWidth="640"
+                               AutomationProperties.Name="留痕设置演示卷预览" />
+                    </Border>
+                </ScrollViewer>
+            </Border>
+
+            <!-- 右：留痕样式 + 批改配置 -->
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto"
+                          HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10" Margin="0,0,2,2">
+                    <!-- 1. 总分展示制式 -->
+                    <Border Classes="settings-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="结果展示制式" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="SUMMARY" Classes="eyebrow" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*,*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="mode-card" Classes.active="{Binding IsSummaryScore}"
+                                        Click="OnSummaryScore" AutomationProperties.Name="分数制">
+                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                        <TextBlock Text="分数制" FontSize="12" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="具体分数" Classes="helper" FontSize="10"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="85" FontSize="17" FontWeight="Bold"
+                                                   Foreground="{StaticResource AccentDeepBrush}"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="1" Classes="mode-card" Classes.active="{Binding IsSummaryRate}"
+                                        Click="OnSummaryRate" AutomationProperties.Name="得分率">
+                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                        <TextBlock Text="得分率" FontSize="12" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="百分比" Classes="helper" FontSize="10"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="85%" FontSize="17" FontWeight="Bold"
+                                                   Foreground="{StaticResource AccentDeepBrush}"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="2" Classes="mode-card" Classes.active="{Binding IsSummaryGrade}"
+                                        Click="OnSummaryGrade" AutomationProperties.Name="等级制">
+                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                        <TextBlock Text="等级制" FontSize="12" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="等级评级" Classes="helper" FontSize="10"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="良好" FontSize="17" FontWeight="Bold"
+                                                   Foreground="{StaticResource AccentDeepBrush}"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="3" Classes="mode-card" Classes.active="{Binding IsSummaryNone}"
+                                        Click="OnSummaryNone" AutomationProperties.Name="不展示总分">
+                                    <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                        <TextBlock Text="不展示" FontSize="12" FontWeight="SemiBold"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="仅看对错" Classes="helper" FontSize="10"
+                                                   HorizontalAlignment="Center" />
+                                        <TextBlock Text="✓ ✕" FontSize="15" FontWeight="Bold"
+                                                   Foreground="{StaticResource AccentDeepBrush}"
+                                                   HorizontalAlignment="Center" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 2. 对错样式 -->
+                    <Border Classes="settings-card">
+                        <StackPanel Spacing="9">
+                            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                <TextBlock Text="对错样式" Classes="section-title" VerticalAlignment="Center" />
+                                <Button Grid.Column="1" Classes="ghost top" Content="传统红笔" Padding="8,3"
+                                        Click="OnPresetRed" AutomationProperties.Name="套用传统红笔配色" />
+                                <Button Grid.Column="2" Classes="ghost top" Content="默认" Padding="8,3"
+                                        Click="OnPresetDefault" AutomationProperties.Name="恢复默认留痕样式" />
+                            </Grid>
+
+                            <!-- 正确 -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
+                                    <TextBlock Text="正确标记" Classes="field-label" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                                        <Button Classes="swatch" Classes.active="{Binding IsCorrectRed}" Click="OnCorrectRed" ToolTip.Tip="朱红">
+                                            <Border Classes="swatch-dot" Background="#C83C32" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsCorrectCoral}" Click="OnCorrectCoral" ToolTip.Tip="暖橙">
+                                            <Border Classes="swatch-dot" Background="#D97757" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsCorrectGreen}" Click="OnCorrectGreen" ToolTip.Tip="翠绿">
+                                            <Border Classes="swatch-dot" Background="#2EA043" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsCorrectBlue}" Click="OnCorrectBlue" ToolTip.Tip="批阅蓝">
+                                            <Border Classes="swatch-dot" Background="#3B6FD8" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="72,0,0,0">
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsCorrectClassic}" Content="经典笔锋" Click="OnCorrectClassic" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsCorrectSoft}" Content="圆润轻勾" Click="OnCorrectSoft" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsCorrectCrisp}" Content="利落窄勾" Click="OnCorrectCrisp" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Border Classes="inspector-divider" Margin="0,2" />
+
+                            <!-- 半对 -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
+                                    <TextBlock Text="半对标记" Classes="field-label" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                                        <Button Classes="swatch" Classes.active="{Binding IsPartialRed}" Click="OnPartialRed" ToolTip.Tip="朱红">
+                                            <Border Classes="swatch-dot" Background="#C83C32" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsPartialCoral}" Click="OnPartialCoral" ToolTip.Tip="暖橙">
+                                            <Border Classes="swatch-dot" Background="#D97757" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsPartialGreen}" Click="OnPartialGreen" ToolTip.Tip="翠绿">
+                                            <Border Classes="swatch-dot" Background="#2EA043" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsPartialBlue}" Click="OnPartialBlue" ToolTip.Tip="批阅蓝">
+                                            <Border Classes="swatch-dot" Background="#3B6FD8" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="72,0,0,0">
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsPartialCheckSlash}" Content="对勾斜撇" Click="OnPartialCheckSlash" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsPartialSlashOnly}" Content="单斜撇" Click="OnPartialSlashOnly" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsPartialHalfCheck}" Content="折角半勾" Click="OnPartialHalfCheck" />
+                                </StackPanel>
+                            </StackPanel>
+
+                            <Border Classes="inspector-divider" Margin="0,2" />
+
+                            <!-- 错误 -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
+                                    <TextBlock Text="错误标记" Classes="field-label" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="5">
+                                        <Button Classes="swatch" Classes.active="{Binding IsIncorrectRed}" Click="OnIncorrectRed" ToolTip.Tip="朱红">
+                                            <Border Classes="swatch-dot" Background="#C83C32" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsIncorrectCoral}" Click="OnIncorrectCoral" ToolTip.Tip="暖橙">
+                                            <Border Classes="swatch-dot" Background="#D97757" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsIncorrectGreen}" Click="OnIncorrectGreen" ToolTip.Tip="翠绿">
+                                            <Border Classes="swatch-dot" Background="#2EA043" />
+                                        </Button>
+                                        <Button Classes="swatch" Classes.active="{Binding IsIncorrectBlue}" Click="OnIncorrectBlue" ToolTip.Tip="批阅蓝">
+                                            <Border Classes="swatch-dot" Background="#3B6FD8" />
+                                        </Button>
+                                    </StackPanel>
+                                </Grid>
+                                <StackPanel Orientation="Horizontal" Spacing="6" Margin="72,0,0,0">
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsIncorrectCross}" Content="手写斜叉" Click="OnIncorrectCross" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsIncorrectCircle}" Content="圈出" Click="OnIncorrectCircle" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsIncorrectBackslash}" Content="短斜杠" Click="OnIncorrectBackslash" />
+                                </StackPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 3. 留痕内容开关 -->
+                    <Border Classes="settings-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="留痕内容开关" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="ANNOTATIONS" Classes="eyebrow" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="客观题 · 正确答案" FontSize="12" FontWeight="SemiBold" />
+                                    <TextBlock Text="在客观错题旁边标注正确答案" Classes="helper" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" OnContent="" OffContent=""
+                                              IsChecked="{Binding ShowObjectiveCorrectAnswer, Mode=TwoWay}"
+                                              AutomationProperties.Name="客观题正确答案" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="解答题 · 错因分析" FontSize="12" FontWeight="SemiBold" />
+                                    <TextBlock Text="在解答错题旁边展示详细错因" Classes="helper" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" OnContent="" OffContent=""
+                                              IsChecked="{Binding ShowSubjectiveErrorReason, Mode=TwoWay}"
+                                              AutomationProperties.Name="解答题错因分析" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="解答题 · 步骤得分明细" FontSize="12" FontWeight="SemiBold" />
+                                    <TextBlock Text="展示关键步骤得失分明细" Classes="helper" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" OnContent="" OffContent=""
+                                              IsChecked="{Binding ShowStepScores, Mode=TwoWay}"
+                                              AutomationProperties.Name="解答题步骤得分明细" />
+                            </Grid>
+
+                            <Grid ColumnDefinitions="*,Auto">
+                                <StackPanel Spacing="1">
+                                    <TextBlock Text="批改日期" FontSize="12" FontWeight="SemiBold" />
+                                    <TextBlock Text="{Binding TodaySampleText}" Classes="helper" />
+                                </StackPanel>
+                                <ToggleSwitch Grid.Column="1" OnContent="" OffContent=""
+                                              IsChecked="{Binding ShowGradedDate, Mode=TwoWay}"
+                                              AutomationProperties.Name="批改日期" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 4. 批改配置 -->
+                    <Border Classes="settings-card">
+                        <StackPanel Spacing="10">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="批改配置" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="POLICY" Classes="eyebrow" />
+                            </Grid>
+
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="解答题批改" Classes="field-label" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsStrategyByStep}"
+                                            Content="按步骤批" Click="OnStrategyByStep" Margin="0,0,6,4" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsStrategyByAnswer}"
+                                            Content="按答案批" Click="OnStrategyByAnswer" Margin="0,0,0,4" />
+                                </WrapPanel>
+                            </StackPanel>
+
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="客观题错题标记" Classes="field-label" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsObjectiveVerdictOnly}"
+                                            Content="仅批对错" Click="OnObjectiveVerdictOnly" Margin="0,0,6,4" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsObjectiveShowAnswer}"
+                                            Content="标正确答案" Click="OnObjectiveShowAnswer" Margin="0,0,0,4" />
+                                </WrapPanel>
+                            </StackPanel>
+
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="解答题错题标记" Classes="field-label" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsSubjectiveVerdictOnly}"
+                                            Content="仅批对错" Click="OnSubjectiveVerdictOnly" Margin="0,0,6,4" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsSubjectiveShowReason}"
+                                            Content="标错因分析" Click="OnSubjectiveShowReason" Margin="0,0,6,4" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsSubjectiveShowSteps}"
+                                            Content="标步骤得分明细" Click="OnSubjectiveShowSteps" Margin="0,0,6,4" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsSubjectiveShowAnswer}"
+                                            Content="标正确答案" Click="OnSubjectiveShowAnswer" Margin="0,0,0,4" />
+                                </WrapPanel>
+                            </StackPanel>
+
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="留痕给分（依赖分数制）" Classes="field-label" />
+                                <WrapPanel Orientation="Horizontal">
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsCalloutNone}"
+                                            Content="不标分数" Click="OnCalloutNone" Margin="0,0,6,4" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsCalloutEarned}"
+                                            Content="强调得分（如 +5）" Click="OnCalloutEarned" Margin="0,0,6,4" />
+                                    <Button Classes="choice-pill" Classes.active="{Binding IsCalloutDeducted}"
+                                            Content="强调扣分（如 -5）" Click="OnCalloutDeducted" Margin="0,0,0,4" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- 底栏摘要 -->
+        <Border Grid.Row="2" Classes="dialog-footer">
+            <TextBlock Text="{Binding SummaryLine}" Classes="helper" TextTrimming="CharacterEllipsis" />
+        </Border>
+    </Grid>
+</Window>

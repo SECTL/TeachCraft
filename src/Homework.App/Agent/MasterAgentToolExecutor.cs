@@ -347,7 +347,11 @@ public sealed class MasterAgentToolExecutor
                     questionId = q.Id,
                     label = q.Label,
                     answer = q.Answer,
+                    rubric = q.Rubric,
                     score = q.Score,
+                    pageNumber = q.PageNumber,
+                    referencePageNumber = q.ReferencePageNumber,
+                    referencePageEnd = q.ReferencePageEnd,
                     gradedCount = results.Count,
                     correctCount = results.Count(r => r.Verdict == GradingVerdict.Correct),
                     partialCount = results.Count(r => r.Verdict == GradingVerdict.Partial),
@@ -382,6 +386,10 @@ public sealed class MasterAgentToolExecutor
             {
                 id = activeTemplate.Id,
                 name = activeTemplate.Name,
+                workMode = activeTemplate.WorkMode.ToString(),
+                paperContext = activeTemplate.PaperContext,
+                referencePaperName = activeTemplate.ReferencePaperName,
+                referencePaperPageCount = activeTemplate.ReferencePaperPages?.Count ?? 0,
                 answerSource = activeTemplate.AnswerSource.ToString(),
                 scoreMode = activeTemplate.ScoreMode.ToString(),
                 questionCount = activeTemplate.Questions.Count,
@@ -503,28 +511,39 @@ public sealed class MasterAgentToolExecutor
             return Fail("get_page_details", "找不到页", $"当前批次不存在页 {pageId}。");
 
         var student = page.StudentId is { } sid ? b.Students.FirstOrDefault(s => s.Id == sid) : null;
+        var activeTemplate = _workspace.SelectedGradingTemplate;
+        var questionById = activeTemplate?.Questions.ToDictionary(q => q.Id, StringComparer.Ordinal)
+            ?? new Dictionary<string, GradingQuestion>(StringComparer.Ordinal);
         var grades = (page.Grading ?? new Dictionary<string, GradingResult>())
             .OrderBy(kv => kv.Key, GradingStatistics.QuestionIdComparer)
-            .Select(kv => new
+            .Select(kv =>
             {
-                questionId = kv.Key,
-                verdict = kv.Value.Verdict.ToString(),
-                score = kv.Value.Score,
-                studentAnswer = kv.Value.StudentAnswer,
-                correctAnswer = kv.Value.CorrectAnswer,
-                reason = kv.Value.Reason,
-                confidence = kv.Value.Confidence,
-                needsManualReview = kv.Value.NeedsManualReview,
-                unstable = kv.Value.Unstable,
-                isManual = kv.Value.IsManual,
-                questionRect = kv.Value.Rect,
-                answerRect = kv.Value.AnswerRect,
-                subMarks = kv.Value.SubMarks?.Select(s => new
+                questionById.TryGetValue(kv.Key, out var q);
+                return new
                 {
-                    s.Label,
-                    verdict = s.Verdict.ToString(),
-                    s.AnswerRect,
-                }),
+                    questionId = kv.Key,
+                    questionLabel = q?.Label,
+                    rubric = q?.Rubric,
+                    referencePageNumber = q?.ReferencePageNumber,
+                    referencePageEnd = q?.ReferencePageEnd,
+                    verdict = kv.Value.Verdict.ToString(),
+                    score = kv.Value.Score,
+                    studentAnswer = kv.Value.StudentAnswer,
+                    correctAnswer = kv.Value.CorrectAnswer,
+                    reason = kv.Value.Reason,
+                    confidence = kv.Value.Confidence,
+                    needsManualReview = kv.Value.NeedsManualReview,
+                    unstable = kv.Value.Unstable,
+                    isManual = kv.Value.IsManual,
+                    questionRect = kv.Value.Rect,
+                    answerRect = kv.Value.AnswerRect,
+                    subMarks = kv.Value.SubMarks?.Select(s => new
+                    {
+                        s.Label,
+                        verdict = s.Verdict.ToString(),
+                        s.AnswerRect,
+                    }),
+                };
             })
             .ToList();
 
@@ -537,6 +556,9 @@ public sealed class MasterAgentToolExecutor
                 pageId = page.Id,
                 index = page.Index + 1,
                 label = page.UnknownLabel,
+                workMode = activeTemplate?.WorkMode.ToString(),
+                paperContext = activeTemplate?.PaperContext,
+                referencePaperPageCount = activeTemplate?.ReferencePaperPages?.Count ?? 0,
                 student = student is null ? null : new { student.Id, student.Name, student.Number },
                 matchSuggestion = page.MatchSuggestion,
                 grades,
@@ -583,6 +605,7 @@ public sealed class MasterAgentToolExecutor
                     workMode = t.WorkMode.ToString(),
                     t.PaperContext,
                     t.ReferencePaperName,
+                    referencePaperPageCount = t.ReferencePaperPages?.Count ?? 0,
                     essayConfig = t.EssayConfig,
                     dictationConfig = t.DictationConfig,
                     answerSource = t.AnswerSource.ToString(),
@@ -595,6 +618,9 @@ public sealed class MasterAgentToolExecutor
                         q.Answer,
                         q.Score,
                         q.Rubric,
+                        q.PageNumber,
+                        q.ReferencePageNumber,
+                        q.ReferencePageEnd,
                         q.Rect,
                     }),
                 }),
@@ -686,7 +712,7 @@ public sealed class MasterAgentToolExecutor
         var nextTemplate = (target with
         {
             Questions = questions.OrderBy(q => q.Id, GradingStatistics.QuestionIdComparer).ToList(),
-        }).Normalize(requireAnswers: target.AnswerSource != GradingAnswerSource.AiSolved);
+        }).Normalize(requireAnswers: target.WorkMode != GradingWorkMode.Essay && target.AnswerSource != GradingAnswerSource.AiSolved);
 
         _templateStore.Save(nextTemplate);
         if (!string.IsNullOrEmpty(_templateStore.LastError))
@@ -708,7 +734,7 @@ public sealed class MasterAgentToolExecutor
                 templateId = nextTemplate.Id,
                 templateName = nextTemplate.Name,
                 changes = changedSummary,
-                questions = nextTemplate.Questions.Select(q => new { q.Id, q.Label, q.Answer, q.Score }),
+                questions = nextTemplate.Questions.Select(q => new { q.Id, q.Label, q.Answer, q.Score, q.Rubric, q.PageNumber }),
             },
             "success");
     }
@@ -898,6 +924,14 @@ public sealed class MasterAgentToolExecutor
                 .OrderBy(p => p.Index)
                 .ToList();
 
+            var studentPageNumbers = new Dictionary<Guid, int>();
+            foreach (var group in batch.Pages.Where(p => p.StudentId is not null).GroupBy(p => p.StudentId!.Value))
+            {
+                var pNo = 1;
+                foreach (var pg in group.OrderBy(p => p.Index))
+                    studentPageNumbers[pg.Id] = pNo++;
+            }
+
             var questions = template.Questions
                 .Where(q => qFilter.Count == 0 || qFilter.Contains(q.Id))
                 .ToList();
@@ -905,8 +939,11 @@ public sealed class MasterAgentToolExecutor
             var workItems = new List<(HomeworkPage Page, GradingQuestion Question, GradingResult? OldResult)>();
             foreach (var p in pages)
             {
+                var pNo = studentPageNumbers.TryGetValue(p.Id, out var mapped) ? mapped : 1;
                 foreach (var q in questions)
                 {
+                    if (template.HasMultiPageQuestions && q.PageNumber is > 0 && q.PageNumber.Value != pNo)
+                        continue;
                     GradingResult? oldRes = p.Grading is not null && p.Grading.TryGetValue(q.Id, out var r) ? r : null;
                     if (oldRes is { IsManual: true } && !overrideManual) continue;
 
@@ -925,9 +962,9 @@ public sealed class MasterAgentToolExecutor
                         ? q
                         : q with
                         {
-                            Answer = string.IsNullOrWhiteSpace(q.Answer)
+                            Rubric = string.IsNullOrWhiteSpace(q.Rubric)
                                 ? $"【老师补充评分细则】{customGuidance}"
-                                : $"{q.Answer}\n【老师补充评分细则】{customGuidance}",
+                                : $"{q.Rubric}\n【老师补充评分细则】{customGuidance}",
                         };
                     workItems.Add((p, effectiveQ, oldRes));
                 }
@@ -990,7 +1027,16 @@ public sealed class MasterAgentToolExecutor
             var newResults = new Dictionary<(Guid PageId, string QuestionId), GradingResult>();
             var diffs = new List<((Guid PageId, string QuestionId) Key, object Entry)>();
 
-            var runContext = new GradingRunContext(template.WorkMode, template.PaperContext, template.EssayConfig, template.DictationConfig);
+            var refImages = template.WorkMode == GradingWorkMode.AnswerCard
+                ? _templateStore.LoadReferencePageImages(template)
+                : [];
+            var runContext = new GradingRunContext(
+                template.WorkMode,
+                template.PaperContext,
+                template.EssayConfig,
+                template.DictationConfig,
+                template.Policy ?? settings.DefaultPolicy,
+                refImages);
             using var gate = new SemaphoreSlim(parallelism, parallelism);
             var tasks = crops.Select(async (slot, idx) =>
             {

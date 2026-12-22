@@ -22,6 +22,8 @@ public sealed class ScanTaskPreferences
 
     public bool ImportToCurrent { get; set; } = true;
 
+    public EsclScanProfile Escl { get; set; } = new();
+
     public static string DefaultInboxFolder
     {
         get
@@ -47,6 +49,7 @@ public sealed class ScanTaskPreferences
         clone.ResolutionDpi = Math.Clamp(clone.ResolutionDpi, 75, 1200);
         if (clone.Source == ScanSource.Flatbed)
             clone.PageLimit = ScanPageLimit.FirstPage;
+        clone.Escl = (clone.Escl ?? new EsclScanProfile()).Normalized();
         return clone;
     }
 

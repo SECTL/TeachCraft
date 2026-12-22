@@ -35,6 +35,7 @@
     <ProjectReference Include="..\RetryBook.App\RetryBook.App.csproj" />
     <ProjectReference Include="..\FormLedger.App\FormLedger.App.csproj" />
     <ProjectReference Include="..\GradeStrip.App\GradeStrip.App.csproj" />
+    <ProjectReference Include="..\SubmitBoard.App\SubmitBoard.App.csproj" />
   </ItemGroup>
 
   <!-- 分晓以程序集形式在主窗口中打开，发布目录里不需要它自己的 exe / runtimeconfig。 -->

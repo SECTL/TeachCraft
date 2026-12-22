@@ -19,6 +19,7 @@ public static class ToolDescriptionCatalog
     public const string PaperCraftKey = "papercraft";
     public const string FormLedgerKey = "formledger";
     public const string RetryBookKey = "retrybook";
+    public const string SubmitBoardKey = "submitboard";
 
     public static IReadOnlyList<string> ToolIds { get; } = new[]
     {
@@ -38,7 +39,7 @@ public static class ToolDescriptionCatalog
         "certificate-batch",
     };
 
-    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式 / 温题。</summary>
+    /// <summary>案头常备顺序：分晓 / 归位 / 时序 / 织序 / 竞名 / 辑册 / 成卷 / 制式 / 温题 / 交册。</summary>
     public static IReadOnlyList<string> AppKeys { get; } = new[]
     {
         GradeStripKey,
@@ -50,6 +51,7 @@ public static class ToolDescriptionCatalog
         PaperCraftKey,
         FormLedgerKey,
         RetryBookKey,
+        SubmitBoardKey,
     };
 
     private static readonly Dictionary<string, ToolDescription> Tools = new(StringComparer.Ordinal)
@@ -378,6 +380,20 @@ public static class ToolDescriptionCatalog
                 "从辑册批次页面或本机图片 / PDF 上拖拽框选错题区域，自动裁图入本。",
                 "按知识点、学生或搜索归堆错题，标记已掌握，导出错题清单 xlsx。",
                 "勾选错题生成重练卷，复用成卷排版引擎输出 PDF 与按题序答题卡。",
+            }),
+
+        [SubmitBoardKey] = new ToolDescription(
+            "交册",
+            "集中查看各科作业提交情况（已交 / 待登记 / 未交），复用归位（SeatGrid）卡片与检查面板布局，支持从官方 SECTL 云、局域网直连或 JSON 快照同步，并导出 6 列 Excel 清单。",
+            new[] { "提交网格", "三态筛选", "云/局域网联动", "导出 xlsx" },
+            "官方 SECTL 云作业板快照、局域网只读教室端或本地 JSON 快照",
+            "6 列 Excel 工作簿（班级 / 日期 / 科目 / 姓名 / 状态 / 登记时间）",
+            "复用归位 UI 控件，本机处理；云与局域网仅在主动开启并操作时连接",
+            new[]
+            {
+                "按已交 / 待登记 / 未交三态着色展示学生卡片，支持科目切换、检索与未交优先排序。",
+                "支持轻点卡片切换状态，可回传官方 SECTL 云或导出 6 列 xlsx。",
+                "与「设置 → 集控与设备」共享教室端联动状态，局域网配对码仅放请求头。",
             }),
     };
 

@@ -341,6 +341,22 @@
                                 </Grid>
                                 <TextBlock Text="{Binding AnswerSourceHint}" Classes="helper" TextWrapping="Wrap" />
                             </StackPanel>
+
+                            <!-- 留痕设置摘要 + 实时预览弹窗入口 -->
+                            <Border Classes="chart-card" Padding="8,6">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                                        <TextBlock Text="留痕设置" Classes="field-label" />
+                                        <TextBlock Text="{Binding AnnotationSummaryText}" Classes="helper"
+                                                   TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="AI 接口、开关与并行数在主窗口「批改设置」中配置。"
+                                                   Classes="helper" FontSize="10" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="ghost top" Content="留痕设置…"
+                                            Click="OnOpenMarkSettings" VerticalAlignment="Center"
+                                            AutomationProperties.Name="留痕设置" />
+                                </Grid>
+                            </Border>
                         </StackPanel>
                     </Border>
 
@@ -594,11 +610,15 @@
                                      PlaceholderText="原卷背景与说明（如学科、题型分布与答题要求；也可点右上角识读原卷自动提取）"
                                      AutomationProperties.Name="原卷背景说明" />
 
-                            <!-- 识读原卷后待在答题卡框区的题号芯片 -->
+                            <TextBlock Text="识读时会把原卷页图保存到本机；批改答题卡时会随题附带原卷参考图给模型核对题面与图形，不会改动原文件。"
+                                       Classes="helper" FontSize="10.5" TextWrapping="Wrap" />
+
+                            <!-- 识读原卷后待在答题卡框区的题号芯片：Grid 约束宽度使 WrapPanel 正常换行 -->
                             <controls:WorkDetailsReveal IsExpanded="{Binding HasUnboxedReferenceQuestions}" Duration="0:0:0.18">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <TextBlock Text="待框选题：" Classes="field-label" VerticalAlignment="Center" />
-                                    <ItemsControl ItemsSource="{Binding UnboxedReferenceQuestions}">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6">
+                                    <TextBlock Grid.Column="0" Text="待框选题：" Classes="field-label"
+                                               VerticalAlignment="Top" Margin="0,5,0,0" />
+                                    <ItemsControl Grid.Column="1" ItemsSource="{Binding UnboxedReferenceQuestions}">
                                         <ItemsControl.ItemsPanel>
                                             <ItemsPanelTemplate>
                                                 <WrapPanel Orientation="Horizontal" />
@@ -606,20 +626,28 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.ItemTemplate>
                                             <DataTemplate x:DataType="coreGrading:ExtractedReferenceQuestion">
-                                                <Button Classes="ghost" Margin="0,0,6,0" Padding="8,3"
-                                                        Click="OnPickReferenceQuestion" Tag="{Binding}">
-                                                    <StackPanel Orientation="Horizontal" Spacing="4">
-                                                        <TextBlock Text="{Binding Id, StringFormat='第{0}题'}"
-                                                                   FontSize="11" FontWeight="SemiBold"
-                                                                   Foreground="{StaticResource AccentDeepBrush}" />
-                                                        <TextBlock Text="{Binding Answer}" FontSize="11"
-                                                                   Foreground="{StaticResource MutedBrush}" />
-                                                    </StackPanel>
-                                                </Button>
+                                                <StackPanel Orientation="Horizontal" Spacing="2" Margin="0,0,6,4">
+                                                    <Button Classes="ghost" Padding="8,3"
+                                                            ToolTip.Tip="{Binding Label}"
+                                                            Click="OnPickReferenceQuestion" Tag="{Binding}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4">
+                                                            <TextBlock Text="{Binding Id, StringFormat='第{0}题'}"
+                                                                       FontSize="11" FontWeight="SemiBold"
+                                                                       Foreground="{StaticResource AccentDeepBrush}" />
+                                                            <TextBlock Text="{Binding Answer}" FontSize="11"
+                                                                       MaxWidth="110" TextTrimming="CharacterEllipsis"
+                                                                       Foreground="{StaticResource MutedBrush}" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                    <Button Classes="ghost" Content="×" Padding="5,3" FontSize="10.5"
+                                                            ToolTip.Tip="移除此待框选题"
+                                                            Click="OnDismissReferenceQuestion" Tag="{Binding}"
+                                                            AutomationProperties.Name="移除待框选题" />
+                                                </StackPanel>
                                             </DataTemplate>
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
-                                </StackPanel>
+                                </Grid>
                             </controls:WorkDetailsReveal>
                         </StackPanel>
                     </Border>
@@ -725,6 +753,7 @@
                                         <TextBlock Text="题号" Classes="field-label" />
                                         <TextBox Classes="field" Text="{Binding SelectedQuestion.Id, Mode=TwoWay}"
                                                  PlaceholderText="15.2"
+                                                 LostFocus="OnQuestionIdLostFocus"
                                                  AutomationProperties.Name="题号" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Spacing="3">
@@ -734,7 +763,7 @@
                                     </StackPanel>
                                     <StackPanel Grid.Column="2" Spacing="3">
                                         <TextBlock Text="满分" Classes="field-label" />
-                                        <NumericUpDown Classes="field" Minimum="0" Maximum="100" Increment="0.5"
+                                        <NumericUpDown Classes="field" Minimum="0" Maximum="300" Increment="0.5"
                                                        FormatString="0.##"
                                                        Value="{Binding SelectedQuestion.Score, Mode=TwoWay}"
                                                        AutomationProperties.Name="分值" />

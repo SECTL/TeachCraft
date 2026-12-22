@@ -139,7 +139,10 @@ public sealed record GradingQuestion(
     NormalizedRect Rect,
     string? Answer,
     double Score,
-    string? Rubric = null);
+    string? Rubric = null,
+    int? PageNumber = null,
+    int? ReferencePageNumber = null,
+    int? ReferencePageEnd = null);
 
 /// <summary>
 /// 布置作业配置：页面尺寸、答案来源、答案卷形态、判分方式、题目区域清单，以及可选的答题卡原卷背景。
@@ -158,7 +161,10 @@ public sealed record GradingTemplate(
     string? PaperContext = null,
     string? ReferencePaperName = null,
     EssayGradingConfig? EssayConfig = null,
-    DictationGradingConfig? DictationConfig = null)
+    DictationGradingConfig? DictationConfig = null,
+    GradingPolicy? Policy = null,
+    GradingMarkStyle? MarkStyle = null,
+    IReadOnlyList<string>? ReferencePaperPages = null)
 {
     /// <summary>新建模板时的默认答案来源。</summary>
     public const GradingAnswerSource DefaultAnswerSource = GradingAnswerSource.TeacherAnswerSheet;
@@ -208,6 +214,14 @@ public sealed record GradingTemplate(
                 throw new HomeworkException($"题号只能由数字与单个点号组成：{question.Id}");
             if (!question.Rect.IsUsable)
                 throw new HomeworkException($"题号“{question.Id}”的区域太小，请重新框选。");
+            if (question.PageNumber is < 1)
+                throw new HomeworkException($"题号“{question.Id}”的页码必须大于等于 1。");
+            if (question.ReferencePageNumber is < 1)
+                throw new HomeworkException($"题号“{question.Id}”的原卷页码必须大于等于 1。");
+            if (question.ReferencePageEnd is < 1)
+                throw new HomeworkException($"题号“{question.Id}”的原卷结束页码必须大于等于 1。");
+            if (question.ReferencePageNumber is { } refStart && question.ReferencePageEnd is { } refEnd && refEnd < refStart)
+                throw new HomeworkException($"题号“{question.Id}”的原卷结束页码不能小于起始页码。");
             if (!seen.Add(question.Id))
                 throw new HomeworkException($"题号“{question.Id}”重复，题号必须全局唯一。");
         }
@@ -219,6 +233,34 @@ public sealed record GradingTemplate(
             throw new HomeworkException("所选答案来源没有任何答案");
 
         return this;
+    }
+
+    public bool HasMultiPageQuestions => Questions.Any(q => q.PageNumber is > 1);
+
+    /// <summary>某道题是否适用于指定学生答卷页码（1 起）；未启用多页页码或该题页码为空时适用于所有页。</summary>
+    public bool QuestionAppliesToPage(GradingQuestion question, int studentPageNumber) =>
+        !HasMultiPageQuestions || question.PageNumber is null || question.PageNumber.Value == studentPageNumber;
+
+    /// <summary>按学生答卷页码（1 起）筛出适用题目；未标注多页页码的旧模板返回全部题目。</summary>
+    public IReadOnlyList<GradingQuestion> QuestionsForPage(int studentPageNumber)
+    {
+        if (!HasMultiPageQuestions) return Questions;
+        return Questions
+            .Where(q => q.PageNumber is null || q.PageNumber.Value == studentPageNumber)
+            .ToArray();
+    }
+
+    /// <summary>按学生已匹配页序（Index 升序）计算每页在该生答卷内的 1-based 页码。</summary>
+    public static Dictionary<Guid, int> BuildStudentPageNumbers(IReadOnlyList<Homework.Core.Models.HomeworkPage> pages)
+    {
+        var map = new Dictionary<Guid, int>();
+        foreach (var group in pages.Where(p => p.StudentId is not null).GroupBy(p => p.StudentId!.Value))
+        {
+            var pageNo = 1;
+            foreach (var page in group.OrderBy(p => p.Index))
+                map[page.Id] = pageNo++;
+        }
+        return map;
     }
 
     /// <summary>稳定序列化：枚举写成名字，字段顺序由记录声明固定。</summary>

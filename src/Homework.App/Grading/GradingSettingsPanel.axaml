@@ -3,106 +3,192 @@
              xmlns:grading="using:Homework.App.Grading"
              x:Class="Homework.App.Grading.GradingSettingsPanel"
              x:DataType="grading:GradingSettingsViewModel">
-    <Border Classes="panel" Padding="11,10" Margin="0,4,0,0">
-        <StackPanel Spacing="9">
-            <Grid ColumnDefinitions="*,Auto">
-                <TextBlock Text="批改设置" Classes="section-title" />
-                <TextBlock Grid.Column="1" Text="GRADING" Classes="eyebrow" />
-            </Grid>
+    <Border Classes="workspace-panel" Margin="0,2,0,0">
+        <StackPanel>
+            <!-- 顶栏：标题 + 快捷收起 -->
+            <Border Padding="12,10,10,9">
+                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                        <TextBlock Text="批改设置" Classes="section-title" VerticalAlignment="Center" />
+                        <TextBlock Text="GRADING" Classes="eyebrow" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Classes="ghost top" Content="收起" Click="OnClose"
+                            Padding="8,3" MinHeight="24" FontSize="10.5"
+                            AutomationProperties.Name="收起批改设置面板" />
+                </Grid>
+            </Border>
 
-            <!-- 功能与联网总闸：紧凑分组，明确三条显式联网边界 -->
-            <Border Background="{StaticResource PaperBrush}"
-                    BorderBrush="{StaticResource LineBrush}"
-                    BorderThickness="1" CornerRadius="6" Padding="8,7">
-                <StackPanel Spacing="5">
-                    <CheckBox Content="启用 AI 批改（仅显式发起时连接模型）"
-                              FontSize="11.5"
-                              IsChecked="{Binding Enabled, Mode=TwoWay}"
-                              AutomationProperties.Name="批改开关" />
-                    <CheckBox Content="启用 AI 匹配（仅发姓名/学号框选区）"
-                              FontSize="11.5"
-                              IsChecked="{Binding AiMatchingEnabled, Mode=TwoWay}"
-                              AutomationProperties.Name="AI 匹配开关" />
-                    <CheckBox Content="云存档（仅导出到本机文件夹）"
-                              FontSize="11.5"
-                              IsChecked="{Binding CloudArchiveEnabled, Mode=TwoWay}"
-                              AutomationProperties.Name="云存档开关" />
+            <Border Classes="inspector-divider" Margin="12,0" />
+
+            <!-- 一、功能开关：单行标题 + 次行说明，避免窄栏断字 -->
+            <Border Padding="12,10">
+                <StackPanel Spacing="7">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="功能开关" Classes="subhead" />
+                        <TextBlock Grid.Column="1" Text="FEATURES" Classes="eyebrow" VerticalAlignment="Center" />
+                    </Grid>
+                    <Border Classes="chart-card" Padding="9,8">
+                        <StackPanel Spacing="7">
+                            <StackPanel Spacing="1">
+                                <CheckBox Content="启用 AI 批改"
+                                          FontSize="11.5" FontWeight="SemiBold"
+                                          IsChecked="{Binding Enabled, Mode=TwoWay}"
+                                          AutomationProperties.Name="批改开关" />
+                                <TextBlock Text="仅显式发起时连接模型"
+                                           Classes="helper" FontSize="10" Margin="26,0,0,0" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                            <StackPanel Spacing="1">
+                                <CheckBox Content="启用 AI 匹配"
+                                          FontSize="11.5" FontWeight="SemiBold"
+                                          IsChecked="{Binding AiMatchingEnabled, Mode=TwoWay}"
+                                          AutomationProperties.Name="AI 匹配开关" />
+                                <TextBlock Text="仅发送姓名 / 学号框选区"
+                                           Classes="helper" FontSize="10" Margin="26,0,0,0" />
+                            </StackPanel>
+
+                            <Border Height="1" Background="{StaticResource LineBrush}" />
+
+                            <StackPanel Spacing="1">
+                                <CheckBox Content="云存档"
+                                          FontSize="11.5" FontWeight="SemiBold"
+                                          IsChecked="{Binding CloudArchiveEnabled, Mode=TwoWay}"
+                                          AutomationProperties.Name="云存档开关" />
+                                <TextBlock Text="仅导出到本机文件夹"
+                                           Classes="helper" FontSize="10" Margin="26,0,0,0" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </Border>
 
-            <!-- 模型服务连接 -->
-            <StackPanel Spacing="6">
-                <StackPanel Spacing="3">
-                    <TextBlock Text="接口地址" Classes="field-label" />
-                    <TextBox Classes="field" PlaceholderText="OpenAI 兼容接口地址，如 api.example.com/v1"
-                             Text="{Binding BaseUrl, Mode=TwoWay}"
-                             AutomationProperties.Name="接口地址" />
-                </StackPanel>
-                <StackPanel Spacing="3">
-                    <TextBlock Text="模型" Classes="field-label" />
-                    <TextBox Classes="field" PlaceholderText="用于批改的视觉模型名称"
-                             Text="{Binding Model, Mode=TwoWay}"
-                             AutomationProperties.Name="模型" />
-                </StackPanel>
-                <StackPanel Spacing="3">
-                    <TextBlock Text="API key（掩码显示，只保存在本机）" Classes="field-label" />
-                    <TextBox Classes="field" PasswordChar="•" PlaceholderText="粘贴 API key"
-                             Text="{Binding ApiKey, Mode=TwoWay}"
-                             AutomationProperties.Name="API 密钥" />
-                </StackPanel>
-            </StackPanel>
+            <Border Classes="inspector-divider" Margin="12,0" />
 
-            <!-- 请求策略与并行：全宽下拉 + 齐整数字步进器，告别窄栏挤切 -->
-            <StackPanel Spacing="6">
-                <StackPanel Spacing="3">
-                    <TextBlock Text="请求单位" Classes="field-label" />
-                    <ComboBox Classes="field" HorizontalAlignment="Stretch"
-                              ItemsSource="{Binding BatchUnitOptions}"
-                              SelectedItem="{Binding SelectedUnit, Mode=TwoWay}"
-                              AutomationProperties.Name="请求单位" />
+            <!-- 二、模型服务 -->
+            <Border Padding="12,10">
+                <StackPanel Spacing="7">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="模型服务" Classes="subhead" />
+                        <TextBlock Grid.Column="1" Text="MODEL" Classes="eyebrow" VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="接口地址" Classes="field-label" />
+                        <TextBox Classes="field" FontSize="11.5"
+                                 PlaceholderText="api.example.com/v1"
+                                 Text="{Binding BaseUrl, Mode=TwoWay}"
+                                 AutomationProperties.Name="接口地址" />
+                    </StackPanel>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="模型" Classes="field-label" />
+                        <TextBox Classes="field" FontSize="11.5"
+                                 PlaceholderText="视觉模型名称"
+                                 Text="{Binding Model, Mode=TwoWay}"
+                                 AutomationProperties.Name="模型" />
+                    </StackPanel>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="API key（掩码，仅存本机）" Classes="field-label" />
+                        <TextBox Classes="field" FontSize="11.5"
+                                 PasswordChar="•" PlaceholderText="粘贴 API key"
+                                 Text="{Binding ApiKey, Mode=TwoWay}"
+                                 AutomationProperties.Name="API 密钥" />
+                    </StackPanel>
                 </StackPanel>
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                    <TextBlock Grid.Column="0" Text="{Binding BatchSizeLabel}" Classes="field-label"
-                               VerticalAlignment="Center" TextWrapping="Wrap" />
-                    <NumericUpDown Grid.Column="1" Classes="field" Width="106" Minimum="1" Maximum="50"
-                                   Increment="1" FormatString="0"
-                                   Value="{Binding BatchSize, Mode=TwoWay}"
-                                   AutomationProperties.Name="每组请求数" />
-                </Grid>
-                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
-                      ToolTip.Tip="AI 批改与 AI 匹配共用的最大并发请求数（1–200）">
-                    <TextBlock Grid.Column="0" Text="最高并行数（1–200）" Classes="field-label"
-                               VerticalAlignment="Center" TextWrapping="Wrap" />
-                    <NumericUpDown Grid.Column="1" Classes="field" Width="106" Minimum="1" Maximum="200"
-                                   Increment="1" FormatString="0"
-                                   Value="{Binding MaxParallelism, Mode=TwoWay}"
-                                   AutomationProperties.Name="最高并行数" />
-                </Grid>
-                <StackPanel Spacing="3">
-                    <TextBlock Text="effort（思考强度，留空由服务端决定）" Classes="field-label" />
-                    <TextBox Classes="field" PlaceholderText="low / medium / high / max"
-                             Text="{Binding Effort, Mode=TwoWay}"
-                             AutomationProperties.Name="effort 思考强度" />
+            </Border>
+
+            <Border Classes="inspector-divider" Margin="12,0" />
+
+            <!-- 三、请求与并行 -->
+            <Border Padding="12,10">
+                <StackPanel Spacing="7">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="请求与并行" Classes="subhead" />
+                        <TextBlock Grid.Column="1" Text="CONCURRENCY" Classes="eyebrow" VerticalAlignment="Center" />
+                    </Grid>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="请求单位" Classes="field-label" />
+                        <ComboBox Classes="field" HorizontalAlignment="Stretch"
+                                  ItemsSource="{Binding BatchUnitOptions}"
+                                  SelectedItem="{Binding SelectedUnit, Mode=TwoWay}"
+                                  AutomationProperties.Name="请求单位" />
+                    </StackPanel>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                        <TextBlock Grid.Column="0" Text="{Binding BatchSizeLabel}" Classes="field-label"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <NumericUpDown Grid.Column="1" Classes="field" Width="88" Minimum="1" Maximum="50"
+                                       Increment="1" FormatString="0"
+                                       Value="{Binding BatchSize, Mode=TwoWay}"
+                                       AutomationProperties.Name="每组请求数" />
+                    </Grid>
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8"
+                          ToolTip.Tip="AI 批改与 AI 匹配共用的最大并发请求数（1–200）">
+                        <TextBlock Grid.Column="0" Text="最高并行数（1–200）" Classes="field-label"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <NumericUpDown Grid.Column="1" Classes="field" Width="88" Minimum="1" Maximum="200"
+                                       Increment="1" FormatString="0"
+                                       Value="{Binding MaxParallelism, Mode=TwoWay}"
+                                       AutomationProperties.Name="最高并行数" />
+                    </Grid>
+                    <StackPanel Spacing="3">
+                        <TextBlock Text="effort（思考强度，留空由服务端决定）" Classes="field-label"
+                                   TextWrapping="Wrap" />
+                        <TextBox Classes="field" FontSize="11.5"
+                                 PlaceholderText="low / medium / high / max"
+                                 Text="{Binding Effort, Mode=TwoWay}"
+                                 AutomationProperties.Name="effort 思考强度" />
+                    </StackPanel>
+                    <Button Classes="ghost top" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            Content="自动检测并行上限（最多 200）" Click="OnProbe"
+                            Padding="8,5" FontSize="11"
+                            ToolTip.Tip="逐级并发发送最小请求，找出模型能承受的最高并行数（同时用于 AI 批改与 AI 匹配）；会向模型发出请求并可能产生费用"
+                            AutomationProperties.Name="自动检测并行上限" />
+                    <Border Classes="notice" Padding="9,7">
+                        <TextBlock Classes="helper" TextWrapping="Wrap" FontSize="10"
+                                   Text="提示：effort=max 时服务端有输出预算下限；低于它时思考会吃掉大半预算、正文可能被截断（抬的是上限，不是目标长度）。客户端不再设置 max_tokens。" />
+                    </Border>
                 </StackPanel>
-            </StackPanel>
+            </Border>
 
-            <StackPanel Spacing="4">
-                <Button Classes="ghost" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                        Content="自动检测并行上限（最多 200）" Click="OnProbe"
-                        ToolTip.Tip="逐级并发发送最小请求，找出模型能承受的最高并行数（同时用于 AI 批改与 AI 匹配）；会向模型发出请求并可能产生费用"
-                        AutomationProperties.Name="自动检测并行上限" />
-                <TextBlock Classes="helper" TextWrapping="Wrap" FontSize="10"
-                           Text="提示：effort=max 时服务端有输出预算下限；低于它时思考会吃掉大半预算、正文可能被截断（抬的是上限，不是目标长度）。客户端不再设置 max_tokens。" />
-            </StackPanel>
+            <Border Classes="inspector-divider" Margin="12,0" />
 
-            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                <Button Grid.Column="0" Classes="primary" Content="保存设置" Click="OnSave"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
-                        AutomationProperties.Name="保存批改设置" />
-                <Button Grid.Column="1" Classes="ghost" Content="收起" Click="OnClose"
-                        Padding="12,5" AutomationProperties.Name="收起批改设置" />
-            </Grid>
-            <TextBlock Text="{Binding StatusText}" Classes="helper" TextWrapping="Wrap" />
+            <!-- 四、留痕与批改策略 -->
+            <Border Padding="12,10">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto">
+                        <TextBlock Text="卷面留痕" Classes="subhead" />
+                        <TextBlock Grid.Column="1" Text="ANNOTATION" Classes="eyebrow" VerticalAlignment="Center" />
+                    </Grid>
+                    <TextBlock Text="总分制式、对错笔迹与配色、错因标注与解答题策略。"
+                               Classes="helper" FontSize="10" TextWrapping="Wrap" />
+                    <Button Classes="accent-outline" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                            Content="留痕设置…" Click="OnMarkSettings"
+                            Padding="10,6" FontSize="11.5"
+                            ToolTip.Tip="预览演示卷，设置总分制式、对错笔迹与配色、错题批注、批改日期与批改策略"
+                            AutomationProperties.Name="留痕设置" />
+                </StackPanel>
+            </Border>
+
+            <!-- 底栏：保存 + 收起 + 状态 -->
+            <Border Background="{StaticResource WashBrush}"
+                    BorderBrush="{StaticResource LineBrush}"
+                    BorderThickness="0,1,0,0"
+                    CornerRadius="0,0,9,9"
+                    Padding="12,10">
+                <StackPanel Spacing="6">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                        <Button Grid.Column="0" Classes="primary top" Content="保存设置" Click="OnSave"
+                                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                                Padding="10,6"
+                                AutomationProperties.Name="保存批改设置" />
+                        <Button Grid.Column="1" Classes="ghost top" Content="收起" Click="OnClose"
+                                Padding="12,6"
+                                AutomationProperties.Name="收起批改设置" />
+                    </Grid>
+                    <TextBlock Text="{Binding StatusText}" Classes="helper" FontSize="10.5"
+                               TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
         </StackPanel>
     </Border>
 </UserControl>

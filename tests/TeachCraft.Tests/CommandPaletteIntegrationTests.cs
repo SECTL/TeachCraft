@@ -23,7 +23,7 @@ public sealed class CommandPaletteIntegrationTests
         var tools = index.Items.Where(i => i.Group == CommandPaletteGroup.Tool).ToArray();
         var actions = index.Items.Where(i => i.Group == CommandPaletteGroup.Action).ToArray();
 
-        Assert.Equal(9, apps.Length);
+        Assert.Equal(10, apps.Length);
         Assert.Equal(14, tools.Length);
         Assert.True(actions.Length >= 6, $"系统入口至少 6 个，实际 {actions.Length}");
 

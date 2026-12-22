@@ -44,6 +44,8 @@ public partial class SettingsPageView : UserControl
 
     public ControlPanelView ControlPanel => ControlPanelHost;
 
+    public ClassroomLinkPanelView ClassroomLinkPanel => ClassroomLinkPanelHost;
+
     public WorkBuddyPanelView WorkBuddyPanel => WorkBuddyPanelHost;
 
     public SecurityPanelView SecurityPanel => SecurityPanelHost;

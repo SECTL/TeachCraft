@@ -152,7 +152,7 @@ public static class TeachCraftMcpTools
 
             new(
                 "homework_visual_ai_grade",
-                "直接拉起知微「辑册」窗口并打开目标批次启动可视化 AI 批改（优先自动触发软件内置「AI 批改」；若软件尚未配置模型接口，则返回实时工作区与已布置作业明细，指示并行子代理调用 homework_inspect_live_page 在内存中取题图并逐页写入画布）。",
+                "直接拉起知微「辑册」窗口并打开目标批次启动可视化 AI 批改（优先自动触发软件内置「AI 批改」；若软件尚未配置模型接口，则返回实时工作区与已布置作业明细）。发起批改前若用户尚未明确留痕与批改策略，请先询问：解答题批改（按步骤批/按答案批）、客观题错题标记、解答题错题标记、留痕给分（不标/+N/-N）、结果展示制式（分数制/得分率/等级制/不展示）、对错笔迹与配色、批改日期开关。",
                 Schema(new Dictionary<string, JsonObject>
                 {
                     ["batchId"] = StringProp("批次 GUID（与 batchName 二选一；都不传时取最新一份批次）"),
@@ -160,6 +160,17 @@ public static class TeachCraftMcpTools
                     ["templateId"] = StringProp("可选，指定使用的已布置作业 GUID（templateId）"),
                     ["useBuiltinWhenAvailable"] = BoolProp("若软件已配置好 AI 批改接口，是否直接在软件内运行内置 AI 批改（默认 true）"),
                     ["bringToFront"] = BoolProp("是否自动激活并置前知微辑册窗口（默认 true）"),
+                    ["subjectiveStrategy"] = StringEnumProp("解答题批改策略：ByStep（按步骤批）、ByAnswer（按答案批）", ["ByStep", "ByAnswer"]),
+                    ["objectiveWrongMark"] = StringEnumProp("客观题错题标记：VerdictOnly（仅批对错）、ShowCorrectAnswer（标正确答案）", ["VerdictOnly", "ShowCorrectAnswer"]),
+                    ["subjectiveWrongMark"] = StringEnumProp("解答题错题标记：VerdictOnly（仅批对错）、ShowErrorReason（标错因分析）、ShowStepScoreBreakdown（标步骤得分明细）、ShowCorrectAnswer（标正确答案）", ["VerdictOnly", "ShowErrorReason", "ShowStepScoreBreakdown", "ShowCorrectAnswer"]),
+                    ["scoreCalloutMode"] = StringEnumProp("留痕给分：None（不标分数）、EarnedPoints（强调得分如 +5）、DeductedPoints（强调扣分如 -5）", ["None", "EarnedPoints", "DeductedPoints"]),
+                    ["summaryDisplayMode"] = StringEnumProp("结果展示制式：Score（分数制）、Rate（得分率）、Grade（等级制）、None（不展示）", ["Score", "Rate", "Grade", "None"]),
+                    ["markPalette"] = StringEnumProp("对错配色预设：Default（绿/橙/红）、ClassicRed（全朱红）、WarmCoral（全暖橙）、ForestGreen（翠绿/暖橙/朱红）、TeacherBlue（全批阅蓝）", ["Default", "ClassicRed", "WarmCoral", "ForestGreen", "TeacherBlue"]),
+                    ["correctStroke"] = StringEnumProp("正确标记笔迹：ClassicCheck、SoftCheck、CrispCheck", ["ClassicCheck", "SoftCheck", "CrispCheck"]),
+                    ["partialStroke"] = StringEnumProp("半对标记笔迹：CheckSlash、SlashOnly、HalfCheck", ["CheckSlash", "SlashOnly", "HalfCheck"]),
+                    ["incorrectStroke"] = StringEnumProp("错误标记笔迹：Cross、Circle、Backslash", ["Cross", "Circle", "Backslash"]),
+                    ["showGradedDate"] = BoolProp("是否在留痕汇总下方标注批改日期"),
+                    ["savePreferencesAsDefault"] = BoolProp("是否同时存为本机常用默认留痕与批改设置（默认 false）"),
                 }, required: []),
                 (args, token) => TeachCraftMcpHomeworkSync.RunVisualAiGradeAsync(env, args, token, tracker)),
 
@@ -293,6 +304,13 @@ public static class TeachCraftMcpTools
                     ["preserveManualGrades"] = BoolProp("是否保留老师已人工确认的题目结论（默认 true）"),
                     ["keepRunning"] = BoolProp("流式逐页写入时传 true；最后一批传 false"),
                     ["summaryText"] = StringProp("可选，实时同步摘要文案"),
+                    ["subjectiveStrategy"] = StringEnumProp("可选，同步更新解答题批改策略", ["ByStep", "ByAnswer"]),
+                    ["objectiveWrongMark"] = StringEnumProp("可选，同步更新客观题错题标记", ["VerdictOnly", "ShowCorrectAnswer"]),
+                    ["subjectiveWrongMark"] = StringEnumProp("可选，同步更新解答题错题标记", ["VerdictOnly", "ShowErrorReason", "ShowStepScoreBreakdown", "ShowCorrectAnswer"]),
+                    ["scoreCalloutMode"] = StringEnumProp("可选，同步更新留痕给分显示", ["None", "EarnedPoints", "DeductedPoints"]),
+                    ["summaryDisplayMode"] = StringEnumProp("可选，同步更新结果展示制式", ["Score", "Rate", "Grade", "None"]),
+                    ["markPalette"] = StringEnumProp("可选，对错配色预设", ["Default", "ClassicRed", "WarmCoral", "ForestGreen", "TeacherBlue"]),
+                    ["showGradedDate"] = BoolProp("可选，是否在留痕汇总下方标注批改日期"),
                     ["gradings"] = ObjectArrayProp(
                         "按页写入的批改结论数组",
                         new Dictionary<string, JsonObject>
@@ -310,6 +328,9 @@ public static class TeachCraftMcpTools
                                     ["summary"] = StringProp("简要评语（当未传 errorReason 时使用）"),
                                     ["confidence"] = NumberProp("0..1 置信度"),
                                     ["score"] = NumberProp("得分（省略时按已布置作业满分与判定自动计算）"),
+                                    ["maxScore"] = NumberProp("满分（省略时自动从已布置作业继承，用于计算得分率与 -N 扣分）"),
+                                    ["stepBreakdown"] = StringProp("可选，步骤得分明细（如 列式+2，计算-1）"),
+                                    ["isObjective"] = BoolProp("可选，是否为客观题（用于区分客观题正确答案与解答题错因标注）"),
                                     ["needsManualReview"] = BoolProp("是否标记为待人工复核"),
                                     ["reviewReason"] = StringProp("待复核说明"),
                                     ["region"] = RectProp("可选自定义归一化题框 {x,y,width,height}"),

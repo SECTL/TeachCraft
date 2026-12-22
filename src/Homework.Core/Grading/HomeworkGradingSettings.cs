@@ -30,7 +30,9 @@ public sealed record HomeworkGradingSettings(
     GradingBatchUnit BatchUnit = GradingBatchUnit.Question,
     int BatchSize = 1,
     int MaxParallelism = 1,
-    string Effort = "")
+    string Effort = "",
+    GradingPolicy? DefaultPolicy = null,
+    GradingMarkStyle? DefaultMarkStyle = null)
 {
     public const int BatchSizeMin = 1;
     public const int BatchSizeMax = 50;
@@ -172,7 +174,9 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 BatchUnit: ParseBatchUnit(GetString(root, "BatchUnit")),
                 BatchSize: GetInt(root, "BatchSize", 1),
                 MaxParallelism: GetInt(root, "MaxParallelism", 1),
-                Effort: GetString(root, "Effort")).Normalized();
+                Effort: GetString(root, "Effort"),
+                DefaultPolicy: ReadSubObject<GradingPolicy>(root, "DefaultPolicy"),
+                DefaultMarkStyle: ReadSubObject<GradingMarkStyle>(root, "DefaultMarkStyle")).Normalized();
         }
         catch (Exception)
         {
@@ -212,6 +216,8 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 BatchSize = settings.BatchSize,
                 MaxParallelism = settings.MaxParallelism,
                 Effort = settings.Effort,
+                DefaultPolicy = settings.DefaultPolicy,
+                DefaultMarkStyle = settings.DefaultMarkStyle,
             }, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)
@@ -264,4 +270,22 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
     private static GradingBatchUnit ParseBatchUnit(string text)
         => Enum.TryParse<GradingBatchUnit>(text, ignoreCase: true, out var unit)
            && Enum.IsDefined(unit) ? unit : GradingBatchUnit.Question;
+
+    private static T? ReadSubObject<T>(JsonElement obj, string name) where T : class
+    {
+        if (!obj.TryGetProperty(name, out var element) || element.ValueKind != JsonValueKind.Object)
+            return null;
+        try
+        {
+            return JsonSerializer.Deserialize<T>(element.GetRawText(), new JsonSerializerOptions
+            {
+                PropertyNameCaseInsensitive = true,
+                Converters = { new JsonStringEnumConverter() },
+            });
+        }
+        catch (Exception)
+        {
+            return null;
+        }
+    }
 }

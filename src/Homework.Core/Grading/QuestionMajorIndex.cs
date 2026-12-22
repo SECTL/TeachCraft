@@ -34,8 +34,8 @@ public static class QuestionMajorIndex
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(template);
 
-        if (string.IsNullOrWhiteSpace(questionId) ||
-            template.Questions.All(q => q.Id != questionId))
+        var question = template.Questions.FirstOrDefault(q => q.Id == questionId);
+        if (string.IsNullOrWhiteSpace(questionId) || question is null)
             return Array.Empty<QuestionMajorCard>();
 
         var names = batch.Students.ToDictionary(s => s.Id, s => s.Name);
@@ -43,6 +43,9 @@ public static class QuestionMajorIndex
             .Where(p => p.StudentId is not null)
             .GroupBy(p => p.StudentId!.Value)
             .ToDictionary(g => g.Key, g => g.Count());
+        var studentPageNumbers = template.HasMultiPageQuestions
+            ? GradingTemplate.BuildStudentPageNumbers(batch.Pages)
+            : null;
         var ordinal = new Dictionary<Guid, int>();
         var cards = new List<QuestionMajorCard>();
 
@@ -52,6 +55,11 @@ public static class QuestionMajorIndex
 
             var seen = ordinal.TryGetValue(studentId, out var previous) ? previous + 1 : 1;
             ordinal[studentId] = seen;
+
+            if (studentPageNumbers is not null
+                && studentPageNumbers.TryGetValue(page.Id, out var pageNo)
+                && !template.QuestionAppliesToPage(question, pageNo))
+                continue;
 
             var total = perStudent[studentId];
             var hint = total > 1 ? $"第 {seen} 页" : string.Empty;
@@ -65,6 +73,34 @@ public static class QuestionMajorIndex
         }
 
         return cards;
+    }
+
+    /// <summary>
+    /// 按模板（含多页答题卡页码筛选）统计某道题的批改进度「已批 N / 共 M」。
+    /// </summary>
+    public static (int Graded, int Total) Progress(HomeworkBatch batch, GradingTemplate template, string questionId)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        ArgumentNullException.ThrowIfNull(template);
+        if (string.IsNullOrWhiteSpace(questionId)) return (0, 0);
+
+        var question = template.Questions.FirstOrDefault(q => q.Id == questionId);
+        if (question is null || !template.HasMultiPageQuestions)
+            return Progress(batch, questionId);
+
+        var pageNumbers = GradingTemplate.BuildStudentPageNumbers(batch.Pages);
+        var total = 0;
+        var graded = 0;
+        foreach (var page in batch.Pages)
+        {
+            if (page.StudentId is null) continue;
+            var pageNo = pageNumbers.TryGetValue(page.Id, out var mapped) ? mapped : 1;
+            if (!template.QuestionAppliesToPage(question, pageNo)) continue;
+            total++;
+            if (page.Grading is not null && page.Grading.ContainsKey(questionId)) graded++;
+        }
+
+        return (graded, total);
     }
 
     /// <summary>

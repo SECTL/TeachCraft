@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Homework.App;
 using Homework.App.Agent;
@@ -7,9 +8,12 @@ using Homework.App.Grading;
 using Homework.Core;
 using Homework.Core.Grading;
 using Homework.Core.Models;
+using Homework.Core.Persistence;
 using Homework.Core.Recognition;
+using PaperCraft.Core;
 using SkiaSharp;
 using TeachCraft.Core.Cloud;
+using TeachCraft.Mcp;
 
 namespace TeachCraft.Tests;
 
@@ -79,6 +83,7 @@ public sealed class HomeworkAnswerCardTests
     private sealed class ContextSpyEngine : IGradingEngine
     {
         public GradingRunContext? LastContext { get; private set; }
+        public GradingQuestion? LastQuestion { get; private set; }
         public int BatchCallCount { get; private set; }
 
         public Task<GradingResult> GradeAsync(
@@ -100,6 +105,7 @@ public sealed class HomeworkAnswerCardTests
         {
             BatchCallCount++;
             LastContext = context;
+            LastQuestion = items.LastOrDefault()?.Question;
             IReadOnlyList<GradingBatchResult> list = items
                 .Select(i => new GradingBatchResult(
                     i.PageId,
@@ -423,5 +429,507 @@ public sealed class HomeworkAnswerCardTests
         Assert.Contains("IsTypeStage", xaml, StringComparison.Ordinal);
         Assert.Contains("IsEssayMode", xaml, StringComparison.Ordinal);
         Assert.Contains("IsDictationMode", xaml, StringComparison.Ordinal);
+        Assert.Contains("OnDismissReferenceQuestion", xaml, StringComparison.Ordinal);
+        Assert.Contains("OnQuestionIdLostFocus", xaml, StringComparison.Ordinal);
+        Assert.Contains("Grid ColumnDefinitions=\"Auto,*\" ColumnSpacing=\"6\"", xaml, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AnswerCardFixes_MultiPageFiltering_Defaults_ReimportMerge_RemoveRestore_AndSkippedCounts()
+    {
+        // 1. 多页答题卡：QuestionsForPage 按页码筛选，防止第 2 页坐标错裁第 1 页；非法页码 < 1 被拒绝
+        var multiTpl = new GradingTemplate(
+            Guid.NewGuid(), "两页答题卡", 900, 1260,
+            GradingAnswerSource.TeacherAnswerSheet,
+            GradingAnswerSheetForm.SeparateDocument,
+            GradingScoreMode.Points,
+            [
+                new GradingQuestion("1", "第1页题", new NormalizedRect(0.1, 0.1, 0.8, 0.2), "A", 3, PageNumber: 1),
+                new GradingQuestion("2", "第2页题", new NormalizedRect(0.1, 0.2, 0.8, 0.3), "B", 5, PageNumber: 2),
+                new GradingQuestion("3", "通用题", new NormalizedRect(0.1, 0.5, 0.8, 0.2), "C", 2, PageNumber: null),
+            ],
+            GradingWorkMode.AnswerCard);
+        Assert.True(multiTpl.HasMultiPageQuestions);
+        Assert.Equal(["1", "3"], multiTpl.QuestionsForPage(1).Select(q => q.Id).ToArray());
+        Assert.Equal(["2", "3"], multiTpl.QuestionsForPage(2).Select(q => q.Id).ToArray());
+        var restoredMulti = GradingTemplate.FromJson(GradingTemplate.ToJson(multiTpl));
+        Assert.Equal(2, restoredMulti.Questions[1].PageNumber);
+        Assert.Throws<HomeworkException>(() =>
+            (multiTpl with { Questions = [multiTpl.Questions[0] with { PageNumber = 0 }] }).Normalize());
+
+        // 2. ParseExtraction 统计非标准/重复跳过题号
+        var parsed = GradingReferencePaperPrompt.ParseExtraction("""
+            {"paper_summary":"原卷","questions":[
+                {"id":"1","label":"q1","answer":"A","score":3},
+                {"id":"bad","label":"x","answer":"B","score":3},
+                {"id":"1","label":"dup","answer":"C","score":3}
+            ]}
+            """);
+        Assert.Single(parsed.Questions);
+        Assert.Equal(2, parsed.SkippedQuestionCount);
+
+        // 3. 模式切换默认重置（Essay -> AnswerCard 不会残留 AiSolved，且默认 SeparateDocument）
+        using var store = new TempTemplateStore();
+        var vm = new GradingTemplateViewModel(store.Store, new GradingSamplePage("c.png", 900, 1260, "卡"));
+        vm.SelectWorkModeAndEnterSettings(GradingWorkMode.Essay);
+        Assert.Equal(GradingAnswerSource.AiSolved, vm.AnswerSource);
+        vm.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+        Assert.Equal(GradingAnswerSource.TeacherAnswerSheet, vm.AnswerSource);
+        Assert.Equal(GradingAnswerSheetForm.SeparateDocument, vm.AnswerSheetForm);
+
+        // 4. 识读合并：不覆盖已手工修改的题干与背景，多批补导不清空未框选题芯片；删题后芯片自动恢复且可手动移除
+        vm.PaperContext = "老师备注";
+        vm.AddRegion(new NormalizedRect(0.1, 0.1, 0.7, 0.15), "1", label: "手工修改题干", score: 3);
+        vm.ApplyReferenceExtraction(new ReferencePaperExtraction(
+            "第1批原卷摘要",
+            [
+                new ExtractedReferenceQuestion("1", "自动识别题干1", "A", 3, "细则1"),
+                new ExtractedReferenceQuestion("2", "自动识别题干2", "B", 4, null),
+            ],
+            SkippedPageCount: 2,
+            SkippedQuestionCount: 1));
+        Assert.Equal("手工修改题干", vm.Questions[0].Label);
+        Assert.Contains("老师备注", vm.PaperContext, StringComparison.Ordinal);
+        Assert.Contains("第1批原卷摘要", vm.PaperContext, StringComparison.Ordinal);
+        Assert.Contains("已跳过 2 页", vm.StatusText, StringComparison.Ordinal);
+        Assert.Contains("1 个非标准或重复题号", vm.StatusText, StringComparison.Ordinal);
+        Assert.Single(vm.UnboxedReferenceQuestions);
+
+        // 第二批补导只含题 3：题 2 芯片仍保留
+        vm.ApplyReferenceExtraction(new ReferencePaperExtraction(
+            "第2批原卷摘要",
+            [new ExtractedReferenceQuestion("3", "自动识别题干3", "C", 5, null)]));
+        Assert.Equal(["2", "3"], vm.UnboxedReferenceQuestions.Select(q => q.Id).ToArray());
+
+        // 删题 1 → 芯片恢复；手动移除题 3 → 从列表清理
+        vm.RemoveRegion(vm.Questions[0]);
+        Assert.Equal(["1", "2", "3"], vm.UnboxedReferenceQuestions.Select(q => q.Id).ToArray());
+        vm.DismissUnboxedReferenceQuestion(vm.UnboxedReferenceQuestions.Last());
+        Assert.Equal(["1", "2"], vm.UnboxedReferenceQuestions.Select(q => q.Id).ToArray());
+
+        // 5. 校验文案独立于「答案卷」
+        var badExt = Path.Combine(store.Root, "notes.txt");
+        File.WriteAllText(badExt, "hello");
+        var ex = Assert.Throws<HomeworkException>(() => GradingReferencePaperImporter.ValidateReferenceFiles([badExt]));
+        Assert.Contains("原卷 / 参考卷", ex.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("答案卷", ex.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task MultiPageAnswerCard_EndToEnd_Progress_Manual_QuestionMajor_AndGrading()
+    {
+        using var store = new TempTemplateStore();
+        var p1Path = Path.Combine(store.Root, "card_p1.png");
+        var p2Path = Path.Combine(store.Root, "card_p2.png");
+        foreach (var path in new[] { p1Path, p2Path })
+        {
+            using var bmp = new SKBitmap(200, 300);
+            using var canvas = new SKCanvas(bmp);
+            using var fs = File.Create(path);
+            canvas.Clear(SKColors.White);
+            Assert.True(bmp.Encode(fs, SKEncodedImageFormat.Png, 100));
+        }
+
+        var batch = HomeworkBatch.Create("两页答题卡端到端");
+        var cls = new HomeworkClass(Guid.NewGuid(), "九年级1班");
+        var stu = new HomeworkStudent(Guid.NewGuid(), cls.Id, "01", "林墨");
+        batch.LoadRoster([cls], [stu]);
+        batch.SetExpectedPages(2);
+        Assert.True(batch.TryAddPage(p1Path, HomeworkPageKind.Image, 1, "卡p1", 200, 300, out var page1, out _));
+        Assert.True(batch.TryAddPage(p2Path, HomeworkPageKind.Image, 1, "卡p2", 200, 300, out var page2, out _));
+        batch.Match(page1!.Id, stu.Id);
+        batch.Match(page2!.Id, stu.Id);
+
+        var tpl = new GradingTemplate(
+            Guid.NewGuid(), "期中两页答题卡", 200, 300,
+            GradingAnswerSource.TeacherAnswerSheet,
+            GradingAnswerSheetForm.SeparateDocument,
+            GradingScoreMode.Points,
+            [
+                new GradingQuestion("1", "第1页选择", new NormalizedRect(0.1, 0.1, 0.8, 0.2), "A", 3, PageNumber: 1),
+                new GradingQuestion("2", "第2页解答", new NormalizedRect(0.1, 0.4, 0.8, 0.3), "5", 7, PageNumber: 2),
+            ],
+            GradingWorkMode.AnswerCard,
+            "期中数学原卷");
+        store.Store.Save(tpl);
+
+        var ws = new BatchWorkspaceViewModel(batch);
+        var settings = new HomeworkGradingSettings(Enabled: true, MaxParallelism: 1, BatchUnit: GradingBatchUnit.Page);
+        ws.ConfigureGrading(settings, [tpl]);
+
+        // 人工批改：总题数应为 2（而非 2页×2题=4）；切页时叠加框与命中只显示本页题目
+        Assert.Equal(2, ws.ManualTotalCount);
+        ws.IsManualGrading = true;
+        ws.SelectPage(ws.MatchedPages.Single(p => p.Id == page1.Id));
+        Assert.Equal(["1"], ws.ManualQuestionRegions.Select(r => r.QuestionId).ToArray());
+        Assert.Equal("1", ws.HitTestManualQuestion(0.3, 0.2));
+        Assert.Null(ws.HitTestManualQuestion(0.3, 0.5)); // 第 2 页区域在第 1 页不得命中
+
+        ws.SelectPage(ws.MatchedPages.Single(p => p.Id == page2.Id));
+        Assert.Equal(["2"], ws.ManualQuestionRegions.Select(r => r.QuestionId).ToArray());
+        Assert.Null(ws.HitTestManualQuestion(0.3, 0.2));
+        Assert.Equal("2", ws.HitTestManualQuestion(0.3, 0.5));
+
+        // AI 批改：每页只批该页题，进 live / 完成统计均按真实 2 题计
+        var spy = new ContextSpyEngine();
+        await ws.RunGradingAsync(tpl, spy, settings, null, CancellationToken.None);
+        Assert.Equal(["1"], batch.GradingsOf(page1.Id)!.Keys.ToArray());
+        Assert.Equal(["2"], batch.GradingsOf(page2.Id)!.Keys.ToArray());
+        Assert.Equal(2, ws.ManualGradedCount);
+        Assert.Equal(2, ws.ManualTotalCount);
+
+        // 按题批索引：第 1 题只包含第 1 页卡片，第 2 题只包含第 2 页卡片
+        Assert.Equal([page1.Id], QuestionMajorIndex.Build(batch, tpl, "1").Select(c => c.PageId).ToArray());
+        Assert.Equal([page2.Id], QuestionMajorIndex.Build(batch, tpl, "2").Select(c => c.PageId).ToArray());
+        Assert.Equal((1, 1), QuestionMajorIndex.Progress(batch, tpl, "1"));
+        Assert.Equal((1, 1), QuestionMajorIndex.Progress(batch, tpl, "2"));
+
+        // 班级进度表：该生应显示 2/2 满进度（而非 2/4）
+        var progressRow = Assert.Single(ClassProgressIndex.Build(batch, tpl));
+        Assert.Equal(2, progressRow.GradedCount);
+        Assert.Equal(2, progressRow.TotalCount);
+        Assert.True(progressRow.IsFullProgress());
+    }
+
+    private static byte[] MakeTestJpeg(SKColor color, int width = 32, int height = 32)
+    {
+        using var bmp = new SKBitmap(width, height);
+        using (var canvas = new SKCanvas(bmp))
+            canvas.Clear(color);
+        using var data = bmp.Encode(SKEncodedImageFormat.Jpeg, 85);
+        return data.ToArray();
+    }
+
+    private sealed class RawHttpHandler(string responseBody) : HttpMessageHandler
+    {
+        public List<string> CapturedBodies { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Content is not null)
+                CapturedBodies.Add(await request.Content.ReadAsStringAsync(cancellationToken));
+            return new HttpResponseMessage(HttpStatusCode.OK)
+            {
+                Content = new StringContent(responseBody, Encoding.UTF8, "application/json"),
+            };
+        }
+    }
+
+    [Fact]
+    public void ReferencePaperPages_StoreResolveGuardTraversalAndCascadeDelete()
+    {
+        using var store = new TempTemplateStore();
+        var id = Guid.NewGuid();
+        var saved = store.Store.SaveReferencePages(id, [MakeTestJpeg(SKColors.Red), MakeTestJpeg(SKColors.Blue)]);
+        Assert.Equal(["page-01.jpg", "page-02.jpg"], saved);
+
+        var tpl = new GradingTemplate(
+            id,
+            "带原卷图测试",
+            1240,
+            1754,
+            GradingAnswerSource.TeacherAnswerSheet,
+            GradingAnswerSheetForm.SeparateDocument,
+            GradingScoreMode.Points,
+            [new GradingQuestion("1", "如图求角度", new NormalizedRect(0.1, 0.1, 0.4, 0.2), "60", 4, ReferencePageNumber: 1)],
+            GradingWorkMode.AnswerCard,
+            "几何测试",
+            "geometry.pdf",
+            ReferencePaperPages: saved);
+        store.Store.Save(tpl);
+
+        var loadedImages = store.Store.LoadReferencePageImages(tpl);
+        Assert.Equal([1, 2], loadedImages.Select(p => p.PageNumber).ToArray());
+        Assert.All(loadedImages, p => Assert.NotEmpty(p.JpegBytes));
+
+        // 路径穿越条目必须被忽略
+        var evil = tpl with { ReferencePaperPages = ["../secret.jpg", @"sub\page-01.jpg", "page-01.jpg"] };
+        var resolved = store.Store.ResolveReferencePagePaths(evil);
+        Assert.Single(resolved);
+        Assert.EndsWith("page-01.jpg", resolved[0], StringComparison.OrdinalIgnoreCase);
+
+        // 旧模板缺字段仍可反序列化且 ReferencePageNumber < 1 被拦截
+        var legacyJson = GradingTemplate.ToJson(tpl);
+        Assert.Contains("ReferencePaperPages", legacyJson, StringComparison.Ordinal);
+        var invalidPage = tpl with { Questions = [tpl.Questions[0] with { ReferencePageNumber = 0 }] };
+        Assert.Throws<HomeworkException>(() => invalidPage.Normalize());
+
+        // 删除模板时级联清理原卷参考图目录
+        var refDir = Path.Combine(store.Root, "reference-pages", id.ToString("N"));
+        Assert.True(Directory.Exists(refDir));
+        store.Store.Delete(id);
+        Assert.False(Directory.Exists(refDir));
+    }
+
+    [Fact]
+    public void ReferencePaperSelector_AndParser_MapPagesOrFallbackToAll()
+    {
+        var extracted = GradingReferencePaperPrompt.ParseExtraction("""
+            {"paper_summary":"几何卷","questions":[
+              {"id":"1","page_number":1,"label":"如图1","answer":"A","score":3},
+              {"id":"2","reference_page":2,"label":"如图2","answer":"5","score":5},
+              {"id":"3","page":"0","label":"无效页码应为空","answer":"B","score":2}
+            ]}
+            """);
+        Assert.Equal(1, extracted.Questions[0].ReferencePageNumber);
+        Assert.Equal(2, extracted.Questions[1].ReferencePageNumber);
+        Assert.Null(extracted.Questions[2].ReferencePageNumber);
+
+        var pages = new ReferencePageImage[]
+        {
+            new(1, MakeTestJpeg(SKColors.Red)),
+            new(2, MakeTestJpeg(SKColors.Green)),
+            new(3, MakeTestJpeg(SKColors.Blue)),
+        };
+        var q1 = new GradingQuestion("1", "t1", new NormalizedRect(0.1, 0.1, 0.2, 0.2), "A", 3, ReferencePageNumber: 1);
+        var q3 = new GradingQuestion("3", "t3", new NormalizedRect(0.1, 0.4, 0.2, 0.2), "C", 3, ReferencePageNumber: 3);
+        var qUnmapped = new GradingQuestion("4", "t4", new NormalizedRect(0.1, 0.7, 0.2, 0.2), "D", 3);
+
+        // 全部已映射 -> 仅附去重升序对应页
+        Assert.Equal([1, 3], GradingReferencePaperImporter.SelectPagesForQuestions(pages, [q3, q1, q1]).Select(p => p.PageNumber).ToArray());
+        // 任一题未映射 -> 回退全部页，避免漏看跨题共用图形
+        Assert.Equal([1, 2, 3], GradingReferencePaperImporter.SelectPagesForQuestions(pages, [q1, qUnmapped]).Select(p => p.PageNumber).ToArray());
+
+        // 12 页上限 + 跨页题区间（page_end / page_numbers）+ 作图题等效连接与人工复核提示词
+        Assert.Equal(12, GradingReferencePaperImporter.MaxPagesPerImport);
+        var spanned = GradingReferencePaperPrompt.ParseExtraction("""
+            {"paper_summary":"九年级物理","questions":[
+              {"id":"15","page_number":3,"page_end":4,"label":"作图题","answer":"等效连线均可","score":7},
+              {"id":"21","page_numbers":[6,7],"label":"保温瓶综合题","answer":"略","score":6},
+              {"id":"22","page_number":5,"page_end":3,"label":"逆序结束页应忽略","answer":"1","score":1}
+            ]}
+            """);
+        Assert.Equal((3, 4), (spanned.Questions[0].ReferencePageNumber, spanned.Questions[0].ReferencePageEnd));
+        Assert.Equal((6, 7), (spanned.Questions[1].ReferencePageNumber, spanned.Questions[1].ReferencePageEnd));
+        Assert.Equal((5, (int?)null), (spanned.Questions[2].ReferencePageNumber, spanned.Questions[2].ReferencePageEnd));
+
+        var eightPages = Enumerable.Range(1, 8).Select(n => new ReferencePageImage(n, MakeTestJpeg(SKColors.Gray))).ToArray();
+        var q15 = new GradingQuestion("15", "作图题", new NormalizedRect(0.1, 0.1, 0.3, 0.2), "等效连线", 7, ReferencePageNumber: 3, ReferencePageEnd: 4);
+        var q21 = new GradingQuestion("21", "保温瓶", new NormalizedRect(0.1, 0.4, 0.3, 0.2), "略", 6, ReferencePageNumber: 6, ReferencePageEnd: 7);
+        Assert.Equal([3, 4], GradingReferencePaperImporter.SelectPagesForQuestions(eightPages, [q15]).Select(p => p.PageNumber).ToArray());
+        Assert.Equal([3, 4, 6, 7], GradingReferencePaperImporter.SelectPagesForQuestions(eightPages, [q21, q15]).Select(p => p.PageNumber).ToArray());
+        Assert.Equal(8, GradingReferencePaperImporter.SelectPagesForQuestions(eightPages, [qUnmapped]).Count);
+
+        var badSpanTpl = new GradingTemplate(
+            Guid.NewGuid(), "非法跨页", 100, 100,
+            GradingAnswerSource.TeacherAnswerSheet, GradingAnswerSheetForm.SeparateDocument, GradingScoreMode.Points,
+            [q15 with { ReferencePageEnd = 2 }], GradingWorkMode.AnswerCard);
+        Assert.Throws<HomeworkException>(() => badSpanTpl.Normalize());
+
+        Assert.Contains("等效连接", GradingPrompt.AnswerCardSystem, StringComparison.Ordinal);
+        Assert.Contains("needs_manual_review", GradingPrompt.AnswerCardSystem, StringComparison.Ordinal);
+        Assert.Contains("等效连接", GradingBatchPrompt.AnswerCardSystem, StringComparison.Ordinal);
+        Assert.Contains("needs_manual_review", GradingBatchPrompt.AnswerCardSystem, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HttpGradingEngine_AttachesOriginalPaperImagesForAnswerCardOnly()
+    {
+        const string okSingle = """{"choices":[{"message":{"content":"{\"student_answer\":\"B\",\"correct_answer\":\"B\",\"model_solved_answer\":\"B\",\"verdict\":\"correct\",\"confidence\":0.95,\"reason\":\"ok\"}"}}]}""";
+        const string okBatch = """{"choices":[{"message":{"content":"{\"results\":[{\"page\":1,\"question_id\":\"1\",\"student_answer\":\"B\",\"correct_answer\":\"B\",\"model_solved_answer\":\"B\",\"verdict\":\"correct\",\"confidence\":0.95,\"reason\":\"ok\"}]}"}}]}""";
+
+        var refPages = new ReferencePageImage[]
+        {
+            new(1, MakeTestJpeg(SKColors.Red)),
+            new(2, MakeTestJpeg(SKColors.Green)),
+        };
+        var q = new GradingQuestion("1", "见图1", new NormalizedRect(0.1, 0.1, 0.3, 0.2), "B", 3, ReferencePageNumber: 2);
+        using var crop = new SKBitmap(24, 24);
+        using (var c = new SKCanvas(crop)) c.Clear(SKColors.White);
+
+        // 单题：答题卡模式带第 2 页原卷图 + 学生裁图标记
+        var singleHandler = new RawHttpHandler(okSingle);
+        var singleEngine = new HttpGradingEngine(
+            new GradingEngineOptions("http://127.0.0.1:9/v1", "vision-test", "sk-test", 1200, 30, 0.1),
+            singleHandler);
+        await singleEngine.GradeWithContextAsync(
+            crop, q, GradingAnswerSource.TeacherAnswerSheet,
+            new GradingRunContext(GradingWorkMode.AnswerCard, "物理电路卷", ReferencePaperImages: refPages),
+            CancellationToken.None);
+        var singleBody = Assert.Single(singleHandler.CapturedBodies);
+        Assert.Contains("【原卷参考图 · 第 2 页】", singleBody, StringComparison.Ordinal);
+        Assert.DoesNotContain("【原卷参考图 · 第 1 页】", singleBody, StringComparison.Ordinal);
+        Assert.Contains("【学生答题卡作答区 · 题 1】", singleBody, StringComparison.Ordinal);
+        using (var doc = JsonDocument.Parse(singleBody))
+        {
+            var userContent = doc.RootElement.GetProperty("messages")[1].GetProperty("content");
+            Assert.Equal(2, userContent.EnumerateArray().Count(e => e.GetProperty("type").GetString() == "image_url"));
+        }
+
+        // 批量：答题卡模式同样带原卷图与学生裁图标记
+        var batchHandler = new RawHttpHandler(okBatch);
+        var batchEngine = new HttpGradingEngine(
+            new GradingEngineOptions("http://127.0.0.1:9/v1", "vision-test", "sk-test", 1200, 30, 0.1),
+            batchHandler);
+        await batchEngine.GradeBatchWithContextAsync(
+            [new GradingBatchItem(Guid.NewGuid(), 1, q, crop)],
+            GradingAnswerSource.TeacherAnswerSheet,
+            new GradingRunContext(GradingWorkMode.AnswerCard, "物理电路卷", ReferencePaperImages: refPages),
+            CancellationToken.None);
+        var batchBody = Assert.Single(batchHandler.CapturedBodies);
+        Assert.Contains("【原卷参考图 · 第 2 页】", batchBody, StringComparison.Ordinal);
+        Assert.Contains("【学生答题卡作答区 · 第 1 项（页号 1，题号 1）】", batchBody, StringComparison.Ordinal);
+
+        // 原卷作答模式：不重复附带原卷参考图
+        var paperHandler = new RawHttpHandler(okSingle);
+        var paperEngine = new HttpGradingEngine(
+            new GradingEngineOptions("http://127.0.0.1:9/v1", "vision-test", "sk-test", 1200, 30, 0.1),
+            paperHandler);
+        await paperEngine.GradeWithContextAsync(
+            crop, q, GradingAnswerSource.TeacherAnswerSheet,
+            new GradingRunContext(GradingWorkMode.Paper, "原卷模式", ReferencePaperImages: refPages),
+            CancellationToken.None);
+        var paperBody = Assert.Single(paperHandler.CapturedBodies);
+        Assert.DoesNotContain("【原卷参考图", paperBody, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void TemplateViewModel_SavesAndClonesReferencePaperImages()
+    {
+        using var store = new TempTemplateStore();
+        var vm = new GradingTemplateViewModel(store.Store, new GradingSamplePage("card.png", 900, 1260, "卡"));
+        vm.SelectWorkModeAndEnterSettings(GradingWorkMode.AnswerCard);
+        vm.Name = "物理周测";
+        vm.ApplyReferenceExtraction(new ReferencePaperExtraction(
+            "初三物理电路测试",
+            [new ExtractedReferenceQuestion("1", "如图电路，R1=10Ω", "0.5A", 4, "写对单位", ReferencePageNumber: 2)],
+            ReferencePageJpegs: [MakeTestJpeg(SKColors.Gray), MakeTestJpeg(SKColors.DarkGray)]),
+            "physics.pdf");
+        Assert.Equal(2, vm.ReferencePaperPageCount);
+        Assert.Contains("保存后持久化", vm.ReferencePaperStatusText, StringComparison.Ordinal);
+
+        vm.StartRegionSelection();
+        vm.PendingRegionId = "1";
+        vm.DraftRect = new NormalizedRect(0.1, 0.1, 0.3, 0.2);
+        vm.ApplyDraftRegion();
+        Assert.Equal(2, Assert.Single(vm.Questions).ReferencePageNumber);
+        Assert.True(vm.SaveTemplate());
+        var originalId = vm.Id;
+        var saved = store.Store.Load(originalId)!;
+        Assert.Equal(["page-01.jpg", "page-02.jpg"], saved.ReferencePaperPages);
+        Assert.Equal(2, Assert.Single(saved.Questions).ReferencePageNumber);
+        Assert.Contains("已保存原卷图（2 页）", vm.ReferencePaperStatusText, StringComparison.Ordinal);
+
+        // 另存为会独立拷贝原卷图到新模板目录
+        Assert.True(vm.SaveAsTemplate("物理周测-副本"));
+        var copy = store.Store.Load(vm.Id)!;
+        Assert.NotEqual(originalId, copy.Id);
+        Assert.Equal(["page-01.jpg", "page-02.jpg"], copy.ReferencePaperPages);
+        Assert.Equal(2, store.Store.LoadReferencePageImages(copy).Count);
+    }
+
+    [Fact]
+    public void PaperCraftSync_AnswerCardMode_PersistsRenderedReferencePaperImages()
+    {
+        using var store = new TempTemplateStore();
+        var paper = ZxxkPaperParser.CreateDemoPaper();
+        var settings = new ExamTypesetSettings();
+
+        var saved = PaperCraftExportService.SyncToHomeworkAssignment(paper, settings, store.Store, useAnswerCardMode: true);
+        Assert.NotNull(saved.ReferencePaperPages);
+        Assert.NotEmpty(saved.ReferencePaperPages!);
+        Assert.NotEmpty(store.Store.LoadReferencePageImages(saved));
+    }
+
+    [Fact]
+    public async Task MasterAgent_AndMcp_ExposeOriginalPaperImagesAndContext()
+    {
+        using var store = new TempTemplateStore();
+        var imgPath = Path.Combine(store.Root, "student.png");
+        using (var bmp = new SKBitmap(200, 200))
+        {
+            using (var c = new SKCanvas(bmp)) c.Clear(SKColors.White);
+            using var data = bmp.Encode(SKEncodedImageFormat.Png, 100);
+            File.WriteAllBytes(imgPath, data.ToArray());
+        }
+
+        var batch = HomeworkBatch.Create("带图答题卡批次");
+        var cls = new HomeworkClass(Guid.NewGuid(), "1班");
+        var st = new HomeworkStudent(Guid.NewGuid(), cls.Id, "01", "张三");
+        batch.LoadRoster([cls], [st]);
+        Assert.True(batch.TryAddPage(imgPath, HomeworkPageKind.Image, 1, "第1页", 200, 200, out var page, out _));
+        batch.Match(page!.Id, st.Id);
+        batch.SetGrading(page.Id, new Dictionary<string, GradingResult>(StringComparer.Ordinal)
+        {
+            ["1"] = new GradingResult(
+                GradingVerdict.Correct, "B", "10Ω", "10Ω", 0.9, "ok", "spy",
+                DateTimeOffset.UtcNow, new NormalizedRect(0.1, 0.1, 0.5, 0.3), 5),
+        });
+
+        var tplId = Guid.NewGuid();
+        var refPages = store.Store.SaveReferencePages(tplId, [MakeTestJpeg(SKColors.LightGray)]);
+        var tpl = new GradingTemplate(
+            tplId,
+            "带图答题卡",
+            200,
+            200,
+            GradingAnswerSource.TeacherAnswerSheet,
+            GradingAnswerSheetForm.SeparateDocument,
+            GradingScoreMode.Points,
+            [new GradingQuestion("1", "如图求电阻", new NormalizedRect(0.1, 0.1, 0.5, 0.3), "10Ω", 5, "写单位", ReferencePageNumber: 1)],
+            GradingWorkMode.AnswerCard,
+            "欧姆定律测试",
+            "ohm.pdf",
+            ReferencePaperPages: refPages);
+        store.Store.Save(tpl);
+
+        var ws = new BatchWorkspaceViewModel(batch);
+        var settingsStore = new InMemorySettingsStore(new HomeworkGradingSettings(Enabled: true, MaxParallelism: 1));
+        ws.ConfigureGrading(settingsStore.Load(), [tpl]);
+
+        var spy = new ContextSpyEngine();
+        var exec = new MasterAgentToolExecutor(
+            ws,
+            settingsStore,
+            store.Store,
+            _ => spy,
+            _ => new NoopGradingEngine(),
+            () => { });
+
+        var overview = await exec.ExecuteAsync(new MasterAgentToolCall("1", "get_workspace_overview", "{}"), CancellationToken.None);
+        Assert.Contains("AnswerCard", overview.JsonPayload, StringComparison.Ordinal);
+        Assert.Contains("欧姆定律测试", overview.JsonPayload, StringComparison.Ordinal);
+        Assert.Contains("\"referencePaperPageCount\":1", overview.JsonPayload, StringComparison.Ordinal);
+        Assert.Contains("\"rubric\":\"写单位\"", overview.JsonPayload, StringComparison.Ordinal);
+
+        var details = await exec.ExecuteAsync(
+            new MasterAgentToolCall("2", "get_page_details", JsonSerializer.Serialize(new { pageId = page.Id })),
+            CancellationToken.None);
+        Assert.Contains("如图求电阻", details.JsonPayload, StringComparison.Ordinal);
+        Assert.Contains("欧姆定律测试", details.JsonPayload, StringComparison.Ordinal);
+        Assert.Contains("\"rubric\":\"写单位\"", details.JsonPayload, StringComparison.Ordinal);
+
+        await exec.ExecuteAsync(
+            new MasterAgentToolCall("3", "regrade_targets", """{"questionIds":["1"],"verdictFilter":"all","customGuidance":"小数亦可"}"""),
+            CancellationToken.None);
+        Assert.NotNull(spy.LastContext);
+        Assert.Single(spy.LastContext!.ReferencePaperImages!);
+        Assert.Equal("10Ω", spy.LastQuestion!.Answer);
+        Assert.Contains("小数亦可", spy.LastQuestion.Rubric, StringComparison.Ordinal);
+
+        // MCP homework_inspect_live_page 在 AnswerCard 模式下应返回原卷参考图
+        var batchDir = Path.Combine(store.Root, "batches");
+        var batchStore = new FileHomeworkBatchStore(batchDir);
+        Assert.True(batchStore.Save(batch.Snapshot(DateTimeOffset.UtcNow)));
+        var env = new TeachCraftMcpEnvironment(BatchesDirectory: batchDir, TemplatesDirectory: store.Root);
+        var mcpResult = await TeachCraftMcpHomeworkSync.RunInspectLivePageAsync(
+            env,
+            JsonNode.Parse($$"""{"batchId":"{{batch.Id}}","templateId":"{{tpl.Id}}","mode":"templateQuestions","pageIds":["{{page.Id}}"]}""")!.AsObject(),
+            CancellationToken.None);
+        Assert.False(mcpResult.IsError);
+        var mcpJson = JsonNode.Parse(mcpResult.Text)!.AsObject();
+        Assert.True(mcpJson["hasReferencePaperImages"]!.GetValue<bool>());
+        Assert.Equal("original_exam_paper", mcpJson["referencePaperImages"]![0]!["role"]!.GetValue<string>());
+        Assert.NotNull(mcpResult.Images);
+        Assert.Equal(2, mcpResult.Images!.Count); // 1 张学生答题卡裁图 + 1 张原卷参考图
+        Assert.Equal("image/jpeg", mcpResult.Images[1].MimeType);
+    }
+
+    private sealed class InMemorySettingsStore(HomeworkGradingSettings settings) : IHomeworkGradingSettingsStore
+    {
+        public HomeworkGradingSettings Load() => settings;
+        public void Save(HomeworkGradingSettings s) => settings = s;
+        public string Path => string.Empty;
+        public string? LastError => null;
     }
 }

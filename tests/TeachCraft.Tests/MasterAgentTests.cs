@@ -89,7 +89,7 @@ public sealed class MasterAgentTests : IDisposable
     {
         private int _calls;
         public int CallCount => _calls;
-        public List<(int Width, int Height, string? AnswerText)> ReceivedCrops { get; } = [];
+        public List<(int Width, int Height, string? AnswerText, string? RubricText)> ReceivedCrops { get; } = [];
 
         public Task<GradingResult> GradeAsync(
             SKBitmap crop, GradingQuestion question, GradingAnswerSource source, CancellationToken token)
@@ -97,7 +97,7 @@ public sealed class MasterAgentTests : IDisposable
             token.ThrowIfCancellationRequested();
             var idx = Interlocked.Increment(ref _calls);
             lock (ReceivedCrops)
-                ReceivedCrops.Add((crop.Width, crop.Height, question.Answer));
+                ReceivedCrops.Add((crop.Width, crop.Height, question.Answer, question.Rubric));
             return Task.FromResult(handler(crop, question, source, idx));
         }
     }
@@ -352,8 +352,8 @@ public sealed class MasterAgentTests : IDisposable
         Assert.All(gradingEngine.ReceivedCrops, c =>
         {
             Assert.True(c.Width < 800 && c.Height < 500, $"Expected question crop, got {c.Width}x{c.Height}");
-            Assert.Contains("B", c.AnswerText ?? string.Empty);
-            Assert.Contains("写等价分数或B都判对", c.AnswerText ?? string.Empty);
+            Assert.Equal("B", c.AnswerText);
+            Assert.Contains("写等价分数或B都判对", c.RubricText ?? string.Empty);
         });
 
         // 4. 批次结果实时变为 Correct，且支持单步撤销恢复为重批前 Incorrect

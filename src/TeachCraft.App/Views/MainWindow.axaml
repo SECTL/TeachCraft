@@ -405,6 +405,25 @@
                                     <TextBlock Grid.Column="2" Classes="qa-arrow" Text="↗" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentDeepBrush}" VerticalAlignment="Center" />
                                 </Grid>
                             </Button>
+
+                            <Button Classes="quick-app" Click="OnLaunchSubmitBoard" AutomationProperties.Name="交册 · 作业提交">
+                                <Grid ColumnDefinitions="Auto,*,Auto">
+                                    <Viewbox Grid.Column="0" Width="16" Height="16" Margin="0,0,8,0" VerticalAlignment="Center">
+                                        <Canvas Width="120" Height="120">
+                                            <Rectangle Canvas.Left="10" Canvas.Top="10" Width="100" Height="100" RadiusX="22" RadiusY="22" Fill="#EEF4EC" Stroke="#C4D7BE" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="28" Canvas.Top="28" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FFFFFF" Stroke="#5A7A4B" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="64" Canvas.Top="28" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FFFFFF" Stroke="#5A7A4B" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="28" Canvas.Top="64" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FFFFFF" Stroke="#5A7A4B" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="64" Canvas.Top="64" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FAECE8" Stroke="#A34A36" StrokeThickness="3"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                    <TextBlock Grid.Column="1" VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                                        <Run Text="交册" Foreground="{StaticResource InkSoftBrush}" />
+                                        <Run Text=" · 作业提交" Foreground="{StaticResource MutedBrush}" FontSize="11" />
+                                    </TextBlock>
+                                    <TextBlock Grid.Column="2" Classes="qa-arrow" Text="↗" FontFamily="{StaticResource MonoFont}" FontSize="10" Foreground="{StaticResource AccentDeepBrush}" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
@@ -1463,6 +1482,100 @@
                                     </Grid>
                                 </Border>
                             </controls:ExpandReveal>
+
+                            <!-- Row 4b：作业提交情况（交册）——复用 SeatGrid 控件 -->
+                            <Border Classes="app-card" Classes.expanded="{Binding SubmitBoardCard.IsDescriptionExpanded}"
+                                    Margin="5.5,11,5.5,0" Padding="15,12,15,11"
+                                    IsVisible="{Binding IsSubmitBoardVisible}" Focusable="True" Cursor="Hand"
+                                    Tag="{Binding SubmitBoardCard}"
+                                    PointerPressed="OnAppCardPressed" KeyDown="OnAppCardKeyDown"
+                                    AutomationProperties.Name="{Binding SubmitBoardCard.DescriptionAccessibleName}"
+                                    ToolTip.Tip="{Binding SubmitBoardCard.DescriptionToggleLabel}">
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12">
+                                    <Viewbox Grid.Column="0" Width="36" Height="36" VerticalAlignment="Center">
+                                        <Canvas Width="120" Height="120">
+                                            <Rectangle Canvas.Left="10" Canvas.Top="10" Width="100" Height="100" RadiusX="22" RadiusY="22" Fill="#EEF4EC" Stroke="#C4D7BE" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="28" Canvas.Top="28" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FFFFFF" Stroke="#5A7A4B" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="64" Canvas.Top="28" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FFFFFF" Stroke="#5A7A4B" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="28" Canvas.Top="64" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FFFFFF" Stroke="#5A7A4B" StrokeThickness="3"/>
+                                            <Rectangle Canvas.Left="64" Canvas.Top="64" Width="28" Height="28" RadiusX="5" RadiusY="5" Fill="#FAECE8" Stroke="#A34A36" StrokeThickness="3"/>
+                                        </Canvas>
+                                    </Viewbox>
+
+                                    <StackPanel Grid.Column="1" Spacing="3" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="SUBMITBOARD" FontFamily="{StaticResource MonoFont}" FontSize="8.5"
+                                                       LetterSpacing="1.5" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                            <Border Background="#185A7A4B" BorderBrush="#405A7A4B" BorderThickness="1" CornerRadius="3" Padding="4,0.5" VerticalAlignment="Center">
+                                                <TextBlock Text="联动教室端" FontFamily="{StaticResource MonoFont}" FontSize="8" Foreground="{StaticResource MossBrush}" />
+                                            </Border>
+                                        </StackPanel>
+                                        <StackPanel Orientation="Horizontal" Spacing="5">
+                                            <TextBlock Text="交册" FontFamily="{StaticResource SerifFont}" FontSize="17.5"
+                                                       FontWeight="Medium" Foreground="{StaticResource InkBrush}" />
+                                            <TextBlock Text="SubmitBoard" FontFamily="{StaticResource SerifFont}" FontSize="12"
+                                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+                                        </StackPanel>
+                                        <TextBlock Text="集中查看各科作业提交情况（已交 / 待登记 / 未交），复用归位卡片布局，支持官方云、局域网与导出 xlsx。"
+                                                   FontSize="11.2" LineHeight="17.5" Foreground="{StaticResource MutedBrush}"
+                                                   TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+                                        <Border Background="{StaticResource PaperDeepBrush}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                            <TextBlock Text="提交网格" FontSize="10" Foreground="{StaticResource MutedBrush}" />
+                                        </Border>
+                                        <Border Background="{StaticResource PaperDeepBrush}" CornerRadius="4" Padding="6,2" VerticalAlignment="Center">
+                                            <TextBlock Text="导出 xlsx" FontSize="10" Foreground="{StaticResource MutedBrush}" />
+                                        </Border>
+                                        <Button Classes="app-info-toggle" Padding="4,2"
+                                                Classes.expanded="{Binding SubmitBoardCard.IsDescriptionExpanded}"
+                                                VerticalAlignment="Center" Click="OnToggleAppDescriptionClick"
+                                                Tag="{Binding SubmitBoardCard}">
+                                            <StackPanel Orientation="Horizontal" Spacing="2.5">
+                                                <TextBlock Text="说明" VerticalAlignment="Center" />
+                                                <Path Classes="tool-chevron" Classes.expanded="{Binding SubmitBoardCard.IsDescriptionExpanded}"
+                                                      Data="M 1 1 L 5 5 L 9 1" StrokeThickness="1.3"
+                                                      StrokeLineCap="Round" StrokeJoin="Round" Width="8.5" Height="5" VerticalAlignment="Center" />
+                                            </StackPanel>
+                                        </Button>
+                                        <Button Classes="app-launch-soft" Content="打开 →" Click="OnLaunchSubmitBoard"
+                                                AutomationProperties.Name="打开交册" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Row 4b 行下满宽说明展开槽（交册） -->
+                            <controls:ExpandReveal IsExpanded="{Binding SubmitBoardCard.IsDescriptionExpanded}" Duration="0:0:0.26"
+                                                   Tag="{Binding SubmitBoardCard}">
+                                <Border Classes="app-inspector" Margin="0,10,0,0">
+                                    <Grid ColumnDefinitions="*,300" ColumnSpacing="26">
+                                        <views:ToolDescriptionView Grid.Column="0" DataContext="{Binding SubmitBoardCard.Detail}" />
+                                        <StackPanel Grid.Column="1" Spacing="12" VerticalAlignment="Top">
+                                            <Border Background="{StaticResource CardBrush}" BorderBrush="#DDD7C6" BorderThickness="1" CornerRadius="7" Padding="14,12">
+                                                <StackPanel Spacing="8">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <TextBlock Grid.Column="0" Text="交册 · SubmitBoard" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
+                                                        <TextBlock Grid.Column="1" Text="同进程窗口" FontFamily="{StaticResource MonoFont}" FontSize="8.5" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                                                    </Grid>
+                                                    <Border Height="1" Background="#EFEBE0" />
+                                                    <TextBlock Text="提交网格 · 三态筛选 · 官方云 / 局域网联动 · 导出 xlsx。" FontSize="11.5" LineHeight="19" TextWrapping="Wrap" Foreground="{StaticResource InkSoftBrush}" />
+                                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                                        <Ellipse Width="5" Height="5" Fill="{StaticResource MossBrush}" VerticalAlignment="Center" />
+                                                        <TextBlock Text="READY · 已内嵌，打开即可使用" FontFamily="{StaticResource MonoFont}" FontSize="9" Foreground="{StaticResource MossBrush}" />
+                                                    </StackPanel>
+                                                </StackPanel>
+                                            </Border>
+                                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                                                <Button Grid.Column="0" Classes="primary" Content="打开 交册" HorizontalAlignment="Stretch"
+                                                        HorizontalContentAlignment="Center" Click="OnLaunchSubmitBoard" />
+                                                <Button Grid.Column="1" Classes="link" Content="收起说明" FontSize="11.5" VerticalAlignment="Center"
+                                                        Click="OnCollapseAppDescription" Tag="{Binding SubmitBoardCard}" />
+                                            </Grid>
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
+                            </controls:ExpandReveal>
                         </StackPanel>
 
                         <!-- ==================== 02 即用小工具（内嵌分段标签 + 精炼双列卡） ==================== -->
@@ -1879,7 +1992,7 @@
             </Grid>
         </Panel>
 
-        <!-- ==================== 本机优先 · 五处可选联网浮层 ==================== -->
+        <!-- ==================== 本机优先 · 六处可选联网浮层 ==================== -->
         <Grid Grid.ColumnSpan="2" ZIndex="15" IsVisible="{Binding IsPrivacyPopoverOpen}">
             <Border Background="Transparent" PointerPressed="OnPrivacyBackdropPressed" />
             <Border x:Name="PrivacyPopoverCard" Width="336" HorizontalAlignment="Left" VerticalAlignment="Bottom"
@@ -1893,14 +2006,14 @@
                     <Grid ColumnDefinitions="*,Auto">
                         <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                             <Ellipse Width="5" Height="5" Fill="{StaticResource MossBrush}" VerticalAlignment="Center" />
-                            <TextBlock Text="LOCAL FIRST · 五处可选联网" FontFamily="{StaticResource MonoFont}"
+                            <TextBlock Text="LOCAL FIRST · 六处可选联网" FontFamily="{StaticResource MonoFont}"
                                        FontSize="9.5" LetterSpacing="1.3" Foreground="{StaticResource MossBrush}" />
                         </StackPanel>
                         <Button Grid.Column="1" Classes="mini" Content="×" Click="OnClosePrivacyPopover"
                                 AutomationProperties.Name="关闭联网说明" />
                     </Grid>
 
-                    <TextBlock Text="文件都在本机处理。联网仅限更新、账号与云同步、集控、AI 批改、Agent 模型连接，五处都默认关闭、由你明确开启："
+                    <TextBlock Text="文件都在本机处理。联网仅限更新、账号与云同步、集控、AI 批改、Agent 模型连接、局域网联动，六处都默认关闭、由你明确开启："
                                FontSize="11.5" LineHeight="18" TextWrapping="Wrap"
                                Foreground="{StaticResource InkSoftBrush}" />
 
@@ -1925,7 +2038,7 @@
                             <TextBlock Grid.Column="0" Text="03" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{StaticResource AccentDeepBrush}" Margin="0,2,0,0" />
                             <TextBlock Grid.Column="1" FontSize="11" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}">
                                 <Run Text="SECTL 集控：" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
-                                <Run Text="主动开启后保持长连接接收大屏指令与只读摘要，不传学生姓名、学号与成绩。" />
+                                <Run Text="主动开启后保持长连接联动教室端指令与官方云快照；授权后允许同步名单、座位表、课表与作业数据。" />
                             </TextBlock>
                         </Grid>
                         <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
@@ -1942,11 +2055,18 @@
                                 <Run Text="在 Agent 设置里显式开启「启用模型连接」并保存接口地址、模型与密钥后，本地命令之外的输入会连同近期历史消息发给你配置的模型服务；默认关闭，不开启就不建立连接。可选勾选「连同常驻记忆与未完成任务一起发送」，默认不勾。" />
                             </TextBlock>
                         </Grid>
+                        <Grid ColumnDefinitions="20,*" ColumnSpacing="6">
+                            <TextBlock Grid.Column="0" Text="06" FontFamily="{StaticResource MonoFont}" FontSize="9.5" Foreground="{StaticResource AccentDeepBrush}" Margin="0,2,0,0" />
+                            <TextBlock Grid.Column="1" FontSize="11" LineHeight="17" TextWrapping="Wrap" Foreground="{StaticResource MutedBrush}">
+                                <Run Text="局域网联动：" FontWeight="SemiBold" Foreground="{StaticResource InkBrush}" />
+                                <Run Text="在「教室端联动」里开启后，仅与同一局域网内已配对的教室端交换作业提交名单，不经过公网。" />
+                            </TextBlock>
+                        </Grid>
                     </StackPanel>
 
                     <Border Height="1" Background="{StaticResource LineBrush}" />
 
-                    <TextBlock Text="不新增第六处联网，关闭时不建立连接、不发送任何信息。"
+                    <TextBlock Text="六处都默认关闭，关闭时不建立连接、不发送任何信息。"
                                FontSize="10.5" Foreground="{StaticResource MossBrush}" TextWrapping="Wrap" />
                 </StackPanel>
             </Border>

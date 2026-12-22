@@ -38,9 +38,14 @@
 | 8 | 不做 heartbeat 是否会导致 token 失效 | 长时间运行的会话 | 本轮**不实现心跳**（与本地优先冲突）；401 路径统一处理重新登录 |
 | 9 | `.cn` vs `.top` 域名 | 请求打到错误主机 | 单一常量 `https://appwrite.sectl.cn`，不提供用户可改的 base URL 开关；实测失败即报可读错误 |
 
-## 三、共享名单 schema 决策（冻结 v1）
+## 三、共享名单与教室端云传输 schema 决策
 
-- 文档类型：`teachcraft.roster.v1`（共享名单）、`seatgrid.daily`（座位表文档）。
+- 文档类型：`teachcraft.roster.v1`（共享名单）、`seatgrid.daily`（日常座位表文档），以及面向独立教室端（`TeachCraft-Classroom`）的官方 SECTL 云快照命名空间：
+  - `teachcraft.classroom.seatgrid.v1`（日常 / 考场座位表，含座号与学生姓名）
+  - `teachcraft.classroom.classblock.v1`（单班课程表）
+  - `teachcraft.classroom.gradeweave.v1`（全年级课表总览）
+  - `teachcraft.classroom.homework.v1`（作业提交登记板快照）
+- 策略更新（2026-12-20）：官方 SECTL 云传输与集控通道允许在用户主动开启与账号角色授权下同步上述教室端数据（含姓名、学号、座次、课表与作业状态）；仍禁止未经授权的第三方外发。
 - 存储布局：每种类型一份索引 KV + 一份文档一 KV。索引 key `teachcraft.roster.v1.index` / `teachcraft.seatgrid.v1.index`；文档 key `...doc.<id>`，id 为 32 位 hex。
 - 名单版本 = 文档存储 revision（1 基），每次保存递增；座位表文档记 `RosterId` + `RosterVersion`。
 - 名单字段：必需 `姓名` / `性别` / `学号`；可选且**默认关闭** `身高` / `视力` / `成绩` / `备注` / `原小组`，以 `RosterFieldPresence` 记录勾选状态。未勾选字段在投影时置空、不写入云端 JSON；有哨兵测试证明不泄漏。

@@ -24,6 +24,8 @@ public static class CommandPaletteProviders
             new MeetRosterHomeworkCommandsProvider(),
             new PaperCraftFormLedgerCommandsProvider(),
             new RetryBookCommandsProvider(),
+            new SubmitBoardCommandsProvider(),
+            new ClassroomLinkCommandsProvider(),
         };
         providers.AddRange(CoreCommands.Create());
         return providers;

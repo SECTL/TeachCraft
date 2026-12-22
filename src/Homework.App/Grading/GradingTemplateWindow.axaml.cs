@@ -141,6 +141,15 @@ public sealed partial class GradingTemplateWindow : Window
             ViewModel.BeginBoxReferenceQuestion(q);
     }
 
+    private void OnDismissReferenceQuestion(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Control)?.Tag is ExtractedReferenceQuestion q)
+            ViewModel.DismissUnboxedReferenceQuestion(q);
+    }
+
+    private void OnQuestionIdLostFocus(object? sender, RoutedEventArgs e) =>
+        ViewModel.NormalizeQuestionIdChange(ViewModel.SelectedQuestion);
+
     private void OnSameLayoutForm(object? sender, RoutedEventArgs e) =>
         ViewModel.AnswerSheetForm = GradingAnswerSheetForm.SameLayoutAsPaper;
 
@@ -197,6 +206,31 @@ public sealed partial class GradingTemplateWindow : Window
             return;
         }
         ViewModel.OpenTemplate(template.Id);
+    }
+
+    /// <summary>当用户在弹窗中勾选「存为常用设置」并确认时触发，由宿主写入本机默认批改设置。</summary>
+    public event Action<GradingPolicy, GradingMarkStyle>? DefaultAnnotationSettingsSaved;
+
+    public GradingPolicy? DefaultPolicy { get; set; }
+
+    public GradingMarkStyle? DefaultMarkStyle { get; set; }
+
+    private async void OnOpenMarkSettings(object? sender, RoutedEventArgs e)
+    {
+        var vm = new GradingMarkSettingsViewModel(
+            ViewModel.Policy ?? DefaultPolicy,
+            ViewModel.MarkStyle ?? DefaultMarkStyle);
+        var dialog = new GradingMarkSettingsWindow(vm);
+        var result = await dialog.ShowDialog<GradingMarkSettingsResult?>(this);
+        if (result is null) return;
+
+        ViewModel.SetAnnotationSettings(result.Policy, result.MarkStyle);
+        if (result.SaveAsDefault)
+        {
+            DefaultPolicy = result.Policy;
+            DefaultMarkStyle = result.MarkStyle;
+            DefaultAnnotationSettingsSaved?.Invoke(result.Policy, result.MarkStyle);
+        }
     }
 
     private void OnSave(object? sender, RoutedEventArgs e) => ViewModel.SaveTemplate();

@@ -77,7 +77,19 @@ public static class GradingMarkRenderer
         SKCanvas canvas,
         GradingResult result,
         int pageWidth,
-        int pageHeight = int.MaxValue)
+        int pageHeight = int.MaxValue) =>
+        DrawResult(canvas, result, pageWidth, pageHeight, style: null);
+
+    /// <summary>
+    /// 按指定留痕样式落笔：未传入 <paramref name="style"/> 时保持与既有版本完全一致的默认绿/橙/红笔锋与分数胶囊；
+    /// 传入 <paramref name="style"/> 时使用所选笔迹形状、墨色、错题批注（正确答案 / 错因 / 步骤得分）与 +N / -N 给分。
+    /// </summary>
+    public static void DrawResult(
+        SKCanvas canvas,
+        GradingResult result,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle? style)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(result);
@@ -95,8 +107,8 @@ public static class GradingMarkRenderer
                 var (sx, sy) = ResolveSubMarkAnchor(box, sub, i, subMarks.Count, subRadius, pageWidth, pageHeight);
                 var subColor = sub.Verdict == GradingVerdict.Unreadable
                     ? ManualReviewColor
-                    : VerdictColor(sub.Verdict);
-                DrawPenStrokeMark(canvas, sx, sy, subRadius, sub.Verdict, subColor);
+                    : VerdictColor(sub.Verdict, style);
+                DrawPenStrokeMark(canvas, sx, sy, subRadius, sub.Verdict, subColor, style);
                 if (sx > rightmostAnchor.X || (sx == rightmostAnchor.X && sy > rightmostAnchor.Y))
                     rightmostAnchor = (sx, sy);
             }
@@ -104,19 +116,24 @@ public static class GradingMarkRenderer
             var manual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
             var summaryColor = manual ? ManualReviewColor
                 : result.Unstable ? ReviewColor
-                : VerdictColor(result.Verdict);
+                : VerdictColor(result.Verdict, style);
 
             var (sumX, sumY) = rightmostAnchor;
+            var showCallout = style is null
+                ? result.ShowScore
+                : style.ShouldDrawSingleScorePill && result.ShowScore;
 
             if (manual || result.Unstable)
             {
                 var pillLabel = manual ? "待人工审查" : "待复核";
                 DrawReviewPillLabel(canvas, sumX, sumY, subRadius, pillLabel, summaryColor, pageWidth,
-                    preferRightOfMark: true, hasScorePill: result.ShowScore);
+                    preferRightOfMark: true, hasScorePill: showCallout);
             }
 
-            if (result.ShowScore)
-                DrawScorePill(canvas, sumX, sumY, subRadius, result.Score, summaryColor, pageWidth, pageHeight);
+            if (showCallout)
+                DrawScoreCalloutForResult(canvas, sumX, sumY, subRadius, result, summaryColor, pageWidth, pageHeight, style);
+            if (style is not null)
+                DrawResultAnnotation(canvas, box, sumX, sumY, subRadius, result, summaryColor, pageWidth, pageHeight, style, hasScorePill: showCallout);
             return;
         }
 
@@ -126,16 +143,59 @@ public static class GradingMarkRenderer
         SKRectI? answerBox = singleAnswer is { IsUsable: true } validAns
             ? validAns.ToPixelRect(pageWidth, pageHeight)
             : null;
-        Draw(
-            canvas,
-            box,
-            result.Verdict,
-            result.ShowScore ? result.Score : null,
-            pageWidth,
-            result.Unstable,
-            result.NeedsManualReview,
-            answerBox,
-            pageHeight);
+        var (cx, cy, radius) = ResolveAnchor(box, answerBox, pageWidth, pageHeight);
+        var isManual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
+        var color = isManual ? ManualReviewColor
+            : result.Unstable ? ReviewColor
+            : VerdictColor(result.Verdict, style);
+        var drawSingleScore = style is null
+            ? result.ShowScore
+            : style.ShouldDrawSingleScorePill && result.ShowScore;
+
+        if (isManual || result.Unstable)
+        {
+            var pillLabel = isManual ? "待人工审查" : "待复核";
+            var onAnswer = answerBox is { Width: >= 2, Height: >= 2 };
+            DrawReviewBadge(canvas, cx, cy, radius, pillLabel, color, pageWidth, result.Verdict,
+                preferRightOfMark: onAnswer, hasScorePill: drawSingleScore, style: style);
+        }
+        else
+        {
+            DrawPenStrokeMark(canvas, cx, cy, radius, result.Verdict, color, style);
+        }
+
+        if (drawSingleScore)
+            DrawScoreCalloutForResult(canvas, cx, cy, radius, result, color, pageWidth, pageHeight, style);
+        if (style is not null)
+            DrawResultAnnotation(canvas, box, cx, cy, radius, result, color, pageWidth, pageHeight, style, hasScorePill: drawSingleScore);
+    }
+
+    /// <summary>
+    /// 整页落笔入口：逐题按样式绘制勾叉与错题批注，并按 <paramref name="style"/> 在右上角绘制
+    /// 汇总制式（分数制 / 得分率 / 等级制）与批改日期。
+    /// </summary>
+    public static void DrawPage(
+        SKCanvas canvas,
+        IReadOnlyDictionary<string, GradingResult> grading,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle? style = null,
+        DateTimeOffset? gradedAt = null)
+    {
+        ArgumentNullException.ThrowIfNull(canvas);
+        ArgumentNullException.ThrowIfNull(grading);
+
+        foreach (var result in grading
+                     .OrderBy(pair => pair.Key, StringComparer.Ordinal)
+                     .Select(pair => pair.Value))
+        {
+            DrawResult(canvas, result, pageWidth, pageHeight, style);
+        }
+
+        if (style is null || grading.Count == 0) return;
+
+        var effectiveDate = gradedAt ?? grading.Values.Max(r => r.GradedAt);
+        DrawPageSummaryBadge(canvas, grading.Values, pageWidth, pageHeight, style, effectiveDate);
     }
 
     /// <summary>
@@ -225,17 +285,23 @@ public static class GradingMarkRenderer
             DrawScorePill(canvas, cx, cy, radius, score.Value, color, pageWidth, pageHeight);
     }
 
-    private static SKColor VerdictColor(GradingVerdict verdict) => verdict switch
+    private static SKColor VerdictColor(GradingVerdict verdict, GradingMarkStyle? style = null) => verdict switch
     {
-        GradingVerdict.Correct => CorrectColor,
-        GradingVerdict.Incorrect => IncorrectColor,
-        GradingVerdict.Partial => PartialColor,
+        GradingVerdict.Correct => style is null ? CorrectColor : GradingMarkStyle.ResolveColor(style.CorrectColor),
+        GradingVerdict.Incorrect => style is null ? IncorrectColor : GradingMarkStyle.ResolveColor(style.IncorrectColor),
+        GradingVerdict.Partial => style is null ? PartialColor : GradingMarkStyle.ResolveColor(style.PartialColor),
         GradingVerdict.Blank => BlankColor,
         _ => BlankColor,
     };
 
     private static void DrawPenStrokeMark(
-        SKCanvas canvas, float cx, float cy, int radius, GradingVerdict verdict, SKColor color)
+        SKCanvas canvas,
+        float cx,
+        float cy,
+        int radius,
+        GradingVerdict verdict,
+        SKColor color,
+        GradingMarkStyle? style = null)
     {
         var u = Math.Max(14f, radius * 1.12f);
         var baseWidth = Math.Max(3.2f, radius * 0.22f);
@@ -264,16 +330,18 @@ public static class GradingMarkRenderer
         switch (verdict)
         {
             case GradingVerdict.Correct:
-                DrawCheckmarkPath(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
+                DrawCheckmarkVariant(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint,
+                    style?.CorrectStroke ?? CorrectMarkStroke.ClassicCheck);
                 break;
 
             case GradingVerdict.Partial:
-                DrawCheckmarkPath(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
-                DrawPartialSlash(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
+                DrawPartialVariant(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint,
+                    style?.PartialStroke ?? PartialMarkStroke.CheckSlash);
                 break;
 
             case GradingVerdict.Incorrect:
-                DrawIncorrectCross(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
+                DrawIncorrectVariant(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint,
+                    style?.IncorrectStroke ?? IncorrectMarkStroke.Cross);
                 break;
 
             case GradingVerdict.Blank:
@@ -282,6 +350,115 @@ public static class GradingMarkRenderer
 
             case GradingVerdict.Unreadable:
                 DrawReviewRingAndDot(canvas, cx, cy, radius, inkPaint);
+                break;
+        }
+    }
+
+    private static void DrawCheckmarkVariant(
+        SKCanvas canvas, float cx, float cy, float u, float baseWidth, float haloExtra,
+        SKPaint haloPaint, SKPaint inkPaint, CorrectMarkStroke variant)
+    {
+        switch (variant)
+        {
+            case CorrectMarkStroke.SoftCheck:
+            {
+                using var path = new SKPath();
+                path.MoveTo(cx - 0.68f * u, cy + 0.02f * u);
+                path.QuadTo(cx - 0.34f * u, cy + 0.36f * u, cx - 0.14f * u, cy + 0.44f * u);
+                path.QuadTo(cx + 0.25f * u, cy + 0.04f * u, cx + 0.88f * u, cy - 0.56f * u);
+                haloPaint.StrokeWidth = baseWidth * 1.15f + haloExtra;
+                canvas.DrawPath(path, haloPaint);
+                inkPaint.StrokeWidth = baseWidth * 1.15f;
+                canvas.DrawPath(path, inkPaint);
+                break;
+            }
+            case CorrectMarkStroke.CrispCheck:
+            {
+                using var path = new SKPath();
+                path.MoveTo(cx - 0.62f * u, cy + 0.02f * u);
+                path.LineTo(cx - 0.16f * u, cy + 0.46f * u);
+                path.LineTo(cx + 0.86f * u, cy - 0.68f * u);
+                haloPaint.StrokeWidth = baseWidth * 0.92f + haloExtra;
+                canvas.DrawPath(path, haloPaint);
+                inkPaint.StrokeWidth = baseWidth * 0.92f;
+                canvas.DrawPath(path, inkPaint);
+                break;
+            }
+            default:
+                DrawCheckmarkPath(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
+                break;
+        }
+    }
+
+    private static void DrawPartialVariant(
+        SKCanvas canvas, float cx, float cy, float u, float baseWidth, float haloExtra,
+        SKPaint haloPaint, SKPaint inkPaint, PartialMarkStroke variant)
+    {
+        switch (variant)
+        {
+            case PartialMarkStroke.SlashOnly:
+            {
+                using var slash = new SKPath();
+                slash.MoveTo(cx + 0.52f * u, cy - 0.64f * u);
+                slash.QuadTo(cx + 0.02f * u, cy + 0.04f * u, cx - 0.56f * u, cy + 0.66f * u);
+                haloPaint.StrokeWidth = baseWidth * 1.02f + haloExtra;
+                canvas.DrawPath(slash, haloPaint);
+                inkPaint.StrokeWidth = baseWidth * 1.02f;
+                canvas.DrawPath(slash, inkPaint);
+                break;
+            }
+            case PartialMarkStroke.HalfCheck:
+            {
+                using var check = new SKPath();
+                check.MoveTo(cx - 0.64f * u, cy + 0.02f * u);
+                check.LineTo(cx - 0.18f * u, cy + 0.44f * u);
+                check.LineTo(cx + 0.54f * u, cy - 0.28f * u);
+                using var tick = new SKPath();
+                tick.MoveTo(cx + 0.34f * u, cy - 0.50f * u);
+                tick.LineTo(cx + 0.72f * u, cy - 0.12f * u);
+                haloPaint.StrokeWidth = baseWidth * 0.95f + haloExtra;
+                canvas.DrawPath(check, haloPaint);
+                canvas.DrawPath(tick, haloPaint);
+                inkPaint.StrokeWidth = baseWidth * 0.95f;
+                canvas.DrawPath(check, inkPaint);
+                canvas.DrawPath(tick, inkPaint);
+                break;
+            }
+            default:
+                DrawCheckmarkPath(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
+                DrawPartialSlash(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
+                break;
+        }
+    }
+
+    private static void DrawIncorrectVariant(
+        SKCanvas canvas, float cx, float cy, float u, float baseWidth, float haloExtra,
+        SKPaint haloPaint, SKPaint inkPaint, IncorrectMarkStroke variant)
+    {
+        switch (variant)
+        {
+            case IncorrectMarkStroke.Circle:
+            {
+                var r = 0.64f * u;
+                haloPaint.StrokeWidth = baseWidth * 0.98f + haloExtra;
+                canvas.DrawOval(new SKRect(cx - r * 1.12f, cy - r * 0.92f, cx + r * 1.12f, cy + r * 0.92f), haloPaint);
+                inkPaint.StrokeWidth = baseWidth * 0.98f;
+                canvas.DrawOval(new SKRect(cx - r * 1.12f, cy - r * 0.92f, cx + r * 1.12f, cy + r * 0.92f), inkPaint);
+                break;
+            }
+            case IncorrectMarkStroke.Backslash:
+            {
+                using var slash = new SKPath();
+                slash.MoveTo(cx + 0.64f * u, cy - 0.62f * u);
+                slash.QuadTo(cx - 0.02f * u, cy + 0.02f * u, cx - 0.68f * u, cy + 0.62f * u);
+                haloPaint.StrokeWidth = baseWidth * 1.08f + haloExtra;
+                canvas.DrawPath(slash, haloPaint);
+                inkPaint.StrokeWidth = baseWidth * 1.08f;
+                canvas.DrawPath(slash, inkPaint);
+                break;
+            }
+            default:
+                DrawIncorrectCross(canvas, cx, cy, u, baseWidth, haloExtra, haloPaint, inkPaint);
                 break;
         }
     }
@@ -392,7 +569,7 @@ public static class GradingMarkRenderer
     private static void DrawReviewBadge(
         SKCanvas canvas, float cx, float cy, int radius, string label,
         SKColor color, int pageWidth, GradingVerdict verdict,
-        bool preferRightOfMark = false, bool hasScorePill = false)
+        bool preferRightOfMark = false, bool hasScorePill = false, GradingMarkStyle? style = null)
     {
         // 先在落点画轻量笔迹轮廓（部分对仍轻画半对勾，待审画细圈点），再在旁配纸色胶囊标签
         var u = Math.Max(14f, radius * 1.05f);
@@ -420,8 +597,8 @@ public static class GradingMarkRenderer
         {
             if (verdict == GradingVerdict.Partial)
             {
-                DrawCheckmarkPath(canvas, cx, cy, u, baseWidth, haloExtra, halo, stroke);
-                DrawPartialSlash(canvas, cx, cy, u, baseWidth, haloExtra, halo, stroke);
+                DrawPartialVariant(canvas, cx, cy, u, baseWidth, haloExtra, halo, stroke,
+                    style?.PartialStroke ?? PartialMarkStroke.CheckSlash);
             }
             else
             {
@@ -487,6 +664,43 @@ public static class GradingMarkRenderer
 
     private static void DrawScorePill(
         SKCanvas canvas, float cx, float cy, int radius, double score,
+        SKColor color, int pageWidth, int pageHeight) =>
+        DrawScorePillText(canvas, cx, cy, radius, score.ToString("G", CultureInfo.InvariantCulture), color, pageWidth, pageHeight);
+
+    private static void DrawScoreCalloutForResult(
+        SKCanvas canvas, float cx, float cy, int radius, GradingResult result,
+        SKColor color, int pageWidth, int pageHeight, GradingMarkStyle? style)
+    {
+        string text;
+        if (style is null || style.ScoreCalloutMode == GradingScoreCalloutMode.None)
+        {
+            text = result.Score.ToString("G", CultureInfo.InvariantCulture);
+        }
+        else if (style.ScoreCalloutMode == GradingScoreCalloutMode.EarnedPoints)
+        {
+            text = result.Score > 0 ? $"+{result.Score:0.##}" : "0";
+        }
+        else
+        {
+            // DeductedPoints：已知满分时显示「-扣分」；无满分时仅在非全对题显示扣分提示。
+            if (result.MaxScore is double max && max > 0)
+            {
+                var deducted = Math.Max(0d, max - result.Score);
+                if (deducted <= 0.001d) return;
+                text = $"-{deducted:0.##}";
+            }
+            else
+            {
+                if (result.Verdict == GradingVerdict.Correct) return;
+                text = result.Score > 0 ? $"-{result.Score:0.##}" : "−";
+            }
+        }
+
+        DrawScorePillText(canvas, cx, cy, radius, text, color, pageWidth, pageHeight);
+    }
+
+    private static void DrawScorePillText(
+        SKCanvas canvas, float cx, float cy, int radius, string text,
         SKColor color, int pageWidth, int pageHeight)
     {
         var typeface = ResolveCjkTypeface();
@@ -494,7 +708,6 @@ public static class GradingMarkRenderer
         using (typeface)
         using (var font = new SKFont(typeface) { Size = Math.Max(14f, radius * 0.96f) })
         {
-            var text = score.ToString("G", CultureInfo.InvariantCulture);
             var textW = font.MeasureText(text);
             var textH = font.Metrics.Descent - font.Metrics.Ascent;
             var padX = Math.Max(5f, radius * 0.28f);
@@ -526,8 +739,151 @@ public static class GradingMarkRenderer
         }
     }
 
+    private static void DrawResultAnnotation(
+        SKCanvas canvas,
+        SKRectI box,
+        float cx,
+        float cy,
+        int radius,
+        GradingResult result,
+        SKColor color,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle style,
+        bool hasScorePill = false)
+    {
+        if (result.Verdict is not (GradingVerdict.Incorrect or GradingVerdict.Partial)) return;
+        if (pageWidth < 220) return;
+
+        var notes = new List<string>();
+        var isObj = result.IsObjective ?? (box.Height > 0 && box.Height < pageHeight * 0.10d);
+
+        if (isObj && style.ShowObjectiveCorrectAnswer && !string.IsNullOrWhiteSpace(result.CorrectAnswer))
+            notes.Add($"正解：{result.CorrectAnswer.Trim()}");
+
+        if (!isObj)
+        {
+            if (style.ShowSubjectiveCorrectAnswer && !string.IsNullOrWhiteSpace(result.CorrectAnswer))
+                notes.Add($"正解：{result.CorrectAnswer.Trim()}");
+            if (style.ShowSubjectiveErrorReason && !string.IsNullOrWhiteSpace(result.Reason))
+                notes.Add($"错因：{result.Reason.Trim()}");
+            if (style.ShowStepScores && !string.IsNullOrWhiteSpace(result.StepBreakdown))
+                notes.Add($"步骤：{result.StepBreakdown.Trim()}");
+        }
+
+        if (notes.Count == 0) return;
+        var text = string.Join("  ", notes);
+        if (text.Length > 42) text = text[..41] + "…";
+
+        var typeface = ResolveCjkTypeface();
+        if (typeface is null) return;
+        using (typeface)
+        using (var font = new SKFont(typeface) { Size = Math.Max(11f, radius * 0.72f) })
+        {
+            var textW = font.MeasureText(text);
+            var textH = font.Metrics.Descent - font.Metrics.Ascent;
+            var padX = 6f;
+            var padY = 3f;
+            var pillW = Math.Min(pageWidth - 12f, textW + padX * 2f);
+            var pillH = textH + padY * 2f;
+
+            // 有单题给分药丸（+N / -N）时下移避让，确保互不遮挡。
+            var tx = hasScorePill
+                ? Math.Clamp(cx - radius * 0.2f, 6f, Math.Max(6f, pageWidth - pillW - 6f))
+                : cx + radius * 1.15f;
+            if (tx + pillW > pageWidth - 6f)
+                tx = Math.Max(6f, box.Left + 8f);
+            var verticalOffset = hasScorePill ? radius * 2.05f : radius * 0.85f;
+            var ty = Math.Clamp(cy + verticalOffset, 4f,
+                pageHeight is <= 0 or int.MaxValue ? cy + verticalOffset : Math.Max(4f, pageHeight - pillH - 4f));
+
+            var rect = new SKRect(tx, ty, tx + pillW, ty + pillH);
+            using var bg = new SKPaint { Color = new SKColor(255, 252, 248, 232), Style = SKPaintStyle.Fill, IsAntialias = true };
+            using var border = new SKPaint { Color = color.WithAlpha(150), Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true };
+            using var ink = new SKPaint { Color = color, IsAntialias = true };
+            canvas.DrawRoundRect(rect, 4f, 4f, bg);
+            canvas.DrawRoundRect(rect, 4f, 4f, border);
+            canvas.Save();
+            canvas.ClipRect(rect);
+            canvas.DrawText(text, tx + padX, ty + padY - font.Metrics.Ascent, font, ink);
+            canvas.Restore();
+        }
+    }
+
+    private static void DrawPageSummaryBadge(
+        SKCanvas canvas,
+        IEnumerable<GradingResult> results,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle style,
+        DateTimeOffset gradedAt)
+    {
+        if (pageWidth < 200) return;
+
+        var list = results.ToList();
+        var earned = list.Sum(r => r.Score);
+        var total = list.Sum(r => r.MaxScore ?? Math.Max(r.Score, 0d));
+        if (total <= 0d) total = list.Count > 0 ? 100d : 0d;
+
+        var summaryText = style.FormatSummaryText(earned, total);
+        var dateText = style.ShowGradedDate ? gradedAt.ToString("yyyy.MM.dd", CultureInfo.InvariantCulture) : string.Empty;
+        if (string.IsNullOrEmpty(summaryText) && string.IsNullOrEmpty(dateText)) return;
+
+        var badgeColor = GradingMarkStyle.ResolveColor(style.IncorrectColor);
+        var typeface = ResolveCjkTypeface();
+        if (typeface is null) return;
+        using (typeface)
+        {
+            var rightMargin = Math.Max(22f, pageWidth * 0.048f);
+            var topY = Math.Max(24f, pageHeight * 0.055f);
+
+            if (!string.IsNullOrEmpty(summaryText))
+            {
+                using var bigFont = new SKFont(typeface)
+                {
+                    Size = Math.Max(28f, pageWidth * 0.056f),
+                    Embolden = true,
+                };
+                var textW = bigFont.MeasureText(summaryText);
+                var baselineY = topY + bigFont.Size * 0.85f;
+                var startX = Math.Max(12f, pageWidth - rightMargin - textW);
+
+                using var halo = new SKPaint { Color = HaloPaperColor, IsAntialias = true };
+                canvas.DrawRoundRect(
+                    new SKRect(startX - 8f, topY - 4f, startX + textW + 8f, baselineY + 12f),
+                    6f, 6f, halo);
+
+                using var ink = new SKPaint { Color = badgeColor, IsAntialias = true };
+                canvas.DrawText(summaryText, startX, baselineY, bigFont, ink);
+
+                // 手写双横线
+                using var underline = new SKPaint
+                {
+                    Color = badgeColor,
+                    Style = SKPaintStyle.Stroke,
+                    StrokeWidth = Math.Max(2f, bigFont.Size * 0.065f),
+                    StrokeCap = SKStrokeCap.Round,
+                    IsAntialias = true,
+                };
+                canvas.DrawLine(startX - 4f, baselineY + 6f, startX + textW + 4f, baselineY + 4f, underline);
+                canvas.DrawLine(startX, baselineY + 11f, startX + textW + 2f, baselineY + 9f, underline);
+                topY = baselineY + 20f;
+            }
+
+            if (!string.IsNullOrEmpty(dateText))
+            {
+                using var dateFont = new SKFont(typeface) { Size = Math.Max(12f, pageWidth * 0.017f) };
+                var dateW = dateFont.MeasureText(dateText);
+                var dateX = Math.Max(12f, pageWidth - rightMargin - dateW);
+                var dateY = topY + dateFont.Size;
+                using var dateInk = new SKPaint { Color = badgeColor.WithAlpha(220), IsAntialias = true };
+                canvas.DrawText(dateText, dateX, dateY, dateFont, dateInk);
+            }
+        }
+    }
+
     /// <summary>与 ImageToolbox.ResolveCjkTypeface 同款候选表；全部落空时退回 Skia 默认字体。</summary>
-    private static SKTypeface? ResolveCjkTypeface()
+    internal static SKTypeface? ResolveCjkTypeface()
     {
         var candidates = OperatingSystem.IsWindows()
             ? new[] { "Microsoft YaHei", "DengXian", "SimHei", "SimSun" }

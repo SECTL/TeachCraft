@@ -1,5 +1,6 @@
 using Homework.Core.Grading;
 using Homework.Core.Recognition;
+using SkiaSharp;
 using TeachCraft.Core.Tools;
 using TeachCraft.IO;
 
@@ -218,8 +219,13 @@ public static class PaperCraftExportService
             : settings.EffectiveHeader.MainTitle;
         var summary = $"来自成卷组排《{title}》，共 {boxes.Count} 题，满分 {boxes.Sum(b => b.Score):0.##} 分。{settings.EffectiveHeader.Subtitle}{omrNote}";
 
+        var templateId = Guid.NewGuid();
+        IReadOnlyList<string> savedRefPages = [];
+        if (useAnswerCardMode)
+            savedRefPages = TryRenderAndSaveReferencePages(paper, settings, templateStore, templateId);
+
         var template = new GradingTemplate(
-            Guid.NewGuid(),
+            templateId,
             title.Trim(),
             cardPageW,
             cardPageH,
@@ -229,7 +235,8 @@ public static class PaperCraftExportService
             boxes,
             workMode,
             PaperContext: summary,
-            ReferencePaperName: paper.SourcePath is null ? $"{title}.docx" : Path.GetFileName(paper.SourcePath))
+            ReferencePaperName: paper.SourcePath is null ? $"{title}.docx" : Path.GetFileName(paper.SourcePath),
+            ReferencePaperPages: savedRefPages.Count > 0 ? savedRefPages : null)
             .Normalize(requireAnswers: hasAnyAnswer);
 
         templateStore.Save(template);
@@ -237,6 +244,58 @@ public static class PaperCraftExportService
             throw new PaperCraftException(templateStore.LastError);
 
         return template;
+    }
+
+    private static IReadOnlyList<string> TryRenderAndSaveReferencePages(
+        ParsedExamPaper paper,
+        ExamTypesetSettings settings,
+        IGradingTemplateStore templateStore,
+        Guid templateId)
+    {
+        try
+        {
+            var pages = ExamPaperPdfRenderer.RenderPages(paper, settings, teacherAnswerEdition: false, dpi: 150f);
+            try
+            {
+                if (pages.Count == 0) return [];
+                var maxCount = Math.Min(pages.Count, GradingReferencePaperImporter.MaxPagesPerImport);
+                var jpegs = new List<byte[]>(maxCount);
+                for (var i = 0; i < maxCount; i++)
+                {
+                    var bmp = pages[i];
+                    var encoded = EncodeReferencePageJpeg(bmp);
+                    if (encoded is { Length: > 0 })
+                        jpegs.Add(encoded);
+                }
+                return jpegs.Count == 0 ? [] : templateStore.SaveReferencePages(templateId, jpegs);
+            }
+            finally
+            {
+                foreach (var p in pages) p.Dispose();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or NotSupportedException)
+        {
+            return [];
+        }
+    }
+
+    private static byte[]? EncodeReferencePageJpeg(SKBitmap bitmap)
+    {
+        var maxEdge = Math.Max(bitmap.Width, bitmap.Height);
+        if (maxEdge <= GradingReferencePaperImporter.PageMaxEdge)
+        {
+            using var data = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+            return data?.ToArray();
+        }
+
+        var scale = GradingReferencePaperImporter.PageMaxEdge / (double)maxEdge;
+        var w = Math.Max(1, (int)Math.Round(bitmap.Width * scale));
+        var h = Math.Max(1, (int)Math.Round(bitmap.Height * scale));
+        using var resized = bitmap.Resize(new SKImageInfo(w, h), new SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear));
+        if (resized is null) return null;
+        using var scaledData = resized.Encode(SKEncodedImageFormat.Jpeg, 90);
+        return scaledData?.ToArray();
     }
 
     private static IReadOnlyList<GradingQuestion> BuildUniformColumnBoxes(IReadOnlyList<ParsedExamQuestion> questions)

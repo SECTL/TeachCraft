@@ -49,13 +49,14 @@ public static class ClassProgressIndex
         var pagesByStudent = batch.Pages
             .Where(p => p.StudentId is not null)
             .GroupBy(p => p.StudentId!.Value)
-            .ToDictionary(g => g.Key, g => (IReadOnlyList<HomeworkPage>)g.ToList());
+            .ToDictionary(g => g.Key, g => (IReadOnlyList<HomeworkPage>)g.OrderBy(p => p.Index).ToList());
         var rows = new List<ClassProgressRow>();
 
         foreach (var student in batch.Students)
         {
             var pageCount = 0;
             var graded = 0;
+            var totalForStudent = 0;
             var errors = 0;
             var review = 0;
 
@@ -64,6 +65,10 @@ public static class ClassProgressIndex
                 foreach (var page in pages)
                 {
                     pageCount++;
+                    var pageQuestions = template is { HasMultiPageQuestions: true }
+                        ? template.QuestionsForPage(pageCount)
+                        : template?.Questions;
+                    totalForStudent += pageQuestions?.Count ?? questionCount;
                     if (page.Grading is not { } grading) continue;
 
                     foreach (var value in grading.Values)
@@ -72,8 +77,8 @@ public static class ClassProgressIndex
                         if (value.NeedsManualReview) review++;
                     }
 
-                    if (template is not null)
-                        foreach (var question in template.Questions)
+                    if (pageQuestions is not null)
+                        foreach (var question in pageQuestions)
                             if (grading.ContainsKey(question.Id)) graded++;
                 }
             }
@@ -87,7 +92,7 @@ public static class ClassProgressIndex
                 pageCount,
                 batch.ExpectedPagesPerStudent,
                 graded,
-                pageCount * questionCount,
+                totalForStudent,
                 errors,
                 review));
         }
@@ -104,14 +109,34 @@ public static class ClassProgressIndex
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(template);
 
-        var ordered = template.Questions.Select(q => q.Id).ToList();
+        var studentPages = batch.Pages
+            .Where(p => p.StudentId == studentId)
+            .OrderBy(p => p.Index)
+            .ToList();
+        var applicableIds = new HashSet<string>(StringComparer.Ordinal);
+        if (template.HasMultiPageQuestions && studentPages.Count > 0)
+        {
+            for (var i = 0; i < studentPages.Count; i++)
+                foreach (var q in template.QuestionsForPage(i + 1))
+                    applicableIds.Add(q.Id);
+        }
+        else
+        {
+            foreach (var q in template.Questions)
+                applicableIds.Add(q.Id);
+        }
+
+        var ordered = template.Questions
+            .Select(q => q.Id)
+            .Where(applicableIds.Contains)
+            .ToList();
         if (ordered.Count == 0) return null;
 
         var gradedIds = new HashSet<string>(StringComparer.Ordinal);
         var incorrectIds = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var page in batch.Pages)
+        foreach (var page in studentPages)
         {
-            if (page.StudentId != studentId || page.Grading is not { } grading) continue;
+            if (page.Grading is not { } grading) continue;
             foreach (var (id, value) in grading)
             {
                 gradedIds.Add(id);

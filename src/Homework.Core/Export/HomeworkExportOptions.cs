@@ -21,4 +21,5 @@ public enum HomeworkExportMode
 public sealed record HomeworkExportOptions(
     string OutputDirectory,
     HomeworkExportMode Mode,
-    bool OverwriteExisting = false);
+    bool OverwriteExisting = false,
+    Homework.Core.Grading.GradingMarkStyle? MarkStyle = null);

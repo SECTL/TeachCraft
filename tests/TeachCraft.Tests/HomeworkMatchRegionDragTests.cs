@@ -61,6 +61,24 @@ public sealed class HomeworkMatchRegionDragTests : IDisposable
         bool fillIn, bool matchRegion, bool expected)
         => Assert.Equal(expected, PreviewInteractionPolicy.CanSelectManualQuestion(fillIn, matchRegion));
 
+    [Theory]
+    [InlineData(-40, -15, 800, 600, 320, 120, 0, 0)]
+    [InlineData(120, 90, 800, 600, 320, 120, 120, 90)]
+    [InlineData(900, 700, 800, 600, 320, 120, 456, 456)]
+    [InlineData(100, 100, 300, 100, 320, 120, 0, 0)]
+    [InlineData(double.NaN, double.PositiveInfinity, 800, 600, 320, 120, 0, 0)]
+    public void ClampFloatingOverlayOffset_RestrictsOverlayInsidePreviewViewport(
+        double x, double y,
+        double viewportW, double viewportH,
+        double itemW, double itemH,
+        double expectedX, double expectedY)
+    {
+        var (actualX, actualY) = PreviewInteractionPolicy.ClampFloatingOverlayOffset(
+            x, y, viewportW, viewportH, itemW, itemH, margin: 12);
+        Assert.Equal(expectedX, actualX, 5);
+        Assert.Equal(expectedY, actualY, 5);
+    }
+
     // ----------------------------- 工作区 VM 状态 -----------------------------
 
     [Fact]

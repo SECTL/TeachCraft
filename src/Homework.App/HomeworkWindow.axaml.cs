@@ -95,6 +95,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private string? _pendingCanvasClickQuestionId;
     private Point _panStart;
     private Vector _panStartOffset;
+    private bool _isDraggingAiMatchNote;
+    private Point _aiMatchNoteDragStart;
+    private Point _aiMatchNoteStartOffset;
 
     // 批改实时可视化：当前页标记层位图与已订阅实时状态的工作区。
     private Bitmap? _gradingOverlayBitmap;
@@ -155,6 +158,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         GradingSettingsHost.DataContext = _gradingSettingsViewModel;
         GradingSettingsHost.CloseRequested += OnGradingSettingsClose;
         GradingSettingsHost.ProbeRequested += OnProbeGradingParallelism;
+        GradingSettingsHost.MarkSettingsRequested += OnOpenMarkSettings;
         ReloadGradingOptions();
         Opened += (_, _) => WindowFit.Clamp(this);
         KeyDown += OnWindowKeyDown;
@@ -262,6 +266,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         }
 
         ViewModel.ConfigureGrading(_gradingSettingsStore.Load(), templates);
+        UpdateGradingPreviewOverlay();
     }
 
     // ----------------------------- 忙碌状态 -----------------------------
@@ -556,7 +561,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
             ws.PreviewPixelWidth > 0 && ws.PreviewPixelHeight > 0)
         {
             using var marks = GradingMarkPreviewRenderer.Render(
-                ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks);
+                ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks, ws.EffectiveMarkStyle);
             image = GradingPreviewBitmap.ToBitmap(marks);
         }
 
@@ -649,7 +654,11 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnShowPending(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is not { } ws || !ws.ShowAllPages) return;
+        if (Workspace is not { } ws) return;
+        var changed = ws.ShowAllPages || ws.ShowOnlyNeedsManualReview || ws.ShowOnlyAiMatchNotes;
+        if (!changed) return;
+        ws.ShowOnlyNeedsManualReview = false;
+        ws.ShowOnlyAiMatchNotes = false;
         ws.ShowAllPages = false;
         if (IsLoaded)
             PaperEntrance.RunStaggeredCascade(VisiblePagesItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
@@ -657,10 +666,23 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnShowAllPages(object? sender, RoutedEventArgs e)
     {
-        if (Workspace is not { } ws || ws.ShowAllPages) return;
+        if (Workspace is not { } ws) return;
+        var changed = !ws.ShowAllPages || ws.ShowOnlyNeedsManualReview || ws.ShowOnlyAiMatchNotes;
+        if (!changed) return;
+        ws.ShowOnlyNeedsManualReview = false;
+        ws.ShowOnlyAiMatchNotes = false;
         ws.ShowAllPages = true;
         if (IsLoaded)
             PaperEntrance.RunStaggeredCascade(VisiblePagesItems, fromX: -20, fromY: 0, staggerMs: 40, durationMs: 500, maxStaggerItems: 15);
+    }
+
+    private void OnLeftColumnSizeChanged(object? sender, SizeChangedEventArgs e)
+    {
+        if (RecognitionToolsScroll is null || e.NewSize.Height <= 0) return;
+        // 为底部「待处理 / 全部」列表至少留出约 180px 可滚高度，避免矮屏或展开设置时把列表挤没。
+        var reservedForLowerSections = 52d + 150d + 180d;
+        var maxToolsHeight = Math.Clamp(e.NewSize.Height - reservedForLowerSections, 132d, 440d);
+        RecognitionToolsScroll.MaxHeight = maxToolsHeight;
     }
 
     private void OnShowUnmatched(object? sender, RoutedEventArgs e)
@@ -940,6 +962,82 @@ public partial class HomeworkWindow : Window, IScanImportSink
         EndPreviewPan();
     }
 
+    // ----------------------------- AI 建议浮层拖动（仅限预览区） -----------------------------
+
+    private const double AiMatchNoteMargin = 12d;
+
+    private TranslateTransform? AiMatchNoteTransform => AiMatchNotePill?.RenderTransform as TranslateTransform;
+
+    private void OnAiMatchNotePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Source is Visual visual && visual.FindAncestorOfType<Button>(includeSelf: true) is not null)
+            return;
+        if (!e.GetCurrentPoint(PreviewViewport).Properties.IsLeftButtonPressed)
+            return;
+
+        if (e.ClickCount >= 2)
+        {
+            ApplyAiMatchNoteOffset(0d, 0d);
+            e.Handled = true;
+            return;
+        }
+
+        if (AiMatchNoteTransform is not { } transform) return;
+
+        _isDraggingAiMatchNote = true;
+        _aiMatchNoteDragStart = e.GetPosition(PreviewViewport);
+        _aiMatchNoteStartOffset = new Point(transform.X, transform.Y);
+        e.Pointer.Capture(AiMatchNotePill);
+        e.Handled = true;
+    }
+
+    private void OnAiMatchNotePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isDraggingAiMatchNote) return;
+        var current = e.GetPosition(PreviewViewport);
+        var nextX = _aiMatchNoteStartOffset.X + (current.X - _aiMatchNoteDragStart.X);
+        var nextY = _aiMatchNoteStartOffset.Y + (current.Y - _aiMatchNoteDragStart.Y);
+        ApplyAiMatchNoteOffset(nextX, nextY);
+        e.Handled = true;
+    }
+
+    private void OnAiMatchNotePointerReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isDraggingAiMatchNote) return;
+        _isDraggingAiMatchNote = false;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    private void OnAiMatchNotePointerCaptureLost(object? sender, PointerCaptureLostEventArgs e) =>
+        _isDraggingAiMatchNote = false;
+
+    private void OnPreviewViewportSizeChanged(object? sender, SizeChangedEventArgs e) =>
+        ClampAiMatchNoteOffset();
+
+    private void OnAiMatchNoteSizeChanged(object? sender, SizeChangedEventArgs e) =>
+        ClampAiMatchNoteOffset();
+
+    private void ClampAiMatchNoteOffset()
+    {
+        if (AiMatchNoteTransform is not { } transform) return;
+        ApplyAiMatchNoteOffset(transform.X, transform.Y);
+    }
+
+    private void ApplyAiMatchNoteOffset(double x, double y)
+    {
+        if (PreviewViewport is null || AiMatchNotePill is null || AiMatchNoteTransform is not { } transform)
+            return;
+
+        var (clampedX, clampedY) = PreviewInteractionPolicy.ClampFloatingOverlayOffset(
+            x, y,
+            PreviewViewport.Bounds.Width, PreviewViewport.Bounds.Height,
+            AiMatchNotePill.Bounds.Width, AiMatchNotePill.Bounds.Height,
+            AiMatchNoteMargin);
+        transform.X = clampedX;
+        transform.Y = clampedY;
+    }
+
     private void EndPreviewPan()
     {
         if (!_isPanning) return;
@@ -1210,8 +1308,11 @@ public partial class HomeworkWindow : Window, IScanImportSink
             _importCts = cts;
             BeginBusy("正在批改…");
             var engine = _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, settings);
+            var refImages = template.WorkMode == GradingWorkMode.AnswerCard
+                ? _gradingTemplateStore.LoadReferencePageImages(template)
+                : [];
             var progress = new Progress<int>(ReportProgress);
-            await ws.RunGradingAsync(template, engine, settings, progress, cts.Token);
+            await ws.RunGradingAsync(template, engine, settings, progress, cts.Token, refImages);
             ViewModel.FlushAutosave();
             return (true, "builtin_completed", ws.StatusText);
         }
@@ -1242,12 +1343,34 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var pageCount = targets.Count;
         var questionCount = template.Questions.Count;
         var unanswered = template.Questions.Count(q => q.Answer is null);
-        var pagesPerPaper = targets
-            .GroupBy(p => p.StudentId!.Value)
-            .Select(group => group.Count())
-            .ToList();
-        var itemsPerUnit = GradingBatchPlanner.ItemsPerUnit(
-            pageCount, questionCount, pagesPerPaper, settings.BatchUnit);
+        IReadOnlyList<int> itemsPerUnit;
+        if (template.HasMultiPageQuestions)
+        {
+            var pageNos = GradingTemplate.BuildStudentPageNumbers(targets);
+            itemsPerUnit = settings.BatchUnit switch
+            {
+                GradingBatchUnit.Page => targets
+                    .Select(p => template.QuestionsForPage(pageNos.TryGetValue(p.Id, out var no) ? no : 1).Count)
+                    .Where(c => c > 0)
+                    .ToList(),
+                GradingBatchUnit.Paper => targets
+                    .GroupBy(p => p.StudentId!.Value)
+                    .Select(g => g.Sum(p => template.QuestionsForPage(pageNos.TryGetValue(p.Id, out var no) ? no : 1).Count))
+                    .Where(c => c > 0)
+                    .ToList(),
+                _ => Enumerable.Repeat(1, targets.Sum(p =>
+                    template.QuestionsForPage(pageNos.TryGetValue(p.Id, out var no) ? no : 1).Count)).ToList(),
+            };
+        }
+        else
+        {
+            var pagesPerPaper = targets
+                .GroupBy(p => p.StudentId!.Value)
+                .Select(group => group.Count())
+                .ToList();
+            itemsPerUnit = GradingBatchPlanner.ItemsPerUnit(
+                pageCount, questionCount, pagesPerPaper, settings.BatchUnit);
+        }
         var batchSizes = GradingBatchPlanner.PlanBatchSizes(itemsPerUnit, settings.BatchSize);
         var estimate = GradingTokenEstimator.Estimate(batchSizes, settings.DoublePass);
         var plan = GradingBatchPlanner.DescribePlan(settings.BatchUnit, settings.BatchSize, settings.MaxParallelism);
@@ -1595,6 +1718,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
         };
 
         var window = new GradingTemplateWindow(editor);
+        var currentDefaults = _gradingSettingsStore.Load();
+        window.DefaultPolicy = currentDefaults.DefaultPolicy;
+        window.DefaultMarkStyle = currentDefaults.DefaultMarkStyle;
+        window.DefaultAnnotationSettingsSaved += (policy, style) =>
+        {
+            var latest = _gradingSettingsStore.Load() with { DefaultPolicy = policy, DefaultMarkStyle = style };
+            _gradingSettingsStore.TrySave(latest);
+        };
         await window.ShowDialog<bool>(this);
         ReloadGradingOptions();
     }
@@ -1654,6 +1785,43 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void OnGradingSettingsClose(object? sender, EventArgs e)
     {
         if (Workspace is { } ws) ws.IsGradingSettingsOpen = false;
+    }
+
+    private void OnOpenMarkSettingsClick(object? sender, RoutedEventArgs e) => OnOpenMarkSettings(sender, e);
+
+    private async void OnOpenMarkSettings(object? sender, EventArgs e)
+    {
+        var current = _gradingSettingsStore.Load();
+        var activeTemplate = Workspace?.SelectedGradingTemplate;
+        var vm = new GradingMarkSettingsViewModel(
+            activeTemplate?.Policy ?? current.DefaultPolicy,
+            activeTemplate?.MarkStyle ?? current.DefaultMarkStyle,
+            saveAsDefault: true);
+        var dialog = new GradingMarkSettingsWindow(vm);
+        var result = await dialog.ShowDialog<GradingMarkSettingsResult?>(this);
+        if (result is null) return;
+
+        if (activeTemplate is not null)
+        {
+            _gradingTemplateStore.Save(activeTemplate with
+            {
+                Policy = result.Policy,
+                MarkStyle = result.MarkStyle,
+            });
+        }
+
+        if (result.SaveAsDefault || activeTemplate is null)
+        {
+            var updated = current with
+            {
+                DefaultPolicy = result.Policy,
+                DefaultMarkStyle = result.MarkStyle,
+            };
+            _gradingSettingsStore.TrySave(updated);
+        }
+
+        ReloadGradingOptions();
+        Workspace?.SetStatus($"已应用留痕设置：{result.MarkStyle.Summary()}。");
     }
 
     private MasterAgentWindow? _masterAgentWindow;
@@ -1967,22 +2135,40 @@ public partial class HomeworkWindow : Window, IScanImportSink
         {
             await Task.Run(() =>
             {
+                // 连续图片合批导入，避免 eSCL / 扫描仪一次送来多页时逐张触发全量 RefreshCore。
+                var imageBatch = new List<string>();
+
+                void FlushImages()
+                {
+                    if (imageBatch.Count == 0) return;
+                    if (!workspace.ImportImages(imageBatch, cache, null, token))
+                        throw new HomeworkException(workspace.StatusText);
+                    imageBatch.Clear();
+                }
+
                 foreach (var path in paths)
                 {
                     token.ThrowIfCancellationRequested();
                     var kind = ScanFileClassifier.KindOf(path);
                     if (kind == ScanFileKind.Pdf)
                     {
+                        FlushImages();
                         if (!workspace.ImportPdf(path, cache, PdfPreviewDpi, null, token))
                             throw new HomeworkException(workspace.StatusText);
                     }
                     else if (kind == ScanFileKind.Image)
                     {
-                        if (!workspace.ImportImages([path], cache, null, token))
-                            throw new HomeworkException(workspace.StatusText);
+                        imageBatch.Add(path);
                     }
                 }
+
+                FlushImages();
             }, token);
+
+            // 让排在 Background 优先级的 RefreshCore 与用户输入/重绘先完成，再放开下一批导入锁，
+            // 既防止界面线程被连发收件挤占成未响应，也避免后台线程与 RefreshCore 并发读写 Batch.Pages。
+            if (Application.Current is not null && !token.IsCancellationRequested)
+                await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
         }
         catch (OperationCanceledException)
         {
@@ -2262,6 +2448,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         try
         {
             // 弹窗里已经预览过一次；这里按最终选项重建计划，导出器只认这份计划。
+            options = options with { MarkStyle = ws.EffectiveMarkStyle };
             var plan = ws.BuildExportPlan(options, _probe);
             BeginBusy("正在导出…");
             var progress = new Progress<int>(ReportProgress);

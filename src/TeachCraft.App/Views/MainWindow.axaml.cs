@@ -47,9 +47,11 @@ public partial class MainWindow : Window
     private PaperCraft.App.PaperCraftWindow? _paperCraftWindow;
     private FormLedger.App.FormLedgerWindow? _formLedgerWindow;
     private RetryBook.App.RetryBookWindow? _retryBookWindow;
+    private SubmitBoard.App.SubmitBoardWindow? _submitBoardWindow;
     private GradeStrip.App.Views.MainWindow? _gradeStripWindow;
     private TeachCraft.App.Agent.AgentWindow? _agentWindow;
     private TeachCraft.Roster.App.RosterLibraryWindow? _rosterLibraryWindow;
+    private ClassroomLinkWindow? _classroomLinkWindow;
     private bool _runDialogOpen;   // 输出对话框 / 任务运行期间的重入守卫
     private OobeViewModel? _oobeHooked; // 引导关闭焦点归还的订阅目标（随 DataContext 换绑）
     private ControlCenterService? _controlServiceHooked;
@@ -1912,6 +1914,62 @@ public partial class MainWindow : Window
         }
     }
 
+    // ----------------------------- 交册 · SubmitBoard -----------------------------
+
+    internal SubmitBoard.App.SubmitBoardWindow EnsureSubmitBoardWindowOpen()
+    {
+        if (_submitBoardWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var link = ViewModel.ClassroomLink;
+        var vm = new SubmitBoard.App.SubmitBoardViewModel(
+            canUseCloud: () => link.CanUseCloud,
+            pullFromCloud: async () => ViewModel.Cloud.ClassroomSync is { } sync
+                ? await sync.PullLatestHomeworkBoardAsync()
+                : null,
+            publishToCloud: async snapshot =>
+            {
+                if (ViewModel.Cloud.ClassroomSync is not { } sync)
+                    throw new InvalidOperationException("未登录官方 SECTL 云账号。");
+                var info = await sync.PublishHomeworkBoardAsync(snapshot);
+                return $"已回传作业板：{info.Name}（第 {info.Revision} 版）";
+            },
+            isLanEnabled: () => link.LanEnabled,
+            setLanEnabled: on => link.LanEnabled = on,
+            openLinkSettings: () => _ = OpenSettingsAsync(SettingsSection.ControlDevice));
+
+        if (link.CurrentBoard is { Entries.Count: > 0 } current)
+            vm.ApplyBoardResult(current);
+
+        var created = new SubmitBoard.App.SubmitBoardWindow(vm);
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_submitBoardWindow, created)) _submitBoardWindow = null;
+        };
+        _submitBoardWindow = created;
+        created.Show();
+        created.Activate();
+        ViewModel.SetStatus("已打开 交册 · SubmitBoard");
+        return created;
+    }
+
+    private void OnLaunchSubmitBoard(object? sender, RoutedEventArgs e)
+    {
+        try
+        {
+            EnsureSubmitBoardWindowOpen();
+        }
+        catch (Exception ex)
+        {
+            ViewModel.SetStatus(ErrorText.Describe(ex, "打开交册"), true);
+        }
+    }
+
     // ----------------------------- 知微 Agent（主界面本机工作台） -----------------------------
 
     internal TeachCraft.App.Agent.AgentWindow EnsureAgentWindowOpen(TeachCraft.App.Agent.AgentViewModel? viewModel = null)
@@ -2128,6 +2186,30 @@ public partial class MainWindow : Window
         created.Show();
         created.Activate();
         ViewModel.SetStatus("已打开 本机班级名单库");
+        return created;
+    }
+
+    /// <summary>教室端联动窗口单实例入口（官方 SECTL 云传输 + 局域网直连兜底）。</summary>
+    internal ClassroomLinkWindow EnsureClassroomLinkWindowOpen()
+    {
+        if (_classroomLinkWindow is { IsVisible: true } existing)
+        {
+            if (existing.WindowState == WindowState.Minimized)
+                existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return existing;
+        }
+
+        var vm = ViewModel.ClassroomLink;
+        var created = new ClassroomLinkWindow { DataContext = vm };
+        created.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_classroomLinkWindow, created)) _classroomLinkWindow = null;
+        };
+        _classroomLinkWindow = created;
+        created.Show();
+        created.Activate();
+        ViewModel.SetStatus("已打开 教室端联动");
         return created;
     }
 
@@ -2398,9 +2480,12 @@ public partial class MainWindow : Window
         ToolDescriptionCatalog.PaperCraftKey => _paperCraftWindow is { IsVisible: true } ? _paperCraftWindow : null,
         ToolDescriptionCatalog.FormLedgerKey => _formLedgerWindow is { IsVisible: true } ? _formLedgerWindow : null,
         ToolDescriptionCatalog.RetryBookKey => _retryBookWindow is { IsVisible: true } ? _retryBookWindow : null,
+        ToolDescriptionCatalog.SubmitBoardKey => _submitBoardWindow is { IsVisible: true } ? _submitBoardWindow : null,
         CommandPaletteKeys.AgentApp => _agentWindow is { IsVisible: true } ? _agentWindow : null,
         CommandPaletteKeys.RosterLibraryApp =>
             _rosterLibraryWindow is { IsVisible: true } ? _rosterLibraryWindow : null,
+        CommandPaletteKeys.ClassroomLinkApp =>
+            _classroomLinkWindow is { IsVisible: true } ? _classroomLinkWindow : null,
         _ => null,
     };
 

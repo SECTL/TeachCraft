@@ -99,7 +99,7 @@ public sealed class HomeworkGradingActionTests
 
         Assert.Contains("if (ws is null || ViewModel.IsBusy) return;", code, StringComparison.Ordinal);
         Assert.Contains("BeginBusy(\"正在批改…\")", code, StringComparison.Ordinal);
-        Assert.Contains("RunGradingAsync(template, engine, settings, progress, cts.Token)",
+        Assert.Contains("RunGradingAsync(template, engine, settings, progress, cts.Token, refImages)",
             code, StringComparison.Ordinal);
         Assert.Contains("HomeworkGradingWiring.Create(_isWalkthrough, settings)", code, StringComparison.Ordinal);
         Assert.Contains("ErrorText.Describe(ex, \"AI 批改\")", code, StringComparison.Ordinal);

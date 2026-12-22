@@ -313,10 +313,16 @@ public sealed class HomeworkGradingReviewTests : IDisposable
 
         Assert.Empty(vm.VisiblePages);
         Assert.True(vm.ShowPageFilterEmptyState);
+        Assert.Equal("没有待人工审查的页。", vm.PageFilterEmptyText);
         Assert.Empty(vm.GradingQuestions);
         Assert.True(vm.ShowManualReviewEmptyState);
         Assert.Equal("共 0 题待审查", vm.ManualReviewSummary);
         Assert.Equal("共 0 题待审查", vm.SelectedPageManualReviewSummary);
+
+        vm.ShowOnlyAiMatchNotes = true;
+        Assert.False(vm.ShowOnlyNeedsManualReview);
+        Assert.True(vm.ShowPageFilterEmptyState);
+        Assert.Equal("当前没有带 AI 建议或说明的页。", vm.PageFilterEmptyText);
     }
 
     // ----------------------------- 无批改空态与逐题展示 -----------------------------

@@ -71,7 +71,7 @@ public static class SettingsSectionCatalog
             SettingsSection.ControlDevice,
             "control",
             "集控与设备",
-            "SECTL 集控接入与设备身份",
+            "SECTL 集控接入、官方云同步与局域网联动",
             "M 2,3.2 L 14,3.2 L 14,10.8 L 2,10.8 Z M 5.8,13.4 L 10.2,13.4 M 8,10.8 L 8,13.4"),
         new(
             SettingsSection.Collaboration,

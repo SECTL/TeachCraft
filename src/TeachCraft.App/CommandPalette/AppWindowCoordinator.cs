@@ -36,8 +36,10 @@ internal sealed class AppWindowCoordinator : IAppWindowCoordinator
         ToolDescriptionCatalog.PaperCraftKey,
         ToolDescriptionCatalog.FormLedgerKey,
         ToolDescriptionCatalog.RetryBookKey,
+        ToolDescriptionCatalog.SubmitBoardKey,
         CommandPaletteKeys.AgentApp,
         CommandPaletteKeys.RosterLibraryApp,
+        CommandPaletteKeys.ClassroomLinkApp,
     };
 
     private static readonly HashSet<string> PanelKeys =
@@ -109,11 +111,17 @@ internal sealed class AppWindowCoordinator : IAppWindowCoordinator
                 case ToolDescriptionCatalog.RetryBookKey:
                     _window.EnsureRetryBookWindowOpen();
                     break;
+                case ToolDescriptionCatalog.SubmitBoardKey:
+                    _window.EnsureSubmitBoardWindowOpen();
+                    break;
                 case CommandPaletteKeys.AgentApp:
                     _window.EnsureAgentWindowOpen();
                     break;
                 case CommandPaletteKeys.RosterLibraryApp:
                     _window.EnsureRosterLibraryWindowOpen();
+                    break;
+                case CommandPaletteKeys.ClassroomLinkApp:
+                    _window.EnsureClassroomLinkWindowOpen();
                     break;
                 default:
                     return CommandPaletteOutcome.Stay("本机没有这个应用。");

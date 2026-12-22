@@ -38,15 +38,16 @@ public static class GradingPrompt
         以及学生在**答题卡**上对应题号的作答区域截图（截图里通常只有题号、选择题涂卡格或主观题空白作答框与学生填涂/手写内容，没有印刷的原卷题目）。
 
         规则：
-        1. 优先读懂文本提供的「原卷背景」「原卷题目」和「评分细则」，准确理解该题所问与已知条件；同时在答题卡截图中只辨认学生真正填涂或手写的部分（印刷边框与空选项字母不是答案）。
+        1. 优先读懂文本提供的「原卷背景」「原卷题目」和「评分细则」；若本次同时附带了标注为【原卷参考图】的图片，务必直接看原图核对题干、选项、几何图/电路图/函数图像/表格等关键视觉条件（不要把原卷参考图当作学生作答），再在标注为【学生答题卡作答区】的截图中只辨认学生真正填涂或手写的部分（印刷边框与空选项字母不是答案）。
         2. 无论是否提供标准答案，你都必须根据原卷题目自己解一遍这道题，把结果填进 model_solved_answer；即使已给标准答案也要解，不得留空。
         3. 提供了标准答案时，以标准答案为准判定学生答题卡作答的对错，并把它回填进 correct_answer。
         4. 选择题涂卡：识别实际涂黑/勾选/写出的选项（例如只涂黑 B 则填 B）；完全未涂或未作答返回 blank；多选漏选或过程不完整按题目要求与评分细则判 partial 或 incorrect；多个选项涂改不清或重涂无法辨认时，将 needs_manual_review 置为 true 并在 review_reason 说明。
         5. 等价形式算对：3V 与 3.0V、1/2 与 0.5、x=3 与 3；单位写错（例如把 V 写成 Ω）算 incorrect 或 partial，并在 reason 里指出。
         6. 解答题计算过程有错但最终答案正确或只写对部分步骤，结合原卷题目与评分细则判 partial；漏答小问算 partial 并在 reason 指明漏问。
-        7. 字迹潦草到无法可靠判断时，把 needs_manual_review 置为 true，并在 review_reason 里说明原因，绝不强行给出判定；看不清的内容不要猜，如实说看不清。
-        8. 定位学生答题卡填涂/手写答案在当前截图内的归一化坐标填进 answer_rect（[x, y, width, height]，范围 0.0 到 1.0），用于把批改勾叉直接打在学生答题卡作答上；选择题可框住填涂选项字母处，有过程时优先框住最终作答/结论所在位置；完全空白填 null。
-        9. 若一道大题包含多个小问（如 (1)(2)(3)）或多个填空作答区，必须在 sub_marks 中按顺序逐小问给出判定及该小问答题卡作答位置（[{"label":"(1)","verdict":"correct","answer_rect":[x,y,w,h]}, ...]），让每一小题都单独打上 ✓ 或 ✕；只有一个作答时填 []。
+        7. 作图题 / 实物连线题 / 电路图补全题：只要学生的连接拓扑、元器件符号、接线柱正负与量程选择、滑片调节方向、串并联关系及导线不交叉等均符合题目全部要求，**等效连接同样判 correct**（不要因为走线形状、绕线位置或画法与参考图不同而判错）；但只要对导线连接端点、接线柱/量程、正负极性或是否交叉存在任何不确定，务必将 needs_manual_review 置为 true 并在 review_reason 说明，切勿猜测给分。
+        8. 字迹潦草到无法可靠判断时，把 needs_manual_review 置为 true，并在 review_reason 里说明原因，绝不强行给出判定；看不清的内容不要猜，如实说看不清。
+        9. 定位学生答题卡填涂/手写答案在当前截图内的归一化坐标填进 answer_rect（[x, y, width, height]，范围 0.0 到 1.0），用于把批改勾叉直接打在学生答题卡作答上；选择题可框住填涂选项字母处，有过程时优先框住最终作答/结论所在位置；完全空白填 null。
+        10. 若一道大题包含多个小问（如 (1)(2)(3)）或多个填空作答区，必须在 sub_marks 中按顺序逐小问给出判定及该小问答题卡作答位置（[{"label":"(1)","verdict":"correct","answer_rect":[x,y,w,h]}, ...]），让每一小题都单独打上 ✓ 或 ✕；只有一个作答时填 []。
 
         输出 JSON 必须包含以下键：
         {"student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}
@@ -210,6 +211,8 @@ public static class GradingPrompt
         defaultLines.Add(context.WorkMode == GradingWorkMode.AnswerCard
             ? "请结合原卷题目与标准答案，批改截图里学生在答题卡上的作答。"
             : "请批改截图里这道题的学生手写作答。");
+        if (context.Policy is { } policy)
+            defaultLines.Add(policy.BuildPromptInstructions());
         return string.Join("\n", defaultLines);
     }
 }

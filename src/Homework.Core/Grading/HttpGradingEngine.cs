@@ -80,14 +80,45 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
         token.ThrowIfCancellationRequested();
         if (items.Count == 0) return [];
 
-        var parts = new List<object>(items.Count + 1)
+        var refPages = context.WorkMode == GradingWorkMode.AnswerCard
+            ? GradingReferencePaperImporter.SelectPagesForQuestions(
+                context.ReferencePaperImages,
+                items.Select(i => i.Question).ToArray())
+            : [];
+
+        var parts = new List<object>(items.Count * 2 + refPages.Count * 2 + 1)
         {
             new { type = "text", text = GradingBatchPrompt.BuildUser(items, source, context) },
         };
-        foreach (var item in items)
+        if (refPages.Count > 0)
         {
+            foreach (var refPage in refPages)
+            {
+                parts.Add(new
+                {
+                    type = "text",
+                    text = $"【原卷参考图 · 第 {refPage.PageNumber} 页】（仅用于看懂原卷题干、选项、图形、电路图、图像与表格条件；不是学生作答）",
+                });
+                parts.Add(new
+                {
+                    type = "image_url",
+                    image_url = new { url = DataUrlPrefix + Convert.ToBase64String(refPage.JpegBytes) },
+                });
+            }
+        }
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
             ArgumentNullException.ThrowIfNull(item.Crop);
             ArgumentNullException.ThrowIfNull(item.Question);
+            if (refPages.Count > 0)
+            {
+                parts.Add(new
+                {
+                    type = "text",
+                    text = $"【学生答题卡作答区 · 第 {i + 1} 项（页号 {item.PageIndex}，题号 {item.Question.Id}）】",
+                });
+            }
             using var encoded = item.Crop.Encode(SKEncodedImageFormat.Jpeg, 90);
             var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
             parts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
@@ -133,16 +164,42 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
             GradingWorkMode.Dictation => GradingPrompt.DictationSystem,
             _ => GradingPrompt.System,
         };
+        var refPages = context.WorkMode == GradingWorkMode.AnswerCard
+            ? GradingReferencePaperImporter.SelectPagesForQuestions(context.ReferencePaperImages, [question])
+            : [];
+        var userParts = new List<object>(refPages.Count * 2 + 3)
+        {
+            new { type = "text", text = GradingPrompt.BuildUser(question, source, context) },
+        };
+        if (refPages.Count > 0)
+        {
+            foreach (var refPage in refPages)
+            {
+                userParts.Add(new
+                {
+                    type = "text",
+                    text = $"【原卷参考图 · 第 {refPage.PageNumber} 页】（仅用于看懂原卷题干、选项、图形、电路图、图像与表格条件；不是学生作答）",
+                });
+                userParts.Add(new
+                {
+                    type = "image_url",
+                    image_url = new { url = DataUrlPrefix + Convert.ToBase64String(refPage.JpegBytes) },
+                });
+            }
+            userParts.Add(new
+            {
+                type = "text",
+                text = $"【学生答题卡作答区 · 题 {question.Id}】（只在这里辨认学生实际填涂或手写的内容）",
+            });
+        }
+        userParts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
+
         var payload = BuildPayload(
             new { role = "system", content = systemPrompt },
             new
             {
                 role = "user",
-                content = new object[]
-                {
-                    new { type = "text", text = GradingPrompt.BuildUser(question, source, context) },
-                    new { type = "image_url", image_url = new { url = imageUrl } },
-                },
+                content = userParts.ToArray(),
             });
         var body = JsonSerializer.Serialize(payload, WireOptions);
 

@@ -39,6 +39,7 @@ public sealed class ToolDescriptionTests
         "papercraft",
         "formledger",
         "retrybook",
+        "submitboard",
     };
 
     [Fact]
@@ -58,7 +59,7 @@ public sealed class ToolDescriptionTests
             .Concat(viewModel.VisibleFileTools)
             .Concat(viewModel.VisibleTeachTools)
             .Select(tool => tool.Id));
-        Assert.Equal("14 件工具 · 9 件常备", viewModel.ToolboxCountLabel);
+        Assert.Equal("14 件工具 · 10 件常备", viewModel.ToolboxCountLabel);
     }
 
     [Fact]

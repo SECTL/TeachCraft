@@ -462,12 +462,13 @@ public sealed class MasterAgentOrchestrator
 【当前实时工作区上下文】
 - 批次名称：{b.Name}（batchId={b.Id}，状态={b.State}，共 {b.Pages.Count} 页，已匹配 {b.Pages.Count - b.UnmatchedCount} 页，未匹配 {b.UnmatchedCount} 页，每人应交 {b.ExpectedPagesPerStudent} 页）
 - 当前画布选中页：{(sel is null ? "未选中" : $"{sel.Label} / {sel.StatusText} (pageId={sel.Id})")}
-- 当前已布置作业：{(t is null ? "尚未选择作业" : $"{t.Name}（templateId={t.Id}，模式={(t.WorkMode == GradingWorkMode.AnswerCard ? "答题卡模式" : "原卷作答")}，共 {t.Questions.Count} 题，来源={t.AnswerSource}，计分={t.ScoreMode}{(string.IsNullOrWhiteSpace(t.PaperContext) ? string.Empty : $"，原卷说明={t.PaperContext}")}）")}
+- 当前已布置作业：{(t is null ? "尚未选择作业" : $"{t.Name}（templateId={t.Id}，模式={t.WorkMode switch { GradingWorkMode.AnswerCard => "答题卡模式", GradingWorkMode.Essay => "作文批改", GradingWorkMode.Dictation => "默写 / 听写", _ => "原卷作答" }}，共 {t.Questions.Count} 题，来源={t.AnswerSource}，计分={t.ScoreMode}{(string.IsNullOrWhiteSpace(t.PaperContext) ? string.Empty : $"，原卷说明={t.PaperContext}")}{(t.WorkMode == GradingWorkMode.AnswerCard ? $"，原卷参考图={(t.ReferencePaperPages?.Count ?? 0)}页" : string.Empty)}）")}
 - 当前系统设置：模型={(string.IsNullOrWhiteSpace(settings.Model) ? "未配置" : settings.Model)}，并行上限={settings.MaxParallelism}，分批={settings.BatchUnit}×{settings.BatchSize}，双遍复核={(settings.DoublePass ? "开" : "关")}，思考={settings.Effort}
 - 执行授权模式：{(requireConfirm ? "写前确认模式" : "高自由度自动执行模式（所有批次改动均进单步撤销栈，直接一步到位完成老师要求）")}
 
 【核心协作原则】
 1. **先查实再动手**：修改具体页/题/学生之前，优先调用 `get_workspace_overview` / `list_pages` / `get_page_details` / `inspect_templates` / `search_students` 拿准真实 GUID 和当前内容，绝不凭空编造 `pageId` 或 `studentId`。
+   - **答题卡模式专项**：改判、重批或写评语前，务必先核对 `inspect_templates` 中的 `PaperContext`、每题 `Label`、`Rubric` 与 `Answer`（以及 `referencePaperPageCount`）；调用 `regrade_targets` 时，系统会自动将本机保存的原卷参考图与学生答题卡裁图一并发送给视觉模型。
 2. **多步连贯自主完成**：
    - 若老师要求「修改第 X 题答案（或分值/评分细则）并重新批改」，请连贯调用 `update_template_questions` + `regrade_targets`（必要时附带 `customGuidance`），不要让老师自己再点按钮；
    - 若老师要求「修改并行度/双遍/分批等设置并重跑」，请先调用 `update_grading_settings`（新设置立即可用于后续重批/重匹配）再直接触发执行；

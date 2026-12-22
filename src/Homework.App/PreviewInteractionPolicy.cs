@@ -22,4 +22,27 @@ public static class PreviewInteractionPolicy
     /// </summary>
     public static bool CanSelectManualQuestion(bool selectingFillInRegion, bool selectingMatchRegion) =>
         !selectingFillInRegion && !selectingMatchRegion;
+
+    /// <summary>
+    /// 将预览区浮层（如 AI 匹配建议卡片）的相对偏移限制在预览视口边界内。
+    /// 浮层基准位置为左上角 <paramref name="margin"/> 偏移处，因此合法区间为
+    /// <c>[0, max(0, viewport - item - margin * 2)]</c>。
+    /// </summary>
+    public static (double X, double Y) ClampFloatingOverlayOffset(
+        double x, double y,
+        double viewportWidth, double viewportHeight,
+        double itemWidth, double itemHeight,
+        double margin = 12d)
+    {
+        var safeMargin = double.IsFinite(margin) && margin >= 0d ? margin : 0d;
+        var maxX = double.IsFinite(viewportWidth) && double.IsFinite(itemWidth)
+            ? Math.Max(0d, viewportWidth - itemWidth - safeMargin * 2d)
+            : 0d;
+        var maxY = double.IsFinite(viewportHeight) && double.IsFinite(itemHeight)
+            ? Math.Max(0d, viewportHeight - itemHeight - safeMargin * 2d)
+            : 0d;
+        var clampedX = double.IsFinite(x) ? Math.Clamp(x, 0d, maxX) : 0d;
+        var clampedY = double.IsFinite(y) ? Math.Clamp(y, 0d, maxY) : 0d;
+        return (clampedX, clampedY);
+    }
 }

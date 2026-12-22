@@ -53,6 +53,7 @@ public partial class MainWindow
             ToolDescriptionCatalog.PaperCraftKey => ViewModel.PaperCraftCard,
             ToolDescriptionCatalog.FormLedgerKey => ViewModel.FormLedgerCard,
             ToolDescriptionCatalog.RetryBookKey => ViewModel.RetryBookCard,
+            ToolDescriptionCatalog.SubmitBoardKey => ViewModel.SubmitBoardCard,
             _ => null,
         };
 

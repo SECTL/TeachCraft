@@ -2,12 +2,17 @@ using SkiaSharp;
 
 namespace Homework.Core.Grading;
 
+/// <summary>单页原卷参考图（JPEG 字节，1 起页码）；线程安全，可跨并行批改复用。</summary>
+public sealed record ReferencePageImage(int PageNumber, byte[] JpegBytes);
+
 /// <summary>单次批改上下文：记录作业类型（原卷 / 答题卡 / 作文 / 默写听写）及对应专项配置。</summary>
 public sealed record GradingRunContext(
     GradingWorkMode WorkMode = GradingWorkMode.Paper,
     string? PaperContext = null,
     EssayGradingConfig? EssayConfig = null,
-    DictationGradingConfig? DictationConfig = null);
+    DictationGradingConfig? DictationConfig = null,
+    GradingPolicy? Policy = null,
+    IReadOnlyList<ReferencePageImage>? ReferencePaperImages = null);
 
 /// <summary>
 /// 可注入的批改引擎。App 层编排只依赖此接口，测试可注入假引擎返回确定结果，

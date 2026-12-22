@@ -1,0 +1,364 @@
+using System.Text.Json.Serialization;
+using SkiaSharp;
+
+namespace Homework.Core.Grading;
+
+/// <summary>卷面总分 / 汇总结果展示制式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingSummaryDisplayMode
+{
+    /// <summary>分数制（如 85）。</summary>
+    Score,
+
+    /// <summary>得分率（如 85%）。</summary>
+    Rate,
+
+    /// <summary>等级制（优秀 / 良好 / 中等 / 及格 / 待改进）。</summary>
+    Grade,
+
+    /// <summary>不展示总分，仅保留每题对错。</summary>
+    None,
+}
+
+/// <summary>批阅笔迹颜色。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingMarkColor
+{
+    Red,
+    Coral,
+    Green,
+    Blue,
+}
+
+/// <summary>正确标记笔迹样式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CorrectMarkStroke
+{
+    ClassicCheck,
+    SoftCheck,
+    CrispCheck,
+}
+
+/// <summary>半对标记笔迹样式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum PartialMarkStroke
+{
+    CheckSlash,
+    SlashOnly,
+    HalfCheck,
+}
+
+/// <summary>错误标记笔迹样式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum IncorrectMarkStroke
+{
+    Cross,
+    Circle,
+    Backslash,
+}
+
+/// <summary>解答题批改策略。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingSubjectiveStrategy
+{
+    /// <summary>按步骤批：逐步骤审查并按关键步骤给分。</summary>
+    ByStep,
+
+    /// <summary>按答案批：主要依据最终答案判定。</summary>
+    ByAnswer,
+}
+
+/// <summary>客观题错题标记方式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingObjectiveWrongMark
+{
+    /// <summary>仅批对错。</summary>
+    VerdictOnly,
+
+    /// <summary>在错题旁标注正确答案。</summary>
+    ShowCorrectAnswer,
+}
+
+/// <summary>解答题错题标记方式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingSubjectiveWrongMark
+{
+    /// <summary>仅批对错。</summary>
+    VerdictOnly,
+
+    /// <summary>在错题旁标错因分析。</summary>
+    ShowErrorReason,
+
+    /// <summary>在错题旁标步骤得分明细。</summary>
+    ShowStepScoreBreakdown,
+
+    /// <summary>在错题旁标正确答案。</summary>
+    ShowCorrectAnswer,
+}
+
+/// <summary>留痕给分显示方式。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingScoreCalloutMode
+{
+    /// <summary>不标单题分数。</summary>
+    None,
+
+    /// <summary>强调得分（如 +5）。</summary>
+    EarnedPoints,
+
+    /// <summary>强调扣分（如 -2）。</summary>
+    DeductedPoints,
+}
+
+/// <summary>
+/// 批改配置（决定 AI 与老师如何判分以及重点输出什么反馈）。
+/// 随模板保存，也可存为本机常用默认设置；并供 WorkBuddy Skill / MCP 协同询问与传递。
+/// </summary>
+public sealed record GradingPolicy(
+    GradingSubjectiveStrategy SubjectiveStrategy = GradingSubjectiveStrategy.ByStep,
+    GradingObjectiveWrongMark ObjectiveWrongMark = GradingObjectiveWrongMark.VerdictOnly,
+    GradingSubjectiveWrongMark SubjectiveWrongMark = GradingSubjectiveWrongMark.ShowErrorReason,
+    GradingScoreCalloutMode ScoreCalloutMode = GradingScoreCalloutMode.None)
+{
+    public static GradingPolicy Default { get; } = new();
+
+    /// <summary>将批改配置中的标记策略同步投影到留痕样式。</summary>
+    public GradingMarkStyle ApplyTo(GradingMarkStyle style)
+    {
+        ArgumentNullException.ThrowIfNull(style);
+        return style with
+        {
+            ShowObjectiveCorrectAnswer = ObjectiveWrongMark == GradingObjectiveWrongMark.ShowCorrectAnswer,
+            ShowSubjectiveErrorReason = SubjectiveWrongMark == GradingSubjectiveWrongMark.ShowErrorReason,
+            ShowStepScores = SubjectiveWrongMark == GradingSubjectiveWrongMark.ShowStepScoreBreakdown,
+            ShowSubjectiveCorrectAnswer = SubjectiveWrongMark == GradingSubjectiveWrongMark.ShowCorrectAnswer,
+            ScoreCalloutMode = ScoreCalloutMode,
+        };
+    }
+
+    public string Summary()
+    {
+        var subj = GradingAnnotationText.SubjectiveStrategyLabel(SubjectiveStrategy);
+        var obj = GradingAnnotationText.ObjectiveWrongMarkLabel(ObjectiveWrongMark);
+        var subjWrong = GradingAnnotationText.SubjectiveWrongMarkLabel(SubjectiveWrongMark);
+        var callout = GradingAnnotationText.ScoreCalloutLabel(ScoreCalloutMode);
+        return $"{subj} · 客观题{obj} · 解答题{subjWrong} · {callout}";
+    }
+
+    /// <summary>生成给 AI 批改提示词附加的中文策略指令。</summary>
+    public string BuildPromptInstructions()
+    {
+        var strategyText = SubjectiveStrategy == GradingSubjectiveStrategy.ByStep
+            ? "按步骤批（关注关键推理与计算步骤，部分正确判 partial 并在 reason/step_breakdown 写明步骤得失分）"
+            : "按答案批（主要依据最终结论判定正误，仍需简述核心依据）";
+
+        var objWrongText = ObjectiveWrongMark == GradingObjectiveWrongMark.ShowCorrectAnswer
+            ? "客观题做错时必须在 correct_answer 中给出明确正确答案，以便卷面标注"
+            : "客观题仅批对错（仍照常回填 correct_answer 便于核对）";
+
+        var subjWrongText = SubjectiveWrongMark switch
+        {
+            GradingSubjectiveWrongMark.VerdictOnly => "解答题仅批对错，reason 保持一句话简述",
+            GradingSubjectiveWrongMark.ShowStepScoreBreakdown => "解答题做错或部分正确时，必须在 step_breakdown 中给出简明步骤得分明细（如“列式+2，计算-1”）",
+            GradingSubjectiveWrongMark.ShowCorrectAnswer => "解答题做错或部分正确时，必须在 correct_answer 中给出完整简洁的正确答案",
+            _ => "解答题做错或部分正确时，必须在 reason 中写清具体错因分析（如公式误用、符号错误、单位漏写、漏答小问）",
+        };
+
+        var calloutText = ScoreCalloutMode switch
+        {
+            GradingScoreCalloutMode.EarnedPoints => "留痕给分偏好：强调得分（如 +5）；请在 step_breakdown 或 reason 中清晰给出建议得分",
+            GradingScoreCalloutMode.DeductedPoints => "留痕给分偏好：强调扣分（如 -2）；请在 step_breakdown 或 reason 中清晰说明扣分点",
+            _ => "留痕给分偏好：不单独强调单题加减分",
+        };
+
+        return $"批改策略要求：\n- 解答题批改：{strategyText}\n- 客观题错题标记：{objWrongText}\n- 解答题错题标记：{subjWrongText}\n- {calloutText}";
+    }
+}
+
+/// <summary>
+/// 卷面留痕样式设置：总分展示制式、对/半对/错笔迹形状与墨色、错题标注与批改日期开关。
+/// 默认墨色与既有 <see cref="GradingMarkRenderer"/> 一致（正确绿 / 半对暖橙 / 错误红），
+/// 保证未自定义时渲染行为完全向后兼容。
+/// </summary>
+public sealed record GradingMarkStyle(
+    GradingSummaryDisplayMode SummaryDisplayMode = GradingSummaryDisplayMode.Score,
+    CorrectMarkStroke CorrectStroke = CorrectMarkStroke.ClassicCheck,
+    GradingMarkColor CorrectColor = GradingMarkColor.Green,
+    PartialMarkStroke PartialStroke = PartialMarkStroke.CheckSlash,
+    GradingMarkColor PartialColor = GradingMarkColor.Coral,
+    IncorrectMarkStroke IncorrectStroke = IncorrectMarkStroke.Cross,
+    GradingMarkColor IncorrectColor = GradingMarkColor.Red,
+    bool ShowObjectiveCorrectAnswer = false,
+    bool ShowSubjectiveErrorReason = true,
+    bool ShowStepScores = false,
+    bool ShowSubjectiveCorrectAnswer = false,
+    GradingScoreCalloutMode ScoreCalloutMode = GradingScoreCalloutMode.None,
+    bool ShowGradedDate = false)
+{
+    public static GradingMarkStyle Default { get; } = new();
+
+    /// <summary>中国教师传统红笔全朱红方案。</summary>
+    public static GradingMarkStyle ClassicRed { get; } = new(
+        SummaryDisplayMode: GradingSummaryDisplayMode.Score,
+        CorrectStroke: CorrectMarkStroke.ClassicCheck,
+        CorrectColor: GradingMarkColor.Red,
+        PartialStroke: PartialMarkStroke.CheckSlash,
+        PartialColor: GradingMarkColor.Red,
+        IncorrectStroke: IncorrectMarkStroke.Cross,
+        IncorrectColor: GradingMarkColor.Red,
+        ShowObjectiveCorrectAnswer: true,
+        ShowSubjectiveErrorReason: true,
+        ScoreCalloutMode: GradingScoreCalloutMode.DeductedPoints,
+        ShowGradedDate: true);
+
+    public bool ShouldDrawSingleScorePill =>
+        ScoreCalloutMode != GradingScoreCalloutMode.None && SummaryDisplayMode == GradingSummaryDisplayMode.Score;
+
+    public GradingMarkStyle WithPalette(string? paletteName) => paletteName?.Trim().ToLowerInvariant() switch
+    {
+        "classicred" or "red" => this with
+        {
+            CorrectColor = GradingMarkColor.Red,
+            PartialColor = GradingMarkColor.Red,
+            IncorrectColor = GradingMarkColor.Red,
+        },
+        "warmcoral" or "coral" => this with
+        {
+            CorrectColor = GradingMarkColor.Coral,
+            PartialColor = GradingMarkColor.Coral,
+            IncorrectColor = GradingMarkColor.Coral,
+        },
+        "forestgreen" or "green" => this with
+        {
+            CorrectColor = GradingMarkColor.Green,
+            PartialColor = GradingMarkColor.Coral,
+            IncorrectColor = GradingMarkColor.Red,
+        },
+        "teacherblue" or "blue" => this with
+        {
+            CorrectColor = GradingMarkColor.Blue,
+            PartialColor = GradingMarkColor.Blue,
+            IncorrectColor = GradingMarkColor.Blue,
+        },
+        _ => this,
+    };
+
+    public static SKColor ResolveColor(GradingMarkColor color) => color switch
+    {
+        GradingMarkColor.Red => new SKColor(200, 60, 50),
+        GradingMarkColor.Coral => new SKColor(217, 119, 87),
+        GradingMarkColor.Green => new SKColor(46, 160, 67),
+        GradingMarkColor.Blue => new SKColor(59, 111, 216),
+        _ => new SKColor(200, 60, 50),
+    };
+
+    public static string GradeLabel(double ratio) => ratio switch
+    {
+        >= 0.90d => "优秀",
+        >= 0.80d => "良好",
+        >= 0.70d => "中等",
+        >= 0.60d => "及格",
+        _ => "待改进",
+    };
+
+    public string FormatSummaryText(double earned, double total)
+    {
+        return SummaryDisplayMode switch
+        {
+            GradingSummaryDisplayMode.Score => $"{earned:0.##}",
+            GradingSummaryDisplayMode.Rate => total > 0d ? $"{Math.Clamp(earned / total * 100d, 0d, 999d):0}%" : "—",
+            GradingSummaryDisplayMode.Grade => total > 0d ? GradeLabel(earned / total) : "—",
+            _ => string.Empty,
+        };
+    }
+
+    public string Summary()
+    {
+        var parts = new List<string> { GradingAnnotationText.SummaryDisplayLabel(SummaryDisplayMode) };
+        if (ShowObjectiveCorrectAnswer) parts.Add("客观题标答案");
+        if (ShowSubjectiveErrorReason) parts.Add("错因分析");
+        if (ShowStepScores) parts.Add("步骤得分");
+        if (ShowSubjectiveCorrectAnswer) parts.Add("解答题标答案");
+        if (ScoreCalloutMode != GradingScoreCalloutMode.None)
+            parts.Add(GradingAnnotationText.ScoreCalloutLabel(ScoreCalloutMode));
+        if (ShowGradedDate) parts.Add("批改日期");
+        return string.Join(" · ", parts);
+    }
+}
+
+/// <summary>留痕与批改配置共用的中文显示名。</summary>
+public static class GradingAnnotationText
+{
+    public static string SummaryDisplayLabel(GradingSummaryDisplayMode mode) => mode switch
+    {
+        GradingSummaryDisplayMode.Score => "分数制",
+        GradingSummaryDisplayMode.Rate => "得分率",
+        GradingSummaryDisplayMode.Grade => "等级制",
+        GradingSummaryDisplayMode.None => "不展示",
+        _ => "分数制",
+    };
+
+    public static string MarkColorLabel(GradingMarkColor color) => color switch
+    {
+        GradingMarkColor.Red => "朱红",
+        GradingMarkColor.Coral => "暖橙",
+        GradingMarkColor.Green => "翠绿",
+        GradingMarkColor.Blue => "批阅蓝",
+        _ => "朱红",
+    };
+
+    public static string CorrectStrokeLabel(CorrectMarkStroke stroke) => stroke switch
+    {
+        CorrectMarkStroke.ClassicCheck => "经典笔锋",
+        CorrectMarkStroke.SoftCheck => "圆润轻勾",
+        CorrectMarkStroke.CrispCheck => "利落窄勾",
+        _ => "经典笔锋",
+    };
+
+    public static string PartialStrokeLabel(PartialMarkStroke stroke) => stroke switch
+    {
+        PartialMarkStroke.CheckSlash => "对勾斜撇",
+        PartialMarkStroke.SlashOnly => "单斜撇",
+        PartialMarkStroke.HalfCheck => "折角半勾",
+        _ => "对勾斜撇",
+    };
+
+    public static string IncorrectStrokeLabel(IncorrectMarkStroke stroke) => stroke switch
+    {
+        IncorrectMarkStroke.Cross => "手写斜叉",
+        IncorrectMarkStroke.Circle => "圈出",
+        IncorrectMarkStroke.Backslash => "短斜杠",
+        _ => "手写斜叉",
+    };
+
+    public static string SubjectiveStrategyLabel(GradingSubjectiveStrategy strategy) => strategy switch
+    {
+        GradingSubjectiveStrategy.ByStep => "按步骤批",
+        GradingSubjectiveStrategy.ByAnswer => "按答案批",
+        _ => "按步骤批",
+    };
+
+    public static string ObjectiveWrongMarkLabel(GradingObjectiveWrongMark mode) => mode switch
+    {
+        GradingObjectiveWrongMark.VerdictOnly => "仅批对错",
+        GradingObjectiveWrongMark.ShowCorrectAnswer => "标正确答案",
+        _ => "仅批对错",
+    };
+
+    public static string SubjectiveWrongMarkLabel(GradingSubjectiveWrongMark mode) => mode switch
+    {
+        GradingSubjectiveWrongMark.VerdictOnly => "仅批对错",
+        GradingSubjectiveWrongMark.ShowErrorReason => "标错因分析",
+        GradingSubjectiveWrongMark.ShowStepScoreBreakdown => "标步骤得分明细",
+        GradingSubjectiveWrongMark.ShowCorrectAnswer => "标正确答案",
+        _ => "标错因分析",
+    };
+
+    public static string ScoreCalloutLabel(GradingScoreCalloutMode mode) => mode switch
+    {
+        GradingScoreCalloutMode.None => "不标分数",
+        GradingScoreCalloutMode.EarnedPoints => "强调得分（+N）",
+        GradingScoreCalloutMode.DeductedPoints => "强调扣分（-N）",
+        _ => "不标分数",
+    };
+}

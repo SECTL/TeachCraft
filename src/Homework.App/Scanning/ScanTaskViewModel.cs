@@ -81,14 +81,23 @@ public sealed class ScanInboxItem
         : $"{(PageCount > 0 ? $"{PageCount} 页 · " : string.Empty)}{BatchTitle}";
 }
 
+/// <summary>扫描任务窗口的三种模式。</summary>
+public enum ScanTaskMode
+{
+    Direct,
+    Escl,
+    Inbox,
+}
+
 /// <summary>
-/// 扫描任务窗口的视图模型。直接扫描与收件文件夹两条路共用同一个导入落点，
+/// 扫描任务窗口的视图模型。直接扫描、eSCL 网络扫描与收件文件夹三条路共用同一个导入落点，
 /// 扫描完成后都进入辑册批次，不再让老师手动找文件。
 /// </summary>
-public sealed class ScanTaskViewModel : ObservableObject
+public sealed partial class ScanTaskViewModel : ObservableObject
 {
     private readonly IScannerService _scanner;
     private readonly IScanImportSink _sink;
+    private readonly IEsclScannerClient _esclClient;
     private readonly SemaphoreSlim _importGate = new(1, 1);
 
     private CancellationTokenSource? _scanCts;
@@ -115,7 +124,7 @@ public sealed class ScanTaskViewModel : ObservableObject
 
     private static double DefaultClockSeconds() => Stopwatch.GetTimestamp() / (double)Stopwatch.Frequency;
 
-    private bool _isDirectMode = true;
+    private ScanTaskMode _mode = ScanTaskMode.Direct;
     private bool _isScanning;
     private bool _isDriverUiScanning;
     private bool _isRefreshingScanners;
@@ -132,7 +141,7 @@ public sealed class ScanTaskViewModel : ObservableObject
     private PageLimitOption? _selectedPageLimit;
 
     private string _inboxFolder;
-    private string _statusText = "扫描件只写到这台电脑；不会上传。";
+    private string _statusText = "准备就绪，选择扫描方式后即可导入。";
     private string _scanStatus;
     private string _inboxStatus = "未开始接收。";
     private ScannerCapabilities? _capabilities;
@@ -144,10 +153,12 @@ public sealed class ScanTaskViewModel : ObservableObject
         IScannerService scanner,
         IScanImportSink sink,
         ScanTaskPreferences preferences,
-        Func<double>? clockSeconds = null)
+        Func<double>? clockSeconds = null,
+        IEsclScannerClient? esclClient = null)
     {
         _scanner = scanner;
         _sink = sink;
+        _esclClient = esclClient ?? new EsclScannerClient();
         if (clockSeconds is not null) _clockSeconds = clockSeconds;
 
         SourceOptions =
@@ -197,6 +208,7 @@ public sealed class ScanTaskViewModel : ObservableObject
             ? "选择扫描仪，设置参数后点「开始扫描」。"
             : "当前平台不支持直接扫描，请用「收件文件夹」接收扫描件。";
         _capabilityHint = IsWindows ? "选择扫描仪后读取驱动能力。" : string.Empty;
+        InitializeEscl(normalized.Escl);
     }
 
     // ----------------------------- 选项 -----------------------------
@@ -269,17 +281,27 @@ public sealed class ScanTaskViewModel : ObservableObject
 
     public bool IsWindows => _scanner.IsSupported;
 
-    public bool IsDirectMode
+    public ScanTaskMode Mode
     {
-        get => _isDirectMode;
+        get => _mode;
         set
         {
-            if (!SetProperty(ref _isDirectMode, value)) return;
+            if (!SetProperty(ref _mode, value)) return;
+            OnPropertyChanged(nameof(IsDirectMode));
+            OnPropertyChanged(nameof(IsEsclMode));
             OnPropertyChanged(nameof(IsInboxMode));
         }
     }
 
-    public bool IsInboxMode => !IsDirectMode;
+    public bool IsDirectMode
+    {
+        get => _mode == ScanTaskMode.Direct;
+        set => Mode = value ? ScanTaskMode.Direct : ScanTaskMode.Inbox;
+    }
+
+    public bool IsEsclMode => _mode == ScanTaskMode.Escl;
+
+    public bool IsInboxMode => _mode == ScanTaskMode.Inbox;
 
     public bool IsScanning
     {
@@ -443,9 +465,11 @@ public sealed class ScanTaskViewModel : ObservableObject
 
     // ----------------------------- 操作 -----------------------------
 
-    public void SwitchToDirect() => IsDirectMode = true;
+    public void SwitchToDirect() => Mode = ScanTaskMode.Direct;
 
-    public void SwitchToInbox() => IsDirectMode = false;
+    public void SwitchToEscl() => Mode = ScanTaskMode.Escl;
+
+    public void SwitchToInbox() => Mode = ScanTaskMode.Inbox;
 
     public void RefreshCurrentBatch()
     {
@@ -456,7 +480,7 @@ public sealed class ScanTaskViewModel : ObservableObject
             return;
         }
 
-        if (!IsScanning && !IsDriverUiScanning && !IsWatching && !IsImporting && !ImportToCurrent)
+        if (!IsScanning && !IsDriverUiScanning && !IsEsclScanning && !IsWatching && !IsImporting && !ImportToCurrent)
             ImportToCurrent = true;
     }
 
@@ -760,6 +784,7 @@ public sealed class ScanTaskViewModel : ObservableObject
         ColorMode = SelectedColorMode?.Value ?? ScanColorMode.BlackWhite,
         PageLimit = SelectedPageLimit?.Value ?? ScanPageLimit.All,
         ImportToCurrent = ImportToCurrent,
+        Escl = BuildEsclProfileOrFallback(),
     };
 
     public void Dispose()
@@ -773,6 +798,7 @@ public sealed class ScanTaskViewModel : ObservableObject
         _capabilityCts?.Cancel();
         _capabilityCts?.Dispose();
         _capabilityCts = null;
+        DisposeEscl();
     }
 
     // ----------------------------- 内部 -----------------------------

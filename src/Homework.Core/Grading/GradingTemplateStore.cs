@@ -16,6 +16,15 @@ public interface IGradingTemplateStore
 
     void Delete(Guid id);
 
+    /// <summary>保存原卷参考页 JPEG（1 起编号）并返回相对文件名清单；空实现返回空数组。</summary>
+    IReadOnlyList<string> SaveReferencePages(Guid templateId, IReadOnlyList<byte[]> jpegPages) => [];
+
+    /// <summary>解析模板已保存的原卷参考页本机路径（过滤非法文件名与缺失文件）。</summary>
+    IReadOnlyList<string> ResolveReferencePagePaths(GradingTemplate template) => [];
+
+    /// <summary>读取模板已保存的原卷参考页 JPEG 字节供批改或 MCP 使用。</summary>
+    IReadOnlyList<ReferencePageImage> LoadReferencePageImages(GradingTemplate template) => [];
+
     string? LastError { get; }
 }
 
@@ -88,12 +97,117 @@ public sealed class FileGradingTemplateStore : IGradingTemplateStore
         {
             var path = PathFor(id);
             if (File.Exists(path)) File.Delete(path);
+            var refDir = ReferenceDirectoryFor(id);
+            if (Directory.Exists(refDir)) Directory.Delete(refDir, recursive: true);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             LastError = $"删除作业信息失败：{id}，请检查本机存储权限。";
         }
     }
+
+    public IReadOnlyList<string> SaveReferencePages(Guid templateId, IReadOnlyList<byte[]> jpegPages)
+    {
+        LastError = null;
+        ArgumentNullException.ThrowIfNull(jpegPages);
+        var refDir = ReferenceDirectoryFor(templateId);
+        try
+        {
+            if (jpegPages.Count == 0)
+            {
+                if (Directory.Exists(refDir)) Directory.Delete(refDir, recursive: true);
+                return [];
+            }
+
+            Directory.CreateDirectory(refDir);
+            var names = new List<string>(jpegPages.Count);
+            var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < jpegPages.Count; i++)
+            {
+                var bytes = jpegPages[i];
+                if (bytes is null || bytes.Length == 0) continue;
+                var name = $"page-{i + 1:00}.jpg";
+                var dest = Path.Combine(refDir, name);
+                var tmp = dest + ".tmp";
+                File.WriteAllBytes(tmp, bytes);
+                File.Move(tmp, dest, overwrite: true);
+                if (File.Exists(tmp)) File.Delete(tmp);
+                names.Add(name);
+                keep.Add(name);
+            }
+
+            foreach (var existing in Directory.EnumerateFiles(refDir, "page-*.jpg"))
+            {
+                var fileName = Path.GetFileName(existing);
+                if (!keep.Contains(fileName))
+                    File.Delete(existing);
+            }
+
+            return names;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            LastError = $"保存原卷参考图失败：{templateId}，请检查本机存储权限。";
+            return [];
+        }
+    }
+
+    public IReadOnlyList<string> ResolveReferencePagePaths(GradingTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        if (template.ReferencePaperPages is not { Count: > 0 } pages) return [];
+
+        var refDir = Path.GetFullPath(ReferenceDirectoryFor(template.Id));
+        var prefix = refDir.EndsWith(Path.DirectorySeparatorChar)
+            ? refDir
+            : refDir + Path.DirectorySeparatorChar;
+        var resolved = new List<string>(pages.Count);
+        foreach (var raw in pages)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var fileName = Path.GetFileName(raw);
+            if (!string.Equals(fileName, raw, StringComparison.Ordinal)) continue;
+            var full = Path.GetFullPath(Path.Combine(refDir, fileName));
+            if (!full.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+            if (File.Exists(full)) resolved.Add(full);
+        }
+        return resolved;
+    }
+
+    public IReadOnlyList<ReferencePageImage> LoadReferencePageImages(GradingTemplate template)
+    {
+        var paths = ResolveReferencePagePaths(template);
+        if (paths.Count == 0) return [];
+
+        var result = new List<ReferencePageImage>(paths.Count);
+        for (var i = 0; i < paths.Count; i++)
+        {
+            try
+            {
+                var bytes = File.ReadAllBytes(paths[i]);
+                if (bytes.Length == 0) continue;
+                var pageNo = TryParseReferencePageNumber(paths[i]) ?? (i + 1);
+                result.Add(new ReferencePageImage(pageNo, bytes));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+            {
+                LastError = $"读取原卷参考图失败：{Path.GetFileName(paths[i])}。";
+            }
+        }
+        return result.OrderBy(p => p.PageNumber).ToArray();
+    }
+
+    private static int? TryParseReferencePageNumber(string path)
+    {
+        var stem = Path.GetFileNameWithoutExtension(path);
+        const string marker = "page-";
+        if (stem.StartsWith(marker, StringComparison.OrdinalIgnoreCase)
+            && int.TryParse(stem[marker.Length..], out var n) && n >= 1)
+            return n;
+        return null;
+    }
+
+    private string ReferenceDirectoryFor(Guid id) => Path.Combine(RootDirectory, "reference-pages", id.ToString("N"));
 
     private GradingTemplate? ReadOne(string path)
     {

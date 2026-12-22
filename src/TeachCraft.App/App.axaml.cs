@@ -308,6 +308,7 @@ public partial class App : Application
                 !CaptureSeatGridCloudIfRequested(desktop) &&
                 !CaptureFormLedgerIfRequested(desktop) &&
                 !CaptureRetryBookIfRequested(desktop) &&
+                !CaptureSubmitBoardIfRequested(desktop) &&
                 !CaptureRosterLibraryIfRequested(desktop) &&
                 !CaptureAgentIfRequested(desktop) &&
                 !CaptureAgentOpenIfRequested(desktop, window) &&
@@ -446,6 +447,47 @@ public partial class App : Application
     /// 设计走查：打开「温题」并按可选的视图渲染，输出截图与状态串。
     /// 走查一律注入内存错题本存储与合成错题——一次截图也不能写进开发者本机的 %LOCALAPPDATA%。
     /// </summary>
+    /// <summary>设计走查：打开「交册 · SubmitBoard」并输出截图（--submitboard-demo 注入合成数据）。</summary>
+    private static bool CaptureSubmitBoardIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
+    {
+        var args = desktop.Args ?? Array.Empty<string>();
+        var index = Array.IndexOf(args, "--submitboard-shot");
+        if (index < 0 || index + 1 >= args.Length) return false;
+
+        var target = Path.GetFullPath(args[index + 1]);
+        var withDemo = args.Contains("--submitboard-demo");
+        Dispatcher.UIThread.Post(async () =>
+        {
+            var exitCode = 0;
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+                var vm = new SubmitBoard.App.SubmitBoardViewModel();
+                if (withDemo) vm.LoadDemoData();
+                var window = new SubmitBoard.App.SubmitBoardWindow(vm) { Width = 1360, Height = 880 };
+                window.Show();
+                await Task.Delay(350);
+                window.UpdateLayout();
+                using var rtb = new Avalonia.Media.Imaging.RenderTargetBitmap(
+                    new Avalonia.PixelSize((int)window.Bounds.Width, (int)window.Bounds.Height),
+                    new Avalonia.Vector(96, 96));
+                rtb.Render(window);
+                rtb.Save(target);
+                window.Close();
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine(ex);
+                exitCode = 1;
+            }
+            finally
+            {
+                desktop.Shutdown(exitCode);
+            }
+        });
+        return true;
+    }
+
     private static bool CaptureRetryBookIfRequested(IClassicDesktopStyleApplicationLifetime desktop)
     {
         var args = desktop.Args ?? Array.Empty<string>();

@@ -69,23 +69,6 @@
             <Setter Property="FontSize" Value="11.5" />
             <Setter Property="MinHeight" Value="0" />
         </Style>
-        <Style Selector="Button.view-tab">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0,0,0,2" />
-            <Setter Property="CornerRadius" Value="0" />
-            <Setter Property="Padding" Value="10,6" />
-            <Setter Property="FontSize" Value="12" />
-            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
-        </Style>
-        <Style Selector="Button.view-tab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource PinnedBrush}" />
-        </Style>
-        <Style Selector="Button.view-tab.active">
-            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
-            <Setter Property="FontWeight" Value="SemiBold" />
-        </Style>
         <Style Selector="ListBox.sources">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
@@ -171,14 +154,16 @@
 
         <!-- 三段切换 + 三栏 -->
         <Grid Grid.Row="1" RowDefinitions="Auto,*" Margin="12,10,12,0">
-            <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="4" Margin="0,0,0,8">
-                <Button Classes="view-tab" Classes.active="{Binding IsCollectView}" Content="① 采集"
-                        Click="OnShowCollect" AutomationProperties.Name="采集页" />
-                <Button Classes="view-tab" Classes.active="{Binding IsBookView}" Content="② 错题本"
-                        Click="OnShowBook" AutomationProperties.Name="错题本页" />
-                <Button Classes="view-tab" Classes.active="{Binding IsSheetView}" Content="③ 重练卷"
-                        Click="OnShowSheet" AutomationProperties.Name="重练卷页" />
-            </StackPanel>
+            <Border Grid.Row="0" Classes="segmented" HorizontalAlignment="Left" Margin="0,0,0,8">
+                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="2" Width="300">
+                    <Button Classes="segment" Classes.active="{Binding IsCollectView}" Content="① 采集"
+                            Click="OnShowCollect" AutomationProperties.Name="采集页" />
+                    <Button Grid.Column="1" Classes="segment" Classes.active="{Binding IsBookView}" Content="② 错题本"
+                            Click="OnShowBook" AutomationProperties.Name="错题本页" />
+                    <Button Grid.Column="2" Classes="segment" Classes.active="{Binding IsSheetView}" Content="③ 重练卷"
+                            Click="OnShowSheet" AutomationProperties.Name="重练卷页" />
+                </Grid>
+            </Border>
 
             <!-- ==================== 采集页 ==================== -->
             <Grid Grid.Row="1" ColumnDefinitions="300,*,330" ColumnSpacing="12" Margin="0,0,0,10"

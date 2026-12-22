@@ -255,7 +255,7 @@ public static partial class ExamAnswerCardGenerator
                         cy / CardPixelHeight,
                         (colW - 12f) / CardPixelWidth,
                         cellH / CardPixelHeight).Clamp();
-                    collectedBoxes.Add(ToGradingQuestion(q, norm));
+                    collectedBoxes.Add(ToGradingQuestion(q, norm, pageNo));
                 }
 
                 boxesOnCurrentPage += chunkCount;
@@ -414,7 +414,7 @@ public static partial class ExamAnswerCardGenerator
                                     (lineY - 34f) / CardPixelHeight,
                                     singleSlotW / CardPixelWidth,
                                     rowStep / CardPixelHeight).Clamp();
-                                collectedBoxes.Add(ToGradingQuestion(q, norm));
+                                collectedBoxes.Add(ToGradingQuestion(q, norm, pageNo));
                                 boxesOnCurrentPage++;
                             }
                         }
@@ -455,7 +455,7 @@ public static partial class ExamAnswerCardGenerator
                             top / CardPixelHeight,
                             (contentW - 16f) / CardPixelWidth,
                             Math.Max(rowStep, bot - top) / CardPixelHeight).Clamp();
-                        collectedBoxes.Add(ToGradingQuestion(mq, norm));
+                        collectedBoxes.Add(ToGradingQuestion(mq, norm, pageNo));
                         boxesOnCurrentPage++;
                     }
                 }
@@ -553,7 +553,7 @@ public static partial class ExamAnswerCardGenerator
                         boxTop / CardPixelHeight,
                         contentW / CardPixelWidth,
                         boxH / CardPixelHeight).Clamp();
-                    collectedBoxes.Add(ToGradingQuestion(q, norm));
+                    collectedBoxes.Add(ToGradingQuestion(q, norm, pageNo));
                     recordedFirstBox = true;
                 }
 
@@ -764,7 +764,7 @@ public static partial class ExamAnswerCardGenerator
                 cursorY / CardPixelHeight,
                 contentW / CardPixelWidth,
                 qBoxH / CardPixelHeight).Clamp();
-            collectedBoxes.Add(ToGradingQuestion(q, norm));
+            collectedBoxes.Add(ToGradingQuestion(q, norm, pageNo));
 
             boxesOnCurrentPage++;
             cursorY += qBoxH + 16f;
@@ -1079,7 +1079,7 @@ public static partial class ExamAnswerCardGenerator
         return sectionTitle.Trim();
     }
 
-    private static GradingQuestion ToGradingQuestion(ParsedExamQuestion q, NormalizedRect rect)
+    private static GradingQuestion ToGradingQuestion(ParsedExamQuestion q, NormalizedRect rect, int pageNumber)
     {
         var fullStem = string.IsNullOrWhiteSpace(q.OptionsText)
             ? q.Stem
@@ -1090,7 +1090,8 @@ public static partial class ExamAnswerCardGenerator
             rect,
             string.IsNullOrWhiteSpace(q.Answer) ? null : q.Answer.Trim(),
             q.Score > 0 ? q.Score : 3d,
-            string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim());
+            string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim(),
+            PageNumber: Math.Max(1, pageNumber));
     }
 
     private static int ParseNumericId(string id) => int.TryParse(id, out var n) ? n : 0;

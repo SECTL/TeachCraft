@@ -1,4 +1,5 @@
 using System.Net.Http;
+using TeachCraft.Core.Classroom;
 using TeachCraft.Core.Cloud;
 using TeachCraft.Core.Updating;
 
@@ -50,6 +51,12 @@ public static class CloudWiring
             http, options, account, CloudDocumentNamespace.Roster, time);
         var rosters = new SectlSharedRosterSource(rosterStore, time);
 
-        return new CloudRuntime(true, account, seatDocuments, rosters, settingsStore, settingsStore.Load());
+        var classroomSync = new ClassroomCloudSyncService(
+            new SectlCloudDocumentStore(http, options, account, CloudDocumentNamespace.ClassroomSeatGrid, time),
+            new SectlCloudDocumentStore(http, options, account, CloudDocumentNamespace.ClassroomClassBlock, time),
+            new SectlCloudDocumentStore(http, options, account, CloudDocumentNamespace.ClassroomGradeWeave, time),
+            new SectlCloudDocumentStore(http, options, account, CloudDocumentNamespace.ClassroomHomeworkBoard, time));
+
+        return new CloudRuntime(true, account, seatDocuments, rosters, settingsStore, settingsStore.Load(), classroomSync);
     }
 }

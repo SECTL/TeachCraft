@@ -1,4 +1,5 @@
 using System.Runtime.CompilerServices;
+using TeachCraft.Core.Classroom;
 using TeachCraft.Core.Cloud;
 
 namespace TeachCraft.App.Cloud;
@@ -13,7 +14,8 @@ public sealed record CloudRuntime(
     ICloudDocumentStore? SeatDocuments,
     ISharedRosterSource? Rosters,
     ICloudSyncSettingsStore Settings,
-    CloudSyncSettings Snapshot)
+    CloudSyncSettings Snapshot,
+    ClassroomCloudSyncService? ClassroomSync = null)
 {
     // 宿主把同一个 Settings 实例交给主面板与各模块桥；按它缓存广播点，
     // 主面板关掉同步时，已经打开的模块窗口才能立刻收到通知。
