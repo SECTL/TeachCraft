@@ -34,4 +34,7 @@ public sealed record HomeworkExportPlan(
     IReadOnlyList<string> Warnings,
     string? IndexPath,
     int PageCount,
-    int StudentCount);
+    int StudentCount,
+    string? HandoutPdfPath = null,
+    string? ScoreSheetPdfPath = null,
+    string? ScoreSheetExcelPath = null);

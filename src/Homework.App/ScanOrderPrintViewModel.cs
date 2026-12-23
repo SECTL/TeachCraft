@@ -22,12 +22,13 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
     private readonly HomeworkBatch _batch;
     private readonly GradingMarkStyle _markStyle;
     private readonly ISystemPrinterService _printerService;
-    private readonly IReadOnlyList<HomeworkPage> _orderedPages;
+    private IReadOnlyList<HomeworkPage> _orderedPages;
     private readonly bool _renderPreviewBitmap;
 
     private IReadOnlyList<SystemPrinterInfo> _printers = [];
     private SystemPrinterInfo? _selectedPrinter;
     private ScanOrderContentMode _contentMode = ScanOrderContentMode.WithOriginalPage;
+    private ScanOrderPageFilter _pageFilter = ScanOrderPageFilter.AllPages;
     private ScanOrderDuplexOption _selectedDuplex;
     private ScanOrderPaperOption _selectedPaper;
     private decimal _copies = 1;
@@ -52,7 +53,9 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
         _markStyle = markStyle ?? GradingMarkStyle.Default;
         _printerService = printerService ?? SystemPrinterService.Default;
         _renderPreviewBitmap = renderPreviewBitmap;
-        _orderedPages = ScanOrderPrintRenderer.GetOrderedPages(_batch);
+        _orderedPages = ScanOrderPrintRenderer.GetOrderedPages(_batch, _pageFilter);
+        HasEssayEvaluationPages = _batch.Pages.Any(p => p.Kind == HomeworkPageKind.EssayEvaluation);
+        EssayEvaluationPageCount = _batch.Pages.Count(p => p.Kind == HomeworkPageKind.EssayEvaluation);
 
         DuplexOptions =
         [
@@ -93,7 +96,76 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
     public IReadOnlyList<ScanOrderDuplexOption> DuplexOptions { get; }
     public IReadOnlyList<ScanOrderPaperOption> PaperOptions { get; }
     public int TotalPages => _orderedPages.Count;
+    public bool HasEssayEvaluationPages { get; }
+    public int EssayEvaluationPageCount { get; }
     public string AnnotationStyleSummary => _markStyle.Summary();
+
+    public ScanOrderPageFilter PageFilter
+    {
+        get => _pageFilter;
+        set
+        {
+            if (!SetProperty(ref _pageFilter, value)) return;
+            _orderedPages = ScanOrderPrintRenderer.GetOrderedPages(_batch, _pageFilter);
+            _previewPosition = 0;
+            OnPropertyChanged(nameof(IsFilterAllPages));
+            OnPropertyChanged(nameof(IsFilterOriginalOnly));
+            OnPropertyChanged(nameof(IsFilterEssayOnly));
+            OnPropertyChanged(nameof(PageFilterDescription));
+            OnPropertyChanged(nameof(TotalPages));
+            OnPropertyChanged(nameof(CanPrint));
+            OnPropertyChanged(nameof(CanExportPdf));
+            OnPropertyChanged(nameof(ShowOverlayParityWarning));
+            OnPropertyChanged(nameof(OverlayParityWarningText));
+            RefreshSummary();
+            NotifyPreviewNav();
+            RebuildPreview();
+        }
+    }
+
+    public bool IsFilterAllPages => _pageFilter == ScanOrderPageFilter.AllPages;
+    public bool IsFilterOriginalOnly => _pageFilter == ScanOrderPageFilter.OriginalPagesOnly;
+    public bool IsFilterEssayOnly => _pageFilter == ScanOrderPageFilter.EssayEvaluationOnly;
+
+    public string PageFilterDescription => _pageFilter switch
+    {
+        ScanOrderPageFilter.OriginalPagesOnly => "仅输出原始作业/试卷页（不含已插入的作文评价页），适合偶数页原卷先独立套打。",
+        ScanOrderPageFilter.EssayEvaluationOnly => $"仅输出已插入的 {EssayEvaluationPageCount} 张作文评价页，适合装入空白纸一次性批量打印。",
+        _ => "按批次顺序输出全部页（原卷 + 紧随每生之后的作文评价页），适合奇数页原卷双面套打直印背面。",
+    };
+
+    public bool ShowOverlayParityWarning
+    {
+        get
+        {
+            if (!HasEssayEvaluationPages || !IsMarksOnlyOverlay || !IsFilterAllPages)
+                return false;
+            var parity = HomeworkPaperSizeReader.AnalyzeBatchParity(_batch);
+            var hasOverflow = _batch.Pages.Any(p =>
+                p.Kind == HomeworkPageKind.EssayEvaluation && p.EssayEvaluationMeta?.IsOverflow == true);
+            return parity.EvenPageStudentCount > 0 || hasOverflow;
+        }
+    }
+
+    public string OverlayParityWarningText
+    {
+        get
+        {
+            if (!ShowOverlayParityWarning) return string.Empty;
+            var parity = HomeworkPaperSizeReader.AnalyzeBatchParity(_batch);
+            var overflowStudents = _batch.Pages
+                .Where(p => p.Kind == HomeworkPageKind.EssayEvaluation && p.EssayEvaluationMeta?.IsOverflow == true && p.StudentId.HasValue)
+                .Select(p => p.StudentId!.Value)
+                .Distinct()
+                .Count();
+            var parts = new List<string>();
+            if (parity.EvenPageStudentCount > 0)
+                parts.Add($"有 {parity.EvenPageStudentCount} 位学生原卷为偶数页（末页背面可能已有试题）");
+            if (overflowStudents > 0)
+                parts.Add($"有 {overflowStudents} 位学生的作文评价超出 1 页");
+            return $"套打提醒：{string.Join("，且", parts)}。直接全部页双面套打可能印到有字一面或错位，建议分两次打印：先选「仅原卷留痕」套打，再选「仅作文评价页」用空白纸打印。";
+        }
+    }
 
     public IReadOnlyList<SystemPrinterInfo> Printers
     {
@@ -136,6 +208,8 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(IsMarksOnlyOverlay));
                 OnPropertyChanged(nameof(ContentModeDescription));
                 OnPropertyChanged(nameof(PreviewMetaText));
+                OnPropertyChanged(nameof(ShowOverlayParityWarning));
+                OnPropertyChanged(nameof(OverlayParityWarningText));
                 RebuildPreview();
             }
         }
@@ -267,6 +341,15 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
             var page = _orderedPages[_previewPosition];
             var student = page.StudentId is { } sid ? _batch.Students.FirstOrDefault(s => s.Id == sid) : null;
             var who = student is null ? "未匹配学生（保留原页位）" : $"{student.Number} {student.Name}".Trim();
+            if (page.Kind == HomeworkPageKind.EssayEvaluation)
+            {
+                var meta = page.EssayEvaluationMeta;
+                var modeLabel = meta?.PrintMode == EssayPrintMode.BlankPaper ? "空白纸评价" : "原卷背面评价";
+                var pagePart = meta is { SheetPageCount: > 1 }
+                    ? $"（第 {meta.SheetPageIndex}/{meta.SheetPageCount} 页）"
+                    : string.Empty;
+                return $"{who}  ·  作文评价页{pagePart}  ·  {modeLabel}";
+            }
             var side = GradingTemplate.IsBackSidePage(_batch.Pages, page, _batch.ExpectedPagesPerStudent)
                 ? "背面（隐藏统一角标）"
                 : "正面";
@@ -322,7 +405,8 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
         Copies: (int)Copies,
         PageRangeText: PageRangeText,
         OffsetXMm: (double)OffsetXMm,
-        OffsetYMm: (double)OffsetYMm);
+        OffsetYMm: (double)OffsetYMm,
+        PageFilter: PageFilter);
 
     public int RunPrint(IProgress<int>? progress, CancellationToken ct) =>
         _printerService.PrintBatch(_batch, _markStyle, BuildPrintOptions(), progress, ct);
@@ -332,7 +416,7 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
         var pages = ResolveSelectedPages();
         ScanOrderPrintRenderer.WriteScanOrderPdf(
             _batch, targetPath, _markStyle, ContentMode, SelectedPaper.Mode,
-            pages, (double)OffsetXMm, (double)OffsetYMm, progress, ct);
+            pages, (double)OffsetXMm, (double)OffsetYMm, progress, ct, PageFilter);
     }
 
     public void Dispose()
@@ -348,8 +432,10 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
         {
             var pages = ScanOrderPageRangeParser.Parse(PageRangeText, _orderedPages.Count);
             RangeError = string.Empty;
-            var s = ScanOrderPrintRenderer.Summarize(_batch, pages);
-            SummaryLine = $"本次输出 {s.SelectedPages} / {s.TotalPages} 页 · 已匹配 {s.MatchedPages} · 未匹配 {s.UnmatchedPages} · 已批改 {s.GradedPages} · 未批改 {s.UngradedPages}";
+            var s = ScanOrderPrintRenderer.Summarize(_batch, pages, PageFilter);
+            SummaryLine = s.EssayEvaluationPages > 0
+                ? $"本次输出 {s.SelectedPages} / {s.TotalPages} 页 · 已批改原卷 {s.GradedPages} · 作文评价 {s.EssayEvaluationPages} · 未批改 {s.UngradedPages}"
+                : $"本次输出 {s.SelectedPages} / {s.TotalPages} 页 · 已匹配 {s.MatchedPages} · 未匹配 {s.UnmatchedPages} · 已批改 {s.GradedPages} · 未批改 {s.UngradedPages}";
         }
         catch (HomeworkException ex)
         {

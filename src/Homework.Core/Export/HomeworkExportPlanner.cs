@@ -59,7 +59,7 @@ public static class HomeworkExportPlanner
                 first.SourcePath, first.SourcePageNumber, Path.Combine(options.OutputDirectory, fileName)));
 
             var unmatched = orderedPages.Count(p => !p.StudentId.HasValue);
-            var ungraded = orderedPages.Count(p => p.Grading is not { Count: > 0 });
+            var ungraded = orderedPages.Count(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is not { Count: > 0 });
             if (unmatched > 0)
                 warnings.Add($"有 {unmatched} 页未匹配学生，将按原扫描页位保留。");
             if (ungraded > 0)
@@ -111,12 +111,25 @@ public static class HomeworkExportPlanner
 
                 case HomeworkExportMode.GradedArchive:
                 {
+                    var originalSeq = 0;
                     for (var i = 0; i < pages.Count; i++)
                     {
                         var page = pages[i];
+                        if (page.Kind == HomeworkPageKind.EssayEvaluation)
+                        {
+                            var meta = page.EssayEvaluationMeta;
+                            var evalFile = HomeworkFileNamer.EssayEvaluationFileName(
+                                className, student.Number, student.Name,
+                                meta?.SheetPageIndex ?? 1, meta?.SheetPageCount ?? 1);
+                            entries.Add(new HomeworkExportEntry(
+                                HomeworkExportEntryKind.ImageCopy, page.Id, student.Id,
+                                page.SourcePath, page.SourcePageNumber, Path.Combine(classFolder, evalFile)));
+                            continue;
+                        }
+                        originalSeq++;
                         if (page.Grading is null || page.Grading.Count == 0) ungradedPages++;
                         var file = HomeworkFileNamer.StudentFileName(
-                            className, student.Number, student.Name, i + 1, "png");
+                            className, student.Number, student.Name, originalSeq, "png");
                         entries.Add(new HomeworkExportEntry(
                             HomeworkExportEntryKind.GradedPage, page.Id, student.Id,
                             page.SourcePath, page.SourcePageNumber, Path.Combine(classFolder, file)));
@@ -126,16 +139,29 @@ public static class HomeworkExportPlanner
 
                 case HomeworkExportMode.MarksOnly:
                 {
+                    var originalSeq = 0;
                     for (var i = 0; i < pages.Count; i++)
                     {
                         var page = pages[i];
+                        if (page.Kind == HomeworkPageKind.EssayEvaluation)
+                        {
+                            var meta = page.EssayEvaluationMeta;
+                            var evalFile = HomeworkFileNamer.EssayEvaluationFileName(
+                                className, student.Number, student.Name,
+                                meta?.SheetPageIndex ?? 1, meta?.SheetPageCount ?? 1);
+                            entries.Add(new HomeworkExportEntry(
+                                HomeworkExportEntryKind.ImageCopy, page.Id, student.Id,
+                                page.SourcePath, page.SourcePageNumber, Path.Combine(classFolder, evalFile)));
+                            continue;
+                        }
+                        originalSeq++;
                         if (page.Grading is null || page.Grading.Count == 0)
                         {
                             ungradedOverlayPages++;
                             continue;
                         }
                         var file = HomeworkFileNamer.MarksOverlayFileName(
-                            className, student.Number, student.Name, i + 1);
+                            className, student.Number, student.Name, originalSeq);
                         entries.Add(new HomeworkExportEntry(
                             HomeworkExportEntryKind.MarksOverlay, page.Id, student.Id,
                             page.SourcePath, page.SourcePageNumber, Path.Combine(classFolder, file)));
@@ -146,14 +172,27 @@ public static class HomeworkExportPlanner
                 case HomeworkExportMode.RenameArchive:
                 case HomeworkExportMode.ArchiveWithIndex:
                 {
+                    var originalSeq = 0;
                     for (var i = 0; i < pages.Count; i++)
                     {
                         var page = pages[i];
+                        if (page.Kind == HomeworkPageKind.EssayEvaluation)
+                        {
+                            var meta = page.EssayEvaluationMeta;
+                            var evalFile = HomeworkFileNamer.EssayEvaluationFileName(
+                                className, student.Number, student.Name,
+                                meta?.SheetPageIndex ?? 1, meta?.SheetPageCount ?? 1);
+                            entries.Add(new HomeworkExportEntry(
+                                HomeworkExportEntryKind.ImageCopy, page.Id, student.Id,
+                                page.SourcePath, page.SourcePageNumber, Path.Combine(classFolder, evalFile)));
+                            continue;
+                        }
+                        originalSeq++;
                         var ext = page.Kind == HomeworkPageKind.PdfPage
                             ? "pdf"
                             : Path.GetExtension(page.SourcePath);
                         var file = HomeworkFileNamer.StudentFileName(
-                            className, student.Number, student.Name, i + 1, ext);
+                            className, student.Number, student.Name, originalSeq, ext);
                         var kind = page.Kind == HomeworkPageKind.PdfPage
                             ? HomeworkExportEntryKind.PdfPageExtract
                             : HomeworkExportEntryKind.ImageCopy;
@@ -212,6 +251,36 @@ public static class HomeworkExportPlanner
             indexPath = Path.Combine(options.OutputDirectory, name);
         }
 
+        string? handoutPdfPath = null;
+        string? scoreSheetPdfPath = null;
+        string? scoreSheetExcelPath = null;
+        var hasAnyGrading = batch.Pages.Any(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is { Count: > 0 });
+        if ((options.ExportHandoutPdf || options.ExportScoreSheet) && !hasAnyGrading)
+        {
+            warnings.Add("当前批次暂无批改结果，将跳过讲义与小分表导出。");
+        }
+        else if (options.ExportHandoutPdf || options.ExportScoreSheet)
+        {
+            var reportTitle = options.ReportTemplate is not null && !string.IsNullOrWhiteSpace(options.ReportTemplate.Name)
+                ? options.ReportTemplate.Name.Trim()
+                : batch.Name;
+            var isEssay = options.ReportTemplate?.WorkMode == Homework.Core.Grading.GradingWorkMode.Essay
+                          && batch.HasAnyEssayEvaluationReport();
+
+            if (options.ExportHandoutPdf)
+            {
+                handoutPdfPath = Path.Combine(options.OutputDirectory, HomeworkFileNamer.HandoutPdfFileName(reportTitle, isEssay));
+                ValidateExtraTarget(handoutPdfPath, "讲义报告 PDF", sources, options.OverwriteExisting, probe, usedTargets, conflicts);
+            }
+            if (options.ExportScoreSheet)
+            {
+                scoreSheetPdfPath = Path.Combine(options.OutputDirectory, HomeworkFileNamer.ScoreSheetPdfFileName(reportTitle));
+                ValidateExtraTarget(scoreSheetPdfPath, "小分表 PDF", sources, options.OverwriteExisting, probe, usedTargets, conflicts);
+                scoreSheetExcelPath = Path.Combine(options.OutputDirectory, HomeworkFileNamer.ScoreSheetExcelFileName(reportTitle));
+                ValidateExtraTarget(scoreSheetExcelPath, "小分表 Excel", sources, options.OverwriteExisting, probe, usedTargets, conflicts);
+            }
+        }
+
         var pageCount = options.Mode == HomeworkExportMode.ScanOrderPdf
             ? batch.Pages.Count
             : finalEntries.Count(e => e.PageId.HasValue);
@@ -225,7 +294,25 @@ public static class HomeworkExportPlanner
 
         return new HomeworkExportPlan(
             finalEntries, conflicts, batch.StudentsWithoutPages.ToList(), warnings,
-            indexPath, pageCount, studentCount);
+            indexPath, pageCount, studentCount,
+            handoutPdfPath, scoreSheetPdfPath, scoreSheetExcelPath);
+    }
+
+    private static void ValidateExtraTarget(
+        string targetPath,
+        string label,
+        IReadOnlyList<string> sources,
+        bool overwriteExisting,
+        IFileProbe probe,
+        HashSet<string> usedTargets,
+        List<string> conflicts)
+    {
+        if (HomeworkPathGuard.IsBlockedTarget(targetPath, sources))
+            conflicts.Add($"{label}「{targetPath}」是导入来源，禁止覆盖。");
+        if (!overwriteExisting && probe.FileExists(targetPath))
+            conflicts.Add($"{label}「{targetPath}」已存在，未开启覆盖时不能写出。");
+        if (!usedTargets.Add(HomeworkPathGuard.Normalize(targetPath)))
+            conflicts.Add($"{label}「{targetPath}」与其他导出条目重名。");
     }
 
     private static Dictionary<Guid, ClassInfo> BuildClassMap(

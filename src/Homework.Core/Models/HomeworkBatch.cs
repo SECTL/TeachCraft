@@ -66,6 +66,138 @@ public sealed class HomeworkBatch
         RosterLink = link;
     }
 
+    /// <summary>本批次所属的「布置作业」模板 Id；null 表示旧版未归类历史批次。</summary>
+    public Guid? TemplateId { get; private set; }
+
+    /// <summary>绑定或解除本批次所属的作业模板 Id（仅更新归类元数据，已提交的历史批次也可重新关联，不改任何页/名单/批改结果）。</summary>
+    public void SetTemplateId(Guid? templateId)
+    {
+        TemplateId = templateId == Guid.Empty ? null : templateId;
+    }
+
+    /// <summary>重命名本批次（仅更新名称元数据，已提交的历史批次也可改名，不改任何页/名单/批改结果）。</summary>
+    public void Rename(string name)
+    {
+        var trimmed = (name ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+            throw new HomeworkException("批次名称不能为空。");
+        if (trimmed.Length > 80)
+            throw new HomeworkException("批次名称过长（最多 80 个字）。");
+        Name = trimmed;
+    }
+
+    /// <summary>本批次使用的作文评价留痕与打印设置；null 表示尚未设置。</summary>
+    public EssayEvaluationTraceSettings? EssayTraceSettings { get; private set; }
+
+    /// <summary>更新本批次的作文评价留痕设置；只允许在编辑态修改。</summary>
+    public void SetEssayTraceSettings(EssayEvaluationTraceSettings? settings)
+    {
+        EnsureEditing();
+        EssayTraceSettings = settings;
+    }
+
+    /// <summary>本批次是否包含至少一条已完成深度精批的作文评阅报告。</summary>
+    public bool HasAnyEssayEvaluationReport() =>
+        _pages.Any(p => p.Kind != HomeworkPageKind.EssayEvaluation
+                        && p.Grading is { Count: > 0 }
+                        && p.Grading.Values.Any(r => r.EssayReport is not null));
+
+    /// <summary>某学生已匹配的原始作业页（不含生成的作文评价页，按 Index 升序）。</summary>
+    public IReadOnlyList<HomeworkPage> OriginalPagesOf(Guid studentId) =>
+        _pages.Where(p => p.StudentId == studentId && p.Kind != HomeworkPageKind.EssayEvaluation).ToList();
+
+    /// <summary>某学生名下已插入的作文评价页（按 Index 升序）。</summary>
+    public IReadOnlyList<HomeworkPage> EssayEvaluationPagesOf(Guid studentId) =>
+        _pages.Where(p => p.StudentId == studentId && p.Kind == HomeworkPageKind.EssayEvaluation).ToList();
+
+    /// <summary>
+    /// 在指定学生最后一张原始作业页之后插入或原地替换其作文评价页。
+    /// 旧评价页移入 _removedPages 以支持单步撤销；若 <paramref name="specs"/> 为空则仅移除旧评价页。
+    /// </summary>
+    public IReadOnlyList<HomeworkPage> ReplaceStudentEssayEvaluationPages(
+        Guid studentId,
+        IReadOnlyList<EssayInsertedPageSpec> specs)
+    {
+        EnsureEditing();
+        ArgumentNullException.ThrowIfNull(specs);
+        if (!_students.Any(s => s.Id == studentId))
+            throw new HomeworkException("找不到该学生，无法插入作文评价页。");
+
+        var oldEvalPages = _pages
+            .Where(p => p.StudentId == studentId && p.Kind == HomeworkPageKind.EssayEvaluation)
+            .ToList();
+        foreach (var old in oldEvalPages)
+        {
+            _pages.Remove(old);
+            _removedPages[old.Id] = old;
+        }
+
+        if (specs.Count == 0)
+        {
+            Compact();
+            return [];
+        }
+
+        var lastOriginalIndex = -1;
+        for (var i = 0; i < _pages.Count; i++)
+        {
+            if (_pages[i].StudentId == studentId && _pages[i].Kind != HomeworkPageKind.EssayEvaluation)
+                lastOriginalIndex = i;
+        }
+
+        var insertAt = lastOriginalIndex >= 0 ? lastOriginalIndex + 1 : _pages.Count;
+        var inserted = new List<HomeworkPage>(specs.Count);
+        for (var i = 0; i < specs.Count; i++)
+        {
+            var spec = specs[i];
+            if (string.IsNullOrWhiteSpace(spec.SourcePath) || !File.Exists(spec.SourcePath))
+                throw new HomeworkException("生成的作文评价页文件不存在，无法插入。");
+
+            var fullPath = Path.GetFullPath(spec.SourcePath);
+            var label = specs.Count > 1
+                ? $"作文评价({spec.Meta.SheetPageIndex}/{spec.Meta.SheetPageCount})"
+                : "作文评价";
+
+            var created = new HomeworkPage
+            {
+                Id = Guid.NewGuid(),
+                SourcePath = fullPath,
+                Kind = HomeworkPageKind.EssayEvaluation,
+                SourcePageNumber = Math.Max(1, spec.Meta.SheetPageIndex),
+                Index = insertAt + i,
+                StudentId = studentId,
+                UnknownLabel = label,
+                ContentHash = spec.ContentHash ?? string.Empty,
+                PixelWidth = Math.Max(1, spec.PixelWidth),
+                PixelHeight = Math.Max(1, spec.PixelHeight),
+                IsDuplicateHint = false,
+                EssayEvaluationMeta = spec.Meta,
+            };
+            _pages.Insert(insertAt + i, created);
+            inserted.Add(created);
+        }
+
+        Compact();
+        return inserted;
+    }
+
+    /// <summary>移除指定学生名下的全部已插入作文评价页（用于撤回学生全部页或清理）。</summary>
+    public int RemoveStudentEssayEvaluationPages(Guid studentId)
+    {
+        EnsureEditing();
+        var oldEvalPages = _pages
+            .Where(p => p.StudentId == studentId && p.Kind == HomeworkPageKind.EssayEvaluation)
+            .ToList();
+        if (oldEvalPages.Count == 0) return 0;
+        foreach (var old in oldEvalPages)
+        {
+            _pages.Remove(old);
+            _removedPages[old.Id] = old;
+        }
+        Compact();
+        return oldEvalPages.Count;
+    }
+
     /// <summary>每人应交页数，用于判断谁还缺页；默认 1 页。</summary>
     public int ExpectedPagesPerStudent { get; private set; } = 1;
     public IReadOnlyList<HomeworkClass> Classes => _classes;
@@ -107,6 +239,13 @@ public sealed class HomeworkBatch
         // 名单整份换掉：原来的名单库引用不再对应任何一版，之后不能拿它去升级。
         RosterLink = null;
 
+        var staleEvalPages = _pages.Where(p => p.Kind == HomeworkPageKind.EssayEvaluation).ToList();
+        foreach (var evalPage in staleEvalPages)
+        {
+            _pages.Remove(evalPage);
+            _removedPages[evalPage.Id] = evalPage;
+        }
+
         foreach (var page in _pages)
         {
             page.StudentId = null;
@@ -114,6 +253,7 @@ public sealed class HomeworkBatch
             page.Grading = null;
             page.MatchSuggestion = null;
         }
+        Compact();
 
         _warnings.Clear();
         foreach (var group in students.GroupBy(s => (s.ClassId, s.Name)).Where(g => g.Count() > 1))
@@ -148,6 +288,15 @@ public sealed class HomeworkBatch
         _students.Clear();
         _students.AddRange(upgraded.Students);
 
+        var staleEvalPages = _pages
+            .Where(p => p.Kind == HomeworkPageKind.EssayEvaluation && p.StudentId is { } sid && removedIds.Contains(sid))
+            .ToList();
+        foreach (var evalPage in staleEvalPages)
+        {
+            _pages.Remove(evalPage);
+            _removedPages[evalPage.Id] = evalPage;
+        }
+
         var unmatched = 0;
         foreach (var page in _pages)
         {
@@ -159,6 +308,7 @@ public sealed class HomeworkBatch
             page.MatchSuggestion = null;
             unmatched++;
         }
+        if (staleEvalPages.Count > 0) Compact();
 
         // 已删除的页仍留在批次里（删除可撤销），它们身上的匹配同样不能指向已移除的学生。
         foreach (var page in _removedPages.Values)
@@ -368,6 +518,7 @@ public sealed class HomeworkBatch
         var counts = new Dictionary<Guid, int>();
         foreach (var page in _pages)
         {
+            if (page.Kind == HomeworkPageKind.EssayEvaluation) continue;
             if (page.StudentId is not { } studentId) continue;
             counts[studentId] = counts.TryGetValue(studentId, out var count) ? count + 1 : 1;
         }
@@ -622,11 +773,14 @@ public sealed class HomeworkBatch
                     p.Recognition,
                     p.MatchSuggestion,
                     p.FillInRegionOverride,
-                    p.Grading is null ? null : new Dictionary<string, GradingResult>(p.Grading)))
+                    p.Grading is null ? null : new Dictionary<string, GradingResult>(p.Grading),
+                    p.EssayEvaluationMeta))
                 .ToArray(),
             // 纯读：不改 Revision。写盘成功由调用方 MarkSaved 跟上，失败时下次快照仍是同一个版本号。
             Revision + 1,
-            RosterLink);
+            RosterLink,
+            TemplateId,
+            EssayTraceSettings);
     }
 
     /// <summary>
@@ -655,6 +809,8 @@ public sealed class HomeworkBatch
             UpdatedAt = snapshot.UpdatedAt,
             Revision = snapshot.Revision,
             RosterLink = NormalizeLink(snapshot.RosterLink),
+            TemplateId = snapshot.TemplateId == Guid.Empty ? null : snapshot.TemplateId,
+            EssayTraceSettings = snapshot.EssayTraceSettings,
         };
         batch._unknownCounter = Math.Max(0, snapshot.UnknownCounter);
         batch._classes.AddRange(snapshot.Classes);
@@ -689,6 +845,7 @@ public sealed class HomeworkBatch
             restored.MatchSuggestion = page.MatchSuggestion;
             restored.FillInRegionOverride = page.FillInRegionOverride;
             restored.Grading = page.Grading;
+            restored.EssayEvaluationMeta = page.EssayEvaluationMeta;
             batch._pages.Add(restored);
         }
 
@@ -717,6 +874,8 @@ public sealed class HomeworkBatch
         UpdatedAt = validated.UpdatedAt;
         Revision = validated.Revision;
         RosterLink = validated.RosterLink;
+        TemplateId = validated.TemplateId;
+        EssayTraceSettings = validated.EssayTraceSettings;
         _unknownCounter = validated._unknownCounter;
 
         _classes.Clear();

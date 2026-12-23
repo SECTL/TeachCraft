@@ -199,7 +199,21 @@ public sealed partial class HttpGradingEngine
                 var score = r.Score is > 0 ? r.Score : prev.Score;
                 var answer = !string.IsNullOrWhiteSpace(r.Answer) ? r.Answer : prev.Answer;
                 var rubric = !string.IsNullOrWhiteSpace(r.Rubric) ? r.Rubric : prev.Rubric;
-                return r with { Label = label, Score = score, Answer = answer, Rubric = rubric };
+                var isEssay = r.IsEssay || prev.IsEssay;
+                var essaySubject = r.EssaySubject ?? prev.EssaySubject;
+                var essayGenre = !string.IsNullOrWhiteSpace(r.EssayGenre) ? r.EssayGenre : prev.EssayGenre;
+                var essayMinWords = r.EssayMinWordCount ?? prev.EssayMinWordCount;
+                return r with
+                {
+                    Label = label,
+                    Score = score,
+                    Answer = answer,
+                    Rubric = rubric,
+                    IsEssay = isEssay,
+                    EssaySubject = essaySubject,
+                    EssayGenre = essayGenre,
+                    EssayMinWordCount = essayMinWords,
+                };
             }).ToArray();
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)

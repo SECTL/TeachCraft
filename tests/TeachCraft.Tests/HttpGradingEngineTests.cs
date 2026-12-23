@@ -428,6 +428,27 @@ public sealed class HttpGradingEngineTests
     }
 
     [Fact]
+    public async Task ReadAsync_AndReadClassAsync_ParseClassName_AndSendClassPrompt()
+    {
+        using var crop = new SKBitmap(16, 12);
+        var handler = new ScriptedHandler(
+            Ok("""{"class_name":"九(1)班","name":"苏晚晴","student_number":"07","confidence":0.9,"ambiguous":false,"reason":null}"""),
+            Ok("""{"class_name":"九(2)班","name":null,"student_number":null,"confidence":0.95,"ambiguous":false,"reason":"重读确认2班"}"""));
+        using var engine = Create(handler);
+
+        var first = await engine.ReadAsync(crop, CancellationToken.None);
+        var second = await engine.ReadClassAsync(crop, first.ClassName, CancellationToken.None);
+
+        Assert.Equal("九(1)班", first.ClassName);
+        Assert.Equal("九(2)班", second.ClassName);
+        Assert.Equal(2, handler.Requests.Count);
+        using var secondBody = JsonDocument.Parse(handler.Requests[1].Body);
+        var messages = secondBody.RootElement.GetProperty("messages");
+        Assert.Equal(RosterMatchPrompt.ClassSystem, messages[0].GetProperty("content").GetString());
+        Assert.Equal(RosterMatchPrompt.BuildClassUser("九(1)班"), messages[1].GetProperty("content")[0].GetProperty("text").GetString());
+    }
+
+    [Fact]
     public async Task ReadAsync_Two429Then200_ExactlyThreeRequestsAndParsed()
     {
         using var crop = new SKBitmap(16, 12);

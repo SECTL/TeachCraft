@@ -10,6 +10,10 @@ public sealed partial class BatchSummaryViewModel : ObservableObject
 {
     [ObservableProperty] private bool _isAgentActive;
     [ObservableProperty] private string _agentStatusText = string.Empty;
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsUnassigned))]
+    [NotifyPropertyChangedFor(nameof(LinkButtonText))]
+    private bool _isLinkedToAssignment;
 
     public BatchSummaryViewModel(HomeworkBatch batch)
     {
@@ -17,6 +21,11 @@ public sealed partial class BatchSummaryViewModel : ObservableObject
     }
 
     public HomeworkBatch Batch { get; }
+
+    public bool IsUnassigned => !IsLinkedToAssignment;
+    public string LinkButtonText => IsLinkedToAssignment ? "更换作业…" : "关联作业…";
+
+    public void SetTemplateLink(bool isLinked) => IsLinkedToAssignment = isLinked;
 
     public string Title => Batch.Name;
     public int PageCount => Batch.Pages.Count;
@@ -33,7 +42,11 @@ public sealed partial class BatchSummaryViewModel : ObservableObject
         Batch.Pages.Count(p => p.StudentId is null);
 
     public int GradedCount =>
-        Batch.Pages.Count(p => p.Grading is { Count: > 0 });
+        Batch.Pages.Count(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is { Count: > 0 });
+
+    public bool IsCommitted => Batch.State == HomeworkBatchState.Committed;
+
+    public bool CanOpenReport => IsCommitted || GradedCount > 0;
 
     public bool HasPendingSuggestions => SuggestedCount > 0;
     public string SuggestionBadgeText => $"AI 待确认 {SuggestedCount}";
@@ -92,6 +105,8 @@ public sealed partial class BatchSummaryViewModel : ObservableObject
         OnPropertyChanged(nameof(SuggestionBadgeText));
         OnPropertyChanged(nameof(ProgressSummaryText));
         OnPropertyChanged(nameof(StateText));
+        OnPropertyChanged(nameof(IsCommitted));
+        OnPropertyChanged(nameof(CanOpenReport));
         OnPropertyChanged(nameof(Subtitle));
         OnPropertyChanged(nameof(UpdatedText));
     }

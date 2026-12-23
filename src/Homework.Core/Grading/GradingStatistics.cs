@@ -38,6 +38,9 @@ public sealed record GradingVerdictBreakdown(
     public GradingVerdictBreakdown Add(GradingResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
+        var (earnedDelta, totalDelta) = result.EssayReport is { MaxScore: > 0 } er
+            ? (Math.Clamp(er.EarnedScore, 0d, er.MaxScore), er.MaxScore)
+            : (result.Verdict == GradingVerdict.Correct ? result.Score : 0d, result.Score);
         return new GradingVerdictBreakdown(
             Correct: Correct + (result.Verdict == GradingVerdict.Correct ? 1 : 0),
             Partial: Partial + (result.Verdict == GradingVerdict.Partial ? 1 : 0),
@@ -47,8 +50,8 @@ public sealed record GradingVerdictBreakdown(
             ManualReviewCount: ManualReviewCount + (result.NeedsManualReview ? 1 : 0),
             UnstableCount: UnstableCount + (result.Unstable ? 1 : 0),
             ManualConfirmedCount: ManualConfirmedCount + (result.IsManual ? 1 : 0),
-            CorrectScore: CorrectScore + (result.Verdict == GradingVerdict.Correct ? result.Score : 0d),
-            TotalScore: TotalScore + result.Score,
+            CorrectScore: CorrectScore + earnedDelta,
+            TotalScore: TotalScore + totalDelta,
             HasScore: HasScore || result.ShowScore);
     }
 

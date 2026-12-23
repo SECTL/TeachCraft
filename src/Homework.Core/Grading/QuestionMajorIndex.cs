@@ -40,7 +40,7 @@ public static class QuestionMajorIndex
 
         var names = batch.Students.ToDictionary(s => s.Id, s => s.Name);
         var perStudent = batch.Pages
-            .Where(p => p.StudentId is not null)
+            .Where(p => p.StudentId is not null && p.Kind != HomeworkPageKind.EssayEvaluation)
             .GroupBy(p => p.StudentId!.Value)
             .ToDictionary(g => g.Key, g => g.Count());
         var studentPageNumbers = template.HasMultiPageQuestions
@@ -51,7 +51,7 @@ public static class QuestionMajorIndex
 
         foreach (var page in batch.Pages)
         {
-            if (page.StudentId is not { } studentId) continue;
+            if (page.StudentId is not { } studentId || page.Kind == HomeworkPageKind.EssayEvaluation) continue;
 
             var seen = ordinal.TryGetValue(studentId, out var previous) ? previous + 1 : 1;
             ordinal[studentId] = seen;
@@ -93,7 +93,7 @@ public static class QuestionMajorIndex
         var graded = 0;
         foreach (var page in batch.Pages)
         {
-            if (page.StudentId is null) continue;
+            if (page.StudentId is null || page.Kind == HomeworkPageKind.EssayEvaluation) continue;
             var pageNo = pageNumbers.TryGetValue(page.Id, out var mapped) ? mapped : 1;
             if (!template.QuestionAppliesToPage(question, pageNo)) continue;
             total++;
@@ -116,7 +116,7 @@ public static class QuestionMajorIndex
         var graded = 0;
         foreach (var page in batch.Pages)
         {
-            if (page.StudentId is null) continue;
+            if (page.StudentId is null || page.Kind == HomeworkPageKind.EssayEvaluation) continue;
             total++;
             if (page.Grading is not null && page.Grading.ContainsKey(questionId)) graded++;
         }

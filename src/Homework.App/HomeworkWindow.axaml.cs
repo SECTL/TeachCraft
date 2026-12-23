@@ -13,6 +13,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
@@ -701,6 +702,191 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnNewBatch(object? sender, RoutedEventArgs e) => ViewModel.BeginNewBatch();
 
+    private void OnBackToAssignments(object? sender, RoutedEventArgs e) => ViewModel.BackToAssignments();
+
+    private async void OnCreateAssignment(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        await OpenTemplateEditorAsync(templateId: null, startNew: true, enterBatchesAfterSave: true);
+    }
+
+    private async void OnEditSelectedAssignment(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy || ViewModel.SelectedAssignment is not { } tpl) return;
+        await OpenTemplateEditorAsync(templateId: tpl.Id, startNew: false, enterBatchesAfterSave: false);
+    }
+
+    private void OnOpenAssignmentCard(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Source is Visual v && v.FindAncestorOfType<Button>() is not null) return;
+        if (sender is Control { DataContext: AssignmentSummaryViewModel item })
+            ViewModel.OpenAssignmentBatches(item.Template);
+    }
+
+    private void OnOpenAssignmentBatches(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is Button { Tag: AssignmentSummaryViewModel item })
+            ViewModel.OpenAssignmentBatches(item.Template);
+    }
+
+    private async void OnOpenAssignmentReport(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ViewModel.IsBusy || sender is not Button { Tag: AssignmentSummaryViewModel item }) return;
+        await OpenAssignmentReportDialogAsync(item.Template);
+    }
+
+    private async void OnOpenSelectedAssignmentReport(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy || ViewModel.SelectedAssignment is not { } template) return;
+        await OpenAssignmentReportDialogAsync(template);
+    }
+
+    private async void OnOpenCardReport(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ViewModel.IsBusy || sender is not Button { Tag: BatchSummaryViewModel summary }) return;
+        var template = summary.Batch.TemplateId is { } tid
+            ? _gradingTemplateStore.Load(tid) ?? ViewModel.AvailableAssignments.FirstOrDefault(t => t.Id == tid)
+            : null;
+        await OpenBatchReportDialogAsync(summary.Batch, template);
+    }
+
+    private async void OnOpenBatchReport(object? sender, RoutedEventArgs e)
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy) return;
+        await OpenBatchReportDialogAsync(ws.Batch, ws.SelectedGradingTemplate);
+    }
+
+    private IReadOnlyList<string> ResolveTemplateReferencePaths(GradingTemplate? template)
+    {
+        if (template is null) return [];
+        var refs = _gradingTemplateStore.ResolveReferencePagePaths(template);
+        if (refs.Count > 0) return refs;
+        return _gradingTemplateStore.ResolveBlankCardPagePaths(template);
+    }
+
+    private async Task OpenBatchReportDialogAsync(HomeworkBatch batch, GradingTemplate? template)
+    {
+        var refPaths = ResolveTemplateReferencePaths(template);
+        var vm = new Reporting.BatchReportViewModel(batch, template, refPaths);
+        var window = new Reporting.BatchReportWindow(vm);
+        await window.ShowDialog(this);
+    }
+
+    private async Task OpenAssignmentReportDialogAsync(GradingTemplate template)
+    {
+        var batches = ViewModel.Batches
+            .Select(b => b.Batch)
+            .Where(b => b.TemplateId == template.Id && (b.State == HomeworkBatchState.Committed || b.Pages.Any(p => p.Grading is { Count: > 0 })))
+            .ToList();
+        if (batches.Count == 0)
+        {
+            ViewModel.SetStatus($"「{template.Name}」下暂时没有已提交或已批改的批次，无法生成作业报告。");
+            return;
+        }
+        var refPaths = ResolveTemplateReferencePaths(template);
+        var vm = new Reporting.BatchReportViewModel(template, batches, refPaths);
+        var window = new Reporting.BatchReportWindow(vm);
+        await window.ShowDialog(this);
+    }
+
+    private async void OnEditAssignment(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ViewModel.IsBusy || sender is not Button { Tag: AssignmentSummaryViewModel item }) return;
+        await OpenTemplateEditorAsync(templateId: item.Id, startNew: false, enterBatchesAfterSave: false);
+    }
+
+    private async void OnImportAssignmentPackage(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.IsBusy) return;
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "导入布置作业共享包",
+            AllowMultiple = false,
+            FileTypeFilter = [new FilePickerFileType("布置作业共享包 (.tcwork.zip)") { Patterns = ["*.tcwork.zip", "*.json"] }],
+        });
+        var path = files.FirstOrDefault()?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        try
+        {
+            var importedResult = GradingTemplatePackage.ImportToStore(path, _gradingTemplateStore);
+            var imported = importedResult.Template;
+            ReloadGradingOptions();
+            ViewModel.OpenAssignmentBatches(imported);
+            ViewModel.SetStatus($"已导入作业「{imported.Name}」，现在可以新建批次并导入学生答卷。");
+        }
+        catch (Exception ex)
+        {
+            var msg = ErrorText.Describe(ex, "导入布置作业共享包");
+            ViewModel.SetStatus(msg);
+            await ConfirmDialog.ShowAsync(this, "导入失败", msg, "知道了", "关闭", danger: false);
+        }
+    }
+
+    private async void OnExportAssignmentPackage(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (ViewModel.IsBusy || sender is not Button { Tag: AssignmentSummaryViewModel item }) return;
+        var suggested = GradingTemplatePackage.SuggestExportFileName(item.Title);
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "导出布置作业共享包",
+            SuggestedFileName = suggested,
+            DefaultExtension = "tcwork.zip",
+            FileTypeChoices = [new FilePickerFileType("布置作业共享包 (.tcwork.zip)") { Patterns = ["*.tcwork.zip"] }],
+        });
+        var path = file?.TryGetLocalPath();
+        if (string.IsNullOrWhiteSpace(path)) return;
+
+        try
+        {
+            GradingTemplatePackage.ExportToFile(item.Template, _gradingTemplateStore, path);
+            ViewModel.SetStatus($"已导出作业共享包：{Path.GetFileName(path)}");
+        }
+        catch (Exception ex)
+        {
+            var msg = ErrorText.Describe(ex, "导出布置作业共享包");
+            ViewModel.SetStatus(msg);
+            await ConfirmDialog.ShowAsync(this, "导出失败", msg, "知道了", "关闭", danger: false);
+        }
+    }
+
+    private async void OnDeleteAssignment(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button { Tag: AssignmentSummaryViewModel item }) return;
+
+        var extra = item.BatchCount > 0
+            ? $"其下 {item.BatchCount} 个批次不会被删除，会保留在「未归类历史批次」中。"
+            : "删除后无法恢复。";
+        var confirmed = await ConfirmDialog.ShowAsync(
+            this, "删除作业配置？",
+            $"确定删除「{item.Title}」？{extra}",
+            "删除", "取消", danger: true);
+        if (!confirmed) return;
+
+        _gradingTemplateStore.Delete(item.Id);
+        ReloadGradingOptions();
+        ViewModel.SetStatus($"已删除作业配置「{item.Title}」。");
+    }
+
+    private void OnOpenUnassignedBatches(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        ViewModel.OpenUnassignedBatches();
+    }
+
+    private void OnOpenUnassignedBatchesCard(object? sender, PointerPressedEventArgs e)
+    {
+        if (e.Source is Visual v && v.FindAncestorOfType<Button>() is not null) return;
+        ViewModel.OpenUnassignedBatches();
+    }
+
     private void OnOpenScanTask(object? sender, RoutedEventArgs e)
     {
         if (_scanWindow is { } existing)
@@ -724,8 +910,239 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
     private void OnOpenBatch(object? sender, PointerPressedEventArgs e)
     {
+        if (e.Source is Visual v &&
+            (v.FindAncestorOfType<Button>() is not null || v.FindAncestorOfType<ComboBox>() is not null))
+            return;
         if (sender is Control { DataContext: BatchSummaryViewModel summary })
             ViewModel.OpenBatch(summary);
+    }
+
+    private void OnLinkBatchToAssignment(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button { Tag: BatchSummaryViewModel summary } anchor) return;
+
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        if (ViewModel.AvailableAssignments.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "暂无已布置的作业", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var tpl in ViewModel.AvailableAssignments)
+            {
+                var isCurrent = summary.Batch.TemplateId == tpl.Id;
+                var prefix = isCurrent ? "✓ " : string.Empty;
+                var item = new MenuItem
+                {
+                    Header = $"{prefix}{tpl.Name}（{FormatAssignmentTag(tpl)}）",
+                };
+                item.Click += (_, _) => ViewModel.AssignBatchToAssignment(summary, tpl);
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.Items.Add(new Separator());
+        if (summary.IsLinkedToAssignment)
+        {
+            var unlink = new MenuItem { Header = "取消关联（移入未归类历史批次）" };
+            unlink.Click += (_, _) => ViewModel.AssignBatchToAssignment(summary, null);
+            menu.Items.Add(unlink);
+        }
+
+        var createAndLink = new MenuItem { Header = "＋ 布置新作业并关联…" };
+        createAndLink.Click += async (_, _) =>
+        {
+            if (ViewModel.IsBusy) return;
+            var created = await OpenTemplateEditorAsync(templateId: null, startNew: true, enterBatchesAfterSave: false);
+            if (created is not null)
+                ViewModel.AssignBatchToAssignment(summary, created);
+        };
+        menu.Items.Add(createAndLink);
+        menu.ShowAt(anchor);
+    }
+
+    private void OnBulkAssignUnassigned(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button anchor) return;
+        var targets = ViewModel.FilteredBatches.ToArray();
+        if (targets.Length == 0) return;
+
+        var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
+        if (ViewModel.AvailableAssignments.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "暂无已布置的作业", IsEnabled = false });
+        }
+        else
+        {
+            foreach (var tpl in ViewModel.AvailableAssignments)
+            {
+                var item = new MenuItem
+                {
+                    Header = $"全部关联到：{tpl.Name}（{FormatAssignmentTag(tpl)}）",
+                };
+                item.Click += (_, _) => ViewModel.AssignBatchesToAssignment(targets, tpl);
+                menu.Items.Add(item);
+            }
+        }
+
+        menu.Items.Add(new Separator());
+        var createAndLink = new MenuItem { Header = "＋ 布置新作业并全部关联…" };
+        createAndLink.Click += async (_, _) =>
+        {
+            if (ViewModel.IsBusy) return;
+            var created = await OpenTemplateEditorAsync(templateId: null, startNew: true, enterBatchesAfterSave: false);
+            if (created is not null)
+                ViewModel.AssignBatchesToAssignment(targets, created);
+        };
+        menu.Items.Add(createAndLink);
+        menu.ShowAt(anchor);
+    }
+
+    private static string FormatAssignmentTag(GradingTemplate tpl)
+    {
+        var mode = tpl.WorkMode switch
+        {
+            GradingWorkMode.AnswerCard => "答题卡",
+            GradingWorkMode.Essay => "作文",
+            GradingWorkMode.Dictation => "默写",
+            _ => "原卷",
+        };
+        return tpl.Questions.Count > 0 ? $"{mode} · {tpl.Questions.Count}题" : mode;
+    }
+
+    private async void OnRenameBatch(object? sender, RoutedEventArgs e)
+    {
+        e.Handled = true;
+        if (sender is not Button { Tag: BatchSummaryViewModel summary }) return;
+        await PromptAndRenameBatchAsync(summary);
+    }
+
+    private async void OnRenameCurrentBatch(object? sender, RoutedEventArgs e)
+    {
+        if (Workspace is not { } ws) return;
+        var summary = ViewModel.Batches.FirstOrDefault(b => ReferenceEquals(b.Batch, ws.Batch));
+        if (summary is null) return;
+        await PromptAndRenameBatchAsync(summary);
+    }
+
+    private async Task PromptAndRenameBatchAsync(BatchSummaryViewModel summary)
+    {
+        var input = await PromptBatchNameAsync(summary.Title);
+        if (input is null) return;
+        ViewModel.RenameBatch(summary, input);
+    }
+
+    private async Task<string?> PromptBatchNameAsync(string currentName)
+    {
+        var dialog = new Window
+        {
+            Title = "重命名批次",
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = new SolidColorBrush(Color.Parse("#FAF9F5")),
+        };
+        WindowMotion.Attach(dialog);
+
+        var heading = new TextBlock
+        {
+            Text = "重命名批次",
+            FontSize = 18,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        heading.Classes.Add("section-title");
+
+        var hint = new TextBlock
+        {
+            Text = "仅修改批次名称，不会改动任何作业页、名单或批改结果。",
+            FontSize = 12,
+            Foreground = new SolidColorBrush(Color.Parse("#6F6A5E")),
+            TextWrapping = TextWrapping.Wrap,
+        };
+
+        var box = new TextBox
+        {
+            Text = currentName,
+            MaxLength = 80,
+            PlaceholderText = "例如：九年级16周物理周练 · 1班",
+        };
+        box.Classes.Add("field");
+
+        var error = new TextBlock
+        {
+            FontSize = 11.5,
+            Foreground = new SolidColorBrush(Color.Parse("#A34A36")),
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false,
+        };
+
+        var cancel = new Button
+        {
+            Content = "取消",
+            IsCancel = true,
+            Padding = new Thickness(14, 7),
+            FontSize = 11.5,
+        };
+        cancel.Classes.Add("ghost");
+
+        var confirm = new Button
+        {
+            Content = "保存名称",
+            IsDefault = true,
+            Padding = new Thickness(16, 7),
+            FontSize = 11.5,
+        };
+        confirm.Classes.Add("primary");
+
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Spacing = 8,
+            Margin = new Thickness(0, 6, 0, 0),
+        };
+        buttons.Children.Add(cancel);
+        buttons.Children.Add(confirm);
+
+        var panel = new StackPanel { Margin = new Thickness(24, 20, 24, 20), Spacing = 10 };
+        panel.Children.Add(heading);
+        panel.Children.Add(hint);
+        panel.Children.Add(box);
+        panel.Children.Add(error);
+        panel.Children.Add(buttons);
+        dialog.Content = panel;
+
+        cancel.Click += (_, _) => dialog.Close(null);
+        confirm.Click += (_, _) =>
+        {
+            var trimmed = (box.Text ?? string.Empty).Trim();
+            if (trimmed.Length == 0)
+            {
+                error.Text = "请输入批次名称。";
+                error.IsVisible = true;
+                box.Focus();
+                return;
+            }
+            if (trimmed.Length > 80)
+            {
+                error.Text = "批次名称过长（最多 80 个字）。";
+                error.IsVisible = true;
+                box.Focus();
+                return;
+            }
+            dialog.Close(trimmed);
+        };
+        dialog.Opened += (_, _) =>
+        {
+            box.Focus();
+            box.SelectAll();
+        };
+
+        return await dialog.ShowDialog<string?>(this);
     }
 
     private async void OnDeleteBatch(object? sender, RoutedEventArgs e)
@@ -921,7 +1338,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var batchStudent = ws.Batch.Students.FirstOrDefault(s => s.Id == student.Id);
         if (batchStudent is null) return false;
 
-        var currentCount = ws.Batch.PagesOf(student.Id).Count;
+        var currentCount = ws.Batch.OriginalPagesOf(student.Id).Count;
         var expected = ws.Batch.ExpectedPagesPerStudent;
         var latestStudent = ws.Students.FirstOrDefault(s => s.Id == student.Id);
         if (latestStudent is null || latestStudent.PageCount != currentCount || latestStudent.ExpectedPages != expected)
@@ -2098,6 +2515,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
         }
 
         _gradingGateOpen = true;
+        var detectedEssay = false;
+        (bool Executed, string Code, string Message) outcome;
         using var cts = new CancellationTokenSource();
         try
         {
@@ -2107,13 +2526,14 @@ public partial class HomeworkWindow : Window, IScanImportSink
             _importCts = cts;
             BeginBusy("正在批改…");
             var engine = _gradingEngine ?? HomeworkGradingWiring.Create(_isWalkthrough, settings);
-            var refImages = template.WorkMode == GradingWorkMode.AnswerCard
+            var refImages = template.WorkMode == GradingWorkMode.AnswerCard || template.ReferencePaperPages is { Count: > 0 }
                 ? _gradingTemplateStore.LoadReferencePageImages(template)
                 : [];
             var progress = new Progress<int>(ReportProgress);
             await ws.RunGradingAsync(template, engine, settings, progress, cts.Token, refImages);
             ViewModel.FlushAutosave();
-            return (true, "builtin_completed", ws.StatusText);
+            detectedEssay = ws.LastGradingDetectedEssay;
+            outcome = (true, "builtin_completed", ws.StatusText);
         }
         catch (Exception ex)
         {
@@ -2127,7 +2547,91 @@ public partial class HomeworkWindow : Window, IScanImportSink
             _gradingGateOpen = false;
             EndBusy();
         }
+
+        // 仅当本次 AI 实际识别并精批到作文题时自动弹出作文评价留痕设置；普通无作文试卷完全不打扰。
+        if (detectedEssay && !skipConfirmDialog && !_isWalkthrough && ReferenceEquals(Workspace, ws))
+        {
+            await OpenEssayEvaluationDialogAsync(ws);
+        }
+
+        return outcome;
     }
+
+    private async Task OpenEssayEvaluationDialogAsync(BatchWorkspaceViewModel ws)
+    {
+        if (ViewModel.IsBusy || !ws.HasEssayGrading) return;
+
+        var activeTemplate = ws.SelectedGradingTemplate;
+        var vm = new EssayEvaluationEditorViewModel(
+            ws.Batch,
+            activeTemplate,
+            ws.EffectiveEssayTraceSettings,
+            saveAsDefault: false);
+        var dialog = new EssayEvaluationWindow(vm);
+        var result = await dialog.ShowDialog<EssayEvaluationDialogResult?>(this);
+        if (result is null) return;
+
+        SaveEssayTraceSettings(activeTemplate, result.Settings, result.SaveAsDefault);
+        ws.SetEssayTraceSettings(result.Settings);
+
+        if (result.InsertPagesNow)
+            await RunApplyEssayEvaluationPagesAsync(ws, result.Settings);
+        else
+            ViewModel.FlushAutosave();
+    }
+
+    private async Task RunApplyEssayEvaluationPagesAsync(
+        BatchWorkspaceViewModel ws, EssayEvaluationTraceSettings settings)
+    {
+        if (ViewModel.IsBusy) return;
+
+        using var cts = new CancellationTokenSource();
+        _importCts = cts;
+        BeginBusy("正在生成并插入作文评价页…");
+        try
+        {
+            var progress = new Progress<int>(ReportProgress);
+            await ws.ApplyEssayEvaluationPagesAsync(settings, progress, cts.Token);
+            ViewModel.FlushAutosave();
+        }
+        catch (OperationCanceledException)
+        {
+            ws.SetStatus("已取消生成作文评价页。");
+        }
+        catch (Exception ex)
+        {
+            ws.SetStatus(ErrorText.Describe(ex, "生成作文评价页"));
+        }
+        finally
+        {
+            _importCts = null;
+            EndBusy();
+        }
+    }
+
+    private void SaveEssayTraceSettings(
+        GradingTemplate? activeTemplate, EssayEvaluationTraceSettings settings, bool saveAsDefault)
+    {
+        if (activeTemplate is not null)
+        {
+            _gradingTemplateStore.Save(activeTemplate with { EssayTraceSettings = settings });
+        }
+        if (saveAsDefault || activeTemplate is null)
+        {
+            var current = _gradingSettingsStore.Load();
+            _gradingSettingsStore.TrySave(current with { DefaultEssayTraceSettings = settings });
+        }
+        ReloadGradingOptions();
+    }
+
+    private async void OnOpenEssayEvaluationEditor(object? sender, RoutedEventArgs e)
+    {
+        if (Workspace is { HasEssayGrading: true } ws && !ViewModel.IsBusy)
+            await OpenEssayEvaluationDialogAsync(ws);
+    }
+
+    private void OnDismissEssayOverflowBanner(object? sender, RoutedEventArgs e) =>
+        Workspace?.DismissEssayOverflowBanner();
 
     /// <summary>
     /// 批改前花费拦截：页数、题数、未填答案数、按实际分组算出的调用 / token 区间
@@ -2138,10 +2642,12 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private async Task<bool> ConfirmGradingAsync(
         BatchWorkspaceViewModel ws, GradingTemplate template, HomeworkGradingSettings settings)
     {
-        var targets = ws.Batch.Pages.Where(p => p.StudentId is not null).ToList();
+        var targets = ws.Batch.Pages
+            .Where(p => p.StudentId is not null && p.Kind != HomeworkPageKind.EssayEvaluation)
+            .ToList();
         var pageCount = targets.Count;
         var questionCount = template.Questions.Count;
-        var unanswered = template.Questions.Count(q => q.Answer is null);
+        var unanswered = template.Questions.Count(q => q.Answer is null && q.IsEssay != true);
         IReadOnlyList<int> itemsPerUnit;
         if (template.HasMultiPageQuestions)
         {
@@ -2482,7 +2988,15 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private async void OnOpenGradingTemplate(object? sender, RoutedEventArgs e)
     {
         if (ViewModel.IsBusy) return;
+        await OpenTemplateEditorAsync(
+            templateId: Workspace?.SelectedGradingTemplate?.Id,
+            startNew: false,
+            enterBatchesAfterSave: false);
+    }
 
+    private async Task<GradingTemplate?> OpenTemplateEditorAsync(Guid? templateId, bool startNew, bool enterBatchesAfterSave)
+    {
+        var beforeIds = _gradingTemplateStore.List().Select(t => t.Id).ToHashSet();
         var expectedPages = Workspace?.Batch.ExpectedPagesPerStudent ?? 1;
         var samplePages = BuildSamplePages(expectedPages);
         var editor = new GradingTemplateViewModel(
@@ -2490,6 +3004,10 @@ public partial class HomeworkWindow : Window, IScanImportSink
             samplePage: samplePages.FirstOrDefault(),
             samplePages: samplePages,
             expectedPagesPerStudent: expectedPages);
+        if (startNew)
+            editor.NewTemplate();
+        else if (templateId is { } tid)
+            editor.OpenTemplate(tid);
         var flow = new GradingAnswerSheetImportFlow(
             _gradingSettingsStore, _isWalkthrough, PickAnswerSheetAsync, _gradingEngine,
             _gradingEngine as IQuestionRegionDetector);
@@ -2633,15 +3151,25 @@ public partial class HomeworkWindow : Window, IScanImportSink
             _gradingSettingsStore.TrySave(latest);
         };
         _activeTemplateDialog = window;
+        var finished = false;
         try
         {
-            await window.ShowDialog<bool>(this);
+            finished = await window.ShowDialog<bool>(this);
         }
         finally
         {
             _activeTemplateDialog = null;
         }
         ReloadGradingOptions();
+
+        var latestTemplates = _gradingTemplateStore.List();
+        var savedTarget = latestTemplates.FirstOrDefault(t => !beforeIds.Contains(t.Id))
+                          ?? (finished ? latestTemplates.FirstOrDefault(t => t.Id == editor.Id) : null);
+
+        if (enterBatchesAfterSave && finished && savedTarget is not null)
+            ViewModel.OpenAssignmentBatches(savedTarget);
+
+        return savedTarget;
     }
 
     private IReadOnlyList<GradingSamplePage> BuildSamplePages(int expectedPagesPerStudent)
@@ -2745,11 +3273,20 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private async void OnOpenMarkSettings(object? sender, EventArgs e)
     {
         var current = _gradingSettingsStore.Load();
-        var activeTemplate = Workspace?.SelectedGradingTemplate;
+        var ws = Workspace;
+        var activeTemplate = ws?.SelectedGradingTemplate;
+        var essayEditor = ws is { HasEssayGrading: true }
+            ? new EssayEvaluationEditorViewModel(
+                ws.Batch,
+                activeTemplate,
+                ws.EffectiveEssayTraceSettings,
+                saveAsDefault: true)
+            : null;
         var vm = new GradingMarkSettingsViewModel(
             activeTemplate?.Policy ?? current.DefaultPolicy,
             activeTemplate?.MarkStyle ?? current.DefaultMarkStyle,
-            saveAsDefault: true);
+            saveAsDefault: true,
+            essayEditor: essayEditor);
         var dialog = new GradingMarkSettingsWindow(vm);
         var result = await dialog.ShowDialog<GradingMarkSettingsResult?>(this);
         if (result is null) return;
@@ -2760,6 +3297,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
             {
                 Policy = result.Policy,
                 MarkStyle = result.MarkStyle,
+                EssayTraceSettings = result.EssayTraceSettings ?? activeTemplate.EssayTraceSettings,
             });
         }
 
@@ -2769,12 +3307,22 @@ public partial class HomeworkWindow : Window, IScanImportSink
             {
                 DefaultPolicy = result.Policy,
                 DefaultMarkStyle = result.MarkStyle,
+                DefaultEssayTraceSettings = result.EssayTraceSettings ?? current.DefaultEssayTraceSettings,
             };
             _gradingSettingsStore.TrySave(updated);
         }
 
         ReloadGradingOptions();
-        Workspace?.SetStatus($"已应用留痕设置：{result.MarkStyle.Summary()}。");
+
+        if (result.EssayTraceSettings is { } nextEssay && ws is { HasEssayGrading: true } && ReferenceEquals(Workspace, ws))
+        {
+            ws.SetEssayTraceSettings(nextEssay);
+            await RunApplyEssayEvaluationPagesAsync(ws, nextEssay);
+        }
+        else
+        {
+            Workspace?.SetStatus($"已应用留痕设置：{result.MarkStyle.Summary()}。");
+        }
     }
 
     private MasterAgentWindow? _masterAgentWindow;
@@ -3467,6 +4015,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
             OutputDirectory = _lastOutputDirectory ?? DefaultOutputDirectory(),
         };
         optionsVm.ConfigureAnnotation(ws.AnnotationSummaryText, ws.HasAnyGrading);
+        optionsVm.ConfigureReport(ws.SelectedGradingTemplate, ResolveTemplateReferencePaths(ws.SelectedGradingTemplate));
         optionsVm.UpdatePreview(ws.Batch, _probe);
 
         var dialog = new ExportOptionsWindow(optionsVm);
@@ -3477,10 +4026,16 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         using var exportCts = new CancellationTokenSource();
         _importCts = exportCts;
+        var committed = false;
         try
         {
             // 弹窗里已经预览过一次；这里按最终选项重建计划，导出器只认这份计划。
-            options = options with { MarkStyle = ws.EffectiveMarkStyle ?? GradingMarkStyle.Default };
+            options = options with
+            {
+                MarkStyle = ws.EffectiveMarkStyle ?? GradingMarkStyle.Default,
+                ReportTemplate = ws.SelectedGradingTemplate,
+                ReferencePaperPaths = ResolveTemplateReferencePaths(ws.SelectedGradingTemplate),
+            };
             var plan = ws.BuildExportPlan(options, _probe);
             BeginBusy("正在导出…");
             var progress = new Progress<int>(ReportProgress);
@@ -3488,6 +4043,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 HomeworkExporter.Execute(ws.Batch, options, plan, progress, exportCts.Token));
 
             ws.MarkCommitted();
+            committed = true;
             var warning = result.Warnings.Count > 0
                 ? " 提示：" + string.Join(" ", result.Warnings)
                 : string.Empty;
@@ -3513,6 +4069,20 @@ public partial class HomeworkWindow : Window, IScanImportSink
         {
             _importCts = null;
             EndBusy();
+        }
+
+        // 提交并导出成功后主动提示打开批次报告（讲义报告 + 独立小分表）。
+        if (committed && ws.CanOpenReport && !_isWalkthrough)
+        {
+            var openNow = await ConfirmDialog.ShowAsync(
+                this,
+                "批次已提交并完成导出",
+                "是否立即打开本批次报告？（含讲义报告（试卷/作文）与独立小分表，可预览、打印或导出 PDF / Excel）",
+                "打开批次报告…",
+                "稍后查看",
+                danger: false);
+            if (openNow)
+                await OpenBatchReportDialogAsync(ws.Batch, ws.SelectedGradingTemplate);
         }
     }
 

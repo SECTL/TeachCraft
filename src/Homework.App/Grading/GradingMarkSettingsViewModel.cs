@@ -4,11 +4,12 @@ using Homework.Core.Grading;
 
 namespace Homework.App.Grading;
 
-/// <summary>「留痕与批改设置」弹窗结果。</summary>
+/// <summary>「留痕与批改设置」弹窗结果（识别到作文题时一并回传作文评价留痕设置）。</summary>
 public sealed record GradingMarkSettingsResult(
     GradingPolicy Policy,
     GradingMarkStyle MarkStyle,
-    bool SaveAsDefault);
+    bool SaveAsDefault,
+    EssayEvaluationTraceSettings? EssayTraceSettings = null);
 
 /// <summary>
 /// 「留痕与批改设置」弹窗的视图模型：维护批改配置（解答题批改/错题标记/留痕给分）与
@@ -17,9 +18,11 @@ public sealed record GradingMarkSettingsResult(
 public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
 {
     private readonly bool _renderPreviewBitmap;
+    private readonly EssayEvaluationEditorViewModel? _essayEditor;
     private GradingPolicy _policy;
     private GradingMarkStyle _markStyle;
     private bool _saveAsDefault;
+    private bool _isEssayTabSelected;
     private Bitmap? _demoPreview;
     private bool _syncing;
     private bool _hideSummaryInDemo;
@@ -29,14 +32,39 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
         GradingPolicy? initialPolicy = null,
         GradingMarkStyle? initialStyle = null,
         bool saveAsDefault = false,
-        bool renderPreviewBitmap = true)
+        bool renderPreviewBitmap = true,
+        EssayEvaluationEditorViewModel? essayEditor = null,
+        bool openEssayTabInitially = false)
     {
         _policy = initialPolicy ?? GradingPolicy.Default;
         _markStyle = initialStyle ?? GradingMarkStyle.Default;
         _saveAsDefault = saveAsDefault;
         _renderPreviewBitmap = renderPreviewBitmap;
+        _essayEditor = essayEditor;
+        _isEssayTabSelected = openEssayTabInitially && essayEditor is not null;
         RebuildPreview();
     }
+
+    public EssayEvaluationEditorViewModel? EssayEditor => _essayEditor;
+
+    /// <summary>仅当当前批次识别并批改到作文题时才开放「作文评价留痕」页签。</summary>
+    public bool HasEssayEditor => _essayEditor is not null;
+
+    public bool IsEssayTabSelected
+    {
+        get => _isEssayTabSelected && HasEssayEditor;
+        private set
+        {
+            var next = value && HasEssayEditor;
+            if (!SetProperty(ref _isEssayTabSelected, next)) return;
+            OnPropertyChanged(nameof(IsRegularTabSelected));
+        }
+    }
+
+    public bool IsRegularTabSelected => !IsEssayTabSelected;
+
+    public void SelectRegularTab() => IsEssayTabSelected = false;
+    public void SelectEssayTab() { if (HasEssayEditor) IsEssayTabSelected = true; }
 
     public GradingPolicy Policy => _policy;
 
@@ -536,13 +564,15 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
         RaiseAllAndRefresh();
     }
 
-    public GradingMarkSettingsResult BuildResult() => new(_policy, _markStyle, SaveAsDefault);
+    public GradingMarkSettingsResult BuildResult() =>
+        new(_policy, _markStyle, SaveAsDefault, _essayEditor?.Settings);
 
     public void Dispose()
     {
         var old = _demoPreview;
         _demoPreview = null;
         old?.Dispose();
+        _essayEditor?.Dispose();
     }
 
     private void RaiseAllAndRefresh()

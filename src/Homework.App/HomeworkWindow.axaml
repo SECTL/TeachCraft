@@ -493,35 +493,49 @@
                                        LetterSpacing="2" Foreground="{StaticResource MutedBrush}" />
                         </StackPanel>
                         <Border Width="1" Height="24" Background="{StaticResource LineBrush}" Margin="5,0" />
-                        <TextBlock Text="批次列表" IsVisible="{Binding IsHomeVisible}"
-                                   FontFamily="{StaticResource SerifFont}" FontSize="18"
-                                   Foreground="{StaticResource InkBrush}" VerticalAlignment="Center" />
-                        <TextBlock Text="{Binding Workspace.Title}" IsVisible="{Binding IsWorkspaceOpen}"
+                        <TextBlock Text="{Binding TopBarTitle}"
                                    FontFamily="{StaticResource SerifFont}" FontSize="18"
                                    Foreground="{StaticResource InkBrush}" VerticalAlignment="Center"
-                                   MaxWidth="260" TextTrimming="CharacterEllipsis" />
-                        <TextBlock Text="作业归档" FontSize="11" Foreground="{StaticResource MutedBrush}"
+                                   MaxWidth="300" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding TopBarSubtitle}" FontSize="11" Foreground="{StaticResource MutedBrush}"
                                    VerticalAlignment="Center" Margin="2,0,0,0" />
                     </StackPanel>
 
-                    <!-- 首页按钮 -->
+                    <!-- ① 作业管理按钮 -->
                     <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
-                               HorizontalAlignment="Right" IsVisible="{Binding IsHomeVisible}"
+                               HorizontalAlignment="Right" IsVisible="{Binding IsAssignmentsViewVisible}"
                                IsEnabled="{Binding !IsBusy}">
                         <Button Classes="ghost top" Content="接入 WorkBuddy" Click="OnConnectWorkBuddy"
                                 AutomationProperties.Name="接入 WorkBuddy" Margin="6,2,0,2" />
+                        <Button Classes="ghost top" Content="扫描任务" Click="OnOpenScanTask"
+                                AutomationProperties.Name="扫描任务" Margin="6,2,0,2" />
+                        <Button Classes="ghost top" Content="导入作业包…" Click="OnImportAssignmentPackage"
+                                AutomationProperties.Name="导入布置作业共享包" Margin="6,2,0,2" />
+                        <Button Classes="primary top" Content="布置作业" Click="OnCreateAssignment"
+                                AutomationProperties.Name="布置新作业" Margin="6,2,0,2" />
+                    </WrapPanel>
+
+                    <!-- ③ 批次管理按钮 -->
+                    <WrapPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
+                               HorizontalAlignment="Right" IsVisible="{Binding IsBatchListVisible}"
+                               IsEnabled="{Binding !IsBusy}">
+                        <Button Classes="ghost top back-btn" Content="‹ 作业管理" Click="OnBackToAssignments"
+                                AutomationProperties.Name="返回作业管理" Margin="6,2,0,2" />
+                        <Button Classes="ghost top" Content="编辑作业…" Click="OnEditSelectedAssignment"
+                                IsVisible="{Binding HasSelectedAssignment}"
+                                AutomationProperties.Name="编辑当前作业" Margin="6,2,0,2" />
                         <Button Classes="ghost top" Content="扫描任务" Click="OnOpenScanTask"
                                 AutomationProperties.Name="扫描任务" Margin="6,2,0,2" />
                         <Button Classes="primary top" Content="新建批次" Click="OnNewBatch"
                                 AutomationProperties.Name="新建批次" Margin="6,2,0,2" />
                     </WrapPanel>
 
-                    <!-- 工作区按钮：按「返回 / 撤销重做 / 导入作业 / 班级名单 / 提交与更多」精简为单行分组 -->
+                    <!-- ④ 批次主界面按钮：按「返回 / 撤销重做 / 导入作业 / 班级名单 / 提交与更多」精简为单行分组 -->
                     <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center"
                                 HorizontalAlignment="Right" Spacing="6" IsVisible="{Binding IsWorkspaceOpen}"
                                 IsEnabled="{Binding !IsBusy}">
-                        <Button Classes="ghost top back-btn" Content="‹ 返回批次" Click="OnBack"
-                                AutomationProperties.Name="返回批次" />
+                        <Button Classes="ghost top back-btn" Content="{Binding WorkspaceBackButtonText}" Click="OnBack"
+                                AutomationProperties.Name="返回上一级" />
                         <Border Width="1" Height="20" Background="{StaticResource LineBrush}" Margin="2,0"
                                 VerticalAlignment="Center" />
                         <Button Classes="ghost top" Click="OnUndo" IsEnabled="{Binding Workspace.CanUndo}"
@@ -581,11 +595,22 @@
                                 IsEnabled="{Binding Workspace.HasPages}"
                                 AutomationProperties.Name="按扫描顺序打印留痕" />
                         <Button Classes="primary top" Content="提交本批次" Click="OnCommit"
+                                IsVisible="{Binding !Workspace.IsCommitted, FallbackValue=true}"
                                 AutomationProperties.Name="提交本批次" />
+                        <Button Classes="primary top" Content="批次报告…" Click="OnOpenBatchReport"
+                                IsVisible="{Binding Workspace.IsCommitted, FallbackValue=false}"
+                                ToolTip.Tip="查看、打印或导出本批次的讲义报告（试卷/作文）与独立小分表"
+                                AutomationProperties.Name="打开批次报告" />
                         <Button Classes="ghost top" Content="更多 ▾" Padding="10,6"
                                 AutomationProperties.Name="更多批次操作">
                             <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuItem Header="批次报告（讲义 / 小分表）…" Click="OnOpenBatchReport"
+                                              IsEnabled="{Binding Workspace.CanOpenReport, FallbackValue=false}"
+                                              AutomationProperties.Name="预览批次报告" />
+                                    <MenuItem Header="重命名批次…" Click="OnRenameCurrentBatch"
+                                              AutomationProperties.Name="重命名当前批次" />
+                                    <Separator />
                                     <MenuItem Header="重新打开编辑" Click="OnReopenEditing"
                                               IsVisible="{Binding Workspace.CanReopenForEditing}"
                                               AutomationProperties.Name="重新打开批次编辑" />
@@ -598,29 +623,219 @@
                 </Grid>
             </Border>
 
-            <!-- ==================== 主体：首页 / 工作区 ==================== -->
+            <!-- ==================== 主体：作业管理 / 批次管理 / 批次主界面 ==================== -->
             <Grid Grid.Row="1" Margin="16,14">
-                <!-- 首页 -->
-                <Grid Classes="view-transition" IsVisible="{Binding IsHomeVisible}">
+                <!-- ① 作业管理（默认首页） -->
+                <Grid Classes="view-transition" IsVisible="{Binding IsAssignmentsViewVisible}"
+                      RowDefinitions="Auto,*" RowSpacing="12">
+                    <!-- 流程导引条 -->
+                    <Border Grid.Row="0" Background="{StaticResource CardBrush}"
+                            BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="14,9">
+                        <StackPanel Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
+                            <Border Background="{StaticResource AccentWashBrush}" CornerRadius="5" Padding="8,3">
+                                <TextBlock Text="1 作业管理" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="{StaticResource AccentDeepBrush}" />
+                            </Border>
+                            <TextBlock Text="›" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="2 布置作业" FontSize="11.5" Foreground="{StaticResource InkSoftBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="›" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="3 批次管理" FontSize="11.5" Foreground="{StaticResource InkSoftBrush}"
+                                       VerticalAlignment="Center" />
+                            <TextBlock Text="›" Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center" />
+                            <TextBlock Text="4 批次主界面" FontSize="11.5" Foreground="{StaticResource InkSoftBrush}"
+                                       VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
                     <!-- 空状态 -->
-                    <Border Classes="workspace-panel" IsVisible="{Binding IsHomeEmpty}"
+                    <Border Grid.Row="1" Classes="workspace-panel" IsVisible="{Binding IsAssignmentsEmpty}"
+                            HorizontalAlignment="Center" VerticalAlignment="Center"
+                            Width="500" Padding="34,30">
+                        <StackPanel Spacing="12" HorizontalAlignment="Center">
+                            <TextBlock Text="ASSIGNMENTS" Classes="eyebrow" HorizontalAlignment="Center" />
+                            <TextBlock Text="还没有布置作业" FontFamily="{StaticResource SerifFont}" FontSize="22"
+                                       Foreground="{StaticResource InkBrush}" HorizontalAlignment="Center" />
+                            <TextBlock Text="先布置一份作业（原卷 / 答题卡 / 作文 / 默写），再在该作业下管理多个扫描批次并进入批改。"
+                                       Classes="helper" FontSize="11" TextAlignment="Center" TextWrapping="Wrap" />
+                            <StackPanel Orientation="Horizontal" Spacing="8"
+                                        HorizontalAlignment="Center" Margin="0,6,0,0">
+                                <Button Classes="primary top" Content="布置新作业" Click="OnCreateAssignment"
+                                        AutomationProperties.Name="布置新作业" />
+                                <Button Classes="ghost top" Content="导入作业包…" Click="OnImportAssignmentPackage"
+                                        AutomationProperties.Name="导入布置作业共享包" />
+                            </StackPanel>
+                            <Button Classes="link" Content="{Binding UnassignedBatchesText}"
+                                    IsVisible="{Binding HasUnassignedBatches}"
+                                    Click="OnOpenUnassignedBatches"
+                                    HorizontalAlignment="Center"
+                                    AutomationProperties.Name="查看未归类历史批次" />
+                            <TextBlock Text="{Binding StatusText}" Classes="helper"
+                                       Foreground="{StaticResource AccentDeepBrush}"
+                                       TextAlignment="Center" HorizontalAlignment="Center" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 作业列表 -->
+                    <ScrollViewer Grid.Row="1" IsVisible="{Binding HasAssignments}"
+                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="2,2,10,2" Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto" Margin="2,0,2,4">
+                                <TextBlock Text="全部作业" Classes="section-title" FontSize="18" />
+                                <TextBlock Grid.Column="1" Text="ASSIGNMENTS" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <ItemsControl ItemsSource="{Binding Assignments}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="app:AssignmentSummaryViewModel">
+                                        <Border Classes="batch-card" PointerPressed="OnOpenAssignmentCard">
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                                                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                                                        <StackPanel Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifFont}"
+                                                                       FontSize="16" Foreground="{StaticResource InkBrush}"
+                                                                       VerticalAlignment="Center" />
+                                                            <Border Background="#F4F2EC" BorderBrush="#D6D1C4"
+                                                                    BorderThickness="1" CornerRadius="4" Padding="6,2"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding WorkModeBadge}" FontSize="10"
+                                                                           FontWeight="SemiBold" Foreground="{StaticResource InkSoftBrush}" />
+                                                            </Border>
+                                                            <Border IsVisible="{Binding HasActiveAgent}"
+                                                                    Background="#FBF0EA" BorderBrush="#E5AF97"
+                                                                    BorderThickness="1" CornerRadius="4" Padding="6,2"
+                                                                    VerticalAlignment="Center">
+                                                                <StackPanel Orientation="Horizontal" Spacing="5">
+                                                                    <controls:LivePulseDot IsActive="{Binding HasActiveAgent}"
+                                                                                           VerticalAlignment="Center" />
+                                                                    <TextBlock Text="Agent 处理中" FontSize="10" FontWeight="SemiBold"
+                                                                               Foreground="#8F3F2E" VerticalAlignment="Center" />
+                                                                </StackPanel>
+                                                            </Border>
+                                                        </StackPanel>
+                                                        <TextBlock Text="{Binding MetaText}" Classes="helper" />
+                                                        <TextBlock Text="{Binding BatchStatsText}" FontSize="10.5"
+                                                                   Foreground="{StaticResource InkSoftBrush}" />
+                                                        <TextBlock Text="{Binding UpdatedText}" Classes="helper" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6"
+                                                                VerticalAlignment="Center">
+                                                        <Button Classes="ghost" Content="进入批次 ›" Tag="{Binding}"
+                                                                Click="OnOpenAssignmentBatches"
+                                                                AutomationProperties.Name="进入该作业批次管理" />
+                                                        <Button Classes="mode compact" Content="作业报告…" Tag="{Binding}"
+                                                                IsVisible="{Binding HasReportableBatches}"
+                                                                Click="OnOpenAssignmentReport"
+                                                                ToolTip.Tip="汇总该作业下的已提交批次，生成讲义报告与独立小分表"
+                                                                AutomationProperties.Name="查看作业报告" />
+                                                        <Button Classes="ghost" Content="编辑" Tag="{Binding}"
+                                                                Click="OnEditAssignment"
+                                                                AutomationProperties.Name="编辑该作业" />
+                                                        <Button Classes="ghost" Content="导出…" Tag="{Binding}"
+                                                                Click="OnExportAssignmentPackage"
+                                                                AutomationProperties.Name="导出布置作业共享包" />
+                                                        <Button Classes="ghost" Content="删除" Tag="{Binding}"
+                                                                Click="OnDeleteAssignment"
+                                                                ToolTip.Tip="只删除这份作业配置，已创建的批次会转入未归类历史批次"
+                                                                AutomationProperties.Name="删除作业配置" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <controls:GradingVerdictBar Height="4"
+                                                    IsVisible="{Binding HasPages}"
+                                                    CorrectCount="{Binding MatchedConfirmedCount}"
+                                                    PartialCount="{Binding SuggestedCount}"
+                                                    IncorrectCount="0"
+                                                    OtherCount="{Binding UnmatchedCount}"
+                                                    PendingCount="0" />
+                                            </StackPanel>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <!-- 未归类历史批次入口（保障旧批次永不丢失） -->
+                            <Border Classes="batch-card" IsVisible="{Binding HasUnassignedBatches}"
+                                    PointerPressed="OnOpenUnassignedBatchesCard" Margin="0,6,0,0">
+                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                                    <StackPanel Spacing="3" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding UnassignedBatchesText}"
+                                                   FontFamily="{StaticResource SerifFont}" FontSize="14.5"
+                                                   Foreground="{StaticResource InkBrush}" />
+                                        <TextBlock Text="旧版归档或所属作业已删除的批次，点击可继续查看、批改或导出。"
+                                                   Classes="helper" />
+                                    </StackPanel>
+                                    <Button Grid.Column="1" Classes="ghost" Content="查看 ›"
+                                            Click="OnOpenUnassignedBatches"
+                                            AutomationProperties.Name="查看未归类历史批次" />
+                                </Grid>
+                            </Border>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Grid>
+
+                <!-- ③ 批次管理（所选作业下的批次列表） -->
+                <Grid Classes="view-transition" IsVisible="{Binding IsBatchListVisible}"
+                      RowDefinitions="Auto,*" RowSpacing="12">
+                    <Border Grid.Row="0" Background="{StaticResource CardBrush}"
+                            BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="14,10">
+                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                            <StackPanel Spacing="2" VerticalAlignment="Center">
+                                <StackPanel Orientation="Horizontal" Spacing="8">
+                                    <TextBlock Text="{Binding BatchListHeaderTitle}"
+                                               Classes="section-title" FontSize="16" />
+                                    <TextBlock Text="BATCHES" Classes="eyebrow" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <TextBlock Text="{Binding BatchListSubtitle}" Classes="helper" FontSize="11" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                        IsVisible="{Binding HasSelectedAssignment}">
+                                <Button Classes="mode compact" Content="作业报告…" Click="OnOpenSelectedAssignmentReport"
+                                        IsVisible="{Binding SelectedAssignmentSummary.HasReportableBatches, FallbackValue=false}"
+                                        ToolTip.Tip="汇总当前作业下的已提交批次，生成讲义报告与独立小分表"
+                                        AutomationProperties.Name="查看当前作业报告" />
+                                <Button Classes="ghost" Content="编辑作业…" Click="OnEditSelectedAssignment"
+                                        AutomationProperties.Name="编辑当前作业配置" />
+                                <Button Classes="primary top" Content="新建批次" Click="OnNewBatch"
+                                        AutomationProperties.Name="在当前作业下新建批次" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center"
+                                        IsVisible="{Binding IsShowingUnassignedBatches}">
+                                <Button Classes="ghost" Content="布置新作业…" Click="OnCreateAssignment"
+                                        AutomationProperties.Name="布置新作业并归类" />
+                                <Button Classes="mode compact ready" Padding="10,4" HorizontalAlignment="Left"
+                                        Content="全部关联…" Click="OnBulkAssignUnassigned"
+                                        IsVisible="{Binding CanBulkAssignUnassigned}"
+                                        ToolTip.Tip="把当前全部未归类历史批次一次性关联到某份作业"
+                                        AutomationProperties.Name="批量关联未归类批次" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
+                    <!-- 空状态 -->
+                    <Border Grid.Row="1" Classes="workspace-panel" IsVisible="{Binding IsBatchListEmpty}"
                             HorizontalAlignment="Center" VerticalAlignment="Center"
                             Width="460" Padding="34,30">
                         <StackPanel Spacing="12" HorizontalAlignment="Center">
                             <TextBlock Text="WORKFOLIO" Classes="eyebrow" HorizontalAlignment="Center" />
-                            <TextBlock Text="还没有批次" FontFamily="{StaticResource SerifFont}" FontSize="22"
+                            <TextBlock Text="{Binding BatchListEmptyTitle}" FontFamily="{StaticResource SerifFont}" FontSize="22"
                                        Foreground="{StaticResource InkBrush}" HorizontalAlignment="Center" />
-                            <TextBlock Text="新建一个批次，导入扫描的作业页与班级名单，再逐张匹配学生。"
-                                       Classes="helper" FontSize="11" TextAlignment="Center" HorizontalAlignment="Center" />
-                            <TextBlock Text="导入或扫描后会自动保存在本机，下次打开可从这里继续。"
-                                       Classes="helper" FontSize="11" TextAlignment="Center" HorizontalAlignment="Center" />
+                            <TextBlock Text="{Binding BatchListEmptyDescription}"
+                                       Classes="helper" FontSize="11" TextAlignment="Center" TextWrapping="Wrap" />
                             <StackPanel Orientation="Horizontal" Spacing="8"
-                                        HorizontalAlignment="Center" Margin="0,6,0,0">
+                                        HorizontalAlignment="Center" Margin="0,6,0,0"
+                                        IsVisible="{Binding !IsShowingUnassignedBatches}">
                                 <Button Classes="primary top" Content="新建批次" Click="OnNewBatch"
                                         AutomationProperties.Name="新建批次" />
                                 <Button Classes="ghost top" Content="扫描任务" Click="OnOpenScanTask"
                                         AutomationProperties.Name="扫描任务" />
                             </StackPanel>
+                            <Button Classes="primary top" Content="‹ 返回作业管理"
+                                    Click="OnBackToAssignments" HorizontalAlignment="Center"
+                                    Margin="0,6,0,0"
+                                    IsVisible="{Binding IsShowingUnassignedBatches}"
+                                    AutomationProperties.Name="返回作业管理" />
                             <TextBlock Text="{Binding StatusText}" Classes="helper"
                                        Foreground="{StaticResource AccentDeepBrush}"
                                        TextAlignment="Center" HorizontalAlignment="Center" />
@@ -628,14 +843,10 @@
                     </Border>
 
                     <!-- 批次列表 -->
-                    <ScrollViewer IsVisible="{Binding !IsHomeEmpty}"
+                    <ScrollViewer Grid.Row="1" IsVisible="{Binding HasFilteredBatches}"
                                   VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                         <StackPanel Margin="2,2,10,2">
-                            <Grid ColumnDefinitions="*,Auto" Margin="2,0,2,12">
-                                <TextBlock Text="作业归档" Classes="section-title" FontSize="18" />
-                                <TextBlock Grid.Column="1" Text="ARCHIVES" Classes="eyebrow" />
-                            </Grid>
-                            <ItemsControl ItemsSource="{Binding Batches}">
+                            <ItemsControl ItemsSource="{Binding FilteredBatches}">
                                 <ItemsControl.ItemTemplate>
                                     <DataTemplate x:DataType="app:BatchSummaryViewModel">
                                         <Border Classes="batch-card" PointerPressed="OnOpenBatch">
@@ -646,6 +857,14 @@
                                                             <TextBlock Text="{Binding Title}" FontFamily="{StaticResource SerifFont}"
                                                                        FontSize="16" Foreground="{StaticResource InkBrush}"
                                                                        VerticalAlignment="Center" />
+                                                            <Border IsVisible="{Binding IsUnassigned}"
+                                                                    Background="#FFF6EE" BorderBrush="#E7B398"
+                                                                    BorderThickness="1" CornerRadius="4" Padding="6,2"
+                                                                    VerticalAlignment="Center">
+                                                                <TextBlock Text="未关联作业"
+                                                                           FontSize="10" FontWeight="SemiBold"
+                                                                           Foreground="#8F3F2E" />
+                                                            </Border>
                                                             <Border IsVisible="{Binding IsAgentActive}"
                                                                     Background="#FBF0EA" BorderBrush="#E5AF97"
                                                                     BorderThickness="1" CornerRadius="4" Padding="6,2"
@@ -678,6 +897,26 @@
                                                         <Border Classes="badge" VerticalAlignment="Center">
                                                             <TextBlock Text="{Binding StateText}" />
                                                         </Border>
+                                                        <Button Classes="mode compact"
+                                                                IsVisible="{Binding CanOpenReport}"
+                                                                Padding="10,4" HorizontalAlignment="Left"
+                                                                Content="报告…"
+                                                                Tag="{Binding}"
+                                                                Click="OnOpenCardReport"
+                                                                ToolTip.Tip="查看、打印或导出该批次的讲义报告与独立小分表"
+                                                                AutomationProperties.Name="打开该批次报告" />
+                                                        <Button Classes="mode compact"
+                                                                Classes.ready="{Binding IsUnassigned}"
+                                                                Padding="10,4" HorizontalAlignment="Left"
+                                                                Content="{Binding LinkButtonText}"
+                                                                Tag="{Binding}"
+                                                                Click="OnLinkBatchToAssignment"
+                                                                ToolTip.Tip="把该批次关联或重新归类到指定作业；不会改动任何页、名单或批改结果"
+                                                                AutomationProperties.Name="关联批次到作业" />
+                                                        <Button Classes="ghost" Content="改名" Tag="{Binding}"
+                                                                Click="OnRenameBatch"
+                                                                ToolTip.Tip="重命名该批次，不会改动任何页、名单或批改结果"
+                                                                AutomationProperties.Name="重命名批次" />
                                                         <Button Classes="ghost" Content="删除" Tag="{Binding}"
                                                                 Click="OnDeleteBatch"
                                                                 ToolTip.Tip="删除这个本机归档，源文件不受影响"
@@ -1111,6 +1350,11 @@
                                                                 <Border Classes="badge live-target"
                                                                         IsVisible="{Binding IsExternalAgentActive}">
                                                                     <TextBlock Text="Agent 处理中" FontSize="9.5" />
+                                                                </Border>
+                                                                <Border Classes="badge review"
+                                                                        IsVisible="{Binding IsEssayOverflowPage}"
+                                                                        ToolTip.Tip="{Binding EssayOverflowTooltip}">
+                                                                    <TextBlock Text="超1页" FontSize="9.5" />
                                                                 </Border>
                                                             </StackPanel>
                                                             <TextBlock Text="{Binding StatusText}" Classes="helper" />
@@ -1686,6 +1930,41 @@
                                                     </StackPanel>
                                                 </Grid>
                                             </StackPanel>
+                                        </Border>
+
+                                        <!-- 作文评价超 1 页提醒横幅（仅当有学生作文评价超过 1 页时显示，绝不裁剪内容） -->
+                                        <Border IsVisible="{Binding HasEssayOverflowWarning}"
+                                                HorizontalAlignment="Stretch"
+                                                Background="#FFF6EE"
+                                                BorderBrush="#E5AF97"
+                                                BorderThickness="0,0,0,1"
+                                                Padding="14,8">
+                                            <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10">
+                                                <Border Grid.Column="0" Width="18" Height="18" CornerRadius="9"
+                                                        Background="#FBE4D7" BorderBrush="#D97757"
+                                                        BorderThickness="1" VerticalAlignment="Center">
+                                                    <TextBlock Text="!" FontSize="10.5" FontWeight="Bold"
+                                                               Foreground="#A34A36"
+                                                               HorizontalAlignment="Center"
+                                                               VerticalAlignment="Center" />
+                                                </Border>
+                                                <TextBlock Grid.Column="1"
+                                                           Text="{Binding EssayOverflowBannerText}"
+                                                           FontSize="11" Foreground="#8F3F2E"
+                                                           TextWrapping="Wrap" VerticalAlignment="Center" />
+                                                <Button Grid.Column="2" Classes="ghost accent-outline"
+                                                        Content="调整作文评价…"
+                                                        Click="OnOpenEssayEvaluationEditor"
+                                                        Padding="9,3" FontSize="11"
+                                                        VerticalAlignment="Center"
+                                                        AutomationProperties.Name="调整作文评价设置" />
+                                                <Button Grid.Column="3" Classes="ghost" Content="×"
+                                                        Width="24" Height="22" Padding="0"
+                                                        HorizontalContentAlignment="Center"
+                                                        VerticalAlignment="Center"
+                                                        Click="OnDismissEssayOverflowBanner"
+                                                        AutomationProperties.Name="关闭作文超页提醒" />
+                                            </Grid>
                                         </Border>
                                         </StackPanel>
 
@@ -2511,6 +2790,39 @@
                                                                                        Classes="helper" FontSize="10.5"
                                                                                        TextWrapping="Wrap" />
                                                                         </Grid>
+
+                                                                        <!-- 作文深度精批摘要卡片 -->
+                                                                        <Border IsVisible="{Binding HasEssayReport}"
+                                                                                Background="#F9F7F1"
+                                                                                BorderBrush="#DDD6C5"
+                                                                                BorderThickness="1" CornerRadius="6"
+                                                                                Padding="8,6">
+                                                                            <StackPanel Spacing="4">
+                                                                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                                                                    <TextBlock Grid.Column="0"
+                                                                                               Text="{Binding EssayScoreHeadline}"
+                                                                                               FontSize="10.5" FontWeight="SemiBold"
+                                                                                               Foreground="{StaticResource AccentDeepBrush}"
+                                                                                               VerticalAlignment="Center" />
+                                                                                    <Button Grid.Column="1" Classes="ghost accent-outline"
+                                                                                            Content="调整作文评价…"
+                                                                                            Click="OnOpenEssayEvaluationEditor"
+                                                                                            Padding="7,2" FontSize="10"
+                                                                                            AutomationProperties.Name="从题目卡片调整作文评价" />
+                                                                                </Grid>
+                                                                                <TextBlock Text="{Binding EssayHighlightsSummary}"
+                                                                                           IsVisible="{Binding HasEssayHighlightsSummary}"
+                                                                                           FontSize="10"
+                                                                                           Foreground="{StaticResource MutedBrush}"
+                                                                                           TextWrapping="Wrap" />
+                                                                                <TextBlock Text="{Binding EssayOverallComment}"
+                                                                                           IsVisible="{Binding HasEssayOverallComment}"
+                                                                                           FontSize="10.5"
+                                                                                           Foreground="{StaticResource InkSoftBrush}"
+                                                                                           TextWrapping="Wrap" MaxLines="4"
+                                                                                           TextTrimming="CharacterEllipsis" />
+                                                                            </StackPanel>
+                                                                        </Border>
 
                                                                         <!-- 页脚：置信度微距条 / 异常转总 Agent + 五值改判下拉 -->
                                                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">

@@ -142,7 +142,9 @@ public sealed record GradingQuestion(
     string? Rubric = null,
     int? PageNumber = null,
     int? ReferencePageNumber = null,
-    int? ReferencePageEnd = null);
+    int? ReferencePageEnd = null,
+    bool? IsEssay = null,
+    EssayGradingConfig? EssayConfig = null);
 
 /// <summary>
 /// 布置作业配置：页面尺寸、答案来源、答案卷形态、判分方式、题目区域清单，以及可选的答题卡原卷背景。
@@ -166,7 +168,8 @@ public sealed record GradingTemplate(
     GradingMarkStyle? MarkStyle = null,
     IReadOnlyList<string>? ReferencePaperPages = null,
     IReadOnlyList<string>? AnswerSheetPages = null,
-    IReadOnlyList<string>? BlankCardPages = null)
+    IReadOnlyList<string>? BlankCardPages = null,
+    EssayEvaluationTraceSettings? EssayTraceSettings = null)
 {
     /// <summary>新建模板时的默认答案来源。</summary>
     public const GradingAnswerSource DefaultAnswerSource = GradingAnswerSource.TeacherAnswerSheet;
@@ -231,7 +234,8 @@ public sealed record GradingTemplate(
         if (requireAnswers
             && WorkMode != GradingWorkMode.Essay
             && AnswerSource != GradingAnswerSource.AiSolved
-            && !Questions.Any(q => q.Answer is not null))
+            && !Questions.Any(q => q.Answer is not null)
+            && !Questions.All(q => q.IsEssay == true))
             throw new HomeworkException("所选答案来源没有任何答案");
 
         return this;
@@ -252,11 +256,13 @@ public sealed record GradingTemplate(
             .ToArray();
     }
 
-    /// <summary>按学生已匹配页序（Index 升序）计算每页在该生答卷内的 1-based 页码。</summary>
+    /// <summary>按学生已匹配原卷页序（Index 升序）计算每页在该生答卷内的 1-based 页码；跳过生成的作文评价页。</summary>
     public static Dictionary<Guid, int> BuildStudentPageNumbers(IReadOnlyList<Homework.Core.Models.HomeworkPage> pages)
     {
         var map = new Dictionary<Guid, int>();
-        foreach (var group in pages.Where(p => p.StudentId is not null).GroupBy(p => p.StudentId!.Value))
+        foreach (var group in pages
+            .Where(p => p.StudentId is not null && p.Kind != Homework.Core.Models.HomeworkPageKind.EssayEvaluation)
+            .GroupBy(p => p.StudentId!.Value))
         {
             var pageNo = 1;
             foreach (var page in group.OrderBy(p => p.Index))
@@ -267,7 +273,7 @@ public sealed record GradingTemplate(
 
     /// <summary>
     /// 判断某页是否为该生试卷/答题卡的背面（第 2 页及以上）。
-    /// 已匹配页按该生已匹配页序判定；未匹配页且「每人应交页数 &gt; 1」时按连续未匹配页偏移取模判定。
+    /// 生成的作文评价页一律返回 false；已匹配页按该生原卷页序判定；未匹配页且「每人应交页数 &gt; 1」时按连续未匹配原卷页偏移取模判定。
     /// </summary>
     public static bool IsBackSidePage(
         IReadOnlyList<Homework.Core.Models.HomeworkPage> pages,
@@ -277,10 +283,13 @@ public sealed record GradingTemplate(
         ArgumentNullException.ThrowIfNull(pages);
         ArgumentNullException.ThrowIfNull(page);
 
+        if (page.Kind == Homework.Core.Models.HomeworkPageKind.EssayEvaluation)
+            return false;
+
         if (page.StudentId is { } studentId)
         {
             var ordered = pages
-                .Where(p => p.StudentId == studentId)
+                .Where(p => p.StudentId == studentId && p.Kind != Homework.Core.Models.HomeworkPageKind.EssayEvaluation)
                 .OrderBy(p => p.Index)
                 .ToList();
             var pos = ordered.FindIndex(p => p.Id == page.Id);
@@ -289,7 +298,10 @@ public sealed record GradingTemplate(
 
         if (expectedPagesPerStudent > 1)
         {
-            var allOrdered = pages.OrderBy(p => p.Index).ToList();
+            var allOrdered = pages
+                .Where(p => p.Kind != Homework.Core.Models.HomeworkPageKind.EssayEvaluation)
+                .OrderBy(p => p.Index)
+                .ToList();
             var idx = allOrdered.FindIndex(p => p.Id == page.Id);
             if (idx > 0)
             {

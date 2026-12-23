@@ -165,7 +165,8 @@ public static class BlankPageDetector
     {
         ArgumentNullException.ThrowIfNull(pages);
         var targets = pages
-            .Where(p => p.StudentId is null &&
+            .Where(p => p.Kind != HomeworkPageKind.EssayEvaluation &&
+                        p.StudentId is null &&
                         p.Recognition is null &&
                         (p.Grading is null || p.Grading.Count == 0))
             .OrderBy(p => p.Index)

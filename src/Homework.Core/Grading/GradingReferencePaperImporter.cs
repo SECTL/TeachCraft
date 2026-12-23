@@ -17,7 +17,11 @@ public sealed record ExtractedReferenceQuestion(
     double? Score,
     string? Rubric,
     int? ReferencePageNumber = null,
-    int? ReferencePageEnd = null);
+    int? ReferencePageEnd = null,
+    bool IsEssay = false,
+    EssaySubject? EssaySubject = null,
+    string? EssayGenre = null,
+    int? EssayMinWordCount = null);
 
 /// <summary>原试卷整体识读结果：试卷背景摘要 + 逐题信息清单 + 跳过统计 + 可选原卷参考图 JPEG（仅内存，不随 JSON 序列化）。</summary>
 public sealed record ReferencePaperExtraction(
@@ -74,10 +78,11 @@ public static class GradingReferencePaperPrompt
            - label：完整清晰的题面描述。选择题必须包含题干与 A/B/C/D 选项要点；含几何图/电路图/图像/表格的题必须把图中的关键已知条件与数值描述清楚，确保后续模型不看原图、只看此文字与学生答题卡也能准确判分；
            - answer：标准答案；若原卷附带答案则直接抄录，若未附答案则认真推导出准确的参考答案（无法确定填 null）；
            - score：满分分值（数字，卷面未标明可填 null）；
-           - rubric：简明评分细则（如选择题给分规则、填空等效写法或解答题分步给分点；作图/实物连线题请写清全部约束条件并注明“符合题目要求的等效连接亦可”，没有可填 null）。
+           - rubric：简明评分细则（如选择题给分规则、填空等效写法或解答题分步给分点；作图/实物连线题请写清全部约束条件并注明“符合题目要求的等效连接亦可”，没有可填 null）；
+           - is_essay：若该题是语文作文、英语书面表达、短文写作或看图写作大题填 true，否则填 false；当 is_essay 为 true 时，补充 essay_subject（"Chinese" 或 "English"）、essay_genre（如 "记叙文" / "演讲稿" / "书信"，不确定填 null）和 essay_min_words（最低字/词数整数，如 80 或 600，未标明填 null）。
 
         输出 JSON 必须严格符合以下格式：
-        {"paper_summary": "八年级数学周测原卷，1-4为单选每题3分，5-6为解答题。", "questions": [{"id": "1", "page_number": 1, "page_end": null, "label": "（单选）下列一次函数经过一、二、四象限的是（ ）。A. y=x+1 B. y=-x+2 C. y=x-1 D. y=-x-2", "answer": "B", "score": 3, "rubric": "涂对B得3分"}]}
+        {"paper_summary": "八年级数学周测原卷，1-4为单选每题3分，5-6为解答题。", "questions": [{"id": "1", "page_number": 1, "page_end": null, "label": "（单选）下列一次函数经过一、二、四象限的是（ ）。A. y=x+1 B. y=-x+2 C. y=x-1 D. y=-x-2", "answer": "B", "score": 3, "rubric": "涂对B得3分", "is_essay": false, "essay_subject": null, "essay_genre": null, "essay_min_words": null}]}
 
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
         """;
@@ -201,7 +206,15 @@ public static class GradingReferencePaperPrompt
                     if (refPage is null || (refPageEnd is { } re && re <= refPage.Value))
                         refPageEnd = null;
 
-                    list.Add(new ExtractedReferenceQuestion(id, label, answer, score, rubric, refPage, refPageEnd));
+                    var isEssay = ReadBool(item, "is_essay") ?? ReadBool(item, "isEssay") ?? false;
+                    var essaySubject = ParseEssaySubject(ReadString(item, "essay_subject") ?? ReadString(item, "essaySubject"));
+                    var essayGenreRaw = ReadString(item, "essay_genre") ?? ReadString(item, "essayGenre");
+                    var essayGenre = string.IsNullOrWhiteSpace(essayGenreRaw) ? null : essayGenreRaw.Trim();
+                    var essayMinWords = ReadPositiveInt(item, "essay_min_words") ?? ReadPositiveInt(item, "essayMinWords");
+
+                    list.Add(new ExtractedReferenceQuestion(
+                        id, label, answer, score, rubric, refPage, refPageEnd,
+                        isEssay, essaySubject, essayGenre, essayMinWords));
                 }
             }
 
@@ -211,6 +224,26 @@ public static class GradingReferencePaperPrompt
         {
             return ReferencePaperExtraction.Empty;
         }
+    }
+
+    private static bool? ReadBool(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var e)
+            ? e.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null,
+            }
+            : null;
+
+    private static EssaySubject? ParseEssaySubject(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (raw.Contains("eng", StringComparison.OrdinalIgnoreCase) || raw.Contains("英", StringComparison.Ordinal))
+            return EssaySubject.English;
+        if (raw.Contains("chi", StringComparison.OrdinalIgnoreCase) || raw.Contains("语", StringComparison.Ordinal) || raw.Contains("中", StringComparison.Ordinal))
+            return EssaySubject.Chinese;
+        return null;
     }
 
     private static string? ReadString(JsonElement obj, string name) =>

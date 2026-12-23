@@ -1,0 +1,50 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:grading="using:Homework.App.Grading"
+        x:Class="Homework.App.Grading.EssayEvaluationWindow"
+        x:DataType="grading:EssayEvaluationEditorViewModel"
+        Title="作文评价留痕与插入设置"
+        Width="1160" Height="780"
+        MinWidth="980" MinHeight="660"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Classes="dialog-header">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="14">
+                <StackPanel Spacing="3" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                        <TextBlock Text="作文评价留痕" Classes="section-title" FontSize="18" />
+                        <TextBlock Text="ESSAY EVALUATION TRACE" Classes="eyebrow" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="AI 已识别并深度精批本批作文；确认后将自动按试卷尺寸生成评价页并插入到每位学生末尾，后续仍可在「留痕设置」中随时调整。"
+                               Classes="helper" TextWrapping="Wrap" />
+                </StackPanel>
+                <CheckBox Grid.Column="1" Content="存为常用作文留痕设置"
+                          IsChecked="{Binding SaveAsDefault, Mode=TwoWay}"
+                          VerticalAlignment="Center" FontSize="11.5"
+                          AutomationProperties.Name="存为常用作文留痕设置" />
+            </Grid>
+        </Border>
+
+        <!-- 主体复用 EssayEvaluationEditorPanel -->
+        <grading:EssayEvaluationEditorPanel Grid.Row="1" Margin="16,12" DataContext="{Binding}" />
+
+        <!-- 页脚 -->
+        <Border Grid.Row="2" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8">
+                <TextBlock Grid.Column="0" Text="{Binding SummaryLine}" Classes="helper"
+                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button Grid.Column="1" Classes="ghost top" Content="暂不插入" Click="OnCancel"
+                        Padding="14,7" IsCancel="True"
+                        AutomationProperties.Name="暂不插入作文评价页" />
+                <Button Grid.Column="2" Classes="ghost top" Content="仅保存设置" Click="OnSaveOnly"
+                        Padding="14,7"
+                        AutomationProperties.Name="仅保存作文评价设置" />
+                <Button Grid.Column="3" Classes="primary top" Content="生成并插入到各学生后" Click="OnConfirmInsert"
+                        Padding="18,7" IsDefault="True"
+                        AutomationProperties.Name="生成并插入作文评价页到各学生后" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

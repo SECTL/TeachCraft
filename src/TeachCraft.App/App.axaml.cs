@@ -4389,6 +4389,94 @@ public partial class App : Application
             return;
         }
 
+        var homeworkReportShotIndex = Array.IndexOf(args, "--homework-report-shot");
+        if (homeworkReportShotIndex >= 0 && homeworkReportShotIndex + 1 < args.Length)
+        {
+            var reportTarget = Path.GetFullPath(args[homeworkReportShotIndex + 1]);
+            var modeIdx = Array.IndexOf(args, "--report-mode");
+            var reportMode = modeIdx >= 0 && modeIdx + 1 < args.Length
+                ? args[modeIdx + 1].Trim().ToLowerInvariant()
+                : "paper";
+            var widthIdx = Array.IndexOf(args, "--width");
+            var reportWinW = widthIdx >= 0 && widthIdx + 1 < args.Length && int.TryParse(args[widthIdx + 1], out var parsedW)
+                ? Math.Clamp(parsedW, 980, 1800)
+                : 1220;
+
+            Dispatcher.UIThread.Post(async () =>
+            {
+                var exitCode = 0;
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(reportTarget)!);
+                    var demoRoot = Path.Combine(Path.GetTempPath(), "TeachCraft", "homework-report-shot", Guid.NewGuid().ToString("N"));
+                    Directory.CreateDirectory(demoRoot);
+
+                    var (demoBatch, demoTemplate, refPaths, initialTab, initialKind) =
+                        BuildHomeworkReportDemo(demoRoot, reportMode);
+                    var vm = new Homework.App.Reporting.BatchReportViewModel(
+                        demoBatch,
+                        demoTemplate,
+                        refPaths,
+                        printerService: new ReportDemoPrinterService(),
+                        renderPreviewBitmap: true,
+                        initialTab: initialTab,
+                        initialHandoutKind: initialKind);
+                    var window = new Homework.App.Reporting.BatchReportWindow(vm)
+                    {
+                        Width = reportWinW,
+                        Height = 820,
+                    };
+                    window.Show();
+                    await Task.Delay(500);
+
+                    CaptureWindowTo(window, reportTarget);
+
+                    // 另存第 1 页全分辨率样张，便于逐像素视觉核查印刷排版质量
+                    var samplePagePath = Path.ChangeExtension(reportTarget, ".page1.png");
+                    var opts = vm.BuildOptions();
+                    IReadOnlyList<SkiaSharp.SKBitmap> fullPages = initialTab == Homework.Core.Reporting.HomeworkReportTab.ScoreSheet
+                        ? Homework.Core.Reporting.ScoreSheetRenderer.RenderPages(vm.ReportData.ScoreSheet, opts, renderScale: 1f)
+                        : initialKind == Homework.Core.Reporting.HomeworkReportHandoutKind.Essay
+                            ? Homework.Core.Reporting.EssayHandoutRenderer.RenderPages(vm.ReportData, opts, renderScale: 1f)
+                            : Homework.Core.Reporting.PaperHandoutRenderer.RenderPages(vm.ReportData, opts, refPaths, renderScale: 1f);
+                    try
+                    {
+                        using var fs = File.Create(samplePagePath);
+                        using var skImg = SkiaSharp.SKImage.FromBitmap(fullPages[0]);
+                        using var skData = skImg.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                        skData.SaveTo(fs);
+                        if (fullPages.Count > 1)
+                        {
+                            var page2Path = Path.ChangeExtension(reportTarget, ".page2.png");
+                            using var fs2 = File.Create(page2Path);
+                            using var skImg2 = SkiaSharp.SKImage.FromBitmap(fullPages[1]);
+                            using var skData2 = skImg2.Encode(SkiaSharp.SKEncodedImageFormat.Png, 100);
+                            skData2.SaveTo(fs2);
+                        }
+                    }
+                    finally
+                    {
+                        foreach (var p in fullPages) p.Dispose();
+                    }
+
+                    File.WriteAllText(reportTarget + ".state.txt",
+                        $"mode={reportMode}; tab={vm.ActiveTab}; kind={vm.SelectedHandoutKind}; " +
+                        $"pages={fullPages.Count}; students={vm.ReportData.PaperHandout.TotalStudents}; " +
+                        $"submitted={vm.ReportData.PaperHandout.SubmittedCount}; " +
+                        $"selectedLecture={vm.ReportData.PaperHandout.SelectedLectureQuestions.Count}; " +
+                        $"window={window.Bounds.Size}");
+                    window.Close();
+                }
+                catch (Exception ex)
+                {
+                    exitCode = 1;
+                    File.WriteAllText(reportTarget + ".error.txt", ex.ToString());
+                }
+                finally { desktop.Shutdown(exitCode); }
+            });
+            return;
+        }
+
         var scanCapsIndex = Array.IndexOf(args, "--homework-scan-caps");
         if (scanCapsIndex >= 0 && scanCapsIndex + 1 < args.Length)
         {
@@ -5591,6 +5679,172 @@ public partial class App : Application
             Guid? expectedBatchId,
             CancellationToken token) =>
             Task.FromResult(Homework.App.Scanning.ScanImportOutcome.Ok(3, "批次1"));
+    }
+
+    private sealed class ReportDemoPrinterService : Homework.Core.Export.ISystemPrinterService
+    {
+        public IReadOnlyList<Homework.Core.Export.SystemPrinterInfo> ListPrinters() =>
+            [new Homework.Core.Export.SystemPrinterInfo("示例办公打印机 PCL", true)];
+
+        public int PrintBatch(
+            Homework.Core.Models.HomeworkBatch batch,
+            Homework.Core.Grading.GradingMarkStyle? markStyle,
+            Homework.Core.Export.ScanOrderPrintOptions options,
+            IProgress<int>? progress = null,
+            CancellationToken cancellationToken = default) => 0;
+    }
+
+    private static (
+        Homework.Core.Models.HomeworkBatch Batch,
+        Homework.Core.Grading.GradingTemplate Template,
+        IReadOnlyList<string> RefPaths,
+        Homework.Core.Reporting.HomeworkReportTab InitialTab,
+        Homework.Core.Reporting.HomeworkReportHandoutKind InitialKind)
+        BuildHomeworkReportDemo(string root, string mode)
+    {
+        var imgPath = Path.Combine(root, "demo.png");
+        using (var bmp = new SkiaSharp.SKBitmap(1000, 1400))
+        using (var c = new SkiaSharp.SKCanvas(bmp))
+        {
+            c.Clear(SkiaSharp.SKColors.White);
+            using var img = SkiaSharp.SKImage.FromBitmap(bmp);
+            using var data = img.Encode(SkiaSharp.SKEncodedImageFormat.Png, 85);
+            File.WriteAllBytes(imgPath, data.ToArray());
+        }
+
+        string MakeCopy(string name)
+        {
+            var p = Path.Combine(root, name);
+            File.Copy(imgPath, p, overwrite: true);
+            return p;
+        }
+
+        var names = new[]
+        {
+            "苏晚晴", "陈屿", "许砚", "林知夏", "周明远", "宋清欢", "陆川", "沈星",
+            "江辞", "白露", "顾予安", "温言", "程南", "叶微", "傅景行", "唐梨",
+            "徐知遥", "韩清", "孟昭", "杜若", "季临", "秦舒", "谢安", "方禾",
+            "严澈", "夏沫", "贺凛", "虞初"
+        };
+
+        if (mode == "essay")
+        {
+            var batch = Homework.Core.Models.HomeworkBatch.Create("初三语文作文11月23日");
+            var cls = new Homework.Core.Models.HomeworkClass(Guid.NewGuid(), "九年级19班");
+            var students = names.Select((n, i) =>
+                new Homework.Core.Models.HomeworkStudent(Guid.NewGuid(), cls.Id, $"202619{i + 1:00}", n)).ToList();
+            batch.LoadRoster([cls], students);
+            var template = new Homework.Core.Grading.GradingTemplate(
+                Guid.NewGuid(), "初三语文作文11月23日(周一)", 1000, 1400,
+                Homework.Core.Grading.GradingAnswerSource.AiSolved,
+                Homework.Core.Grading.GradingAnswerSheetForm.SameLayoutAsPaper,
+                Homework.Core.Grading.GradingScoreMode.Points,
+                [new Homework.Core.Grading.GradingQuestion("1", "半命题作文《那束光》", new Homework.Core.Recognition.NormalizedRect(0.05, 0.05, 0.9, 0.9), null, 50, IsEssay: true)],
+                WorkMode: Homework.Core.Grading.GradingWorkMode.Essay,
+                EssayConfig: new Homework.Core.Grading.EssayGradingConfig(Homework.Core.Grading.EssaySubject.Chinese, "记叙文", Homework.Core.Grading.EssayGradingStrictness.Strict, 50));
+
+            double[] scores = [46, 45, 45, 44, 44, 43, 41, 40, 40, 39, 38, 38, 37, 37, 36, 35, 34, 34, 33, 32, 31, 30];
+            var quotes = new[]
+            {
+                ("门缝漏进一缕暖黄的灯光，像她心里不曾熄灭的火把。", "【修辞有新意】将灯光喻为火把，巧妙勾连外部环境与人物内心，反衬寒夜中的坚定。"),
+                ("一架纸飞机划过天空，携着秋日的飒爽，飞回那棵枫树下。", "【意象独特】以纸飞机为线索起笔，赋予静物动态，打通现实与回忆的时空壁垒。"),
+                ("没等笔落下，他便轻轻搁下，匆匆转身离开。", "【动作传神】连用两个动词刻画内心的挣扎，为后文情感转折埋下伏笔。"),
+                ("他看见我，赶紧拍拍身上的尘，尽力把腰直起来。", "【细节生动】掸尘与挺身交织，含蓄传递深沉父爱，感染力强。"),
+                ("窗台那株薄荷在风雨后竟抽出一片新绿，安静却倔强。", "【托物言志】借植物生长状态映照主人公心境变化，自然真切。"),
+            };
+
+            for (var i = 0; i < scores.Length; i++)
+            {
+                var p = MakeCopy($"e_{i}.png");
+                batch.TryAddPage(p, Homework.Core.Models.HomeworkPageKind.Image, 1, $"eh{i}", 1000, 1400, out var page, out _);
+                batch.Match(page!.Id, students[i].Id);
+                var sc = scores[i];
+                var r = sc / 50d;
+                var dims = new[]
+                {
+                    new Homework.Core.Grading.EssayDimensionRating("篇章结构", Math.Round(15 * Math.Clamp(r - 0.04 + (i % 3) * 0.03, 0.52, 1), 1), 15, Math.Clamp((int)Math.Round(r * 5), 1, 5)),
+                    new Homework.Core.Grading.EssayDimensionRating("语言表达", Math.Round(25 * Math.Clamp(r - 0.02 + (i % 4) * 0.02, 0.55, 1), 1), 25, Math.Clamp((int)Math.Round(r * 5), 1, 5)),
+                    new Homework.Core.Grading.EssayDimensionRating("文章选材", Math.Round(15 * Math.Clamp(r + 0.02 - (i % 3) * 0.03, 0.56, 1), 1), 15, Math.Clamp((int)Math.Round(r * 5), 1, 5)),
+                    new Homework.Core.Grading.EssayDimensionRating("内容情感", Math.Round(25 * Math.Clamp(r - 0.03 + (i % 5) * 0.03, 0.50, 1), 1), 25, Math.Clamp((int)Math.Round(r * 5), 1, 5)),
+                    new Homework.Core.Grading.EssayDimensionRating("中心立意", Math.Round(20 * Math.Clamp(r + 0.04 - (i % 4) * 0.04, 0.52, 1), 1), 20, Math.Clamp((int)Math.Round(r * 5), 1, 5)),
+                };
+                var qPair = quotes[i % quotes.Length];
+                var er = new Homework.Core.Grading.EssayEvaluationReport(
+                    Homework.Core.Grading.EssaySubject.Chinese, sc, 50,
+                    DetectedGenre: "记叙文", Dimensions: dims,
+                    GoodSentences: i < 5 ? [new Homework.Core.Grading.EssayMarginNote(qPair.Item1, qPair.Item2)] : []);
+                batch.SetGrading(page.Id, new Dictionary<string, Homework.Core.Grading.GradingResult>
+                {
+                    ["1"] = new(Homework.Core.Grading.GradingVerdict.Partial, null, null, null, 0.92, "完成评阅", "ai", DateTimeOffset.UtcNow,
+                        new Homework.Core.Recognition.NormalizedRect(0.05, 0.05, 0.9, 0.9), sc, MaxScore: 50, IsEssay: true, EssayReport: er),
+                });
+            }
+            batch.Commit();
+            return (batch, template, [], Homework.Core.Reporting.HomeworkReportTab.Handout, Homework.Core.Reporting.HomeworkReportHandoutKind.Essay);
+        }
+        else
+        {
+            var batch = Homework.Core.Models.HomeworkBatch.Create("数学作业11月27日");
+            var cls = new Homework.Core.Models.HomeworkClass(Guid.NewGuid(), "九年级10班");
+            var students = names.Take(16).Select((n, i) =>
+                new Homework.Core.Models.HomeworkStudent(Guid.NewGuid(), cls.Id, $"{i + 1:00}", n)).ToList();
+            batch.LoadRoster([cls], students);
+
+            var qs = new[]
+            {
+                new Homework.Core.Grading.GradingQuestion("1", "下列实数中属于无理数的是（ ）A. 0  B. 1/3  C. √2  D. -5", new Homework.Core.Recognition.NormalizedRect(0.08, 0.08, 0.84, 0.1), "C", 3),
+                new Homework.Core.Grading.GradingQuestion("2", "若方程 x² - 4x + k = 0 有两个相等实数根，则 k 的值为（ ）", new Homework.Core.Recognition.NormalizedRect(0.08, 0.18, 0.84, 0.1), "4", 3),
+                new Homework.Core.Grading.GradingQuestion("3", "已知一次函数 y = -2x + 3 经过第几象限？", new Homework.Core.Recognition.NormalizedRect(0.08, 0.28, 0.84, 0.1), "一、二、四象限", 3),
+                new Homework.Core.Grading.GradingQuestion("4", "计算：√12 - √3 + |1 - √3| 的值。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.38, 0.84, 0.1), "2√3 - 1", 4),
+                new Homework.Core.Grading.GradingQuestion("5", "解不等式组：{ 2x - 1 > 3, x + 4 ≤ 10 }。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.48, 0.84, 0.1), "2 < x ≤ 6", 4),
+                new Homework.Core.Grading.GradingQuestion("6", "如图，在 Rt△ABC 中，∠C=90°，AC=6，BC=8，求斜边 AB 上的高。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.58, 0.84, 0.1), "4.8（或 24/5）", 5, "列出面积等式 +2 分，算对结果 +3 分"),
+                new Homework.Core.Grading.GradingQuestion("7", "反比例函数 y = k/x 过点 (2, -3)，求 x > 0 时 y 随 x 增大的变化。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.68, 0.84, 0.1), "y 随 x 的增大而增大", 4),
+                new Homework.Core.Grading.GradingQuestion("8", "抛物线 y = x² - 2x - 3 的顶点坐标与对称轴分别是多少？", new Homework.Core.Recognition.NormalizedRect(0.08, 0.78, 0.84, 0.1), "顶点 (1, -4)，对称轴 x = 1", 5),
+                new Homework.Core.Grading.GradingQuestion("9", "二次函数综合：求动点 P 使 △PAB 面积最大时 P 的坐标。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.85, 0.84, 0.1), "(3/2, 9/4)", 8, "表示铅垂高 +3 分，配方求最值 +3 分，写坐标 +2 分"),
+                new Homework.Core.Grading.GradingQuestion("10", "几何压轴：证明 △ADE ∽ △ABC 并求线段 DE 的长。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.85, 0.84, 0.1), "DE = 3√2", 10),
+                new Homework.Core.Grading.GradingQuestion("11", "统计：计算该组数据的中位数与方差。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.85, 0.84, 0.1), "中位数 8，方差 1.6", 5),
+                new Homework.Core.Grading.GradingQuestion("12", "概率：从两白一红三球中无放回摸两球，求一白一红概率。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.85, 0.84, 0.1), "2/3", 5),
+                new Homework.Core.Grading.GradingQuestion("13", "解分式方程：1/(x-2) + 2 = (x-1)/(x-2)。", new Homework.Core.Recognition.NormalizedRect(0.08, 0.85, 0.84, 0.1), "无解（x=2 为增根）", 6, "忘记检验增根扣 2 分"),
+            };
+            var template = Homework.Core.Grading.GradingTemplate.CreateDefault(
+                Guid.NewGuid(), "数学作业11月27日(周五)", 1000, 1400, qs);
+
+            // 前 11 位学生提交，后 5 位未提交
+            for (var i = 0; i < 11; i++)
+            {
+                var p = MakeCopy($"p_{i}.png");
+                batch.TryAddPage(p, Homework.Core.Models.HomeworkPageKind.Image, 1, $"ph{i}", 1000, 1400, out var page, out _);
+                batch.Match(page!.Id, students[i].Id);
+                var dict = new Dictionary<string, Homework.Core.Grading.GradingResult>();
+                foreach (var q in qs)
+                {
+                    var verdict = (q.Id, i) switch
+                    {
+                        ("9", < 3) => Homework.Core.Grading.GradingVerdict.Correct,
+                        ("9", < 5) => Homework.Core.Grading.GradingVerdict.Partial,
+                        ("9", _) => Homework.Core.Grading.GradingVerdict.Incorrect,
+                        ("10", < 2) => Homework.Core.Grading.GradingVerdict.Correct,
+                        ("10", _) => Homework.Core.Grading.GradingVerdict.Incorrect,
+                        ("13", < 4) => Homework.Core.Grading.GradingVerdict.Correct,
+                        ("13", _) => Homework.Core.Grading.GradingVerdict.Incorrect,
+                        ("6", >= 6) => Homework.Core.Grading.GradingVerdict.Incorrect,
+                        ("3", >= 9) => Homework.Core.Grading.GradingVerdict.Incorrect,
+                        ("4", >= 8) => Homework.Core.Grading.GradingVerdict.Partial,
+                        _ => Homework.Core.Grading.GradingVerdict.Correct,
+                    };
+                    var earned = verdict == Homework.Core.Grading.GradingVerdict.Correct ? q.Score
+                        : verdict == Homework.Core.Grading.GradingVerdict.Partial ? Math.Round(q.Score * 0.5, 1)
+                        : 0d;
+                    dict[q.Id] = new(verdict, "作答", q.Answer, null, 0.94, null, "ai", DateTimeOffset.UtcNow, q.Rect, earned, MaxScore: q.Score);
+                }
+                batch.SetGrading(page.Id, dict);
+            }
+            batch.Commit();
+            var tab = mode == "scoresheet"
+                ? Homework.Core.Reporting.HomeworkReportTab.ScoreSheet
+                : Homework.Core.Reporting.HomeworkReportTab.Handout;
+            return (batch, template, [], tab, Homework.Core.Reporting.HomeworkReportHandoutKind.Paper);
+        }
     }
 
     private sealed class CaptureAccountService : ICloudAccountService

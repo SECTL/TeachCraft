@@ -74,6 +74,43 @@
                                        FontSize="10.5" TextWrapping="Wrap" />
                         </StackPanel>
 
+                        <!-- 作文评价页打印范围筛选（仅当批次含已插入作文评价页时显示） -->
+                        <StackPanel Spacing="6" IsVisible="{Binding HasEssayEvaluationPages}">
+                            <Border Classes="inspector-divider" Margin="0,0,0,4" />
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="作文评价页范围" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="ESSAY PAGES" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="5">
+                                <Button Grid.Column="0" Classes="mode-card" Classes.active="{Binding IsFilterAllPages}"
+                                        Padding="6,7" HorizontalContentAlignment="Center"
+                                        Click="OnFilterAllPages" AutomationProperties.Name="打印全部页含作文评价">
+                                    <TextBlock Text="全部页" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource InkBrush}" />
+                                </Button>
+                                <Button Grid.Column="1" Classes="mode-card" Classes.active="{Binding IsFilterOriginalOnly}"
+                                        Padding="6,7" HorizontalContentAlignment="Center"
+                                        Click="OnFilterOriginalOnly" AutomationProperties.Name="仅打印原卷留痕">
+                                    <TextBlock Text="仅原卷" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource InkBrush}" />
+                                </Button>
+                                <Button Grid.Column="2" Classes="mode-card" Classes.active="{Binding IsFilterEssayOnly}"
+                                        Padding="6,7" HorizontalContentAlignment="Center"
+                                        Click="OnFilterEssayOnly" AutomationProperties.Name="仅打印作文评价页">
+                                    <TextBlock Text="仅作文评价" FontSize="11.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource InkBrush}" />
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="{Binding PageFilterDescription}" Classes="helper"
+                                       FontSize="10.5" TextWrapping="Wrap" />
+                            <Border IsVisible="{Binding ShowOverlayParityWarning}"
+                                    Background="#FDF2EC" BorderBrush="#D97757" BorderThickness="1"
+                                    CornerRadius="6" Padding="8,6">
+                                <TextBlock Text="{Binding OverlayParityWarningText}" FontSize="10.5"
+                                           Foreground="#A33E2B" TextWrapping="Wrap" />
+                            </Border>
+                        </StackPanel>
+
                         <Border Classes="inspector-divider" />
 
                         <!-- 打印机 -->

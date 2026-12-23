@@ -44,7 +44,9 @@ public sealed partial class ExportOptionsWindow : Window, INotifyPropertyChanged
         {
             if (args.PropertyName is nameof(ExportOptionsViewModel.Conflicts)
                 or nameof(ExportOptionsViewModel.Warnings)
-                or nameof(ExportOptionsViewModel.Mode))
+                or nameof(ExportOptionsViewModel.Mode)
+                or nameof(ExportOptionsViewModel.ExportHandoutPdf)
+                or nameof(ExportOptionsViewModel.ExportScoreSheet))
                 RefreshRightPanel();
         };
 
@@ -181,8 +183,21 @@ public sealed partial class ExportOptionsWindow : Window, INotifyPropertyChanged
 
         HasConflicts = _viewModel.Conflicts.Count > 0;
         HasWarnings = _viewModel.Warnings.Count > 0;
-        TreeSketch = HasConflicts ? string.Empty : BuildTreeSketch(_viewModel.Mode);
+        TreeSketch = HasConflicts ? string.Empty : AppendReportSketch(BuildTreeSketch(_viewModel.Mode));
         HasTreeSketch = TreeSketch.Length > 0;
+    }
+
+    private string AppendReportSketch(string baseSketch)
+    {
+        var extras = new List<string>();
+        if (_viewModel.ShowReportExportToggles && _viewModel.ExportHandoutPdf)
+            extras.Add("批次名_试卷讲义.pdf（或作文讲义.pdf）");
+        if (_viewModel.ShowReportExportToggles && _viewModel.ExportScoreSheet)
+        {
+            extras.Add("批次名_小分表.pdf");
+            extras.Add("批次名_小分表.xlsx");
+        }
+        return extras.Count == 0 ? baseSketch : baseSketch + "\n" + string.Join("\n", extras);
     }
 
     /// <summary>纯文本目录示意。使用合成姓名，仅说明结构，不读取任何真实名单。</summary>

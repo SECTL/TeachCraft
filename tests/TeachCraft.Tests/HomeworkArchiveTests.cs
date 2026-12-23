@@ -450,14 +450,199 @@ public sealed class HomeworkArchiveTests : IDisposable
     }
 
     [Fact]
-    public void HomeXaml_BindsArchiveCardsAndDeleteConfirm()
+    public void HomeXaml_BindsAssignmentsAndBatchManagementCards()
     {
         var xaml = RepoRoot.Read(Path.Combine("src", "Homework.App", "HomeworkWindow.axaml"));
-        Assert.Contains("作业归档", xaml);
-        Assert.Contains("ARCHIVES", xaml);
+        Assert.Contains("作业管理", xaml);
+        Assert.Contains("ASSIGNMENTS", xaml);
+        Assert.Contains("BATCHES", xaml);
+        Assert.Contains("OnCreateAssignment", xaml);
+        Assert.Contains("OnOpenAssignmentBatches", xaml);
+        Assert.Contains("OnDeleteAssignment", xaml);
         Assert.Contains("UpdatedText", xaml);
         Assert.Contains("OnDeleteBatch", xaml);
         Assert.Contains("删除这个本机归档，源文件不受影响", xaml);
-        Assert.Contains("导入或扫描后会自动保存在本机，下次打开可从这里继续。", xaml);
+        Assert.Contains("OnLinkBatchToAssignment", xaml);
+        Assert.Contains("OnBulkAssignUnassigned", xaml);
+        Assert.Contains("未关联作业", xaml);
+        Assert.Contains("BatchListEmptyTitle", xaml);
+        Assert.Contains("CanBulkAssignUnassigned", xaml);
+        Assert.Contains("OnRenameBatch", xaml);
+        Assert.Contains("OnRenameCurrentBatch", xaml);
+    }
+
+    [Fact]
+    public void AssignmentToBatchFlow_DefaultAssignments_BindsTemplateId_AndPreservesLegacyBatches()
+    {
+        var store = new FakeHomeworkBatchStore();
+        var vm = new HomeworkViewModel();
+        vm.AttachStore(store);
+
+        // 1. 默认打开「作业管理」首页
+        Assert.Equal(HomeworkShellView.Assignments, vm.CurrentView);
+        Assert.True(vm.IsAssignmentsViewVisible);
+        Assert.False(vm.IsBatchListVisible);
+        Assert.False(vm.IsWorkspaceOpen);
+        Assert.True(vm.IsHomeVisible);
+
+        var t1 = Homework.Core.Grading.GradingTemplate.CreateDefault(
+            Guid.NewGuid(), "九年级物理周练", 800, 1000,
+            [new Homework.Core.Grading.GradingQuestion("1", "第1题", new Homework.Core.Recognition.NormalizedRect(0.1, 0.1, 0.3, 0.1), "A", 10)]);
+        var t2 = Homework.Core.Grading.GradingTemplate.CreateDefault(
+            Guid.NewGuid(), "九年级数学小测", 800, 1000,
+            [new Homework.Core.Grading.GradingQuestion("1", "第1题", new Homework.Core.Recognition.NormalizedRect(0.1, 0.1, 0.3, 0.1), "B", 10)]);
+
+        // 旧版未关联模板的批次保留在「未归类历史批次」
+        var legacy = HomeworkBatch.Create("历史批次");
+        vm.Batches.Add(new BatchSummaryViewModel(legacy));
+        vm.ConfigureGrading(Homework.Core.Grading.HomeworkGradingSettings.Default, [t1, t2]);
+        Assert.Equal(2, vm.Assignments.Count);
+        Assert.Equal(1, vm.UnassignedBatchCount);
+        Assert.True(vm.HasUnassignedBatches);
+
+        // 2. 作业管理 → 进入某作业的批次管理
+        vm.OpenAssignmentBatches(t1);
+        Assert.Equal(HomeworkShellView.Batches, vm.CurrentView);
+        Assert.True(vm.IsBatchListVisible);
+        Assert.Empty(vm.FilteredBatches);
+
+        // 3. 在该作业下新建批次 → 自动绑定 TemplateId 并进入批次主界面且选中该作业模板
+        vm.BeginNewBatch();
+        Assert.Equal(HomeworkShellView.Workspace, vm.CurrentView);
+        Assert.True(vm.IsWorkspaceOpen);
+        Assert.Equal(t1.Id, vm.Workspace!.Batch.TemplateId);
+        Assert.Equal(t1.Id, vm.Workspace.SelectedGradingTemplate?.Id);
+
+        // 快照往返保留 TemplateId
+        var roundTrip = HomeworkBatch.Restore(vm.Workspace.Batch.Snapshot(SavedAt));
+        Assert.Equal(t1.Id, roundTrip.TemplateId);
+
+        // 4. 从批次主界面返回 → 回到该作业的批次管理；再返回 → 回到作业管理
+        vm.BackToHome();
+        Assert.Equal(HomeworkShellView.Batches, vm.CurrentView);
+        Assert.Single(vm.FilteredBatches);
+        Assert.Equal(1, vm.Assignments.Single(a => a.Id == t1.Id).BatchCount);
+        Assert.Equal(0, vm.Assignments.Single(a => a.Id == t2.Id).BatchCount);
+
+        vm.BackToAssignments();
+        Assert.Equal(HomeworkShellView.Assignments, vm.CurrentView);
+        Assert.True(vm.IsAssignmentsViewVisible);
+
+        // 5. 若删除作业配置，其下批次不会丢失，自动转入「未归类历史批次」
+        vm.ConfigureGrading(Homework.Core.Grading.HomeworkGradingSettings.Default, [t2]);
+        Assert.Equal(2, vm.UnassignedBatchCount);
+        vm.OpenUnassignedBatches();
+        Assert.Equal(2, vm.FilteredBatches.Count);
+    }
+
+    [Fact]
+    public void ReassociateUnassignedBatches_WorksForCommitted_Persists_BulkLinks_AndUnlinks()
+    {
+        var store = new FakeHomeworkBatchStore();
+        var t1 = GradingTemplate.CreateDefault(
+            Guid.NewGuid(), "九年级物理周练", 800, 1000,
+            [new GradingQuestion("1", "第1题", new NormalizedRect(0.1, 0.1, 0.3, 0.1), "A", 10)]);
+        var t2 = GradingTemplate.CreateDefault(
+            Guid.NewGuid(), "九年级数学小测", 800, 1000,
+            [new GradingQuestion("1", "第1题", new NormalizedRect(0.1, 0.1, 0.3, 0.1), "B", 10)]);
+
+        var editing = HomeworkBatch.Create("批次1");
+        Assert.True(editing.TryAddPage(NewSource("p1"), HomeworkPageKind.Image, 1, "h1", 800, 1000, out _, out var err1), err1);
+        store.Save(editing.Snapshot(SavedAt));
+
+        var committed = HomeworkBatch.Create("批次2");
+        Assert.True(committed.TryAddPage(NewSource("p2"), HomeworkPageKind.Image, 1, "h2", 800, 1000, out _, out var err2), err2);
+        var committedSnap = committed.Snapshot(SavedAt.AddMinutes(5)) with { State = HomeworkBatchState.Committed };
+        store.Save(committedSnap);
+
+        var vm = new HomeworkViewModel();
+        vm.AttachStore(store);
+        vm.ConfigureGrading(HomeworkGradingSettings.Default, [t1, t2]);
+        vm.OpenUnassignedBatches();
+
+        Assert.Equal(2, vm.UnassignedBatchCount);
+        Assert.Equal(2, vm.FilteredBatches.Count);
+        Assert.True(vm.CanBulkAssignUnassigned);
+        Assert.All(vm.FilteredBatches, b =>
+        {
+            Assert.True(b.IsUnassigned);
+            Assert.Equal("关联作业…", b.LinkButtonText);
+        });
+
+        // 1. 已提交的历史批次可直接重新关联，并立即持久化到存储。
+        var committedSummary = vm.FilteredBatches.Single(b => b.Title == "批次2");
+        Assert.True(vm.AssignBatchToAssignment(committedSummary, t1));
+        Assert.Equal(t1.Id, store.Load(committed.Id)?.TemplateId);
+        Assert.Equal(1, vm.UnassignedBatchCount);
+        Assert.Single(vm.FilteredBatches);
+        Assert.True(committedSummary.IsLinkedToAssignment);
+        Assert.Equal("更换作业…", committedSummary.LinkButtonText);
+
+        // 2. 存储失败时回滚内存关联，不出现 UI 与磁盘不一致。
+        var editingSummary = vm.FilteredBatches.Single(b => b.Title == "批次1");
+        store.FailSave = true;
+        Assert.False(vm.AssignBatchToAssignment(editingSummary, t1));
+        Assert.Null(editingSummary.Batch.TemplateId);
+        Assert.Equal(1, vm.UnassignedBatchCount);
+        store.FailSave = false;
+
+        // 3. 批量关联剩余未归类批次后，空态切换为「所有批次都已归类」。
+        Assert.Equal(1, vm.AssignBatchesToAssignment(vm.FilteredBatches.ToArray(), t2));
+        Assert.Equal(0, vm.UnassignedBatchCount);
+        Assert.True(vm.IsBatchListEmpty);
+        Assert.False(vm.CanBulkAssignUnassigned);
+        Assert.Equal("所有批次都已归类", vm.BatchListEmptyTitle);
+        Assert.Equal(t2.Id, store.Load(editing.Id)?.TemplateId);
+
+        // 4. 取消关联会把批次移回「未归类历史批次」并落盘。
+        Assert.True(vm.AssignBatchToAssignment(committedSummary, null));
+        Assert.Null(store.Load(committed.Id)?.TemplateId);
+        Assert.Equal(1, vm.UnassignedBatchCount);
+        Assert.Single(vm.FilteredBatches);
+
+        // 5. 重新挂载新 VM 验证持久化恢复结果。
+        var reloaded = new HomeworkViewModel();
+        reloaded.AttachStore(store);
+        reloaded.ConfigureGrading(HomeworkGradingSettings.Default, [t1, t2]);
+        Assert.Equal(1, reloaded.UnassignedBatchCount);
+        Assert.Equal(1, reloaded.Assignments.Single(a => a.Id == t2.Id).BatchCount);
+        Assert.Equal(0, reloaded.Assignments.Single(a => a.Id == t1.Id).BatchCount);
+    }
+
+    [Fact]
+    public void RenameBatch_WorksForCommitted_Validates_RollsBackOnFailure_AndPersists()
+    {
+        var store = new FakeHomeworkBatchStore();
+        var batch = HomeworkBatch.Create("批次2");
+        Assert.True(batch.TryAddPage(NewSource("r1"), HomeworkPageKind.Image, 1, "hr1", 800, 1000, out _, out var err), err);
+        store.Save(batch.Snapshot(SavedAt) with { State = HomeworkBatchState.Committed });
+
+        var vm = new HomeworkViewModel();
+        vm.AttachStore(store);
+        var summary = Assert.Single(vm.Batches);
+
+        // 空白或超长名称被拒绝，不改动内存和磁盘。
+        Assert.False(vm.RenameBatch(summary, "   "));
+        Assert.False(vm.RenameBatch(summary, new string('长', 81)));
+        Assert.Equal("批次2", summary.Title);
+
+        // 写盘失败时自动回滚原名。
+        store.FailSave = true;
+        Assert.False(vm.RenameBatch(summary, "失败测试"));
+        Assert.Equal("批次2", summary.Title);
+        store.FailSave = false;
+
+        // 已提交批次改名会同步卡片、打开的工作区标题并落盘。
+        vm.OpenBatch(summary);
+        Assert.True(vm.RenameBatch(summary, "  九年级16周物理 · 1班  "));
+        Assert.Equal("九年级16周物理 · 1班", summary.Title);
+        Assert.StartsWith("九年级16周物理 · 1班", vm.Workspace!.Title);
+        Assert.StartsWith("九年级16周物理 · 1班", vm.TopBarTitle);
+        Assert.Equal("九年级16周物理 · 1班", store.Load(batch.Id)?.Name);
+
+        // 重载后名称仍保持不变。
+        var reloaded = new HomeworkViewModel();
+        reloaded.AttachStore(store);
+        Assert.Equal("九年级16周物理 · 1班", Assert.Single(reloaded.Batches).Title);
     }
 }

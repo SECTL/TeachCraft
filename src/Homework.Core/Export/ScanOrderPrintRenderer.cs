@@ -19,24 +19,38 @@ public static class ScanOrderPrintRenderer
     public const int DefaultPrintMaxEdge = 3600;
     public const int DefaultPreviewMaxEdge = 1600;
 
-    /// <summary>严格按原始扫描顺序返回批次全部页面。</summary>
-    public static IReadOnlyList<HomeworkPage> GetOrderedPages(HomeworkBatch batch)
+    /// <summary>严格按原始扫描顺序返回批次页面（支持筛选全部 / 仅原卷 / 仅作文评价页）。</summary>
+    public static IReadOnlyList<HomeworkPage> GetOrderedPages(
+        HomeworkBatch batch,
+        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages)
     {
         ArgumentNullException.ThrowIfNull(batch);
-        return batch.Pages.OrderBy(p => p.Index).ToList();
+        var query = batch.Pages.OrderBy(p => p.Index).AsEnumerable();
+        query = pageFilter switch
+        {
+            ScanOrderPageFilter.OriginalPagesOnly => query.Where(p => p.Kind != HomeworkPageKind.EssayEvaluation),
+            ScanOrderPageFilter.EssayEvaluationOnly => query.Where(p => p.Kind == HomeworkPageKind.EssayEvaluation),
+            _ => query,
+        };
+        return query.ToList();
     }
 
-    public static ScanOrderJobSummary Summarize(HomeworkBatch batch, IReadOnlyList<int>? oneBasedPages = null)
+    public static ScanOrderJobSummary Summarize(
+        HomeworkBatch batch,
+        IReadOnlyList<int>? oneBasedPages = null,
+        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages)
     {
-        var ordered = GetOrderedPages(batch);
+        var ordered = GetOrderedPages(batch, pageFilter);
         var selected = SelectPages(ordered, oneBasedPages);
+        var essayPages = selected.Count(p => p.Kind == HomeworkPageKind.EssayEvaluation);
         return new ScanOrderJobSummary(
             TotalPages: ordered.Count,
             SelectedPages: selected.Count,
             MatchedPages: selected.Count(p => p.StudentId.HasValue),
             UnmatchedPages: selected.Count(p => !p.StudentId.HasValue),
-            GradedPages: selected.Count(p => p.Grading is { Count: > 0 }),
-            UngradedPages: selected.Count(p => p.Grading is not { Count: > 0 }));
+            GradedPages: selected.Count(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is { Count: > 0 }),
+            UngradedPages: selected.Count(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is not { Count: > 0 }),
+            EssayEvaluationPages: essayPages);
     }
 
     /// <summary>
@@ -55,6 +69,24 @@ public static class ScanOrderPrintRenderer
         maxEdge = Math.Max(64, maxEdge);
 
         var effectiveStyle = markStyle ?? GradingMarkStyle.Default;
+        var isEssayEvaluationPage = page.Kind == HomeworkPageKind.EssayEvaluation;
+        if (isEssayEvaluationPage)
+        {
+            // 生成的作文评价页本身就是白底印刷页：无论是含原卷还是仅留痕套打，均完整渲染且不叠加试卷总分角标。
+            using var evalDecoded = PageImageDecoder.DecodePage(page, maxEdge, pdfDpi);
+            var evalResult = new SKBitmap(new SKImageInfo(
+                Math.Max(1, evalDecoded.Width),
+                Math.Max(1, evalDecoded.Height),
+                SKColorType.Bgra8888,
+                SKAlphaType.Premul));
+            using (var canvas = new SKCanvas(evalResult))
+            {
+                canvas.Clear(SKColors.White);
+                canvas.DrawBitmap(evalDecoded.Bitmap, 0f, 0f);
+            }
+            return evalResult;
+        }
+
         var hasMarks = page.Grading is { Count: > 0 };
         var showSummaryBadge = !GradingTemplate.IsBackSidePage(batch.Pages, page, batch.ExpectedPagesPerStudent);
         var student = page.StudentId is { } sid ? batch.Students.FirstOrDefault(s => s.Id == sid) : null;
@@ -114,15 +146,16 @@ public static class ScanOrderPrintRenderer
         double offsetXMm = 0d,
         double offsetYMm = 0d,
         IProgress<int>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages)
     {
         ArgumentNullException.ThrowIfNull(batch);
         if (string.IsNullOrWhiteSpace(targetPath))
             throw new HomeworkException("PDF 输出路径不能为空。");
 
-        var ordered = GetOrderedPages(batch);
+        var ordered = GetOrderedPages(batch, pageFilter);
         if (ordered.Count == 0)
-            throw new HomeworkException("当前批次还没有任何页面，无法导出扫描顺序 PDF。");
+            throw new HomeworkException("当前筛选范围内没有任何页面，无法导出扫描顺序 PDF。");
 
         var selected = SelectPages(ordered, oneBasedPages);
         if (selected.Count == 0)
@@ -148,7 +181,9 @@ public static class ScanOrderPrintRenderer
                     cancellationToken.ThrowIfCancellationRequested();
                     var page = selected[i];
                     var hasMarks = page.Grading is { Count: > 0 };
-                    var isBlankOverlay = contentMode == ScanOrderContentMode.MarksOnlyOverlay && !hasMarks;
+                    var isBlankOverlay = contentMode == ScanOrderContentMode.MarksOnlyOverlay
+                                         && !hasMarks
+                                         && page.Kind != HomeworkPageKind.EssayEvaluation;
 
                     if (isBlankOverlay)
                     {

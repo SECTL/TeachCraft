@@ -308,13 +308,24 @@ public static class PaperCraftExportService
             var q = questions[i];
             var rect = new NormalizedRect(0.06d, 0.08d + i * stepH, 0.88d, Math.Max(0.06d, stepH * 0.85d)).Clamp();
             var label = string.IsNullOrWhiteSpace(q.OptionsText) ? q.Stem : $"{q.Stem}\n{q.OptionsText}";
+            var isEnglishEssay = ExamQuestionFormatHelper.IsEnglishEssayQuestion(q);
+            var isEssay = isEnglishEssay || ExamQuestionFormatHelper.IsEssayQuestion(q);
+            var score = q.Score > 0 ? q.Score : (isEssay ? (isEnglishEssay ? 15d : 50d) : 3d);
+            EssayGradingConfig? essayConfig = isEssay
+                ? new EssayGradingConfig(
+                    Subject: isEnglishEssay ? EssaySubject.English : EssaySubject.Chinese,
+                    TotalScore: score,
+                    Requirements: string.IsNullOrWhiteSpace(label) ? null : label.Trim())
+                : null;
             list.Add(new GradingQuestion(
                 q.Id,
                 label,
                 rect,
                 string.IsNullOrWhiteSpace(q.Answer) ? null : q.Answer.Trim(),
-                q.Score > 0 ? q.Score : 3d,
-                string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim()));
+                score,
+                string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim(),
+                IsEssay: isEssay ? true : null,
+                EssayConfig: essayConfig));
         }
         return list;
     }

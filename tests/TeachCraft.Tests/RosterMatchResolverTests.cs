@@ -1,5 +1,6 @@
 using Homework.Core.Grading;
 using Homework.Core.Models;
+using SkiaSharp;
 
 namespace TeachCraft.Tests;
 
@@ -197,5 +198,169 @@ public sealed class RosterMatchResolverTests
         Assert.Equal(RosterMatchStatus.OverCapacity, decision.Status);
         Assert.Null(decision.StudentId);
         Assert.False(decision.NeedsConfirmation);
+    }
+
+    // ----------------------------- 班级优先 + 复读班级 + 全校回退 -----------------------------
+
+    private sealed class TwoPassFakeReader(
+        RosterMatchReading first,
+        Func<string?, Task<RosterMatchReading>> onReread) : IRosterMatchReader
+    {
+        public int FirstCalls { get; private set; }
+        public int RereadCalls { get; private set; }
+        public string? LastPreviousClass { get; private set; }
+
+        public Task<RosterMatchReading> ReadAsync(SKBitmap crop, CancellationToken token)
+        {
+            FirstCalls++;
+            return Task.FromResult(first);
+        }
+
+        public Task<RosterMatchReading> ReadClassAsync(SKBitmap crop, string? previousClassName, CancellationToken token)
+        {
+            RereadCalls++;
+            LastPreviousClass = previousClassName;
+            return onReread(previousClassName);
+        }
+    }
+
+    [Theory]
+    [InlineData("九(1)班", "九年级1班")]
+    [InlineData("初三一班", "九年级1班")]
+    [InlineData("901", "九年级1班")]
+    [InlineData("九（2）班", "九年级2班")]
+    [InlineData("高一3班", "高一(3)班")]
+    [InlineData("2024级(5)班", "2024级5班")]
+    public void MatchClass_NormalizesCommonSchoolFormats(string raw, string expectedClassName)
+    {
+        var classes = new[]
+        {
+            new HomeworkClass(Guid.NewGuid(), "七年级1班"),
+            new HomeworkClass(Guid.NewGuid(), "九年级1班"),
+            new HomeworkClass(Guid.NewGuid(), "九年级2班"),
+            new HomeworkClass(Guid.NewGuid(), "高一(3)班"),
+            new HomeworkClass(Guid.NewGuid(), "2024级5班"),
+        };
+
+        var matched = RosterMatchResolver.MatchClass(raw, classes);
+
+        Assert.NotNull(matched);
+        Assert.Equal(expectedClassName, matched!.Name);
+    }
+
+    [Fact]
+    public void MatchClass_AmbiguousClassNoAcrossGrades_ReturnsNull()
+    {
+        var classes = new[]
+        {
+            new HomeworkClass(Guid.NewGuid(), "七年级1班"),
+            new HomeworkClass(Guid.NewGuid(), "八年级1班"),
+            new HomeworkClass(Guid.NewGuid(), "九年级1班"),
+        };
+
+        Assert.Null(RosterMatchResolver.MatchClass("1班", classes));
+    }
+
+    [Fact]
+    public async Task ClassPriority_SameNameInMultipleClasses_MatchesInsideClassWithoutReread()
+    {
+        var c1 = new HomeworkClass(Guid.NewGuid(), "九年级1班");
+        var c2 = new HomeworkClass(Guid.NewGuid(), "九年级2班");
+        var s1 = new HomeworkStudent(Guid.NewGuid(), c1.Id, "01", "张伟");
+        var s2 = new HomeworkStudent(Guid.NewGuid(), c2.Id, "01", "张伟");
+        var reader = new TwoPassFakeReader(
+            new RosterMatchReading("张伟", null, 0.9, false, null, "test", DateTimeOffset.UtcNow, "九(1)班"),
+            _ => throw new InvalidOperationException("班内已命中，不应再复读班级"));
+
+        using var crop = new SKBitmap(8, 8);
+        var decision = await RosterMatchResolver.ResolveWithClassPriorityAsync(
+            reader, crop, [c1, c2], [s1, s2], _ => 0, 1, CancellationToken.None);
+
+        Assert.Equal(RosterMatchStatus.Matched, decision.Status);
+        Assert.Equal(s1.Id, decision.StudentId);
+        Assert.Null(decision.Reason);
+        Assert.Equal(1, reader.FirstCalls);
+        Assert.Equal(0, reader.RereadCalls);
+    }
+
+    [Fact]
+    public async Task ClassPriority_NotInFirstClass_RereadsClass_AndMatchesCorrectedClass()
+    {
+        var c1 = new HomeworkClass(Guid.NewGuid(), "九年级1班");
+        var c2 = new HomeworkClass(Guid.NewGuid(), "九年级2班");
+        var c3 = new HomeworkClass(Guid.NewGuid(), "九年级3班");
+        var s2 = new HomeworkStudent(Guid.NewGuid(), c2.Id, "07", "苏晚晴");
+        var s3 = new HomeworkStudent(Guid.NewGuid(), c3.Id, "07", "苏晚晴");
+        var reader = new TwoPassFakeReader(
+            new RosterMatchReading("苏晚晴", null, 0.9, false, null, "test", DateTimeOffset.UtcNow, "九(1)班"),
+            _ => Task.FromResult(new RosterMatchReading(null, null, 0.95, false, null, "test", DateTimeOffset.UtcNow, "九(2)班")));
+
+        using var crop = new SKBitmap(8, 8);
+        var decision = await RosterMatchResolver.ResolveWithClassPriorityAsync(
+            reader, crop, [c1, c2, c3], [s2, s3], _ => 0, 1, CancellationToken.None);
+
+        Assert.Equal(RosterMatchStatus.Matched, decision.Status);
+        Assert.Equal(s2.Id, decision.StudentId);
+        Assert.Equal("九(1)班", reader.LastPreviousClass);
+        Assert.Equal(1, reader.RereadCalls);
+        Assert.Contains("九年级1班", decision.Reason);
+        Assert.Contains("九年级2班", decision.Reason);
+    }
+
+    [Fact]
+    public async Task ClassPriority_NotInFirstClass_RereadStillMisses_FallsBackToWholeSchool()
+    {
+        var c1 = new HomeworkClass(Guid.NewGuid(), "九年级1班");
+        var c2 = new HomeworkClass(Guid.NewGuid(), "九年级2班");
+        var s2 = new HomeworkStudent(Guid.NewGuid(), c2.Id, "07", "苏晚晴");
+        var reader = new TwoPassFakeReader(
+            new RosterMatchReading("苏晚晴", null, 0.9, false, null, "test", DateTimeOffset.UtcNow, "九(1)班"),
+            _ => Task.FromResult(new RosterMatchReading(null, null, 0.8, false, null, "test", DateTimeOffset.UtcNow, "九(1)班")));
+
+        using var crop = new SKBitmap(8, 8);
+        var decision = await RosterMatchResolver.ResolveWithClassPriorityAsync(
+            reader, crop, [c1, c2], [s2], _ => 0, 1, CancellationToken.None);
+
+        Assert.Equal(RosterMatchStatus.Matched, decision.Status);
+        Assert.Equal(s2.Id, decision.StudentId);
+        Assert.Equal(1, reader.RereadCalls);
+        Assert.Contains("全校名单", decision.Reason);
+        Assert.Contains("九年级2班", decision.Reason);
+    }
+
+    [Fact]
+    public async Task ClassPriority_RereadTransientFailure_StillFallsBackToWholeSchool()
+    {
+        var c1 = new HomeworkClass(Guid.NewGuid(), "九年级1班");
+        var c2 = new HomeworkClass(Guid.NewGuid(), "九年级2班");
+        var s2 = new HomeworkStudent(Guid.NewGuid(), c2.Id, "07", "苏晚晴");
+        var reader = new TwoPassFakeReader(
+            new RosterMatchReading("苏晚晴", null, 0.9, false, null, "test", DateTimeOffset.UtcNow, "九(1)班"),
+            _ => Task.FromException<RosterMatchReading>(new TimeoutException("timeout")));
+
+        using var crop = new SKBitmap(8, 8);
+        var decision = await RosterMatchResolver.ResolveWithClassPriorityAsync(
+            reader, crop, [c1, c2], [s2], _ => 0, 1, CancellationToken.None);
+
+        Assert.Equal(RosterMatchStatus.Matched, decision.Status);
+        Assert.Equal(s2.Id, decision.StudentId);
+        Assert.Equal(1, reader.RereadCalls);
+    }
+
+    [Fact]
+    public async Task ClassPriority_SingleClass_NeverRereadsClass()
+    {
+        var c1 = new HomeworkClass(Guid.NewGuid(), "九年级1班");
+        var s1 = new HomeworkStudent(Guid.NewGuid(), c1.Id, "07", "苏晚晴");
+        var reader = new TwoPassFakeReader(
+            new RosterMatchReading("李泽言", null, 0.9, false, null, "test", DateTimeOffset.UtcNow, "九(2)班"),
+            _ => throw new InvalidOperationException("单班名单不应复读班级"));
+
+        using var crop = new SKBitmap(8, 8);
+        var decision = await RosterMatchResolver.ResolveWithClassPriorityAsync(
+            reader, crop, [c1], [s1], _ => 0, 1, CancellationToken.None);
+
+        Assert.Equal(RosterMatchStatus.Unmatched, decision.Status);
+        Assert.Equal(0, reader.RereadCalls);
     }
 }

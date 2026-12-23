@@ -33,7 +33,8 @@ public sealed record HomeworkGradingSettings(
     string Effort = "",
     GradingPolicy? DefaultPolicy = null,
     GradingMarkStyle? DefaultMarkStyle = null,
-    int TimeoutSeconds = 180)
+    int TimeoutSeconds = 180,
+    EssayEvaluationTraceSettings? DefaultEssayTraceSettings = null)
 {
     public const int BatchSizeMin = 1;
     public const int BatchSizeMax = 50;
@@ -182,7 +183,8 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 Effort: GetString(root, "Effort"),
                 DefaultPolicy: ReadSubObject<GradingPolicy>(root, "DefaultPolicy"),
                 DefaultMarkStyle: ReadSubObject<GradingMarkStyle>(root, "DefaultMarkStyle"),
-                TimeoutSeconds: GetInt(root, "TimeoutSeconds", HomeworkGradingSettings.DefaultTimeoutSeconds)).Normalized();
+                TimeoutSeconds: GetInt(root, "TimeoutSeconds", HomeworkGradingSettings.DefaultTimeoutSeconds),
+                DefaultEssayTraceSettings: ReadSubObject<EssayEvaluationTraceSettings>(root, "DefaultEssayTraceSettings")).Normalized();
         }
         catch (Exception)
         {
@@ -225,6 +227,7 @@ public sealed class FileHomeworkGradingSettingsStore : IHomeworkGradingSettingsS
                 DefaultPolicy = settings.DefaultPolicy,
                 DefaultMarkStyle = settings.DefaultMarkStyle,
                 TimeoutSeconds = settings.Normalized().TimeoutSeconds,
+                DefaultEssayTraceSettings = settings.DefaultEssayTraceSettings,
             }, new JsonSerializerOptions { WriteIndented = true });
         }
         catch (Exception ex)

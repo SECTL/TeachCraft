@@ -21,6 +21,13 @@ using TeachCraft.Shared;
 
 namespace Homework.App;
 
+/// <summary>向批次主界面批量插入或更新作文评价页的执行结果。</summary>
+public sealed record EssayInsertOutcome(
+    int StudentCount,
+    int InsertedPageCount,
+    int OverflowStudentCount,
+    int BackPrintOverflowCount);
+
 /// <summary>
 /// 单个批次的编辑工作区：左侧页、右侧名单、匹配 / 撤销 / 筛选 / 导入 / 导出预览的单一入口。
 /// <para>
@@ -37,6 +44,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private readonly HomeworkUndoStack _undo = new();
     private readonly IFillInEngine _fillInEngine;
     private readonly IRosterLibraryStore? _library;
+    private readonly IEssayEvaluationSheetStore _essaySheetStore;
+    private bool _lastGradingDetectedEssay;
+    private bool _essayOverflowBannerDismissed;
     private bool _canUpgradeRoster;
     private string _rosterUpgradeHint = string.Empty;
     private List<PageItemViewModel> _allPages = [];
@@ -139,11 +149,13 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public BatchWorkspaceViewModel(
         HomeworkBatch batch,
         IFillInEngine? fillInEngine = null,
-        IRosterLibraryStore? library = null)
+        IRosterLibraryStore? library = null,
+        IEssayEvaluationSheetStore? essaySheetStore = null)
     {
         Batch = batch;
         _fillInEngine = fillInEngine ?? new SkiaFillInEngine();
         _library = library;
+        _essaySheetStore = essaySheetStore ?? new FileEssayEvaluationSheetStore();
         Refresh();
         ReportLink();
         RefreshRosterLinkState();
@@ -163,6 +175,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public ObservableCollection<ExternalAgentWorkerBadge> ExternalSyncWorkers { get; } = [];
 
     public string Title => $"{Batch.Name} · 共 {Batch.Pages.Count} 张";
+
+    internal void RefreshTitle() => OnPropertyChanged(nameof(Title));
 
     /// <summary>待处理区头部标题：未筛选「待处理 · 共 N 页」，筛选后「待人工审查 · 共 N 题」。</summary>
     public string LeftHeader => _showOnlyNeedsManualReview
@@ -1417,11 +1431,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             SelectedStudent = _allStudents.FirstOrDefault(s => s.Id == studentId.Value);
     }
 
-    /// <summary>撤回某学生名下全部页的匹配。</summary>
+    /// <summary>撤回某学生名下全部页的匹配（同时清理该生已生成的作文评价页）。</summary>
     public void UnmatchStudent(StudentRowViewModel student)
     {
-        var pages = Batch.PagesOf(student.Id).ToList();
-        if (pages.Count == 0)
+        var origPages = Batch.OriginalPagesOf(student.Id).ToList();
+        var evalPages = Batch.EssayEvaluationPagesOf(student.Id).ToList();
+        if (origPages.Count == 0 && evalPages.Count == 0)
         {
             SetStatus($"「{student.Name}」还没有匹配的页。");
             return;
@@ -1429,10 +1444,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
         RecordChange($"撤回 {student.Name} 的全部页", () =>
         {
-            foreach (var page in pages) Batch.Unmatch(page.Id);
+            if (evalPages.Count > 0) Batch.RemoveStudentEssayEvaluationPages(student.Id);
+            foreach (var page in origPages) Batch.Unmatch(page.Id);
         });
         SelectedStudent = _allStudents.FirstOrDefault(s => s.Id == student.Id);
-        SetStatus($"已撤回「{student.Name}」的 {pages.Count} 页匹配。");
+        SetStatus($"已撤回「{student.Name}」的 {origPages.Count} 页匹配。");
     }
 
     public void DeleteSelectedPage()
@@ -1966,7 +1982,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
 
         var targets = Batch.Pages
-            .Where(p => p.StudentId is null)
+            .Where(p => p.StudentId is null && p.Kind != HomeworkPageKind.EssayEvaluation)
             .OrderBy(p => p.Index)
             .ToList();
         if (targets.Count == 0)
@@ -2035,7 +2051,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 if (resolution.Status == FillInNumberStatus.Matched && resolution.StudentId.HasValue)
                 {
                     var studentId = resolution.StudentId.Value;
-                    var already = Batch.PagesOf(studentId).Count
+                    var already = Batch.OriginalPagesOf(studentId).Count
                                   + (assigned.TryGetValue(studentId, out var n) ? n : 0);
                     if (already < expected)
                     {
@@ -2074,7 +2090,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 // 双保险：绝不覆盖已有匹配，也不给已交齐的学生加页。
                 var page = Batch.Pages.FirstOrDefault(p => p.Id == pageId);
                 if (page is null || page.StudentId is not null) continue;
-                if (Batch.PagesOf(studentId.Value).Count >= expected) continue;
+                if (Batch.OriginalPagesOf(studentId.Value).Count >= expected) continue;
                 Batch.Match(pageId, studentId.Value);
                 matched++;
             }
@@ -2086,6 +2102,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     // ----------------------------- 提交 / 放弃 / 导出 -----------------------------
 
     public bool CanReopenForEditing => Batch.State == HomeworkBatchState.Committed;
+
+    public bool IsCommitted => Batch.State == HomeworkBatchState.Committed;
+
+    public bool CanOpenReport => Batch.Pages.Any(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is { Count: > 0 })
+                                 || (IsCommitted && Batch.Pages.Count > 0);
 
     public void ReopenForEditing()
     {
@@ -2281,6 +2302,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         var pageCountByStudent = new Dictionary<Guid, int>();
         foreach (var page in Batch.Pages)
         {
+            if (page.Kind == HomeworkPageKind.EssayEvaluation) continue;
             if (page.StudentId is not Guid sid) continue;
             pageCountByStudent[sid] = pageCountByStudent.TryGetValue(sid, out var count) ? count + 1 : 1;
         }
@@ -2415,6 +2437,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ExpectedPagesPerStudent));
         OnPropertyChanged(nameof(CanCommit));
         OnPropertyChanged(nameof(CanReopenForEditing));
+        OnPropertyChanged(nameof(IsCommitted));
+        OnPropertyChanged(nameof(CanOpenReport));
         OnPropertyChanged(nameof(CommitBlockedReason));
         OnPropertyChanged(nameof(FillInRegion));
         OnPropertyChanged(nameof(FillInColumns));
@@ -2450,6 +2474,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(ManualGradingProgress));
         OnPropertyChanged(nameof(CanOpenCloudArchive));
         OnPropertyChanged(nameof(CloudArchiveEntryTip));
+        OnPropertyChanged(nameof(HasEssayGrading));
+        OnPropertyChanged(nameof(HasEssayEvaluationPages));
+        OnPropertyChanged(nameof(EssayOverflowStudentCount));
+        OnPropertyChanged(nameof(HasEssayOverflowWarning));
+        OnPropertyChanged(nameof(EssayOverflowBannerText));
+        OnPropertyChanged(nameof(EffectiveEssayTraceSettings));
     }
 
     private void RaiseUndoRedo()
@@ -2583,6 +2613,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             OnPropertyChanged(nameof(IsFlowStep3Done));
             OnPropertyChanged(nameof(IsFlowStep4Current));
             OnPropertyChanged(nameof(FlowNextActionHint));
+            OnPropertyChanged(nameof(EffectiveEssayTraceSettings));
         }
     }
 
@@ -2592,6 +2623,73 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     public GradingPolicy EffectiveGradingPolicy =>
         _selectedGradingTemplate?.Policy ?? _gradingSettings.DefaultPolicy ?? GradingPolicy.Default;
+
+    /// <summary>本次批次是否包含至少一条已完成深度精批的作文报告（用于控制留痕设置条件页签与快捷入口）。</summary>
+    public bool HasEssayGrading => Batch.HasAnyEssayEvaluationReport();
+
+    /// <summary>本次批次是否已经向主界面插入了作文评价页。</summary>
+    public bool HasEssayEvaluationPages => Batch.Pages.Any(p => p.Kind == HomeworkPageKind.EssayEvaluation);
+
+    /// <summary>最近一次 AI 批改是否检测并精批到了作文题（仅此时自动弹出作文评价设置窗口）。</summary>
+    public bool LastGradingDetectedEssay
+    {
+        get => _lastGradingDetectedEssay;
+        private set => SetProperty(ref _lastGradingDetectedEssay, value);
+    }
+
+    /// <summary>当前已插入的作文评价页中内容超出 1 页的学生人数。</summary>
+    public int EssayOverflowStudentCount => Batch.Pages
+        .Where(p => p.Kind == HomeworkPageKind.EssayEvaluation
+                    && p.StudentId.HasValue
+                    && p.EssayEvaluationMeta?.IsOverflow == true)
+        .Select(p => p.StudentId!.Value)
+        .Distinct()
+        .Count();
+
+    public bool HasEssayOverflowWarning => !_essayOverflowBannerDismissed && EssayOverflowStudentCount > 0;
+
+    public string EssayOverflowBannerText
+    {
+        get
+        {
+            var count = EssayOverflowStudentCount;
+            if (count <= 0) return string.Empty;
+            var isBack = EffectiveEssayTraceSettings.PrintMode == EssayPrintMode.OriginalPaperBack;
+            return isBack
+                ? $"有 {count} 名学生的作文评价超过 1 页（已完整输出不缺字，但原卷背面仅能印 1 页）。点「调整作文评价…」可关闭「全文润色」/改紧凑排版，或切到「空白纸打印评价」。"
+                : $"有 {count} 名学生的作文评价超过 1 页（已完整输出多页评价，内容无缺失）。如需压缩到 1 页，可点「调整作文评价…」精简栏目。";
+        }
+    }
+
+    public void DismissEssayOverflowBanner()
+    {
+        if (_essayOverflowBannerDismissed) return;
+        _essayOverflowBannerDismissed = true;
+        OnPropertyChanged(nameof(HasEssayOverflowWarning));
+    }
+
+    public EssayEvaluationTraceSettings EffectiveEssayTraceSettings
+    {
+        get
+        {
+            if (Batch.EssayTraceSettings is { } batchSettings) return batchSettings;
+            if (_selectedGradingTemplate?.EssayTraceSettings is { } tplSettings) return tplSettings;
+            if (_gradingSettings.DefaultEssayTraceSettings is { } defSettings) return defSettings;
+            var parity = HomeworkPaperSizeReader.AnalyzeBatchParity(Batch);
+            return parity.RecommendedPrintMode == EssayPrintMode.OriginalPaperBack
+                ? EssayEvaluationTraceSettings.DefaultForBack
+                : EssayEvaluationTraceSettings.DefaultForBlankPaper;
+        }
+    }
+
+    public void SetEssayTraceSettings(EssayEvaluationTraceSettings settings)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (Batch.State != HomeworkBatchState.Editing) return;
+        Batch.SetEssayTraceSettings(settings);
+        OnPropertyChanged(nameof(EffectiveEssayTraceSettings));
+        OnPropertyChanged(nameof(EssayOverflowBannerText));
+    }
 
     public bool HasRoster => Batch.Students.Count > 0;
     public bool HasAnyGrading => Batch.Pages.Any(p => Batch.GradingsOf(p.Id) is { Count: > 0 });
@@ -2710,6 +2808,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(IsFlowStep3Done));
         OnPropertyChanged(nameof(IsFlowStep4Current));
         OnPropertyChanged(nameof(FlowNextActionHint));
+        OnPropertyChanged(nameof(EffectiveEssayTraceSettings));
     }
 
     /// <summary>批改设置编辑面板是否展开（识别工具区「批改设置」按钮切换；与批改状态无关，切换不丢状态）。</summary>
@@ -2926,9 +3025,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             ? GradingTemplate.CollectStudentGradingResults(Batch.Pages, selected.Page)
             : [];
 
-    /// <summary>当前预览页是否应展示汇总角标与学生基础信息（仅正面第 1 页展示，背面自动隐藏）。</summary>
+    /// <summary>当前预览页是否应展示汇总角标与学生基础信息（仅正面第 1 页展示，背面与作文评价页自动隐藏）。</summary>
     public bool ShowPreviewSummaryBadge =>
         _selectedPage is not null
+        && !_selectedPage.IsEssayEvaluationPage
         && !GradingTemplate.IsBackSidePage(Batch.Pages, _selectedPage.Page, Batch.ExpectedPagesPerStudent);
 
     /// <summary>当前预览页要叠在画布上的标记：空闲时是已提交结果，批改中是该页已算出的实时结果。</summary>
@@ -3264,6 +3364,136 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     private sealed record GradingSlot(
         Guid PageId, int PageOrdinal, GradingQuestion Question, int QuestionOrdinal, SKBitmap Crop);
 
+    /// <summary>阶段二独立精批的作文任务：支持前置显式作文题与运行时 AI 自动识别升级的作文题。</summary>
+    private sealed record EssayGradingJob(
+        GradingSlot Slot,
+        EssayGradingConfig Config,
+        bool AlreadyCountedInProgress,
+        GradingResult? FallbackResult);
+
+    private void ReplaceLivePreviewMark(Guid pageId, GradingQuestion question, GradingResult result)
+    {
+        if (!_isGradingLive) return;
+        if (!_livePreviewMarks.TryGetValue(pageId, out var bucket))
+            _livePreviewMarks[pageId] = bucket = [];
+        var idx = bucket.FindIndex(i => string.Equals(i.QuestionId, question.Id, StringComparison.Ordinal));
+        var nextItem = new GradingCanvasItem(question.Id, question.Label, result);
+        if (idx >= 0) bucket[idx] = nextItem;
+        else bucket.Add(nextItem);
+        if (_selectedPage?.Id != pageId) return;
+        _canvasGradingItems = bucket.ToArray();
+        _previewGradingMarks = bucket.Select(i => i.Result).ToArray();
+        OnPropertyChanged(nameof(PreviewGradingMarks));
+        OnPropertyChanged(nameof(HasPreviewGradingMarks));
+        OnPropertyChanged(nameof(CanvasGradingItems));
+        OnPropertyChanged(nameof(ShowCanvasInspectionOverlay));
+    }
+
+    /// <summary>
+    /// 按所选作文评价设置生成全班作文评价页 PNG，并以单步可撤销操作插入到批次主界面每位学生的末页之后；
+    /// 重复调用会原地替换旧评价页，绝不污染学生原始作业页或影响应交页数判定。
+    /// </summary>
+    public async Task<EssayInsertOutcome> ApplyEssayEvaluationPagesAsync(
+        EssayEvaluationTraceSettings settings,
+        IProgress<int>? progress = null,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(settings);
+        if (Batch.State != HomeworkBatchState.Editing)
+        {
+            SetStatus("当前批次已结束编辑，不能插入或更新作文评价页。");
+            return new EssayInsertOutcome(0, 0, 0, 0);
+        }
+
+        var students = EssayEvaluationEditorViewModel.CollectEssayStudents(Batch, SelectedGradingTemplate);
+        if (students.Count == 0)
+        {
+            SetStatus("当前批次没有已完成精批的作文评价报告。");
+            return new EssayInsertOutcome(0, 0, 0, 0);
+        }
+
+        var generated = new List<(Guid StudentId, IReadOnlyList<EssayInsertedPageSpec> Specs)>(students.Count);
+        var totalInsertedPages = 0;
+        var overflowStudents = 0;
+        var backOverflowStudents = 0;
+        var cache = _cache;
+
+        await Task.Run(() =>
+        {
+            for (var i = 0; i < students.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var st = students[i];
+                var targetPaper = HomeworkPaperSizeReader.ResolveTargetPaper(settings, st.LastOriginalPage);
+                using var rendered = EssayEvaluationSheetRenderer.Render(st.ToSheetContext(), settings, targetPaper);
+
+                var specs = new List<EssayInsertedPageSpec>(rendered.Pages.Count);
+                for (var p = 0; p < rendered.Pages.Count; p++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var bmp = rendered.Pages[p];
+                    var pageNo = p + 1;
+                    var pngPath = _essaySheetStore.SaveSheetPng(Batch.Id, st.StudentId, pageNo, bmp, out var hash);
+                    if (cache is not null)
+                    {
+                        try { cache.SaveThumbnail(pngPath, pageNo, bmp); }
+                        catch { /* 缩略图失败时后台水合会自动补救 */ }
+                    }
+
+                    var meta = new EssayEvaluationPageMeta(
+                        SourceQuestionId: st.QuestionId,
+                        SheetPageIndex: pageNo,
+                        SheetPageCount: rendered.Pages.Count,
+                        PrintMode: settings.PrintMode,
+                        IsOverflow: rendered.ExceedsSinglePage,
+                        PaperSizeLabel: targetPaper.DisplayLabel);
+                    specs.Add(new EssayInsertedPageSpec(pngPath, bmp.Width, bmp.Height, hash, meta));
+                }
+
+                if (rendered.ExceedsSinglePage) overflowStudents++;
+                if (rendered.IsBackPrintOverflow) backOverflowStudents++;
+                totalInsertedPages += specs.Count;
+                generated.Add((st.StudentId, specs));
+                progress?.Report((i + 1) * 100 / students.Count);
+            }
+        }, token);
+
+        if (token.IsCancellationRequested || Batch.State != HomeworkBatchState.Editing)
+            return new EssayInsertOutcome(0, 0, 0, 0);
+
+        RecordChange("插入作文评价页", () =>
+        {
+            Batch.SetEssayTraceSettings(settings);
+            foreach (var (studentId, specs) in generated)
+                Batch.ReplaceStudentEssayEvaluationPages(studentId, specs);
+        });
+
+        _essayOverflowBannerDismissed = false;
+        if (PendingPages.Count == 0 && !ShowAllPages && _allPages.Count > 0)
+            ShowAllPages = true;
+
+        OnPropertyChanged(nameof(HasEssayEvaluationPages));
+        OnPropertyChanged(nameof(EssayOverflowStudentCount));
+        OnPropertyChanged(nameof(HasEssayOverflowWarning));
+        OnPropertyChanged(nameof(EssayOverflowBannerText));
+        OnPropertyChanged(nameof(EffectiveEssayTraceSettings));
+
+        var modeText = EssayEvaluationText.PrintModeLabel(settings.PrintMode);
+        if (overflowStudents > 0)
+        {
+            var hint = settings.PrintMode == EssayPrintMode.OriginalPaperBack
+                ? $"其中 {overflowStudents} 名学生评价超过 1 页（内容已完整输出不缺字，但背面仅能印 1 页，建议精简栏目或改用空白纸打印）"
+                : $"其中 {overflowStudents} 名学生评价共占多页（内容已完整输出无缺失）";
+            SetStatus($"已为 {students.Count} 名学生插入 {totalInsertedPages} 页作文评价（{modeText}）；{hint}。");
+        }
+        else
+        {
+            SetStatus($"已为 {students.Count} 名学生插入 {totalInsertedPages} 页作文评价（{modeText}），可直接预览、导出或按扫描顺序打印留痕。");
+        }
+
+        return new EssayInsertOutcome(students.Count, totalInsertedPages, overflowStudents, backOverflowStudents);
+    }
+
     /// <summary>
     /// 并行批改已匹配页（todo 39）：先解码裁片，再按设置的请求单位与批大小分组成批
     /// （每批超过 <see cref="GradingOptions.MaxImagesPerRequest"/> 张自动拆小，
@@ -3293,8 +3523,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return;
         }
 
+        LastGradingDetectedEssay = false;
         var targets = Batch.Pages
-            .Where(p => p.StudentId is not null)
+            .Where(p => p.StudentId is not null && p.Kind != HomeworkPageKind.EssayEvaluation)
             .OrderBy(p => p.Index)
             .ToList();
         if (targets.Count == 0)
@@ -3405,8 +3636,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             await Task.Run(async () =>
             {
                 // ---- 阶段一：解码 + 裁片。每页只解码一次；全部题目均已人工确认的页直接跳过，
+                // 显式作文题（或整卷作文模式）按 2200px 高清裁图直接分流至阶段二作文精批通道；
                 // 解码失败的页仅对待批题逐题记 Unreadable，裁切失败的题单独记，都不进批、不影响其余题目。
                 var pageSlots = new List<(HomeworkPage Page, int PageOrdinal, List<GradingSlot> Slots)>();
+                var essayJobs = new List<EssayGradingJob>();
+                var targetsById = targets.ToDictionary(p => p.Id);
                 for (var i = 0; i < targets.Count; i++)
                 {
                     if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
@@ -3434,11 +3668,24 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
                             try
                             {
-                                var cropMaxEdge = Math.Min(Math.Max(1, settings.MaxEdge), GradingOptions.GradingCropMaxEdge);
+                                var isUpfrontEssay = GradingQuestionEssayClassifier.ShouldGradeAsEssayUpfront(template, question);
+                                var maxEdgeCap = isUpfrontEssay
+                                    ? GradingOptions.EssayCropMaxEdge
+                                    : GradingOptions.GradingCropMaxEdge;
+                                var cropMaxEdge = Math.Min(Math.Max(1, settings.MaxEdge), maxEdgeCap);
                                 var crop = GradingRegionCropper.Crop(
                                     decoded.Bitmap, question.Rect, settings.RegionMargin, cropMaxEdge);
                                 allCrops.Add(crop);
-                                slots.Add(new GradingSlot(page.Id, pageOrdinal, question, ordinal, crop));
+                                var slot = new GradingSlot(page.Id, pageOrdinal, question, ordinal, crop);
+                                if (isUpfrontEssay)
+                                {
+                                    var cfg = GradingQuestionEssayClassifier.ResolveEssayConfig(template, question);
+                                    essayJobs.Add(new EssayGradingJob(slot, cfg, AlreadyCountedInProgress: false, FallbackResult: null));
+                                }
+                                else
+                                {
+                                    slots.Add(slot);
+                                }
                             }
                             catch (Exception ex)
                             {
@@ -3728,6 +3975,169 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                         runState.Cancelled = true;
                     }
                 }
+
+                // ---- 阶段二 B：运行时自动识别的作文题升级（IsEssay == null 且常规批改返回 is_essay: true）
+                if (!runState.Cancelled && runState.AuthFailure is null && !token.IsCancellationRequested)
+                {
+                    var autoDetectedByPage = new Dictionary<Guid, List<(GradingSlot Slot, GradingResult Previous)>>();
+                    foreach (var entry in pageSlots)
+                    {
+                        foreach (var slot in entry.Slots)
+                        {
+                            if (slot.Question.IsEssay is not null) continue;
+                            GradingResult? prevResult;
+                            lock (stateLock)
+                                results[slot.PageId].TryGetValue(slot.Question.Id, out prevResult);
+                            if (prevResult is null || !prevResult.IsEssay
+                                || prevResult.Verdict == GradingVerdict.Blank
+                                || prevResult.EssayReport is not null)
+                                continue;
+
+                            if (!autoDetectedByPage.TryGetValue(slot.PageId, out var list))
+                                autoDetectedByPage[slot.PageId] = list = [];
+                            list.Add((slot, prevResult));
+                        }
+                    }
+
+                    foreach (var (pageId, detectedList) in autoDetectedByPage)
+                    {
+                        if (token.IsCancellationRequested) { runState.Cancelled = true; break; }
+                        if (!targetsById.TryGetValue(pageId, out var page)) continue;
+                        try
+                        {
+                            using var decoded = PageImageDecoder.DecodePage(
+                                page, settings.MaxEdge, GradingOptions.PdfDpi);
+                            var essayMaxEdge = Math.Min(Math.Max(1, settings.MaxEdge), GradingOptions.EssayCropMaxEdge);
+                            foreach (var (slot, prevResult) in detectedList)
+                            {
+                                var hiCrop = GradingRegionCropper.Crop(
+                                    decoded.Bitmap, slot.Question.Rect, settings.RegionMargin, essayMaxEdge);
+                                allCrops.Add(hiCrop);
+                                var upgradedSlot = slot with { Crop = hiCrop };
+                                var cfg = GradingQuestionEssayClassifier.ResolveEssayConfig(template, slot.Question);
+                                essayJobs.Add(new EssayGradingJob(upgradedSlot, cfg, AlreadyCountedInProgress: true, FallbackResult: prevResult));
+                            }
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            runState.Cancelled = true;
+                            break;
+                        }
+                        catch (Exception)
+                        {
+                            // 重裁失败时保留一阶段常规结果，不中断整批。
+                        }
+                    }
+                }
+
+                // ---- 阶段二 C：独立高分辨率作文深度精批（单篇独立调用 GradeEssayAsync，生成完整 EssayEvaluationReport）
+                if (essayJobs.Count > 0 && !runState.Cancelled && runState.AuthFailure is null && !token.IsCancellationRequested)
+                {
+                    async Task ProcessEssayJobAsync(EssayGradingJob job)
+                    {
+                        if (token.IsCancellationRequested) { runState.Cancelled = true; return; }
+                        if (runState.AuthFailure is not null) return;
+
+                        var slot = job.Slot;
+                        await RunOnUiSerialAsync(() =>
+                        {
+                            UpdateLivePage(slot.PageId, slot.PageOrdinal);
+                            UpdateLiveQuestion(slot.QuestionOrdinal, slot.Question with
+                            {
+                                Label = $"作文精批 · {slot.Question.Label}",
+                            });
+                        }).ConfigureAwait(false);
+
+                        GradingResult? essayResult = null;
+                        Exception? essayFailure = null;
+                        try
+                        {
+                            essayResult = await engine
+                                .GradeEssayAsync(slot.Crop, slot.Question, job.Config, runContext, token)
+                                .ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            runState.Cancelled = true;
+                            return;
+                        }
+                        catch (HomeworkException ex) when (IsGradingAuthRejection(ex))
+                        {
+                            runState.AuthFailure = ex.UserFacingMessage;
+                            return;
+                        }
+                        catch (Exception ex)
+                        {
+                            essayFailure = ex;
+                        }
+
+                        GradingResult finalResult;
+                        if (essayFailure is not null || essayResult is null)
+                        {
+                            finalResult = job.FallbackResult ?? (GradingResult.Unreadable(
+                                essayFailure is not null ? ErrorText.Describe(essayFailure, "作文精批") : "模型未返回作文评阅结果")
+                                with { Rect = slot.Question.Rect, Score = slot.Question.Score, ShowScore = showScore, IsEssay = true });
+                        }
+                        else
+                        {
+                            finalResult = WithMappedAnswerRect(essayResult, slot.Question.Rect, settings.RegionMargin)
+                                with
+                                {
+                                    ShowScore = showScore,
+                                    MaxScore = slot.Question.Score,
+                                    IsEssay = true,
+                                };
+                        }
+
+                        lock (stateLock) results[slot.PageId][slot.Question.Id] = finalResult;
+                        var captured = finalResult;
+                        if (job.AlreadyCountedInProgress)
+                        {
+                            await RunOnUiSerialAsync(() => ReplaceLivePreviewMark(slot.PageId, slot.Question, captured))
+                                .ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await RunOnUiSerialAsync(() => AppendLiveEntryIfNotManual(
+                                slot.PageId, slot.PageOrdinal, slot.QuestionOrdinal, slot.Question, captured))
+                                .ConfigureAwait(false);
+                            MarkItemDone(slot.PageId);
+                        }
+                    }
+
+                    if (parallelism == 1)
+                    {
+                        for (var ei = 0; ei < essayJobs.Count; ei++)
+                        {
+                            if (runState.Cancelled || runState.AuthFailure is not null) break;
+                            if (token.IsCancellationRequested) { runState.Cancelled = true; break; }
+                            await ProcessEssayJobAsync(essayJobs[ei]).ConfigureAwait(false);
+                        }
+                    }
+                    else
+                    {
+                        var nextEssay = -1;
+                        var workerCount = Math.Min(parallelism, essayJobs.Count);
+                        async Task RunEssayWorkerAsync()
+                        {
+                            while (!token.IsCancellationRequested && !runState.Cancelled && runState.AuthFailure is null)
+                            {
+                                var idx = Interlocked.Increment(ref nextEssay);
+                                if (idx >= essayJobs.Count) break;
+                                await ProcessEssayJobAsync(essayJobs[idx]).ConfigureAwait(false);
+                            }
+                        }
+                        var essayWorkers = Enumerable.Range(0, workerCount).Select(_ => RunEssayWorkerAsync()).ToArray();
+                        try
+                        {
+                            await Task.WhenAll(essayWorkers).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException) when (token.IsCancellationRequested)
+                        {
+                            runState.Cancelled = true;
+                        }
+                    }
+                }
             });
 
             if (runState.Cancelled || token.IsCancellationRequested)
@@ -3813,7 +4223,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
             LastGradingSummary = new GradingCompletionSummary(
                 pageCount, questionTotal, runClock.Elapsed, summaryBreakdown, timeoutCount, serviceErrorCount);
+            LastGradingDetectedEssay = allSummaryResults.Any(r => r.EssayReport is not null);
+            if (LastGradingDetectedEssay) _essayOverflowBannerDismissed = false;
+            OnPropertyChanged(nameof(HasEssayGrading));
             var statusParts = new List<string>();
+            if (LastGradingDetectedEssay) statusParts.Add("含深度作文精批");
             if (preservedManualCount > 0) statusParts.Add($"保留老师改判 {preservedManualCount} 处");
             if (timeoutCount > 0) statusParts.Add($"其中 {timeoutCount} 题请求超时，可点「总 Agent 解决超时」排查补批");
             else if (serviceErrorCount > 0) statusParts.Add($"其中 {serviceErrorCount} 题服务异常，可点「总 Agent 处理异常」排查补批");
@@ -3905,6 +4319,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             if (HasPreviewGradingMarks)
                 return false;
             if (_selectedPage is not { } selected)
+                return false;
+            if (selected.IsEssayEvaluationPage)
                 return false;
             return !IsSelectedPageBackSide(selected.Page);
         }
@@ -4058,7 +4474,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         }
 
         var targets = Batch.Pages
-            .Where(p => p.StudentId is null)
+            .Where(p => p.StudentId is null && p.Kind != HomeworkPageKind.EssayEvaluation)
             .OrderBy(p => p.Index)
             .ToList();
         if (targets.Count == 0)
@@ -4073,9 +4489,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             HomeworkGradingSettings.MaxParallelismMin,
             HomeworkGradingSettings.MaxParallelismMax);
         var expected = Batch.ExpectedPagesPerStudent;
+        var classes = Batch.Classes.ToList();
         var roster = Batch.Students.ToList();
         var existingCounts = Batch.Pages
-            .Where(p => p.StudentId is not null)
+            .Where(p => p.StudentId is not null && p.Kind != HomeworkPageKind.EssayEvaluation)
             .GroupBy(p => p.StudentId!.Value)
             .ToDictionary(g => g.Key, g => g.Count());
         var decisions = new RosterMatchDecision?[targets.Count];
@@ -4144,9 +4561,10 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                     try
                     {
                         using var crop = CropMatchRegionForPage(page, region, pdfDecodeLock, runCts.Token);
-                        var reading = await reader.ReadAsync(crop, runCts.Token).ConfigureAwait(false);
-                        decisions[index] = RosterMatchResolver.Resolve(
-                            reading, roster, id => existingCounts.GetValueOrDefault(id), expected);
+                        decisions[index] = await RosterMatchResolver.ResolveWithClassPriorityAsync(
+                            reader, crop, classes, roster,
+                            id => existingCounts.GetValueOrDefault(id), expected, runCts.Token)
+                            .ConfigureAwait(false);
                     }
                     catch (OperationCanceledException) when (token.IsCancellationRequested)
                     {
@@ -4237,7 +4655,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 // 双保险：绝不覆盖已有匹配，也不给已交齐的学生加页。
                 var page = Batch.Pages.FirstOrDefault(p => p.Id == pageId);
                 if (page is null || page.StudentId is not null) continue;
-                if (Batch.PagesOf(studentId).Count >= expected)
+                if (Batch.OriginalPagesOf(studentId).Count >= expected)
                 {
                     Batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(
                         false, "AI 读到的学生已达应交页数上限，请人工匹配。"));
@@ -4253,6 +4671,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 }
                 else
                 {
+                    if (!string.IsNullOrWhiteSpace(decision.Reason))
+                        Batch.SetMatchSuggestion(pageId, new PageMatchSuggestion(false, decision.Reason));
                     matched++;
                 }
             }
@@ -4960,15 +5380,18 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             if (template is null) return 0;
             if (!template.HasMultiPageQuestions)
             {
-                return Batch.Pages.Sum(p =>
-                    template.Questions.Count(q => p.Grading?.ContainsKey(q.Id) == true));
+                return Batch.Pages
+                    .Where(p => p.Kind != HomeworkPageKind.EssayEvaluation)
+                    .Sum(p => template.Questions.Count(q => p.Grading?.ContainsKey(q.Id) == true));
             }
             var pageNos = GradingTemplate.BuildStudentPageNumbers(Batch.Pages);
-            return Batch.Pages.Sum(p =>
-            {
-                var pNo = pageNos.TryGetValue(p.Id, out var mapped) ? mapped : 1;
-                return template.QuestionsForPage(pNo).Count(q => p.Grading?.ContainsKey(q.Id) == true);
-            });
+            return Batch.Pages
+                .Where(p => p.Kind != HomeworkPageKind.EssayEvaluation)
+                .Sum(p =>
+                {
+                    var pNo = pageNos.TryGetValue(p.Id, out var mapped) ? mapped : 1;
+                    return template.QuestionsForPage(pNo).Count(q => p.Grading?.ContainsKey(q.Id) == true);
+                });
         }
     }
 
@@ -4979,10 +5402,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             var template = _selectedGradingTemplate;
             if (template is null) return 0;
             if (!template.HasMultiPageQuestions)
-                return Batch.Pages.Count * template.Questions.Count;
+                return Batch.Pages.Count(p => p.Kind != HomeworkPageKind.EssayEvaluation) * template.Questions.Count;
             var pageNos = GradingTemplate.BuildStudentPageNumbers(Batch.Pages);
-            return Batch.Pages.Sum(p =>
-                template.QuestionsForPage(pageNos.TryGetValue(p.Id, out var mapped) ? mapped : 1).Count);
+            return Batch.Pages
+                .Where(p => p.Kind != HomeworkPageKind.EssayEvaluation)
+                .Sum(p => template.QuestionsForPage(pageNos.TryGetValue(p.Id, out var mapped) ? mapped : 1).Count);
         }
     }
 

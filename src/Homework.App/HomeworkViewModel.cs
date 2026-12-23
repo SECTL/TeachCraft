@@ -11,14 +11,23 @@ using TeachCraft.Roster;
 
 namespace Homework.App;
 
-/// <summary>辑册窗口外壳：首页批次列表与单个批次工作区之间导航，
+/// <summary>辑册外层视图层级：作业管理（默认首页）→ 批次管理 → 批次主界面（布置作业为第 2 步弹窗）。</summary>
+public enum HomeworkShellView
+{
+    Assignments,
+    Batches,
+    Workspace,
+}
+
+/// <summary>辑册窗口外壳：在「作业管理 → 批次管理 → 批次主界面」之间导航，
 /// 并持有长任务的忙碌状态与关窗守卫；持有本机归档存储，
 /// 工作区内容变化经 2 秒防抖写入归档，启动时恢复历史批次。</summary>
 public sealed partial class HomeworkViewModel : ObservableObject
 {
     private BatchWorkspaceViewModel? _workspace;
-    private bool _isWorkspaceOpen;
-    private bool _isHomeVisible = true;
+    private HomeworkShellView _currentView = HomeworkShellView.Assignments;
+    private GradingTemplate? _selectedAssignment;
+    private bool _isShowingUnassignedBatches;
     private string _statusText = string.Empty;
     private bool _isBusy;
     private string _busyText = string.Empty;
@@ -44,13 +53,64 @@ public sealed partial class HomeworkViewModel : ObservableObject
         {
             OnPropertyChanged(nameof(HasBatches));
             OnPropertyChanged(nameof(IsHomeEmpty));
+            RebuildAssignmentAndBatchViews();
         };
     }
 
     public ObservableCollection<BatchSummaryViewModel> Batches { get; } = [];
+    public ObservableCollection<AssignmentSummaryViewModel> Assignments { get; } = [];
+    public ObservableCollection<BatchSummaryViewModel> FilteredBatches { get; } = [];
+    public ObservableCollection<GradingTemplate> AvailableAssignments { get; } = [];
 
     public bool HasBatches => Batches.Count > 0;
     public bool IsHomeEmpty => !HasBatches;
+    public bool HasAssignments => Assignments.Count > 0;
+    public bool IsAssignmentsEmpty => !HasAssignments;
+    public bool HasFilteredBatches => FilteredBatches.Count > 0;
+    public bool IsBatchListEmpty => !HasFilteredBatches;
+    public bool HasAvailableAssignments => AvailableAssignments.Count > 0;
+    public bool CanBulkAssignUnassigned => _isShowingUnassignedBatches && FilteredBatches.Count > 0;
+
+    public int UnassignedBatchCount { get; private set; }
+    public bool HasUnassignedBatches => UnassignedBatchCount > 0;
+    public string UnassignedBatchesText => $"未归类历史批次（{UnassignedBatchCount} 份）";
+
+    public HomeworkShellView CurrentView
+    {
+        get => _currentView;
+        private set
+        {
+            if (!SetProperty(ref _currentView, value)) return;
+            RaiseViewVisibility();
+        }
+    }
+
+    public GradingTemplate? SelectedAssignment
+    {
+        get => _selectedAssignment;
+        private set
+        {
+            if (!SetProperty(ref _selectedAssignment, value)) return;
+            RaiseViewVisibility();
+        }
+    }
+
+    public bool IsShowingUnassignedBatches
+    {
+        get => _isShowingUnassignedBatches;
+        private set
+        {
+            if (!SetProperty(ref _isShowingUnassignedBatches, value)) return;
+            RaiseViewVisibility();
+        }
+    }
+
+    public AssignmentSummaryViewModel? SelectedAssignmentSummary =>
+        _selectedAssignment is { } active
+            ? Assignments.FirstOrDefault(a => a.Id == active.Id)
+            : null;
+
+    public bool HasSelectedAssignment => _selectedAssignment is not null;
 
     public BatchWorkspaceViewModel? Workspace
     {
@@ -58,16 +118,60 @@ public sealed partial class HomeworkViewModel : ObservableObject
         private set => SetProperty(ref _workspace, value);
     }
 
-    public bool IsWorkspaceOpen
-    {
-        get => _isWorkspaceOpen;
-        private set => SetProperty(ref _isWorkspaceOpen, value);
-    }
+    public bool IsAssignmentsViewVisible => _currentView == HomeworkShellView.Assignments;
+    public bool IsBatchListVisible => _currentView == HomeworkShellView.Batches;
+    public bool IsWorkspaceOpen => _currentView == HomeworkShellView.Workspace;
+    public bool IsHomeVisible => _currentView != HomeworkShellView.Workspace;
 
-    public bool IsHomeVisible
+    public string TopBarTitle => _currentView switch
     {
-        get => _isHomeVisible;
-        private set => SetProperty(ref _isHomeVisible, value);
+        HomeworkShellView.Assignments => "作业管理",
+        HomeworkShellView.Batches => _selectedAssignment?.Name ?? (_isShowingUnassignedBatches ? "未归类历史批次" : "批次管理"),
+        _ => Workspace?.Title ?? "批次主界面",
+    };
+
+    public string TopBarSubtitle => _currentView switch
+    {
+        HomeworkShellView.Assignments => "先布置或选择作业，再进入批次管理",
+        HomeworkShellView.Batches => _selectedAssignment is not null ? "批次管理" : "历史批次",
+        _ => "批次主界面",
+    };
+
+    public string BatchListHeaderTitle =>
+        _selectedAssignment?.Name ?? (_isShowingUnassignedBatches ? "未归类历史批次" : "全部批次");
+
+    public string BatchListSubtitle => _selectedAssignment is not null
+        ? "这份作业下的所有批次；新建批次会自动关联该作业，也可点「更换作业…」调整归类。"
+        : "尚未关联作业的历史批次（或所属作业已删除）；可点卡片右侧「关联作业…」重新归类，或照常打开查看。";
+
+    public string BatchListEmptyTitle => _isShowingUnassignedBatches ? "所有批次都已归类" : "还没有批次";
+
+    public string BatchListEmptyDescription => _isShowingUnassignedBatches
+        ? "当前没有未关联作业的历史批次；返回作业管理即可按作业查看、管理与继续批改。"
+        : "新建一个批次，导入扫描的作业页与班级名单，再进入批次主界面匹配与批改。";
+
+    public string WorkspaceBackButtonText =>
+        _selectedAssignment is not null || _isShowingUnassignedBatches
+            ? "‹ 返回批次管理"
+            : "‹ 返回作业管理";
+
+    private void RaiseViewVisibility()
+    {
+        OnPropertyChanged(nameof(IsAssignmentsViewVisible));
+        OnPropertyChanged(nameof(IsBatchListVisible));
+        OnPropertyChanged(nameof(IsWorkspaceOpen));
+        OnPropertyChanged(nameof(IsHomeVisible));
+        OnPropertyChanged(nameof(HasSelectedAssignment));
+        OnPropertyChanged(nameof(SelectedAssignmentSummary));
+        OnPropertyChanged(nameof(TopBarTitle));
+        OnPropertyChanged(nameof(TopBarSubtitle));
+        OnPropertyChanged(nameof(BatchListHeaderTitle));
+        OnPropertyChanged(nameof(BatchListSubtitle));
+        OnPropertyChanged(nameof(BatchListEmptyTitle));
+        OnPropertyChanged(nameof(BatchListEmptyDescription));
+        OnPropertyChanged(nameof(CanBulkAssignUnassigned));
+        OnPropertyChanged(nameof(HasAvailableAssignments));
+        OnPropertyChanged(nameof(WorkspaceBackButtonText));
     }
 
     public string StatusText
@@ -99,12 +203,56 @@ public sealed partial class HomeworkViewModel : ObservableObject
     public void BeginNewBatch()
     {
         var batch = HomeworkBatch.Create(NewBatchName());
+        if (_selectedAssignment is { } active)
+            batch.SetTemplateId(active.Id);
         var summary = new BatchSummaryViewModel(batch);
         Batches.Insert(0, summary); // 归档列表按最近在前；新建批次同样排到顶部。
         OnPropertyChanged(nameof(HasBatches));
         OnPropertyChanged(nameof(IsHomeEmpty));
         OpenWorkspace(batch, summary);
-        StatusText = $"已创建 {batch.Name}，可以导入名单与作业页了。";
+        StatusText = _selectedAssignment is { } tpl
+            ? $"已为「{tpl.Name}」创建 {batch.Name}，可以导入名单与作业页了。"
+            : $"已创建 {batch.Name}，可以导入名单与作业页了。";
+    }
+
+    /// <summary>从「作业管理」进入指定作业的「批次管理」列表。</summary>
+    public void OpenAssignmentBatches(GradingTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        FlushAutosave();
+        LeaveActiveWorkspaceIfAny();
+        _selectedAssignment = _gradingTemplates.FirstOrDefault(t => t.Id == template.Id) ?? template;
+        _isShowingUnassignedBatches = false;
+        RebuildAssignmentAndBatchViews();
+        CurrentView = HomeworkShellView.Batches;
+        RaiseViewVisibility();
+        StatusText = $"已进入「{_selectedAssignment.Name}」的批次管理。";
+    }
+
+    /// <summary>从「作业管理」查看未关联作业的历史批次（或所属作业已被删除的批次）。</summary>
+    public void OpenUnassignedBatches()
+    {
+        FlushAutosave();
+        LeaveActiveWorkspaceIfAny();
+        _selectedAssignment = null;
+        _isShowingUnassignedBatches = true;
+        RebuildAssignmentAndBatchViews();
+        CurrentView = HomeworkShellView.Batches;
+        RaiseViewVisibility();
+        StatusText = "正在查看未归类历史批次。";
+    }
+
+    /// <summary>从「批次管理」返回「作业管理」首页。</summary>
+    public void BackToAssignments()
+    {
+        FlushAutosave();
+        LeaveActiveWorkspaceIfAny();
+        _selectedAssignment = null;
+        _isShowingUnassignedBatches = false;
+        RebuildAssignmentAndBatchViews();
+        CurrentView = HomeworkShellView.Assignments;
+        RaiseViewVisibility();
+        StatusText = "已返回作业管理。";
     }
 
     /// <summary>批次名按序号递增并避开现存名称；删除过批次后也不会撞名。</summary>
@@ -127,14 +275,31 @@ public sealed partial class HomeworkViewModel : ObservableObject
 
     public void BackToHome()
     {
-        // 回首页前把工作区里的改动同步到卡片，避免首页数字停留在进入时的旧值。
+        // 回上一级前把工作区里的改动同步到卡片，避免数字停留在进入时的旧值。
         foreach (var summary in Batches)
             if (Workspace is not null && ReferenceEquals(summary.Batch, Workspace.Batch))
                 summary.Refresh();
 
         // 防抖还没到点的改动在这里落盘，不能等到关窗才写。
         FlushAutosave();
+        LeaveActiveWorkspaceIfAny();
+        RebuildAssignmentAndBatchViews();
 
+        if (_selectedAssignment is not null || _isShowingUnassignedBatches)
+        {
+            CurrentView = HomeworkShellView.Batches;
+            StatusText = "已返回批次管理。";
+        }
+        else
+        {
+            CurrentView = HomeworkShellView.Assignments;
+            StatusText = "已返回作业管理。";
+        }
+        RaiseViewVisibility();
+    }
+
+    private void LeaveActiveWorkspaceIfAny()
+    {
         // 工作区即将被丢弃：先停止后台预览/补图渲染并退订内容事件，别让它之后再往脏表里登记任何批次。
         if (_contentWorkspace is { } leaving)
         {
@@ -142,11 +307,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
             leaving.ContentChanged -= OnWorkspaceContentChanged;
             _contentWorkspace = null;
         }
-
         Workspace = null;
-        IsWorkspaceOpen = false;
-        IsHomeVisible = true;
-        StatusText = "已返回批次列表。";
     }
 
     /// <summary>获取或创建指定批次共用的缩略图 / 高清预览缓存；同一批次在窗口会话内始终复用同一目录。</summary>
@@ -255,6 +416,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
 
         OnPropertyChanged(nameof(HasBatches));
         OnPropertyChanged(nameof(IsHomeEmpty));
+        RebuildAssignmentAndBatchViews();
 
         var text = restored > 0 ? $"已从本机恢复 {restored} 份作业归档。" : string.Empty;
         if (skipped > 0) text += $"{skipped} 份归档无法读取，已跳过。";
@@ -657,6 +819,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
         Batches.Remove(summary);
         if (_batchCaches.Remove(summary.Batch.Id, out var removedCache))
             removedCache.Dispose();
+        new FileEssayEvaluationSheetStore().DeleteBatchSheets(summary.Batch.Id);
         var deleted = _batchStore.Delete(summary.Batch.Id);
         OnPropertyChanged(nameof(HasBatches));
         OnPropertyChanged(nameof(IsHomeEmpty));
@@ -672,7 +835,175 @@ public sealed partial class HomeworkViewModel : ObservableObject
         ArgumentNullException.ThrowIfNull(templates);
         _gradingSettings = settings;
         _gradingTemplates = templates;
+        if (_selectedAssignment is { } current)
+        {
+            _selectedAssignment = templates.FirstOrDefault(t => t.Id == current.Id);
+            if (_selectedAssignment is null && _currentView == HomeworkShellView.Batches && !_isShowingUnassignedBatches)
+                _isShowingUnassignedBatches = true;
+        }
         Workspace?.ConfigureGrading(settings, templates);
+        RebuildAssignmentAndBatchViews();
+        RaiseViewVisibility();
+    }
+
+    /// <summary>重命名指定批次（包括已提交的历史批次），并立即持久化到本机归档。</summary>
+    public bool RenameBatch(BatchSummaryViewModel summary, string newName)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        var trimmed = (newName ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
+        {
+            StatusText = "批次名称不能为空。";
+            return false;
+        }
+        if (trimmed.Length > 80)
+        {
+            StatusText = "批次名称过长（最多 80 个字）。";
+            return false;
+        }
+
+        var previousName = summary.Batch.Name;
+        if (string.Equals(previousName, trimmed, StringComparison.Ordinal))
+        {
+            StatusText = $"批次名称未变化，仍为「{trimmed}」。";
+            return true;
+        }
+
+        summary.Batch.Rename(trimmed);
+        if (!PersistBatchMetadata(summary))
+        {
+            summary.Batch.Rename(previousName);
+            return false;
+        }
+
+        summary.Refresh();
+        if (Workspace is { } ws && ReferenceEquals(ws.Batch, summary.Batch))
+            ws.RefreshTitle();
+        OnPropertyChanged(nameof(TopBarTitle));
+        StatusText = $"已将「{previousName}」重命名为「{trimmed}」。";
+        return true;
+    }
+
+    /// <summary>将指定批次关联（或重新归类 / 解除关联）到某份作业，并立即持久化归档元数据。</summary>
+    public bool AssignBatchToAssignment(BatchSummaryViewModel summary, GradingTemplate? template)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        var previousId = summary.Batch.TemplateId;
+        var nextId = template?.Id;
+        if (previousId == nextId)
+        {
+            StatusText = template is not null
+                ? $"「{summary.Title}」已关联到作业「{template.Name}」。"
+                : $"「{summary.Title}」当前已是未关联状态。";
+            return true;
+        }
+
+        summary.Batch.SetTemplateId(nextId);
+        if (!PersistBatchMetadata(summary))
+        {
+            summary.Batch.SetTemplateId(previousId);
+            return false;
+        }
+
+        summary.Refresh();
+        RebuildAssignmentAndBatchViews();
+        RaiseViewVisibility();
+        StatusText = template is not null
+            ? $"已将「{summary.Title}」关联到作业「{template.Name}」。"
+            : $"已解除「{summary.Title}」的作业关联，已移入未归类历史批次。";
+        return true;
+    }
+
+    /// <summary>将多份未归类批次一次性关联到指定作业（逐份持久化，遇失败立即回滚失败项）。</summary>
+    public int AssignBatchesToAssignment(IReadOnlyList<BatchSummaryViewModel> summaries, GradingTemplate template)
+    {
+        ArgumentNullException.ThrowIfNull(summaries);
+        ArgumentNullException.ThrowIfNull(template);
+
+        var moved = 0;
+        var failed = 0;
+        foreach (var summary in summaries)
+        {
+            var previousId = summary.Batch.TemplateId;
+            if (previousId == template.Id) continue;
+
+            summary.Batch.SetTemplateId(template.Id);
+            if (!PersistBatchMetadata(summary))
+            {
+                summary.Batch.SetTemplateId(previousId);
+                failed++;
+                continue;
+            }
+            summary.Refresh();
+            moved++;
+        }
+
+        RebuildAssignmentAndBatchViews();
+        RaiseViewVisibility();
+        StatusText = failed > 0
+            ? $"已关联 {moved} 份批次到「{template.Name}」，{failed} 份写入归档失败。"
+            : $"已将 {moved} 份批次全部关联到作业「{template.Name}」。";
+        return moved;
+    }
+
+    private bool PersistBatchMetadata(BatchSummaryViewModel summary)
+    {
+        if (_batchStore is NoopHomeworkBatchStore || summary.Batch.Pages.Count == 0)
+            return true;
+
+        var snapshot = summary.Batch.Snapshot(DateTimeOffset.Now);
+        if (!_batchStore.Save(snapshot))
+        {
+            StatusText = _batchStore.LastError ?? "保存批次信息失败：请检查本机存储权限。";
+            return false;
+        }
+
+        summary.Batch.MarkSaved(snapshot.Revision);
+        _dirtyBatchIds.Remove(summary.Batch.Id);
+        _lastDiskTimestamps[summary.Batch.Id] = snapshot.UpdatedAt;
+        return true;
+    }
+
+    private void RebuildAssignmentAndBatchViews()
+    {
+        var templateIds = _gradingTemplates.Select(t => t.Id).ToHashSet();
+
+        AvailableAssignments.Clear();
+        Assignments.Clear();
+        foreach (var template in _gradingTemplates)
+        {
+            AvailableAssignments.Add(template);
+            var matched = Batches.Where(b => b.Batch.TemplateId == template.Id).ToList();
+            Assignments.Add(new AssignmentSummaryViewModel(template, matched));
+        }
+
+        foreach (var batch in Batches)
+            batch.SetTemplateLink(batch.Batch.TemplateId is { } tid && templateIds.Contains(tid));
+
+        UnassignedBatchCount = Batches.Count(b => b.Batch.TemplateId is not { } tid || !templateIds.Contains(tid));
+        OnPropertyChanged(nameof(HasAssignments));
+        OnPropertyChanged(nameof(IsAssignmentsEmpty));
+        OnPropertyChanged(nameof(HasAvailableAssignments));
+        OnPropertyChanged(nameof(UnassignedBatchCount));
+        OnPropertyChanged(nameof(HasUnassignedBatches));
+        OnPropertyChanged(nameof(UnassignedBatchesText));
+        OnPropertyChanged(nameof(SelectedAssignmentSummary));
+
+        FilteredBatches.Clear();
+        IEnumerable<BatchSummaryViewModel> viewBatches;
+        if (_selectedAssignment is { } active)
+            viewBatches = Batches.Where(b => b.Batch.TemplateId == active.Id);
+        else if (_isShowingUnassignedBatches)
+            viewBatches = Batches.Where(b => b.Batch.TemplateId is not { } tid || !templateIds.Contains(tid));
+        else
+            viewBatches = Batches;
+
+        foreach (var b in viewBatches)
+            FilteredBatches.Add(b);
+
+        OnPropertyChanged(nameof(HasFilteredBatches));
+        OnPropertyChanged(nameof(IsBatchListEmpty));
+        OnPropertyChanged(nameof(CanBulkAssignUnassigned));
     }
 
     /// <summary>
@@ -690,6 +1021,12 @@ public sealed partial class HomeworkViewModel : ObservableObject
         workspace.ContentChanged += OnWorkspaceContentChanged;
         _contentWorkspace = workspace;
         workspace.ConfigureGrading(_gradingSettings, _gradingTemplates);
+        var preferredTemplateId = batch.TemplateId ?? _selectedAssignment?.Id;
+        if (preferredTemplateId is { } tid &&
+            workspace.GradingTemplates.FirstOrDefault(t => t.Id == tid) is { } matchedTemplate)
+        {
+            workspace.SelectedGradingTemplate = matchedTemplate;
+        }
         workspace.AbandonRequested += (_, _) => BackToHome();
 
         // 重开或从归档恢复已有页的批次时：
@@ -706,8 +1043,8 @@ public sealed partial class HomeworkViewModel : ObservableObject
         }
 
         Workspace = workspace;
-        IsWorkspaceOpen = true;
-        IsHomeVisible = false;
+        CurrentView = HomeworkShellView.Workspace;
+        RaiseViewVisibility();
         summary.Refresh();
     }
 
@@ -720,6 +1057,7 @@ public sealed partial class HomeworkViewModel : ObservableObject
         foreach (var summary in Batches)
             if (ReferenceEquals(summary.Batch, workspace.Batch))
                 summary.Refresh();
+        RebuildAssignmentAndBatchViews();
 
         _autosaveTimer?.Stop();
         _autosaveTimer?.Start();

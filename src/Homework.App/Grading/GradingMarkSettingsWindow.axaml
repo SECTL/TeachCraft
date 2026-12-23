@@ -84,7 +84,7 @@
     <Grid RowDefinitions="Auto,*,Auto">
         <!-- 顶栏 -->
         <Border Grid.Row="0" Classes="dialog-header">
-            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="14">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="14">
                 <StackPanel Spacing="2" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                         <TextBlock Text="留痕与批改设置" Classes="section-title" FontSize="18" />
@@ -93,11 +93,22 @@
                     <TextBlock Text="左侧演示卷实时联动；用于画布预览、导出批改图与 WorkBuddy。AI 接口与并行数在「批改设置」中配置。"
                                Classes="helper" />
                 </StackPanel>
-                <CheckBox Grid.Column="1" Content="存为常用设置"
+                <Border Grid.Column="1" Classes="segmented" VerticalAlignment="Center"
+                        IsVisible="{Binding HasEssayEditor}">
+                    <StackPanel Orientation="Horizontal" Spacing="2">
+                        <Button Classes="segment" Classes.active="{Binding IsRegularTabSelected}"
+                                Content="卷面批改留痕" Click="OnSelectRegularTab"
+                                AutomationProperties.Name="卷面批改留痕标签" />
+                        <Button Classes="segment" Classes.active="{Binding IsEssayTabSelected}"
+                                Content="作文评价留痕" Click="OnSelectEssayTab"
+                                AutomationProperties.Name="作文评价留痕标签" />
+                    </StackPanel>
+                </Border>
+                <CheckBox Grid.Column="2" Content="存为常用设置"
                           IsChecked="{Binding SaveAsDefault, Mode=TwoWay}"
                           VerticalAlignment="Center" FontSize="11.5"
                           AutomationProperties.Name="存为常用设置" />
-                <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                     <Button Classes="ghost top" Content="取消" Click="OnCancel"
                             Padding="14,7" IsCancel="True"
                             AutomationProperties.Name="取消" />
@@ -108,8 +119,10 @@
             </Grid>
         </Border>
 
-        <!-- 主体：左演示卷 + 右设置栏 -->
-        <Grid Grid.Row="1" ColumnDefinitions="*,420" ColumnSpacing="14" Margin="16,12">
+        <!-- 主体：卷面批改留痕 / 条件性作文评价留痕 -->
+        <Panel Grid.Row="1">
+        <Grid ColumnDefinitions="*,420" ColumnSpacing="14" Margin="16,12"
+              IsVisible="{Binding IsRegularTabSelected}">
             <!-- 左：演示卷实时预览 -->
             <Border Grid.Column="0" Background="{StaticResource PaperDeepBrush}"
                     BorderBrush="{StaticResource LineBrush}"
@@ -649,6 +662,12 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
+
+        <!-- 作文评价留痕标签页（仅当本批次检测到作文批改结果时可见） -->
+        <Border Margin="16,12" IsVisible="{Binding IsEssayTabSelected}">
+            <grading:EssayEvaluationEditorPanel DataContext="{Binding EssayEditor}" />
+        </Border>
+        </Panel>
 
         <!-- 底栏摘要 -->
         <Border Grid.Row="2" Classes="dialog-footer">

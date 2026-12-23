@@ -1,6 +1,7 @@
 using Homework.Core.Grading;
 using Homework.Core.Models;
 using Homework.Core.Pages;
+using Homework.Core.Reporting;
 using PdfSharp;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
@@ -90,7 +91,14 @@ public static class HomeworkExporter
         var warnings = new List<string>(plan.Warnings);
         var sources = batch.Pages.Select(p => p.SourcePath).ToList();
         var hasIndex = options.Mode == HomeworkExportMode.ArchiveWithIndex;
-        var total = plan.Entries.Count + (hasIndex ? 1 : 0);
+        var hasHandoutReport = !string.IsNullOrWhiteSpace(plan.HandoutPdfPath);
+        var hasScoreSheetPdf = !string.IsNullOrWhiteSpace(plan.ScoreSheetPdfPath);
+        var hasScoreSheetExcel = !string.IsNullOrWhiteSpace(plan.ScoreSheetExcelPath);
+        var total = plan.Entries.Count
+                    + (hasIndex ? 1 : 0)
+                    + (hasHandoutReport ? 1 : 0)
+                    + (hasScoreSheetPdf ? 1 : 0)
+                    + (hasScoreSheetExcel ? 1 : 0);
         var completed = 0;
         var written = 0;
 
@@ -115,6 +123,16 @@ public static class HomeworkExporter
 
             indexRelative = EnsureWritable(plan.IndexPath!, sources, options.OverwriteExisting, outputDirectory, "索引文件");
         }
+
+        string? handoutRelative = hasHandoutReport
+            ? EnsureWritable(plan.HandoutPdfPath!, sources, options.OverwriteExisting, outputDirectory, "讲义报告 PDF")
+            : null;
+        string? scoreSheetPdfRelative = hasScoreSheetPdf
+            ? EnsureWritable(plan.ScoreSheetPdfPath!, sources, options.OverwriteExisting, outputDirectory, "小分表 PDF")
+            : null;
+        string? scoreSheetExcelRelative = hasScoreSheetExcel
+            ? EnsureWritable(plan.ScoreSheetExcelPath!, sources, options.OverwriteExisting, outputDirectory, "小分表 Excel")
+            : null;
 
         OutputTransaction transaction;
         try
@@ -162,6 +180,45 @@ public static class HomeworkExporter
                     indexPath = plan.IndexPath;
                     completed++;
                     if (total > 0) progress?.Report(completed * 100 / total);
+                }
+
+                if (hasHandoutReport || hasScoreSheetPdf || hasScoreSheetExcel)
+                {
+                    var reportOptions = HomeworkReportOptions.Default;
+                    var reportData = HomeworkReportBuilder.Build(batch, options.ReportTemplate, reportOptions);
+
+                    if (hasHandoutReport)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        HomeworkReportPdfExporter.WriteHandoutToStagedPath(
+                            reportData, reportOptions, transaction.GetStagedPath(handoutRelative!),
+                            options.ReferencePaperPaths, cancellationToken);
+                        written++;
+                        completed++;
+                        if (total > 0) progress?.Report(completed * 100 / total);
+                    }
+
+                    if (hasScoreSheetPdf)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        HomeworkReportPdfExporter.WriteScoreSheetToStagedPath(
+                            reportData, reportOptions, transaction.GetStagedPath(scoreSheetPdfRelative!),
+                            cancellationToken);
+                        written++;
+                        completed++;
+                        if (total > 0) progress?.Report(completed * 100 / total);
+                    }
+
+                    if (hasScoreSheetExcel)
+                    {
+                        cancellationToken.ThrowIfCancellationRequested();
+                        ScoreSheetExcelExporter.WriteToStagedPath(
+                            reportData, reportOptions, transaction.GetStagedPath(scoreSheetExcelRelative!),
+                            cancellationToken);
+                        written++;
+                        completed++;
+                        if (total > 0) progress?.Report(completed * 100 / total);
+                    }
                 }
 
                 // 取消与中途失败（磁盘满、某个源 PDF 损坏、权限不足）都在这里整体回滚：
@@ -292,6 +349,12 @@ public static class HomeworkExporter
         if (page is null)
             throw new HomeworkException("批改版导出缺少页信息，无法生成。");
 
+        if (page.Kind == HomeworkPageKind.EssayEvaluation)
+        {
+            File.Copy(entry.SourcePath, target, overwrite: true);
+            return;
+        }
+
         var grading = page.Grading;
         if (grading is null || grading.Count == 0)
         {
@@ -328,6 +391,12 @@ public static class HomeworkExporter
             : null;
         if (page is null)
             throw new HomeworkException("批改层导出缺少页信息，无法生成。");
+
+        if (page.Kind == HomeworkPageKind.EssayEvaluation)
+        {
+            File.Copy(entry.SourcePath, target, overwrite: true);
+            return;
+        }
 
         var grading = page.Grading;
         if (grading is null || grading.Count == 0)
@@ -464,7 +533,7 @@ public static class HomeworkExporter
                     using var gfx = XGraphics.FromPdfPage(pdfPage);
                     gfx.DrawImage(image, 0, 0, pdfPage.Width.Point, pdfPage.Height.Point);
                 }
-                else if (page.Kind == HomeworkPageKind.Image)
+                else if (page.Kind is HomeworkPageKind.Image or HomeworkPageKind.EssayEvaluation)
                 {
                     // 走与预览相同的 EXIF 摆正解码：XImage.FromFile 不认 EXIF，手机竖拍会横着进 PDF。
                     using var decoded = PageImageDecoder.DecodePreview(page.SourcePath, 4000);

@@ -4,12 +4,21 @@ using System.Runtime.Versioning;
 using System.Text;
 using Homework.Core.Grading;
 using Homework.Core.Models;
+using Homework.Core.Reporting;
 using SkiaSharp;
 
 namespace Homework.Core.Export;
 
 /// <summary>本机可用打印机信息。</summary>
 public sealed record SystemPrinterInfo(string Name, bool IsDefault);
+
+/// <summary>报告位图打印参数。</summary>
+public sealed record ReportPrintOptions(
+    string? PrinterName,
+    ScanOrderDuplexMode Duplex = ScanOrderDuplexMode.Simplex,
+    int Copies = 1,
+    string? PageRangeText = null,
+    ReportOrientation Orientation = ReportOrientation.Portrait);
 
 /// <summary>系统打印服务抽象（便于 UI 测试注入）。</summary>
 public interface ISystemPrinterService
@@ -22,6 +31,14 @@ public interface ISystemPrinterService
         ScanOrderPrintOptions options,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default);
+
+    int PrintBitmaps(
+        string documentTitle,
+        IReadOnlyList<SKBitmap> pages,
+        ReportPrintOptions options,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        throw new HomeworkException("当前打印服务不支持直接打印报告位图，请改用「导出 PDF」。");
 }
 
 /// <summary>
@@ -52,9 +69,9 @@ public sealed class SystemPrinterService : ISystemPrinterService
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(options);
 
-        var ordered = ScanOrderPrintRenderer.GetOrderedPages(batch);
+        var ordered = ScanOrderPrintRenderer.GetOrderedPages(batch, options.PageFilter);
         if (ordered.Count == 0)
-            throw new HomeworkException("当前批次还没有任何页面，无法打印。");
+            throw new HomeworkException("当前筛选范围内还没有任何页面，无法打印。");
 
         var pageNumbers = ScanOrderPageRangeParser.Parse(options.PageRangeText, ordered.Count);
         var printerName = options.PrinterName?.Trim();
@@ -72,6 +89,38 @@ public sealed class SystemPrinterService : ISystemPrinterService
             return UnixLpPrinter.Print(batch, pageNumbers, markStyle, options with { PrinterName = printerName }, progress, cancellationToken);
 
         throw new HomeworkException("当前平台暂不支持直接打印，请改用「导出整份 PDF」。");
+    }
+
+    public int PrintBitmaps(
+        string documentTitle,
+        IReadOnlyList<SKBitmap> pages,
+        ReportPrintOptions options,
+        IProgress<int>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        ArgumentNullException.ThrowIfNull(options);
+        if (pages.Count == 0)
+            throw new HomeworkException("当前报告没有可打印的页面。");
+
+        var pageNumbers = ScanOrderPageRangeParser.Parse(options.PageRangeText, pages.Count);
+        var printerName = options.PrinterName?.Trim();
+        if (string.IsNullOrEmpty(printerName))
+        {
+            printerName = ListPrinters().FirstOrDefault(p => p.IsDefault)?.Name
+                          ?? ListPrinters().FirstOrDefault()?.Name;
+        }
+        if (string.IsNullOrEmpty(printerName))
+            throw new HomeworkException("未检测到可用打印机，请检查连接或改用「导出 PDF」。");
+
+        var docTitle = string.IsNullOrWhiteSpace(documentTitle) ? "知微_作业报告" : documentTitle.Trim();
+        var resolved = options with { PrinterName = printerName };
+        if (OperatingSystem.IsWindows())
+            return WinSpoolPrinter.PrintBitmaps(docTitle, pages, pageNumbers, resolved, progress, cancellationToken);
+        if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
+            return UnixLpPrinter.PrintBitmaps(docTitle, pages, pageNumbers, resolved, progress, cancellationToken);
+
+        throw new HomeworkException("当前平台暂不支持直接打印，请改用「导出 PDF」。");
     }
 
     [SupportedOSPlatform("windows")]
@@ -358,13 +407,116 @@ public sealed class SystemPrinterService : ISystemPrinterService
                     try
                     {
                         var hasMarks = page.Grading is { Count: > 0 };
-                        var isBlankOverlay = options.ContentMode == ScanOrderContentMode.MarksOnlyOverlay && !hasMarks;
+                        var isBlankOverlay = options.ContentMode == ScanOrderContentMode.MarksOnlyOverlay
+                                             && !hasMarks
+                                             && page.Kind != HomeworkPageKind.EssayEvaluation;
                         if (!isBlankOverlay)
                         {
                             using var bmp = ScanOrderPrintRenderer.RenderPageToOpaqueBitmap(
                                 batch, page, markStyle, options.ContentMode, ScanOrderPrintRenderer.DefaultPrintMaxEdge, GradingOptions.PdfDpi);
                             DrawBitmapToPrinterDc(hdc, bmp, options.OffsetXMm, options.OffsetYMm);
                         }
+                    }
+                    finally
+                    {
+                        EndPage(hdc);
+                    }
+
+                    printed++;
+                    progress?.Report(printed * 100 / pageNumbers.Count);
+                }
+
+                EndDoc(hdc);
+                docStarted = false;
+                return printed;
+            }
+            catch
+            {
+                if (docStarted && !aborted && hdc != IntPtr.Zero)
+                    AbortDoc(hdc);
+                throw;
+            }
+            finally
+            {
+                if (hdc != IntPtr.Zero) DeleteDC(hdc);
+                if (devModePtr != IntPtr.Zero) Marshal.FreeHGlobal(devModePtr);
+                ClosePrinter(hPrinter);
+            }
+        }
+
+        public static int PrintBitmaps(
+            string documentTitle,
+            IReadOnlyList<SKBitmap> pages,
+            IReadOnlyList<int> pageNumbers,
+            ReportPrintOptions options,
+            IProgress<int>? progress,
+            CancellationToken cancellationToken)
+        {
+            var printerName = options.PrinterName!;
+            if (!OpenPrinterW(printerName, out var hPrinter, IntPtr.Zero) || hPrinter == IntPtr.Zero)
+                throw new HomeworkException($"无法打开打印机「{printerName}」，请检查打印机是否在线或驱动是否正常。");
+
+            var devModePtr = IntPtr.Zero;
+            var hdc = IntPtr.Zero;
+            var docStarted = false;
+            var aborted = false;
+
+            try
+            {
+                var first = pages[pageNumbers[0] - 1];
+                var landscape = options.Orientation == ReportOrientation.Landscape || first.Width > first.Height;
+                var scanOpts = new ScanOrderPrintOptions(
+                    printerName,
+                    ScanOrderContentMode.WithOriginalPage,
+                    options.Duplex,
+                    ScanOrderPaperMode.A4,
+                    options.Copies);
+                var devModeSize = DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, IntPtr.Zero, IntPtr.Zero, 0);
+                if (devModeSize >= DmDuplexOffset + 2)
+                {
+                    devModePtr = Marshal.AllocHGlobal(devModeSize);
+                    if (DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, devModePtr, IntPtr.Zero, DmOutBuffer) >= 0)
+                    {
+                        ApplyDevMode(devModePtr, landscape, scanOpts, null);
+                        DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, devModePtr, devModePtr, DmInBuffer | DmOutBuffer);
+                    }
+                    else
+                    {
+                        Marshal.FreeHGlobal(devModePtr);
+                        devModePtr = IntPtr.Zero;
+                    }
+                }
+
+                hdc = CreateDCW("WINSPOOL", printerName, null, devModePtr);
+                if (hdc == IntPtr.Zero)
+                    throw new HomeworkException($"无法创建打印机「{printerName}」的打印上下文（Win32 错误 {Marshal.GetLastWin32Error()}）。");
+
+                var docInfo = new DOCINFOW
+                {
+                    cbSize = Marshal.SizeOf<DOCINFOW>(),
+                    lpszDocName = documentTitle,
+                };
+                if (StartDocW(hdc, ref docInfo) <= 0)
+                    throw new HomeworkException($"向打印机「{printerName}」提交打印任务失败（Win32 错误 {Marshal.GetLastWin32Error()}）。");
+                docStarted = true;
+
+                var printed = 0;
+                for (var i = 0; i < pageNumbers.Count; i++)
+                {
+                    if (cancellationToken.IsCancellationRequested)
+                    {
+                        AbortDoc(hdc);
+                        aborted = true;
+                        cancellationToken.ThrowIfCancellationRequested();
+                    }
+
+                    var bmp = pages[pageNumbers[i] - 1];
+                    if (StartPage(hdc) <= 0)
+                        throw new HomeworkException($"开始打印第 {pageNumbers[i]} 页失败（Win32 错误 {Marshal.GetLastWin32Error()}）。");
+
+                    try
+                    {
+                        DrawBitmapToPrinterDc(hdc, bmp, 0d, 0d);
                     }
                     finally
                     {
@@ -622,7 +774,8 @@ public sealed class SystemPrinterService : ISystemPrinterService
                     batch, tempPdf, markStyle, options.ContentMode, options.PaperMode,
                     pageNumbers, options.OffsetXMm, options.OffsetYMm,
                     progress is null ? null : new Progress<int>(p => progress.Report(Math.Min(90, p * 90 / 100))),
-                    cancellationToken);
+                    cancellationToken,
+                    options.PageFilter);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
@@ -665,6 +818,59 @@ public sealed class SystemPrinterService : ISystemPrinterService
 
                 progress?.Report(100);
                 return pageNumbers.Count;
+            }
+            finally
+            {
+                try { if (File.Exists(tempPdf)) File.Delete(tempPdf); } catch { }
+            }
+        }
+
+        public static int PrintBitmaps(
+            string documentTitle,
+            IReadOnlyList<SKBitmap> pages,
+            IReadOnlyList<int> pageNumbers,
+            ReportPrintOptions options,
+            IProgress<int>? progress,
+            CancellationToken cancellationToken)
+        {
+            var selected = pageNumbers.Select(n => pages[n - 1]).ToList();
+            var tempPdf = Path.Combine(Path.GetTempPath(), $"teachcraft_report_{Guid.NewGuid():N}.pdf");
+            try
+            {
+                HomeworkReportPdfExporter.GeneratePdfFromBitmaps(selected, options.Orientation, tempPdf, cancellationToken);
+                progress?.Report(60);
+                cancellationToken.ThrowIfCancellationRequested();
+
+                var psi = new ProcessStartInfo("lp")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                };
+                psi.ArgumentList.Add("-d");
+                psi.ArgumentList.Add(options.PrinterName!);
+                psi.ArgumentList.Add("-n");
+                psi.ArgumentList.Add(Math.Clamp(options.Copies, 1, 99).ToString());
+                psi.ArgumentList.Add("-o");
+                psi.ArgumentList.Add(options.Duplex switch
+                {
+                    ScanOrderDuplexMode.LongEdge => "sides=two-sided-long-edge",
+                    ScanOrderDuplexMode.ShortEdge => "sides=two-sided-short-edge",
+                    _ => "sides=one-sided",
+                });
+                psi.ArgumentList.Add("-o");
+                psi.ArgumentList.Add("media=A4");
+                psi.ArgumentList.Add(tempPdf);
+
+                using var proc = Process.Start(psi)
+                    ?? throw new HomeworkException("无法启动系统打印命令 lp。");
+                var stderr = proc.StandardError.ReadToEnd();
+                proc.WaitForExit();
+                if (proc.ExitCode != 0)
+                    throw new HomeworkException($"系统打印命令执行失败：{stderr.Trim()}");
+
+                progress?.Report(100);
+                return selected.Count;
             }
             finally
             {

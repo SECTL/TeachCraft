@@ -51,7 +51,9 @@ public sealed record GradingResult(
     IReadOnlyList<GradingSubMark>? SubMarks = null,
     double? MaxScore = null,
     string? StepBreakdown = null,
-    bool? IsObjective = null)
+    bool? IsObjective = null,
+    bool IsEssay = false,
+    EssayEvaluationReport? EssayReport = null)
 {
     /// <summary>落笔优先锚定区域：已知学生作答框时直接落在答案上，否则回退到整道题区域。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
@@ -128,6 +130,14 @@ public sealed record GradingResult(
                 ? null
                 : ReadSubMarks(root);
 
+            var isEssay = ReadBool(root, "is_essay") ?? ReadBool(root, "isEssay") ?? false;
+            EssayEvaluationReport? essayReport = null;
+            if (root.TryGetProperty("essay_report", out var snakeEssay) && snakeEssay.ValueKind == JsonValueKind.Object)
+                essayReport = EssayGradingPrompt.ParseReportElement(snakeEssay, EssaySubject.Chinese, ReadDouble(root, "max_score") ?? ReadDouble(root, "maxScore") ?? 0d);
+            else if (root.TryGetProperty("essayReport", out var camelEssay) && camelEssay.ValueKind == JsonValueKind.Object)
+                essayReport = EssayGradingPrompt.ParseReportElement(camelEssay, EssaySubject.Chinese, ReadDouble(root, "max_score") ?? ReadDouble(root, "maxScore") ?? 0d);
+            if (essayReport is not null) isEssay = true;
+
             return new GradingResult(
                 verdict,
                 ReadString(root, "student_answer"),
@@ -138,14 +148,16 @@ public sealed record GradingResult(
                 "ai",
                 DateTimeOffset.UtcNow,
                 new NormalizedRect(0d, 0d, 0d, 0d),
-                0d,
+                essayReport?.EarnedScore ?? 0d,
                 NeedsManualReview: needsReview,
                 ReviewReason: reviewReason,
                 AnswerRect: answerRect,
                 SubMarks: subMarks,
-                MaxScore: ReadDouble(root, "max_score") ?? ReadDouble(root, "maxScore"),
+                MaxScore: essayReport?.MaxScore ?? ReadDouble(root, "max_score") ?? ReadDouble(root, "maxScore"),
                 StepBreakdown: ReadString(root, "step_breakdown") ?? ReadString(root, "stepBreakdown"),
-                IsObjective: ReadBool(root, "is_objective") ?? ReadBool(root, "isObjective"));
+                IsObjective: ReadBool(root, "is_objective") ?? ReadBool(root, "isObjective"),
+                IsEssay: isEssay,
+                EssayReport: essayReport);
         }
         catch (Exception)
         {

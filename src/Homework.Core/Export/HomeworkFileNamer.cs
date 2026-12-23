@@ -70,11 +70,32 @@ public static class HomeworkFileNamer
         string className, string number, string name, int pageNumber) =>
         $"{StudentStem(className, number, name)}_{PageSuffix(pageNumber)}_批改层.png";
 
+    /// <summary>生成的作文评价页文件名：班级_学号_姓名_作文评价[_第N页].png。</summary>
+    public static string EssayEvaluationFileName(
+        string className, string number, string name, int sheetPageIndex, int sheetPageCount) =>
+        sheetPageCount > 1
+            ? $"{StudentStem(className, number, name)}_作文评价_{PageSuffix(Math.Max(1, sheetPageIndex))}.png"
+            : $"{StudentStem(className, number, name)}_作文评价.png";
+
     /// <summary>按扫描顺序整份合并 PDF 的文件名：按扫描顺序_批次名[_仅留痕套打].pdf。</summary>
     public static string ScanOrderPdfFileName(string batchName, bool marksOnly = false) =>
         marksOnly
             ? $"按扫描顺序_{Sanitize(batchName)}_仅留痕套打.pdf"
             : $"按扫描顺序_{Sanitize(batchName)}.pdf";
+
+    /// <summary>讲义报告 PDF 文件名：{标题}_作文讲义.pdf 或 {标题}_试卷讲义.pdf。</summary>
+    public static string HandoutPdfFileName(string title, bool isEssay) =>
+        isEssay
+            ? $"{Sanitize(title)}_作文讲义.pdf"
+            : $"{Sanitize(title)}_试卷讲义.pdf";
+
+    /// <summary>独立小分表 PDF 文件名：{标题}_小分表.pdf。</summary>
+    public static string ScoreSheetPdfFileName(string title) =>
+        $"{Sanitize(title)}_小分表.pdf";
+
+    /// <summary>独立小分表 Excel 文件名：{标题}_小分表.xlsx。</summary>
+    public static string ScoreSheetExcelFileName(string title) =>
+        $"{Sanitize(title)}_小分表.xlsx";
 
     /// <summary>按班级建的输出文件夹名。</summary>
     public static string ClassFolderName(string className) => Sanitize(className);

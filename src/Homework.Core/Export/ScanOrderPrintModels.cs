@@ -79,6 +79,19 @@ public static class ScanOrderPaperCatalog
     };
 }
 
+/// <summary>按扫描顺序打印/导出时的页面范围筛选。</summary>
+public enum ScanOrderPageFilter
+{
+    /// <summary>全部页（原卷 + 已插入的作文评价页，适合奇数页原卷双面套打直印背面）。</summary>
+    AllPages,
+
+    /// <summary>仅原卷留痕（跳过已插入的作文评价页，适合偶数页原卷先独立套打）。</summary>
+    OriginalPagesOnly,
+
+    /// <summary>仅作文评价页（只输出已插入的作文评价页，适合空白纸独立批量打印）。</summary>
+    EssayEvaluationOnly,
+}
+
 /// <summary>按扫描顺序打印参数。</summary>
 public sealed record ScanOrderPrintOptions(
     string? PrinterName,
@@ -88,7 +101,8 @@ public sealed record ScanOrderPrintOptions(
     int Copies = 1,
     string? PageRangeText = null,
     double OffsetXMm = 0d,
-    double OffsetYMm = 0d);
+    double OffsetYMm = 0d,
+    ScanOrderPageFilter PageFilter = ScanOrderPageFilter.AllPages);
 
 /// <summary>按扫描顺序打印/导出的页位统计。</summary>
 public sealed record ScanOrderJobSummary(
@@ -97,7 +111,8 @@ public sealed record ScanOrderJobSummary(
     int MatchedPages,
     int UnmatchedPages,
     int GradedPages,
-    int UngradedPages);
+    int UngradedPages,
+    int EssayEvaluationPages = 0);
 
 /// <summary>严格解析打印页码范围（1 基，按扫描顺序升序去重）。空串或「全部」返回 1..totalPages。</summary>
 public static class ScanOrderPageRangeParser

@@ -1084,14 +1084,25 @@ public static partial class ExamAnswerCardGenerator
         var fullStem = string.IsNullOrWhiteSpace(q.OptionsText)
             ? q.Stem
             : $"{q.Stem}\n{q.OptionsText}";
+        var isEnglishEssay = ExamQuestionFormatHelper.IsEnglishEssayQuestion(q);
+        var isEssay = isEnglishEssay || ExamQuestionFormatHelper.IsEssayQuestion(q);
+        var score = q.Score > 0 ? q.Score : (isEssay ? (isEnglishEssay ? 15d : 50d) : 3d);
+        EssayGradingConfig? essayConfig = isEssay
+            ? new EssayGradingConfig(
+                Subject: isEnglishEssay ? EssaySubject.English : EssaySubject.Chinese,
+                TotalScore: score,
+                Requirements: string.IsNullOrWhiteSpace(fullStem) ? null : fullStem.Trim())
+            : null;
         return new GradingQuestion(
             q.Id,
             fullStem,
             rect,
             string.IsNullOrWhiteSpace(q.Answer) ? null : q.Answer.Trim(),
-            q.Score > 0 ? q.Score : 3d,
+            score,
             string.IsNullOrWhiteSpace(q.Explanation) ? null : q.Explanation.Trim(),
-            PageNumber: Math.Max(1, pageNumber));
+            PageNumber: Math.Max(1, pageNumber),
+            IsEssay: isEssay ? true : null,
+            EssayConfig: essayConfig);
     }
 
     private static int ParseNumericId(string id) => int.TryParse(id, out var n) ? n : 0;

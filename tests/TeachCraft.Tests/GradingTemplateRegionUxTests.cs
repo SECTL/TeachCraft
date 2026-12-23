@@ -1,3 +1,6 @@
+using Avalonia;
+using Homework.App;
+using Homework.App.Controls;
 using Homework.App.Grading;
 using Homework.Core.Grading;
 using Homework.Core.Recognition;
@@ -377,8 +380,15 @@ public sealed class GradingTemplateRegionUxTests
         Assert.Contains("IsHitTestVisible=\"False\"", xaml, StringComparison.Ordinal);
         // 覆盖层必须画在交互选区控件之下（先声明 = 下层），草稿框才能继续接指针。
         var overlayAt = xaml.IndexOf("GradingRegionOverlay", StringComparison.Ordinal);
+        var editorAt = xaml.IndexOf("<controls:GradingRegionEditor", StringComparison.Ordinal);
         var draftAt = xaml.IndexOf("AutomationProperties.Name=\"题目区域框选\"", StringComparison.Ordinal);
-        Assert.True(overlayAt >= 0 && draftAt > overlayAt, "覆盖层必须声明在草稿选区控件之前。");
+        Assert.True(overlayAt >= 0 && editorAt > overlayAt && draftAt > editorAt,
+            "层级顺序必须为：只读覆盖层 → 已有题框调整层 → 新建草稿选区层。");
+        Assert.Contains("SelectedRegion=\"{Binding SelectedQuestion, Mode=TwoWay}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsInteractionEnabled=\"{Binding !IsSelectingRegion}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsHitTestVisible=\"{Binding !IsSelectingRegion}\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("RegionCommitted=\"OnRegionCommitted\"", xaml, StringComparison.Ordinal);
+        Assert.Contains("IsHitTestVisible=\"{Binding IsSelectingRegion}\"", xaml, StringComparison.Ordinal);
 
         Assert.Contains("Text=\"{Binding PendingRegionId, Mode=TwoWay}\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Content=\"完成框选\"", xaml, StringComparison.Ordinal);
@@ -391,5 +401,93 @@ public sealed class GradingTemplateRegionUxTests
         var codeBehind = RepoRoot.Read(Path.Combine("src", "Homework.App", "Grading", "GradingTemplateWindow.axaml.cs"));
         Assert.Contains("ViewModel.FinishRegionSelection()", codeBehind, StringComparison.Ordinal);
         Assert.Contains("ViewModel.AddSubQuestion()", codeBehind, StringComparison.Ordinal);
+        Assert.Contains("ViewModel.CommitRegionRect(row, rect)", codeBehind, StringComparison.Ordinal);
+    }
+
+    // ------------------------------ ⑤ 已有题框拖拽与缩放 ------------------------------
+
+    [Fact]
+    public void RegionEditor_HitTestHandle_CoversCornersEdgesAndBand_AndProtectsTinyBoxCenter()
+    {
+        var box = new Rect(100, 100, 200, 120);
+
+        Assert.Equal(RectHandle.TopLeft, GradingRegionEditor.HitTestHandle(new Point(100, 100), box));
+        Assert.Equal(RectHandle.Top, GradingRegionEditor.HitTestHandle(new Point(200, 100), box));
+        Assert.Equal(RectHandle.TopRight, GradingRegionEditor.HitTestHandle(new Point(300, 100), box));
+        Assert.Equal(RectHandle.Right, GradingRegionEditor.HitTestHandle(new Point(300, 160), box));
+        Assert.Equal(RectHandle.BottomRight, GradingRegionEditor.HitTestHandle(new Point(300, 220), box));
+        Assert.Equal(RectHandle.Bottom, GradingRegionEditor.HitTestHandle(new Point(200, 220), box));
+        Assert.Equal(RectHandle.BottomLeft, GradingRegionEditor.HitTestHandle(new Point(100, 220), box));
+        Assert.Equal(RectHandle.Left, GradingRegionEditor.HitTestHandle(new Point(100, 160), box));
+
+        // 边带命中：远离中点但贴边的位置也能直接拉伸。
+        Assert.Equal(RectHandle.Right, GradingRegionEditor.HitTestHandle(new Point(302, 130), box));
+        Assert.Equal(RectHandle.Bottom, GradingRegionEditor.HitTestHandle(new Point(140, 222), box));
+
+        // 框内中心留给整体移动。
+        Assert.Equal(RectHandle.None, GradingRegionEditor.HitTestHandle(new Point(200, 160), box));
+
+        // 极小框隐藏边中点手柄，只留四角，且中心可拖动。
+        var tiny = new Rect(100, 100, 24, 24);
+        Assert.Equal(4, GradingRegionEditor.ActiveHandles(tiny).Count());
+        Assert.Equal(RectHandle.TopLeft, GradingRegionEditor.HitTestHandle(new Point(100, 100), tiny));
+        Assert.Equal(RectHandle.BottomRight, GradingRegionEditor.HitTestHandle(new Point(124, 124), tiny));
+        Assert.Equal(RectHandle.None, GradingRegionEditor.HitTestHandle(new Point(112, 112), tiny));
+    }
+
+    [Fact]
+    public void RegionEditor_HitTestRegion_PrefersSmallestOverlappingBox()
+    {
+        var major = new GradingQuestionRow("15", "大题", new NormalizedRect(0.1, 0.1, 0.5, 0.5), null, 10);
+        var sub = new GradingQuestionRow("15.1", "小题", new NormalizedRect(0.15, 0.15, 0.15, 0.12), null, 4);
+        var surface = new Size(1000, 1400);
+
+        var regions = new[] { major, sub };
+        Assert.Same(sub, GradingRegionEditor.HitTestRegion(regions, new Point(200, 250), surface));
+        Assert.Same(major, GradingRegionEditor.HitTestRegion(regions, new Point(550, 750), surface));
+        Assert.Null(GradingRegionEditor.HitTestRegion(regions, new Point(900, 1200), surface));
+    }
+
+    [Fact]
+    public void CommitRegionRect_ClampsPreservesFields_AndRoundTripsThroughStore()
+    {
+        using var temp = new TempStore();
+        var vm = Editor(temp.Store);
+        var q1 = vm.AddRegion(new NormalizedRect(0.1, 0.1, 0.2, 0.1), "1", "选择题", 3, "A", "选对得3分", pageNumber: 1);
+        var q2 = vm.AddRegion(new NormalizedRect(0.1, 0.3, 0.2, 0.1), "2", "填空题", 2, "42", null, pageNumber: 1);
+
+        var surface = new Size(1000, 1000);
+        var resized = RectSelectionMath.Resize(q1.Rect, RectHandle.BottomRight, new Vector(150, 80), surface);
+        Assert.Equal(0.1, resized.X, 4);
+        Assert.Equal(0.1, resized.Y, 4);
+        Assert.Equal(0.35, resized.Width, 4);
+        Assert.Equal(0.18, resized.Height, 4);
+
+        // 反向拖过左边界时对边固定并保证最小宽高，且夹在 0..1 内。
+        var clampedMin = RectSelectionMath.Resize(new NormalizedRect(0.2, 0.2, 0.1, 0.1), RectHandle.Right, new Vector(-500, 0), surface);
+        Assert.Equal(0.2, clampedMin.X, 4);
+        Assert.Equal(RectSelectionMath.MinSize, clampedMin.Width, 4);
+
+        vm.CommitRegionRect(q1, new NormalizedRect(0.1, 0.1, 1.2, 0.18));
+        Assert.Equal(0.0, q1.Rect.X, 4);
+        Assert.Equal(1.0, q1.Rect.Width, 4);
+        Assert.Equal("A", q1.Answer);
+        Assert.Equal(3, q1.Score);
+        Assert.Equal("选对得3分", q1.Rubric);
+        Assert.Equal(1, q1.PageNumber);
+        Assert.Equal(new NormalizedRect(0.1, 0.3, 0.2, 0.1), q2.Rect);
+        Assert.Contains("已调整第 1 题框区", vm.StatusText);
+
+        // 按真实归一化大小提交并保存重开验证持久化。
+        vm.CommitRegionRect(q1, resized);
+        Assert.True(vm.SaveTemplate());
+
+        var reopened = Editor(temp.Store);
+        Assert.True(reopened.OpenTemplate(vm.Id));
+        var savedQ1 = reopened.Questions.Single(q => q.Id == "1");
+        Assert.Equal(0.1, savedQ1.Rect.X, 4);
+        Assert.Equal(0.1, savedQ1.Rect.Y, 4);
+        Assert.Equal(0.35, savedQ1.Rect.Width, 4);
+        Assert.Equal(0.18, savedQ1.Rect.Height, 4);
     }
 }

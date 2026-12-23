@@ -1574,11 +1574,32 @@ public sealed class MasterAgentToolExecutor
         {
             var batch = _workspace.Batch;
             if (batch.State != HomeworkBatchState.Editing)
-                return (Error: "当前批次已结束编辑。", Pages: new List<HomeworkPage>(), Region: (NormalizedRect?)null);
+                return (
+                    Error: (string?)"当前批次已结束编辑。",
+                    Pages: new List<HomeworkPage>(),
+                    Region: (NormalizedRect?)null,
+                    Classes: new List<HomeworkClass>(),
+                    Roster: new List<HomeworkStudent>(),
+                    Counts: new Dictionary<Guid, int>(),
+                    Expected: 1);
             if (batch.MatchRegion is not { IsUsable: true } region)
-                return (Error: "尚未框选姓名/学号匹配区域（MatchRegion），请先在左侧点「框选匹配区域」。", Pages: [], Region: null);
+                return (
+                    Error: (string?)"尚未框选姓名/学号匹配区域（MatchRegion），请先在左侧点「框选匹配区域」。",
+                    Pages: new List<HomeworkPage>(),
+                    Region: (NormalizedRect?)null,
+                    Classes: new List<HomeworkClass>(),
+                    Roster: new List<HomeworkStudent>(),
+                    Counts: new Dictionary<Guid, int>(),
+                    Expected: 1);
             if (!settings.AiMatchingEnabled)
-                return (Error: "AI 匹配开关未开启（AiMatchingEnabled=false），请先让我开启或在设置里启用。", Pages: [], Region: null);
+                return (
+                    Error: (string?)"AI 匹配开关未开启（AiMatchingEnabled=false），请先让我开启或在设置里启用。",
+                    Pages: new List<HomeworkPage>(),
+                    Region: (NormalizedRect?)null,
+                    Classes: new List<HomeworkClass>(),
+                    Roster: new List<HomeworkStudent>(),
+                    Counts: new Dictionary<Guid, int>(),
+                    Expected: 1);
 
             var explicitIds = ParseGuidSet(args, "pageIds");
             var scope = (GetString(args, "scope") ?? "unmatched").Trim().ToLowerInvariant();
@@ -1595,7 +1616,18 @@ public sealed class MasterAgentToolExecutor
                         _ => p.StudentId is null,
                     })
                 .ToList();
-            return (Error: (string?)null, Pages: pages, Region: region);
+            var counts = batch.Pages
+                .Where(p => p.StudentId is not null)
+                .GroupBy(p => p.StudentId!.Value)
+                .ToDictionary(g => g.Key, g => g.Count());
+            return (
+                Error: (string?)null,
+                Pages: pages,
+                Region: region,
+                Classes: batch.Classes.ToList(),
+                Roster: batch.Students.ToList(),
+                Counts: counts,
+                Expected: batch.ExpectedPagesPerStudent);
         }).ConfigureAwait(false);
 
         if (prep.Error is not null)
@@ -1624,7 +1656,7 @@ public sealed class MasterAgentToolExecutor
                 return Fail("rematch_pages", "裁剪失败", "待匹配作业页源文件不存在或无法解码。");
 
             var parallelism = Math.Clamp(settings.MaxParallelism, 1, 200);
-            var readings = new Dictionary<Guid, RosterMatchReading>();
+            var readings = new Dictionary<Guid, (RosterMatchReading First, RosterMatchReading? Reread)>();
             var readLock = new object();
             var completed = 0;
 
@@ -1635,9 +1667,32 @@ public sealed class MasterAgentToolExecutor
                 try
                 {
                     var reading = await reader.ReadAsync(slot.Crop, token).ConfigureAwait(false);
+                    RosterMatchReading? reread = null;
+                    if (RosterMatchResolver.NeedsClassReread(
+                            reading, prep.Classes, prep.Roster,
+                            sid => prep.Counts.GetValueOrDefault(sid), prep.Expected))
+                    {
+                        try
+                        {
+                            reread = await reader.ReadClassAsync(slot.Crop, reading.ClassName, token).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            throw;
+                        }
+                        catch (HomeworkException ex) when (ex.Message.Contains("服务拒绝", StringComparison.Ordinal))
+                        {
+                            throw;
+                        }
+                        catch
+                        {
+                            reread = null;
+                        }
+                    }
+
                     lock (readLock)
                     {
-                        readings[slot.Page.Id] = reading;
+                        readings[slot.Page.Id] = (reading, reread);
                         completed++;
                     }
                     onProgress?.Invoke($"并发重匹配中：{completed}/{crops.Count} 页");
@@ -1665,18 +1720,21 @@ public sealed class MasterAgentToolExecutor
                 var before = _workspace.Batch.Capture();
                 var applied = _workspace.ApplyExternalMutation("总控 Agent 重匹配", batch =>
                 {
+                    var classes = batch.Classes.ToList();
                     var roster = batch.Students.ToList();
                     var expected = batch.ExpectedPagesPerStudent;
                     foreach (var (page, _) in crops)
                     {
-                        if (!readings.TryGetValue(page.Id, out var reading)) continue;
+                        if (!readings.TryGetValue(page.Id, out var pair)) continue;
                         var currentPage = batch.Pages.FirstOrDefault(p => p.Id == page.Id);
                         if (currentPage is null) continue;
                         if (!overwriteExisting && currentPage.StudentId is not null && currentPage.MatchSuggestion is not { NeedsConfirmation: true })
                             continue;
 
-                        var decision = RosterMatchResolver.Resolve(
-                            reading,
+                        var decision = RosterMatchResolver.ResolveByClassThenSchool(
+                            pair.First,
+                            pair.Reread,
+                            classes,
                             roster,
                             sid => batch.PagesOf(sid).Count(p => p.Id != currentPage.Id),
                             expected);
@@ -1692,6 +1750,8 @@ public sealed class MasterAgentToolExecutor
                             }
                             else
                             {
+                                if (!string.IsNullOrWhiteSpace(decision.Reason))
+                                    batch.SetMatchSuggestion(currentPage.Id, new PageMatchSuggestion(false, decision.Reason));
                                 matchedCount++;
                             }
                         }

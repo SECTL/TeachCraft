@@ -639,6 +639,9 @@ public sealed partial class GradingMarkSettingsWindow : Window
     private void OnCalloutEarned(object? sender, RoutedEventArgs e) => _viewModel.SetScoreCalloutMode(GradingScoreCalloutMode.EarnedPoints);
     private void OnCalloutDeducted(object? sender, RoutedEventArgs e) => _viewModel.SetScoreCalloutMode(GradingScoreCalloutMode.DeductedPoints);
 
+    private void OnSelectRegularTab(object? sender, RoutedEventArgs e) => _viewModel.SelectRegularTab();
+    private void OnSelectEssayTab(object? sender, RoutedEventArgs e) => _viewModel.SelectEssayTab();
+
     private void OnCancel(object? sender, RoutedEventArgs e) => Close(null);
 
     private void OnConfirm(object? sender, RoutedEventArgs e) => Close(_viewModel.BuildResult());

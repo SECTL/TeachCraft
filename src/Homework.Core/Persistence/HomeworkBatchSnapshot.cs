@@ -25,7 +25,8 @@ public sealed record HomeworkPageSnapshot(
     PageRecognition? Recognition,
     PageMatchSuggestion? MatchSuggestion,
     NormalizedRect? FillInRegionOverride,
-    Dictionary<string, GradingResult>? Grading);
+    Dictionary<string, GradingResult>? Grading,
+    EssayEvaluationPageMeta? EssayEvaluationMeta = null);
 
 /// <summary>
 /// 一个辑册批次的本机归档。只存本机数据，不上传；姓名 / 学号随名单一起保存在
@@ -57,7 +58,14 @@ public sealed record HomeworkBatchSnapshot(
     /// 只记「哪一份、哪一版」：名单库之后怎么改，这份名单都不会跟着变。
     /// 旧格式归档没有这个字段，读出来是 null；坏掉的引用由 <see cref="HomeworkBatch.Restore"/> 丢掉，不拒绝整份归档。
     /// </summary>
-    RosterLink? RosterLink = null)
+    RosterLink? RosterLink = null,
+    /// <summary>
+    /// 所属「布置作业」模板 Id；null 表示旧版未归类历史批次。
+    /// 旧格式归档缺字段时按 null 读入，始终可在「未归类历史批次」中访问。
+    /// </summary>
+    Guid? TemplateId = null,
+    /// <summary>本批次使用的作文评价留痕设置；旧归档缺字段时按 null 读入。</summary>
+    EssayEvaluationTraceSettings? EssayTraceSettings = null)
 {
     public const int CurrentFormatVersion = 1;
 }

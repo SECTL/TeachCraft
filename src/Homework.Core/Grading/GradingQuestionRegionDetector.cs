@@ -20,7 +20,11 @@ public sealed record DetectedQuestionRegion(
     NormalizedRect Rect,
     double? Score = null,
     string? Answer = null,
-    string? Rubric = null);
+    string? Rubric = null,
+    bool IsEssay = false,
+    EssaySubject? EssaySubject = null,
+    string? EssayGenre = null,
+    int? EssayMinWordCount = null);
 
 /// <summary>AI 框选与原卷识读的题块粒度：默认按大题/整块（选择题合块、计算/解答题绝不拆碎），或按印刷分格拆小题。</summary>
 public enum GradingRegionGranularity
@@ -679,9 +683,10 @@ public static class GradingRegionDetectionPrompt
         3. 若卷面标有该题满分分值，填进 score（数字，如 3、21）；未标明填 null。
         4. 若提供了题目提示清单，label 优先沿用对应题目的完整题面；否则简要抄录卷面题干或写 "第 X 题作答区"。
         5. answer 若样例页为空白卷/空白答题卡则填 null；若样例页已印有标准答案则照录。
+        6. 若该题为语文/英语作文、书面表达、看图写作或短文写作大题，请设 is_essay 为 true，并可附带 essay_subject（"Chinese"|"English"）、essay_genre 与 essay_min_words；普通题设 is_essay 为 false。
 
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块：
-        {"regions": [{"id": "1", "label": "一、选择题（1-7题）", "score": 21, "answer": null, "box": [60, 280, 940, 380]}]}
+        {"regions": [{"id": "1", "label": "一、选择题（1-7题）", "score": 21, "answer": null, "box": [60, 280, 940, 380], "is_essay": false}]}
         """;
 
     private static readonly Regex IdPattern = new(@"^\d+(\.\d+)?$", RegexOptions.Compiled);
@@ -799,8 +804,14 @@ public static class GradingRegionDetectionPrompt
                 var score = ReadScore(item);
                 var answer = CleanOptional(ReadString(item, "answer") ?? ReadString(item, "standard_answer"));
                 var rubric = CleanOptional(ReadString(item, "rubric"));
+                var isEssay = ReadBool(item, "is_essay") ?? ReadBool(item, "isEssay") ?? false;
+                var essaySubject = ParseEssaySubject(ReadString(item, "essay_subject") ?? ReadString(item, "essaySubject"));
+                var essayGenre = CleanOptional(ReadString(item, "essay_genre") ?? ReadString(item, "essayGenre"));
+                var essayMinWords = ReadPositiveInt(item, "essay_min_words") ?? ReadPositiveInt(item, "essayMinWords");
 
-                list.Add(new DetectedQuestionRegion(id, label, rect, score, answer, rubric));
+                list.Add(new DetectedQuestionRegion(
+                    id, label, rect, score, answer, rubric,
+                    isEssay, essaySubject, essayGenre, essayMinWords));
             }
             return list;
         }
@@ -896,6 +907,37 @@ public static class GradingRegionDetectionPrompt
         if (string.IsNullOrWhiteSpace(value)) return null;
         var t = value.Trim();
         return string.Equals(t, "null", StringComparison.OrdinalIgnoreCase) ? null : t;
+    }
+
+    private static bool? ReadBool(JsonElement obj, string name) =>
+        obj.TryGetProperty(name, out var el)
+            ? el.ValueKind switch
+            {
+                JsonValueKind.True => true,
+                JsonValueKind.False => false,
+                _ => null,
+            }
+            : null;
+
+    private static EssaySubject? ParseEssaySubject(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        if (raw.Contains("eng", StringComparison.OrdinalIgnoreCase) || raw.Contains("英", StringComparison.Ordinal))
+            return EssaySubject.English;
+        if (raw.Contains("chi", StringComparison.OrdinalIgnoreCase) || raw.Contains("语", StringComparison.Ordinal) || raw.Contains("中", StringComparison.Ordinal))
+            return EssaySubject.Chinese;
+        return null;
+    }
+
+    private static int? ReadPositiveInt(JsonElement obj, string name)
+    {
+        if (!obj.TryGetProperty(name, out var el)) return null;
+        if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out var n) && n >= 1) return n;
+        if (el.ValueKind == JsonValueKind.String &&
+            int.TryParse(el.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed) &&
+            parsed >= 1)
+            return parsed;
+        return null;
     }
 
     private static double? ReadScore(JsonElement obj)

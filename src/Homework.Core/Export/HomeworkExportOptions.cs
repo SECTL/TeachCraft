@@ -26,4 +26,8 @@ public sealed record HomeworkExportOptions(
     bool OverwriteExisting = false,
     Homework.Core.Grading.GradingMarkStyle? MarkStyle = null,
     bool IncludeMarksInPdf = true,
-    bool ScanOrderMarksOnly = false);
+    bool ScanOrderMarksOnly = false,
+    bool ExportHandoutPdf = false,
+    bool ExportScoreSheet = false,
+    Homework.Core.Grading.GradingTemplate? ReportTemplate = null,
+    IReadOnlyList<string>? ReferencePaperPaths = null);

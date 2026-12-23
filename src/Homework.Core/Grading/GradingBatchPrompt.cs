@@ -28,9 +28,10 @@ public static class GradingBatchPrompt
         9. 完全空白返回 blank。
         10. 定位每题学生手写答案在对应裁图内的归一化坐标填进 answer_rect（[x, y, width, height]，范围 0.0 到 1.0），用于把批改勾叉直接打在学生答案上；有过程时优先框住最终作答/结论所在位置；完全空白填 null。
         11. 若某一题包含多个小问、小题（如 (1)(2)(3)）或多个独立填空，请同时按顺序在 sub_marks 中给出各小问的判定与对应答题位置（[{"label":"(1)","verdict":"correct","answer_rect":[x,y,w,h]}, ...]），使每一小题单独打上 ✓ 或 ✕；只有一个作答时填 []。
+        12. 若某一项属于语文/英语作文、书面表达、看图写作或短文写作大题（要求写完整短文或段落），请将该项的 is_essay 置为 true；普通题填 false。
 
         输出 JSON 必须包含以下键：
-        {"results": [{"page": 0, "question_id": "题号", "student_answer": "原样转录，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你自己解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}]}
+        {"results": [{"page": 0, "question_id": "题号", "student_answer": "原样转录，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你自己解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": [], "is_essay": false}]}
 
         results 数组必须按文本顺序覆盖每一个列出的项：page 填文本里给的页号，question_id 填文本里给的题号，一项都不能少。
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
@@ -54,9 +55,10 @@ public static class GradingBatchPrompt
         8. 字迹潦草无法可靠判断时将 needs_manual_review 置为 true 并在 review_reason 说明，绝不强行给出判定；看不清不要猜。
         9. 定位每题学生答题卡填涂/手写答案在对应裁图内的归一化坐标填进 answer_rect（[x, y, width, height]，范围 0.0 到 1.0），用于把批改勾叉直接打在学生答案上；完全空白填 null。
         10. 若某一道大题包含多个小问（如 (1)(2)(3)）或多个填空作答区，请在 sub_marks 中逐小问给出判定及各自坐标（[{"label":"(1)","verdict":"correct","answer_rect":[x,y,w,h]}, ...]），让每一小题都单独打上 ✓ 或 ✕；只有一个作答时填 []。
+        11. 若某一项属于语文/英语作文、书面表达、看图写作或短文写作大题，请将该项的 is_essay 置为 true；其余普通题填 false。
 
         输出 JSON 必须包含以下键：
-        {"results": [{"page": 0, "question_id": "题号", "student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": []}]}
+        {"results": [{"page": 0, "question_id": "题号", "student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": [], "is_essay": false}]}
 
         results 数组必须按文本顺序覆盖每一个列出的项：page 填文本里给的页号，question_id 填文本里给的题号，一项都不能少。
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。

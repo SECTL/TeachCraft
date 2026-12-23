@@ -46,6 +46,15 @@ public sealed partial class ScanOrderPrintWindow : Window
     private void OnSelectMarksOnly(object? sender, RoutedEventArgs e) =>
         _viewModel.ContentMode = ScanOrderContentMode.MarksOnlyOverlay;
 
+    private void OnFilterAllPages(object? sender, RoutedEventArgs e) =>
+        _viewModel.PageFilter = ScanOrderPageFilter.AllPages;
+
+    private void OnFilterOriginalOnly(object? sender, RoutedEventArgs e) =>
+        _viewModel.PageFilter = ScanOrderPageFilter.OriginalPagesOnly;
+
+    private void OnFilterEssayOnly(object? sender, RoutedEventArgs e) =>
+        _viewModel.PageFilter = ScanOrderPageFilter.EssayEvaluationOnly;
+
     private void OnRefreshPrinters(object? sender, RoutedEventArgs e) =>
         _viewModel.RefreshPrinters();
 

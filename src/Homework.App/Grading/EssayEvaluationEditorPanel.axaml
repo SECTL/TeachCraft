@@ -1,0 +1,319 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:grading="using:Homework.App.Grading"
+             x:Class="Homework.App.Grading.EssayEvaluationEditorPanel"
+             x:DataType="grading:EssayEvaluationEditorViewModel">
+    <UserControl.Styles>
+        <Style Selector="Button.essay-tab">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="14,8" />
+            <Setter Property="FontSize" Value="12.5" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.essay-tab.active">
+            <Setter Property="Background" Value="#EFF5F0" />
+            <Setter Property="BorderBrush" Value="#4A8B5C" />
+            <Setter Property="Foreground" Value="#2E6540" />
+        </Style>
+        <Style Selector="Button.essay-chip">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="BorderThickness" Value="1.2" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="10,7" />
+            <Setter Property="FontSize" Value="11.5" />
+            <Setter Property="Foreground" Value="{StaticResource InkSoftBrush}" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.essay-chip.active">
+            <Setter Property="Background" Value="#EFF5F0" />
+            <Setter Property="BorderBrush" Value="#4A8B5C" />
+            <Setter Property="Foreground" Value="#2E6540" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Border.essay-card">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="Padding" Value="13,11" />
+        </Style>
+        <Style Selector="Border.essay-thumb">
+            <Setter Property="Background" Value="White" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="CornerRadius" Value="5" />
+            <Setter Property="Padding" Value="4" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Border.essay-thumb.selected">
+            <Setter Property="BorderBrush" Value="#4A8B5C" />
+            <Setter Property="Background" Value="#EFF5F0" />
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*" RowSpacing="10">
+        <!-- 顶部双载体页签（对齐图 5 / 图 6：原卷打印留痕 vs 空白纸打印评价） -->
+        <Grid Grid.Row="0" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="10">
+            <Button Grid.Column="0" Classes="essay-tab" Classes.active="{Binding IsBackPrintMode}"
+                    Content="原卷打印留痕（试卷背面）" Click="OnSelectBackPrintMode"
+                    AutomationProperties.Name="原卷打印留痕" />
+            <Button Grid.Column="1" Classes="essay-tab" Classes.active="{Binding IsBlankPaperMode}"
+                    Content="空白纸打印评价" Click="OnSelectBlankPaperMode"
+                    AutomationProperties.Name="空白纸打印评价" />
+            <Border Grid.Column="2" Background="{StaticResource PaperDeepBrush}"
+                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                    CornerRadius="8" Padding="10,6" VerticalAlignment="Center">
+                <TextBlock Text="{Binding ParityGuidanceText}" Classes="helper" FontSize="10.5"
+                           TextTrimming="CharacterEllipsis"
+                           ToolTip.Tip="{Binding ParityGuidanceText}" />
+            </Border>
+        </Grid>
+
+        <!-- 主体：左实时评价页预览 + 右配置面板 -->
+        <Grid Grid.Row="1" ColumnDefinitions="*,430" ColumnSpacing="14">
+            <!-- 左：学生切换 + 纸张/溢出状态 + 评价页高清预览 + 底部缩略图条 -->
+            <Border Grid.Column="0" Background="{StaticResource PaperDeepBrush}"
+                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                    CornerRadius="10" Padding="12">
+                <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="8">
+                    <!-- 学生切换与实测试卷尺寸 -->
+                    <Grid Grid.Row="0" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
+                        <Button Grid.Column="0" Classes="ghost" Content="‹ 上一位" Padding="8,4" FontSize="11"
+                                IsEnabled="{Binding CanPrevStudent}" Click="OnPrevStudent"
+                                AutomationProperties.Name="上一位学生" />
+                        <ComboBox Grid.Column="1" Classes="field" HorizontalAlignment="Stretch"
+                                  ItemsSource="{Binding Students}"
+                                  SelectedItem="{Binding SelectedStudentItem, Mode=TwoWay}"
+                                  DisplayMemberBinding="{Binding DisplayName}"
+                                  AutomationProperties.Name="选择预览学生" />
+                        <TextBlock Grid.Column="2" Text="{Binding StudentCounterText}"
+                                   FontFamily="{StaticResource MonoFont}" FontSize="10.5"
+                                   Foreground="{StaticResource MutedBrush}"
+                                   VerticalAlignment="Center" Margin="4,0" />
+                        <Button Grid.Column="3" Classes="ghost" Content="下一位 ›" Padding="8,4" FontSize="11"
+                                IsEnabled="{Binding CanNextStudent}" Click="OnNextStudent"
+                                AutomationProperties.Name="下一位学生" />
+                    </Grid>
+
+                    <!-- 纸张适配与超页预警横幅 -->
+                    <StackPanel Grid.Row="1" Spacing="5">
+                        <!-- 正常单页适配 -->
+                        <Border IsVisible="{Binding IsAllSinglePageFit}"
+                                Background="#EFF5F0" BorderBrush="#B6D1BD" BorderThickness="1"
+                                CornerRadius="7" Padding="10,6">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{Binding FitBannerTitle}" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="#2E6540" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding CurrentPaperLabel}" FontSize="10.5"
+                                           Foreground="#466952" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 原卷背面超 1 页警告（绝不截断 + 一键快捷建议） -->
+                        <Border IsVisible="{Binding HasBackOverflowWarning}"
+                                Background="#FDF2EC" BorderBrush="#D97757" BorderThickness="1.2"
+                                CornerRadius="7" Padding="10,7">
+                            <StackPanel Spacing="5">
+                                <TextBlock Text="{Binding FitBannerTitle}" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="#A33E2B" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding FitBannerDetail}" FontSize="10.5"
+                                           Foreground="#8F3F2E" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding TrimHintText}" IsVisible="{Binding HasTrimHint}"
+                                           FontSize="10.5" Foreground="#6E3324" TextWrapping="Wrap" />
+                                <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
+                                    <Button Classes="ghost" Content="查看超页学生 ›" Padding="8,3" FontSize="10.5"
+                                            IsVisible="{Binding CanJumpOverflowStudent}"
+                                            Click="OnJumpOverflowStudent" />
+                                    <Button Classes="ghost" Content="一键紧凑并关全文润色" Padding="8,3" FontSize="10.5"
+                                            Click="OnQuickTrim" />
+                                    <Button Classes="accent-outline" Content="切换为空白纸打印评价" Padding="8,3" FontSize="10.5"
+                                            Click="OnSwitchToBlankPaper" />
+                                </WrapPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 空白纸多页提示 -->
+                        <Border IsVisible="{Binding HasBlankMultiPageNotice}"
+                                Background="#F3F5FA" BorderBrush="#B8C8DF" BorderThickness="1"
+                                CornerRadius="7" Padding="10,6">
+                            <StackPanel Spacing="2">
+                                <TextBlock Text="{Binding FitBannerTitle}" FontSize="11.5" FontWeight="SemiBold"
+                                           Foreground="#2B4E7E" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding FitBannerDetail}" FontSize="10.5"
+                                           Foreground="#44628A" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- 中央实时预览画布 -->
+                    <Border Grid.Row="2" Background="#EAE6DC" BorderBrush="{StaticResource LineBrush}"
+                            BorderThickness="1" CornerRadius="6" Padding="10">
+                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+                            <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
+                                    BorderThickness="1" CornerRadius="3"
+                                    HorizontalAlignment="Center" VerticalAlignment="Top">
+                                <Image Source="{Binding ActivePreviewBitmap}" Stretch="Uniform"
+                                       MaxWidth="620"
+                                       AutomationProperties.Name="作文评价页实时预览" />
+                            </Border>
+                        </ScrollViewer>
+                    </Border>
+
+                    <!-- 底部缩略图（原卷正面 + 评价第 1/2 页，参考图 5） -->
+                    <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                        <ItemsControl ItemsSource="{Binding PreviewThumbs}" HorizontalAlignment="Center">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Orientation="Horizontal" Spacing="8" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="grading:EssayPreviewThumbItem">
+                                    <Border Classes="essay-thumb" Classes.selected="{Binding IsSelected}"
+                                            Tapped="OnSelectThumb">
+                                        <StackPanel Spacing="3" Width="76">
+                                            <Image Source="{Binding Thumbnail}" Height="68" Stretch="Uniform"
+                                                   HorizontalAlignment="Center" />
+                                            <TextBlock Text="{Binding Label}" FontSize="10"
+                                                       HorizontalAlignment="Center"
+                                                       Foreground="{StaticResource InkSoftBrush}" />
+                                        </StackPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </ScrollViewer>
+                </Grid>
+            </Border>
+
+            <!-- 右：评分形式 / 白纸尺寸 / 评价内容多选（完全本地实时重排，零网络请求） -->
+            <ScrollViewer Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10" Margin="0,0,2,2">
+                    <!-- 背面模式提示卡（图 5） -->
+                    <Border Classes="essay-card" IsVisible="{Binding IsBackPrintMode}"
+                            BorderBrush="#D97757" Background="#FFFDF9">
+                        <StackPanel Spacing="5">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="试卷 / 作文纸背面" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="BACK SIDE" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <TextBlock Text="{Binding BackModeWarningText}" FontSize="11"
+                                       Foreground="#A34A36" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding CurrentPaperLabel}" Classes="helper" FontSize="10.5"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 空白纸尺寸选择卡（图 6） -->
+                    <Border Classes="essay-card" IsVisible="{Binding IsBlankPaperMode}">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="白纸尺寸" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="PAPER SIZE" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*,*,*,*" ColumnSpacing="5">
+                                <Button Grid.Column="0" Classes="essay-chip" Classes.active="{Binding IsPaperMatchOriginal}"
+                                        Content="同原卷" Click="OnPaperMatchOriginal" Padding="4,7" FontSize="11" />
+                                <Button Grid.Column="1" Classes="essay-chip" Classes.active="{Binding IsPaperA3}"
+                                        Content="A3" Click="OnPaperA3" Padding="4,7" />
+                                <Button Grid.Column="2" Classes="essay-chip" Classes.active="{Binding IsPaperA4}"
+                                        Content="A4" Click="OnPaperA4" Padding="4,7" />
+                                <Button Grid.Column="3" Classes="essay-chip" Classes.active="{Binding IsPaperK8}"
+                                        Content="8K" Click="OnPaperK8" Padding="4,7" />
+                                <Button Grid.Column="4" Classes="essay-chip" Classes.active="{Binding IsPaperK16}"
+                                        Content="16K" Click="OnPaperK16" Padding="4,7" />
+                            </Grid>
+                            <TextBlock Text="打印时将根据所选白纸尺寸自动匹配对应纸盒；内容较多时自动分页，绝不截断。"
+                                       Classes="helper" FontSize="10.5" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 评分形式 + 排版密度 -->
+                    <Border Classes="essay-card">
+                        <StackPanel Spacing="9">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="评分形式与排版密度" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="SCORING" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="essay-chip" Classes.active="{Binding IsScoreGrade}"
+                                        Content="等级" Click="OnScoreGrade" AutomationProperties.Name="评分形式 等级" />
+                                <Button Grid.Column="1" Classes="essay-chip" Classes.active="{Binding IsScorePoints}"
+                                        Content="分值" Click="OnScorePoints" AutomationProperties.Name="评分形式 分值" />
+                                <Button Grid.Column="2" Classes="essay-chip" Classes.active="{Binding IsScoreBoth}"
+                                        Content="分值 + 等级" Click="OnScoreBoth" AutomationProperties.Name="评分形式 分值与等级" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="6">
+                                <Button Grid.Column="0" Classes="essay-chip" Classes.active="{Binding IsDensityStandard}"
+                                        Content="标准排版" Click="OnDensityStandard" />
+                                <Button Grid.Column="1" Classes="essay-chip" Classes.active="{Binding IsDensityCompact}"
+                                        Content="紧凑省页" Click="OnDensityCompact" />
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- 评价内容（多选，对应图 5 & 图 6 全部项） -->
+                    <Border Classes="essay-card">
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="评价内容（多选 · 实时重排）" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="SECTIONS" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6" RowDefinitions="Auto,Auto,Auto,Auto,Auto" RowSpacing="6">
+                                <Button Grid.Row="0" Grid.Column="0" Classes="essay-chip" Classes.active="{Binding ShowOverallComment}"
+                                        Content="总评" Click="OnToggleOverallComment" />
+                                <Button Grid.Row="0" Grid.Column="1" Classes="essay-chip" Classes.active="{Binding ShowDimensions}"
+                                        Content="多维评分" Click="OnToggleDimensions" />
+                                <Button Grid.Row="0" Grid.Column="2" Classes="essay-chip" Classes.active="{Binding ShowStrengths}"
+                                        Content="优点" Click="OnToggleStrengths" />
+
+                                <Button Grid.Row="1" Grid.Column="0" Classes="essay-chip" Classes.active="{Binding ShowRevisionSuggestions}"
+                                        Content="修改建议" Click="OnToggleRevisionSuggestions" />
+                                <Button Grid.Row="1" Grid.Column="1" Classes="essay-chip" Classes.active="{Binding ShowWordCorrections}"
+                                        Content="字词纠错" Click="OnToggleWordCorrections" />
+                                <Button Grid.Row="1" Grid.Column="2" Classes="essay-chip" Classes.active="{Binding ShowGoodSentences}"
+                                        Content="佳句赏析" Click="OnToggleGoodSentences" />
+
+                                <Button Grid.Row="2" Grid.Column="0" Classes="essay-chip" Classes.active="{Binding ShowUpgradeSuggestions}"
+                                        Content="提升建议" Click="OnToggleUpgradeSuggestions" />
+                                <Button Grid.Row="2" Grid.Column="1" Classes="essay-chip" Classes.active="{Binding ShowSentenceFixes}"
+                                        Content="病句修改" Click="OnToggleSentenceFixes" />
+                                <Button Grid.Row="2" Grid.Column="2" Classes="essay-chip" Classes.active="{Binding ShowPolishedEssay}"
+                                        Content="全文润色" Click="OnTogglePolishedEssay" />
+
+                                <Button Grid.Row="3" Grid.Column="0" Classes="essay-chip" Classes.active="{Binding ShowWordCountAndGenre}"
+                                        Content="文体 / 字数" Click="OnToggleWordCountAndGenre" />
+                                <Button Grid.Row="3" Grid.Column="1" Classes="essay-chip" Classes.active="{Binding ShowPrintDate}"
+                                        Content="打印日期" Click="OnTogglePrintDate" />
+                                <Button Grid.Row="3" Grid.Column="2" Classes="essay-chip" Classes.active="{Binding ShowTeacherNote}"
+                                        Content="老师批注" Click="OnToggleTeacherNote" />
+
+                                <Button Grid.Row="4" Grid.Column="0" Grid.ColumnSpan="3" Classes="essay-chip"
+                                        Classes.active="{Binding ShowCustomRequirements}"
+                                        Content="自定义要求核对" Click="OnToggleCustomRequirements" />
+                            </Grid>
+
+                            <StackPanel Spacing="3" IsVisible="{Binding ShowCustomRequirements}">
+                                <TextBlock Text="自定义要求展示说明（选填，本机实时更新）" Classes="field-label" />
+                                <TextBox Classes="field" Text="{Binding CustomRequirementNote, Mode=TwoWay}"
+                                         PlaceholderText="例如：需覆盖朗朗早年经历、主要成就与个人感悟三项要点"
+                                         TextWrapping="Wrap" MinHeight="42" MaxHeight="76" AcceptsReturn="True" />
+                            </StackPanel>
+
+                            <TextBlock Text="提示：AI 已一次性生成全量评阅数据；在这里任意勾选/取消或切换背面/白纸均在本机立即重排，不产生额外 AI 费用。"
+                                       Classes="helper" FontSize="10" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+    </Grid>
+</UserControl>

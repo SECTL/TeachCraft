@@ -3,11 +3,12 @@ using Homework.Core.Recognition;
 
 namespace Homework.Core.Models;
 
-/// <summary>一页作业的来源形态：单张图片，或 PDF 中的一页。</summary>
+/// <summary>一页作业的来源形态：单张图片、PDF 中的一页，或系统生成并插入的作文评价页。</summary>
 public enum HomeworkPageKind
 {
     Image,
     PdfPage,
+    EssayEvaluation,
 }
 
 /// <summary>批次的生命周期。只有 Editing 可以改动，提交 / 放弃后整批只读。</summary>
@@ -57,4 +58,6 @@ public sealed class HomeworkPage
     public NormalizedRect? FillInRegionOverride { get; set; }
     /// <summary>本页逐题批改结果，按题目 id 键；null 表示尚未批改。写入时整份替换，不就地改内层字典。</summary>
     public IReadOnlyDictionary<string, GradingResult>? Grading { get; internal set; }
+    /// <summary>生成并插入批次主界面的作文评价页元数据；普通原卷页为 null。</summary>
+    public EssayEvaluationPageMeta? EssayEvaluationMeta { get; internal set; }
 }

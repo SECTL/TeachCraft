@@ -129,6 +129,17 @@
                                           FontSize="11.5"
                                           AutomationProperties.Name="仅留痕套打" />
 
+                                <StackPanel Spacing="5" IsVisible="{Binding ShowReportExportToggles}">
+                                    <CheckBox Content="同步导出讲义报告 PDF（作文讲义 / 试卷讲义含要讲题目）"
+                                              IsChecked="{Binding ExportHandoutPdf, Mode=TwoWay}"
+                                              FontSize="11.5"
+                                              AutomationProperties.Name="同步导出讲义报告 PDF" />
+                                    <CheckBox Content="同步导出独立小分表（PDF + Excel 工作簿）"
+                                              IsChecked="{Binding ExportScoreSheet, Mode=TwoWay}"
+                                              FontSize="11.5"
+                                              AutomationProperties.Name="同步导出独立小分表" />
+                                </StackPanel>
+
                                 <Border Classes="chart-card" IsVisible="{Binding HasAnnotationSummary}">
                                     <StackPanel Spacing="3">
                                         <TextBlock Text="当前留痕配置" Classes="field-label" />

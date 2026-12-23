@@ -37,6 +37,7 @@ public static class SequentialContinuationPlanner
 
         foreach (var page in batch.Pages)
         {
+            if (page.Kind == HomeworkPageKind.EssayEvaluation) continue;
             if (page.StudentId is { } sid && assignedCounts.ContainsKey(sid))
                 assignedCounts[sid]++;
         }
@@ -48,6 +49,7 @@ public static class SequentialContinuationPlanner
 
         foreach (var page in batch.Pages.OrderBy(p => p.Index))
         {
+            if (page.Kind == HomeworkPageKind.EssayEvaluation) continue;
             if (page.StudentId is { } ownerId)
             {
                 anchorStudentId = studentsById.ContainsKey(ownerId) ? ownerId : null;

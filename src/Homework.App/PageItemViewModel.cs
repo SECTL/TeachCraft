@@ -28,6 +28,20 @@ public sealed partial class PageItemViewModel : ObservableObject
     public string StatusText => Student?.Name ?? "未匹配";
     public string SourceFileName => Path.GetFileName(Page.SourcePath);
     public bool IsDuplicateHint => Page.IsDuplicateHint;
+    public bool IsEssayEvaluationPage => Page.Kind == HomeworkPageKind.EssayEvaluation;
+    public EssayEvaluationPageMeta? EssayEvaluationMeta => Page.EssayEvaluationMeta;
+    public bool HasEssayEvaluationMeta => IsEssayEvaluationPage && EssayEvaluationMeta is not null;
+    public bool IsEssayOverflowPage => EssayEvaluationMeta?.IsOverflow == true;
+
+    public string EssayPageBadgeText => !IsEssayEvaluationPage
+        ? string.Empty
+        : EssayEvaluationMeta?.PrintMode == EssayPrintMode.OriginalPaperBack
+            ? "背面评价"
+            : "白纸评价";
+
+    public string EssayOverflowTooltip => EssayEvaluationMeta is { IsOverflow: true } m
+        ? $"该生作文评价共 {m.SheetPageCount} 页（超过 1 页）；可在「调整作文评价…」精简栏目或改用空白纸打印。"
+        : string.Empty;
 
     /// <summary>本页是否已有识别结果——只控制徽标 / 说明的可见性，不参与匹配语义。</summary>
     public bool HasRecognition => Page.Recognition is not null;
@@ -122,19 +136,28 @@ public sealed partial class PageItemViewModel : ObservableObject
         }
     }
 
-    /// <summary>页行批改徽标：全对 / N 处问题 / N 题待人工审查 / 未批改。</summary>
-    public string GradingBadge => !HasGrading
-        ? "未批改"
-        : GradingNeedsManualReview
-            ? $"{ManualReviewQuestionCount} 题待人工审查"
-            : GradingProblemCount > 0
-                ? $"{GradingProblemCount} 处问题"
-                : "全对";
+    /// <summary>页行批改徽标：作文评价页显示模式，原卷页显示全对 / N 处问题 / N 题待人工审查 / 未批改。</summary>
+    public string GradingBadge => IsEssayEvaluationPage
+        ? EssayPageBadgeText
+        : !HasGrading
+            ? "未批改"
+            : GradingNeedsManualReview
+                ? $"{ManualReviewQuestionCount} 题待人工审查"
+                : GradingProblemCount > 0
+                    ? $"{GradingProblemCount} 处问题"
+                    : "全对";
 
     public string GradingBadgeReason
     {
         get
         {
+            if (IsEssayEvaluationPage)
+            {
+                var meta = EssayEvaluationMeta;
+                if (meta is null) return "AI 生成的作文深度评价页。";
+                var mode = EssayEvaluationText.PrintModeLabel(meta.PrintMode);
+                return $"第 {meta.SourceQuestionId} 题作文评价（{mode} · {meta.PaperSizeLabel} · 第 {meta.SheetPageIndex}/{meta.SheetPageCount} 页）。";
+            }
             if (!HasGrading) return "本页还没有批改结果。";
             if (GradingNeedsManualReview)
                 return $"共 {GradingQuestionCount} 题：{GradingProblemCount} 处问题，{ManualReviewQuestionCount} 题待人工审查。";
@@ -144,30 +167,39 @@ public sealed partial class PageItemViewModel : ObservableObject
         }
     }
 
-    public string PageNumberText => Page.Kind == HomeworkPageKind.PdfPage
-        ? $"第{Page.SourcePageNumber}页"
-        : "图片";
+    public string PageNumberText => Page.Kind switch
+    {
+        HomeworkPageKind.EssayEvaluation => EssayEvaluationMeta is { SheetPageCount: > 1 } m
+            ? $"评价 {m.SheetPageIndex}/{m.SheetPageCount}"
+            : "评价",
+        HomeworkPageKind.PdfPage => $"第{Page.SourcePageNumber}页",
+        _ => "图片",
+    };
 
     public bool HasMatchedConfirmed =>
         Student is not null && Page.MatchSuggestion is not { NeedsConfirmation: true };
 
-    public string ThumbnailCaption => Student is { } s ? s.Name : Page.UnknownLabel;
+    public string ThumbnailCaption => IsEssayEvaluationPage
+        ? (Student is { } es ? $"{es.Name} · 评价" : "作文评价")
+        : (Student is { } s ? s.Name : Page.UnknownLabel);
 
-    public string ThumbnailBadgeText => IsExternalAgentActive
-        ? "Agent"
-        : HasAiMatchSuggestion
-            ? "待确认"
-            : HasMatchedConfirmed
-                ? "✓"
-                : string.Empty;
+    public string ThumbnailBadgeText => IsEssayEvaluationPage
+        ? (IsEssayOverflowPage ? "超1页" : "评价")
+        : IsExternalAgentActive
+            ? "Agent"
+            : HasAiMatchSuggestion
+                ? "待确认"
+                : HasMatchedConfirmed
+                    ? "✓"
+                    : string.Empty;
 
     public bool HasThumbnailBadge => !string.IsNullOrEmpty(ThumbnailBadgeText);
 
-    public IBrush ThumbnailBadgeBg => IsExternalAgentActive || HasAiMatchSuggestion
+    public IBrush ThumbnailBadgeBg => IsEssayOverflowPage || IsExternalAgentActive || HasAiMatchSuggestion
         ? ExternalAgentWorkerBadge.WarningBg
         : ExternalAgentWorkerBadge.SuccessBg;
 
-    public IBrush ThumbnailBadgeFg => IsExternalAgentActive || HasAiMatchSuggestion
+    public IBrush ThumbnailBadgeFg => IsEssayOverflowPage || IsExternalAgentActive || HasAiMatchSuggestion
         ? ExternalAgentWorkerBadge.WarningFg
         : ExternalAgentWorkerBadge.SuccessFg;
 
@@ -361,7 +393,48 @@ public sealed partial class GradingQuestionRowViewModel : ObservableObject
         ? $"{confidence * 100d:0}%"
         : "—";
 
-    public string ScoreText => Result.ShowScore ? $"{Result.Score:0.##} 分" : string.Empty;
+    public string ScoreText => Result.EssayReport is { MaxScore: > 0 } er
+        ? $"{er.EarnedScore:0.##}/{er.MaxScore:0.##} 分"
+        : Result.ShowScore
+            ? $"{Result.Score:0.##} 分"
+            : string.Empty;
+
+    public bool IsEssayQuestion => Result.IsEssay || Result.EssayReport is not null;
+    public bool HasEssayReport => Result.EssayReport is not null;
+    public EssayEvaluationReport? EssayReport => Result.EssayReport;
+
+    public string EssayScoreHeadline
+    {
+        get
+        {
+            if (Result.EssayReport is not { } er) return string.Empty;
+            var grade = string.IsNullOrWhiteSpace(er.GradeLabel) ? string.Empty : $" · 等级 {er.GradeLabel}";
+            return er.MaxScore > 0
+                ? $"作文精批 {er.EarnedScore:0.##} / {er.MaxScore:0.##} 分{grade}"
+                : $"作文精批{grade}";
+        }
+    }
+
+    public string EssayOverallComment => Result.EssayReport?.OverallComment?.Trim() ?? string.Empty;
+    public bool HasEssayOverallComment => !string.IsNullOrWhiteSpace(EssayOverallComment);
+
+    public string EssayHighlightsSummary
+    {
+        get
+        {
+            if (Result.EssayReport is not { } er) return string.Empty;
+            var parts = new List<string>(5);
+            if (er.Strengths is { Count: > 0 }) parts.Add($"优点 {er.Strengths.Count}");
+            if (er.RevisionSuggestions is { Count: > 0 }) parts.Add($"建议 {er.RevisionSuggestions.Count}");
+            if (er.WordCorrections is { Count: > 0 }) parts.Add($"纠错 {er.WordCorrections.Count}");
+            if (er.GoodSentences is { Count: > 0 }) parts.Add($"佳句 {er.GoodSentences.Count}");
+            if (er.SentenceFixes is { Count: > 0 }) parts.Add($"病句 {er.SentenceFixes.Count}");
+            if (!string.IsNullOrWhiteSpace(er.PolishedEssay)) parts.Add("含全文润色");
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public bool HasEssayHighlightsSummary => !string.IsNullOrWhiteSpace(EssayHighlightsSummary);
 
     /// <summary>低置信度：与 GradingResult.FromJson 的 0.6 阈值保持一致。</summary>
     public bool IsLowConfidence => Result.Confidence is < 0.6d;

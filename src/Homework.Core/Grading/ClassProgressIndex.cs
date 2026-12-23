@@ -47,7 +47,7 @@ public static class ClassProgressIndex
         var questionCount = template?.Questions.Count ?? 0;
         var classNames = batch.Classes.ToDictionary(c => c.Id, c => c.Name);
         var pagesByStudent = batch.Pages
-            .Where(p => p.StudentId is not null)
+            .Where(p => p.StudentId is not null && p.Kind != HomeworkPageKind.EssayEvaluation)
             .GroupBy(p => p.StudentId!.Value)
             .ToDictionary(g => g.Key, g => (IReadOnlyList<HomeworkPage>)g.OrderBy(p => p.Index).ToList());
         var rows = new List<ClassProgressRow>();
@@ -110,7 +110,7 @@ public static class ClassProgressIndex
         ArgumentNullException.ThrowIfNull(template);
 
         var studentPages = batch.Pages
-            .Where(p => p.StudentId == studentId)
+            .Where(p => p.StudentId == studentId && p.Kind != HomeworkPageKind.EssayEvaluation)
             .OrderBy(p => p.Index)
             .ToList();
         var applicableIds = new HashSet<string>(StringComparer.Ordinal);

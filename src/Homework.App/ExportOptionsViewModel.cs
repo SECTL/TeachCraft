@@ -1,6 +1,7 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using Homework.Core;
 using Homework.Core.Export;
+using Homework.Core.Grading;
 using Homework.Core.Models;
 using TeachCraft.Shared;
 
@@ -23,6 +24,11 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
     private bool _overwriteExisting;
     private bool _includeMarksInPdf = true;
     private bool _scanOrderMarksOnly;
+    private bool _exportHandoutPdf;
+    private bool _exportScoreSheet;
+    private bool _hasAnyGrading;
+    private GradingTemplate? _reportTemplate;
+    private IReadOnlyList<string>? _referencePaperPaths;
     private string _annotationSummaryText = string.Empty;
     private string _previewText = "请先选择输出目录。";
     private IReadOnlyList<string> _conflicts = [];
@@ -165,15 +171,55 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
 
     public bool ShowScanOrderMarksOnlyToggle => Mode == HomeworkExportMode.ScanOrderPdf;
 
+    public bool ShowReportExportToggles => _hasAnyGrading;
+
+    public bool ExportHandoutPdf
+    {
+        get => _exportHandoutPdf;
+        set
+        {
+            if (SetProperty(ref _exportHandoutPdf, value))
+                RefreshPreview();
+        }
+    }
+
+    public bool ExportScoreSheet
+    {
+        get => _exportScoreSheet;
+        set
+        {
+            if (SetProperty(ref _exportScoreSheet, value))
+                RefreshPreview();
+        }
+    }
+
     public void ConfigureAnnotation(string summaryText, bool hasAnyGrading)
     {
         AnnotationSummaryText = summaryText ?? string.Empty;
+        _hasAnyGrading = hasAnyGrading;
+        OnPropertyChanged(nameof(ShowReportExportToggles));
         if (hasAnyGrading && Mode == HomeworkExportMode.RenameArchive)
             Mode = HomeworkExportMode.GradedArchive;
     }
 
+    public void ConfigureReport(GradingTemplate? template, IReadOnlyList<string>? referencePaperPaths)
+    {
+        _reportTemplate = template;
+        _referencePaperPaths = referencePaperPaths;
+        RefreshPreview();
+    }
+
     public HomeworkExportOptions BuildOptions() =>
-        new(OutputDirectory, Mode, OverwriteExisting, IncludeMarksInPdf: IncludeMarksInPdf, ScanOrderMarksOnly: ScanOrderMarksOnly);
+        new(
+            OutputDirectory,
+            Mode,
+            OverwriteExisting,
+            IncludeMarksInPdf: IncludeMarksInPdf,
+            ScanOrderMarksOnly: ScanOrderMarksOnly,
+            ExportHandoutPdf: _hasAnyGrading && ExportHandoutPdf,
+            ExportScoreSheet: _hasAnyGrading && ExportScoreSheet,
+            ReportTemplate: _reportTemplate,
+            ReferencePaperPaths: _referencePaperPaths);
 
     private void RefreshPreview()
     {
@@ -230,6 +276,12 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
             var text = $"将写入 {plan.Entries.Count} 个文件 · {classCount} 个班级 · {plan.StudentCount} 位学生";
             if (plan.StudentsWithoutPages.Count > 0)
                 text += $"（{plan.StudentsWithoutPages.Count} 位学生无页，将跳过）";
+            var extraReports = new List<string>();
+            if (!string.IsNullOrWhiteSpace(plan.HandoutPdfPath)) extraReports.Add("讲义 PDF");
+            if (!string.IsNullOrWhiteSpace(plan.ScoreSheetPdfPath)) extraReports.Add("小分表 PDF");
+            if (!string.IsNullOrWhiteSpace(plan.ScoreSheetExcelPath)) extraReports.Add("小分表 Excel");
+            if (extraReports.Count > 0)
+                text += $"；同步输出 {string.Join("、", extraReports)}";
             PreviewText = text;
         }
 

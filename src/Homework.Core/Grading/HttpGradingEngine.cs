@@ -223,6 +223,70 @@ public sealed partial class HttpGradingEngine : IGradingEngine, IRosterMatchRead
     }
 
     /// <summary>
+    /// 深度作文精批：单篇作文高清裁图独立调用，一次生成完整结构化 <see cref="EssayEvaluationReport"/>；
+    /// 若存在关联原卷参考图（例如含思维导图/提纲的试卷原页），自动附带供模型核对写作要点。
+    /// </summary>
+    public async Task<GradingResult> GradeEssayAsync(
+        SKBitmap crop,
+        GradingQuestion question,
+        EssayGradingConfig essayConfig,
+        GradingRunContext context,
+        CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(crop);
+        ArgumentNullException.ThrowIfNull(question);
+        ArgumentNullException.ThrowIfNull(essayConfig);
+        ArgumentNullException.ThrowIfNull(context);
+        token.ThrowIfCancellationRequested();
+
+        using var encoded = crop.Encode(SKEncodedImageFormat.Jpeg, 92);
+        var imageUrl = DataUrlPrefix + Convert.ToBase64String(encoded.ToArray());
+
+        var refPages = context.ReferencePaperImages is { Count: > 0 }
+            ? GradingReferencePaperImporter.SelectPagesForQuestions(context.ReferencePaperImages, [question])
+            : [];
+
+        var userParts = new List<object>(refPages.Count * 2 + 3)
+        {
+            new { type = "text", text = EssayGradingPrompt.BuildDeepUser(question, essayConfig, context) },
+        };
+        if (refPages.Count > 0)
+        {
+            foreach (var refPage in refPages)
+            {
+                userParts.Add(new
+                {
+                    type = "text",
+                    text = $"【原卷作文题参考图 · 第 {refPage.PageNumber} 页】（仅用于核对题目要求、思维导图、提纲与图画要点；不是学生手写作文）",
+                });
+                userParts.Add(new
+                {
+                    type = "image_url",
+                    image_url = new { url = DataUrlPrefix + Convert.ToBase64String(refPage.JpegBytes) },
+                });
+            }
+            userParts.Add(new
+            {
+                type = "text",
+                text = $"【学生手写作文区域 · 题 {question.Id}】（请仔细辨认此图中学生的全部手写作文内容并深度评阅）",
+            });
+        }
+        userParts.Add(new { type = "image_url", image_url = new { url = imageUrl } });
+
+        var payload = BuildPayload(
+            new { role = "system", content = EssayGradingPrompt.DeepEssaySystem },
+            new { role = "user", content = userParts.ToArray() });
+        var body = JsonSerializer.Serialize(payload, WireOptions);
+
+        var requestDetail = refPages.Count > 0
+            ? $"作文精批 题 {question.Id} + 原卷参考图 {refPages.Count} 页"
+            : $"作文精批 题 {question.Id}";
+        var raw = await PostChatAsync(body, "作文精批", token, requestDetail).ConfigureAwait(false);
+        var content = ReadMessageContent(raw);
+        return EssayGradingPrompt.ParseDeepResult(content, question, essayConfig);
+    }
+
+    /// <summary>
     /// 三种 AI 请求（单题批改 / 批量批改 / AI 匹配）共用的负载底座。
     /// token 上限不在这里设：输出预算由服务端配置；effort 由设置下发，留空时不出现该键。
     /// </summary>

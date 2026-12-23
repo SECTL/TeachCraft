@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Homework.Core.Grading;
+using Homework.Core.Recognition;
 using TeachCraft.Shared;
 
 namespace Homework.App.Grading;
@@ -148,6 +149,9 @@ public sealed partial class GradingTemplateWindow : Window
     private void OnShowSampleCanvas(object? sender, RoutedEventArgs e) =>
         ViewModel.ShowSampleCanvas();
 
+    private void OnRegionCommitted(GradingQuestionRow row, NormalizedRect rect) =>
+        ViewModel.CommitRegionRect(row, rect);
+
     private void OnStartSelection(object? sender, RoutedEventArgs e) => ViewModel.StartRegionSelection();
     private void OnApplyRegion(object? sender, RoutedEventArgs e) => ViewModel.ApplyDraftRegion();
     private void OnFinishSelection(object? sender, RoutedEventArgs e) => ViewModel.FinishRegionSelection();
@@ -183,6 +187,41 @@ public sealed partial class GradingTemplateWindow : Window
 
     private void OnQuestionIdLostFocus(object? sender, RoutedEventArgs e) =>
         ViewModel.NormalizeQuestionIdChange(ViewModel.SelectedQuestion);
+
+    private void OnQuestionEssayAuto(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedQuestion is { } row) row.IsEssay = null;
+    }
+
+    private void OnQuestionEssayExplicit(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedQuestion is { } row) row.IsEssay = true;
+    }
+
+    private void OnQuestionEssayDisabled(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedQuestion is { } row) row.IsEssay = false;
+    }
+
+    private void OnQuestionEssayChinese(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedQuestion is { } row) row.EssaySubject = EssaySubject.Chinese;
+    }
+
+    private void OnQuestionEssayEnglish(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedQuestion is { } row) row.EssaySubject = EssaySubject.English;
+    }
+
+    private void OnQuestionEssayLenient(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedQuestion is { } row) row.EssayStrictness = EssayGradingStrictness.Lenient;
+    }
+
+    private void OnQuestionEssayStrict(object? sender, RoutedEventArgs e)
+    {
+        if (ViewModel.SelectedQuestion is { } row) row.EssayStrictness = EssayGradingStrictness.Strict;
+    }
 
     private void OnQuestionScoreLostFocus(object? sender, RoutedEventArgs e)
     {

@@ -124,10 +124,17 @@ public sealed partial class GradingQuestionRow : ObservableObject
     private int? _referencePageNumber;
     private int? _referencePageEnd;
     private bool _isSelected;
+    private bool? _isEssay;
+    private EssaySubject _essaySubject;
+    private string _essayGenre;
+    private EssayGradingStrictness _essayStrictness;
+    private int _essayMinWordCount;
+    private string _essayRequirements;
 
     public GradingQuestionRow(
         string id, string label, NormalizedRect rect, string? answer, double score,
-        string? rubric = null, int? pageNumber = null, int? referencePageNumber = null, int? referencePageEnd = null)
+        string? rubric = null, int? pageNumber = null, int? referencePageNumber = null, int? referencePageEnd = null,
+        bool? isEssay = null, EssayGradingConfig? essayConfig = null)
     {
         _id = id;
         _label = label;
@@ -138,6 +145,12 @@ public sealed partial class GradingQuestionRow : ObservableObject
         _pageNumber = pageNumber;
         _referencePageNumber = referencePageNumber;
         _referencePageEnd = referencePageEnd;
+        _isEssay = isEssay;
+        _essaySubject = essayConfig?.Subject ?? EssaySubject.Chinese;
+        _essayGenre = essayConfig?.Genre ?? string.Empty;
+        _essayStrictness = essayConfig?.Strictness ?? EssayGradingStrictness.Strict;
+        _essayMinWordCount = essayConfig?.MinWordCount ?? 0;
+        _essayRequirements = essayConfig?.Requirements ?? string.Empty;
     }
 
     public string Id
@@ -280,8 +293,109 @@ public sealed partial class GradingQuestionRow : ObservableObject
         set => SetProperty(ref _referencePageEnd, value);
     }
 
-    public GradingQuestion ToQuestion() =>
-        new(
+    public bool? IsEssay
+    {
+        get => _isEssay;
+        set
+        {
+            if (!SetProperty(ref _isEssay, value)) return;
+            OnPropertyChanged(nameof(IsEssayAuto));
+            OnPropertyChanged(nameof(IsEssayExplicit));
+            OnPropertyChanged(nameof(IsEssayDisabled));
+            OnPropertyChanged(nameof(ShowEssayBadge));
+        }
+    }
+
+    public bool IsEssayAuto => _isEssay is null;
+    public bool IsEssayExplicit => _isEssay == true;
+    public bool IsEssayDisabled => _isEssay == false;
+    public bool ShowEssayBadge => _isEssay == true;
+
+    public EssaySubject EssaySubject
+    {
+        get => _essaySubject;
+        set
+        {
+            if (!SetProperty(ref _essaySubject, value)) return;
+            OnPropertyChanged(nameof(IsQuestionChineseEssay));
+            OnPropertyChanged(nameof(IsQuestionEnglishEssay));
+            OnPropertyChanged(nameof(EssayWordCountLabel));
+        }
+    }
+
+    public bool IsQuestionChineseEssay => _essaySubject == EssaySubject.Chinese;
+    public bool IsQuestionEnglishEssay => _essaySubject == EssaySubject.English;
+    public string EssayWordCountLabel => _essaySubject == EssaySubject.English ? "最少词数" : "最少字数";
+
+    public string EssayGenre
+    {
+        get => _essayGenre;
+        set => SetProperty(ref _essayGenre, value ?? string.Empty);
+    }
+
+    public EssayGradingStrictness EssayStrictness
+    {
+        get => _essayStrictness;
+        set
+        {
+            if (!SetProperty(ref _essayStrictness, value)) return;
+            OnPropertyChanged(nameof(IsQuestionEssayLenient));
+            OnPropertyChanged(nameof(IsQuestionEssayStrict));
+        }
+    }
+
+    public bool IsQuestionEssayLenient => _essayStrictness == EssayGradingStrictness.Lenient;
+    public bool IsQuestionEssayStrict => _essayStrictness == EssayGradingStrictness.Strict;
+
+    public int EssayMinWordCount
+    {
+        get => _essayMinWordCount;
+        set
+        {
+            var clamped = Math.Clamp(value, 0, 5000);
+            if (!SetProperty(ref _essayMinWordCount, clamped)) return;
+            OnPropertyChanged(nameof(EssayMinWordCountValue));
+        }
+    }
+
+    public decimal? EssayMinWordCountValue
+    {
+        get => _essayMinWordCount;
+        set => EssayMinWordCount = value is null ? 0 : (int)Math.Round(value.Value);
+    }
+
+    public string EssayRequirements
+    {
+        get => _essayRequirements;
+        set => SetProperty(ref _essayRequirements, value ?? string.Empty);
+    }
+
+    public void ApplyDetectedEssayMetadata(bool isEssay, EssaySubject? subject, string? genre, int? minWordCount)
+    {
+        if (!isEssay) return;
+        if (_isEssay is null) IsEssay = true;
+        if (subject is { } s) EssaySubject = s;
+        if (!string.IsNullOrWhiteSpace(genre) && string.IsNullOrWhiteSpace(_essayGenre))
+            EssayGenre = genre.Trim();
+        if (minWordCount is > 0 && _essayMinWordCount <= 0)
+            EssayMinWordCount = minWordCount.Value;
+    }
+
+    public GradingQuestion ToQuestion()
+    {
+        EssayGradingConfig? essayConfig = null;
+        if (_isEssay == true)
+        {
+            essayConfig = new EssayGradingConfig(
+                _essaySubject,
+                string.IsNullOrWhiteSpace(_essayGenre) ? null : _essayGenre.Trim(),
+                _essayStrictness,
+                Math.Max(1d, Score > 0 ? Score : (_essaySubject == EssaySubject.English ? 15d : 50d)),
+                string.IsNullOrWhiteSpace(_essayRequirements) ? null : _essayRequirements.Trim(),
+                _essayMinWordCount > 0 ? _essayMinWordCount : null);
+        }
+
+        return new GradingQuestion(
             Id.Trim(),
             Label,
             Rect,
@@ -290,11 +404,15 @@ public sealed partial class GradingQuestionRow : ObservableObject
             string.IsNullOrWhiteSpace(Rubric) ? null : Rubric.Trim(),
             PageNumber,
             ReferencePageNumber,
-            ReferencePageEnd);
+            ReferencePageEnd,
+            _isEssay,
+            essayConfig);
+    }
 
     public static GradingQuestionRow FromQuestion(GradingQuestion question) =>
         new(question.Id, question.Label, question.Rect, question.Answer, question.Score,
-            question.Rubric, question.PageNumber, question.ReferencePageNumber, question.ReferencePageEnd);
+            question.Rubric, question.PageNumber, question.ReferencePageNumber, question.ReferencePageEnd,
+            question.IsEssay, question.EssayConfig);
 }
 
 /// <summary>原卷或答案卷的预览页条目（内存 JPEG 或本机路径），供缩略图与画布预览共用。</summary>
@@ -432,6 +550,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     private bool _isDictationBusy;
     private GradingPolicy? _policy;
     private GradingMarkStyle? _markStyle;
+    private EssayEvaluationTraceSettings? _essayTraceSettings;
 
     private static readonly NormalizedRect FullPageWritingRect = new(0.05d, 0.08d, 0.90d, 0.86d);
 
@@ -1110,10 +1229,10 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
     };
     public string CanvasGuideText => _workMode switch
     {
-        GradingWorkMode.AnswerCard => "在学生答题卡上拖动框出每道题的填涂或书写区域；右栏填写或识读原卷题目与标准答案。",
-        GradingWorkMode.Essay => "可在左侧框选作文正文区域；若不单独框选，保存时会自动覆盖整页正文区域。",
-        GradingWorkMode.Dictation => "右侧添加默写清单或上传参考卷即可全页逐条打勾；如需只批局部栏位也可手动框选。",
-        _ => "空白处拖动框选题目；矩形内拖动可移动，八个手柄可缩放；可连续框画多题。",
+        GradingWorkMode.AnswerCard => "点击已有题框可拖动移动或拖拽手柄改大小；新框题请点下方「开始框选」；右栏填写或识读原卷题目与标准答案。",
+        GradingWorkMode.Essay => "可在左侧框选作文正文区域；已有框可拖动或拖拽手柄微调；若不单独框选，保存时会自动覆盖整页正文区域。",
+        GradingWorkMode.Dictation => "右侧添加默写清单或上传参考卷即可全页逐条打勾；如需只批局部栏位也可手动框选或拖拽手柄调整。",
+        _ => "点击已有题框可拖动移动或拖拽手柄改大小；新框题请点下方「开始框选」，矩形内可移动、八个手柄可缩放。",
     };
     public string QuestionPromptLabel => IsAnswerCardMode
         ? "原卷题面与条件（模型按此理解题意并判答题卡）"
@@ -1434,6 +1553,12 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         OnPropertyChanged(nameof(AnnotationSummaryText));
     }
 
+    public EssayEvaluationTraceSettings? EssayTraceSettings
+    {
+        get => _essayTraceSettings;
+        set => SetProperty(ref _essayTraceSettings, value);
+    }
+
     public void NewTemplate()
     {
         _id = Guid.NewGuid();
@@ -1474,6 +1599,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _dictationInputText = string.Empty;
         _policy = null;
         _markStyle = null;
+        _essayTraceSettings = null;
         DictationItems.Clear();
         Questions.Clear();
         SelectedQuestion = null;
@@ -1650,7 +1776,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         if (template!.WorkMode != GradingWorkMode.Essay && template.AnswerSource != GradingAnswerSource.AiSolved)
         {
             var blankIds = template.Questions
-                .Where(q => string.IsNullOrWhiteSpace(q.Answer))
+                .Where(q => q.IsEssay != true && string.IsNullOrWhiteSpace(q.Answer))
                 .Select(q => q.Id)
                 .ToArray();
             if (blankIds.Length > 0)
@@ -1856,6 +1982,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         if (requireTeacherAnswers
             && _workMode != GradingWorkMode.Essay
             && _answerSource != GradingAnswerSource.AiSolved
+            && questions.Any(q => q.IsEssay != true)
             && !questions.Any(q => q.Answer is not null))
         {
             error = "所选答案来源需要标准答案，请先导入答案卷或逐题填写答案。";
@@ -1886,7 +2013,8 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
             _markStyle,
             _referencePaperPages.Count > 0 ? _referencePaperPages : null,
             _answerSheetPages.Count > 0 ? _answerSheetPages : null,
-            _blankCardPages.Count > 0 ? _blankCardPages : null);
+            _blankCardPages.Count > 0 ? _blankCardPages : null,
+            _essayTraceSettings);
 
         try
         {
@@ -1968,6 +2096,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         _dictationInputText = string.Empty;
         _policy = template.Policy;
         _markStyle = template.MarkStyle;
+        _essayTraceSettings = template.EssayTraceSettings;
         DictationItems.Clear();
         if (dict?.Items is { Count: > 0 } savedItems)
         {
@@ -2053,6 +2182,11 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
                 row.ReferencePageNumber = extracted.ReferencePageNumber;
                 row.ReferencePageEnd = extracted.ReferencePageEnd;
             }
+            row.ApplyDetectedEssayMetadata(
+                extracted.IsEssay,
+                extracted.EssaySubject,
+                extracted.EssayGenre,
+                extracted.EssayMinWordCount);
             RemoveUnboxedReferenceQuestion(questionId);
         }
 
@@ -2137,6 +2271,15 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
         foreach (var question in Questions)
             question.IsSelected = ReferenceEquals(question, row);
         SelectedQuestion = row;
+    }
+
+    /// <summary>在画布上拖拽或缩放已有题框后提交归一化区域（夹取到 0..1 并保证最小尺寸）。</summary>
+    public void CommitRegionRect(GradingQuestionRow? row, NormalizedRect rect)
+    {
+        if (row is null) return;
+        var clamped = RectSelectionMath.Clamp(rect);
+        row.Rect = clamped;
+        StatusText = $"已调整第 {row.Id} 题框区（{clamped.Width * 100:0.#}% × {clamped.Height * 100:0.#}%）；点「保存」生效。";
     }
 
     /// <summary>
@@ -2463,6 +2606,12 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
                     existing.ReferencePageNumber = rp;
                     existing.ReferencePageEnd = extracted?.ReferencePageEnd ?? (rolledRefPageEnd > rp ? rolledRefPageEnd : null);
                 }
+                var detectedEssay = extracted?.IsEssay == true || item.IsEssay;
+                existing.ApplyDetectedEssayMetadata(
+                    detectedEssay,
+                    extracted?.EssaySubject ?? item.EssaySubject,
+                    extracted?.EssayGenre ?? item.EssayGenre,
+                    extracted?.EssayMinWordCount ?? item.EssayMinWordCount);
             }
             else
             {
@@ -2477,6 +2626,12 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
                     row.ReferencePageNumber = rp;
                     row.ReferencePageEnd = extracted?.ReferencePageEnd ?? (rolledRefPageEnd > rp ? rolledRefPageEnd : null);
                 }
+                var detectedEssay = extracted?.IsEssay == true || item.IsEssay;
+                row.ApplyDetectedEssayMetadata(
+                    detectedEssay,
+                    extracted?.EssaySubject ?? item.EssaySubject,
+                    extracted?.EssayGenre ?? item.EssayGenre,
+                    extracted?.EssayMinWordCount ?? item.EssayMinWordCount);
             }
             RemoveUnboxedReferenceQuestion(id);
             count++;
@@ -2621,6 +2776,7 @@ public sealed partial class GradingTemplateViewModel : ObservableObject
                     existing.ReferencePageNumber = q.ReferencePageNumber;
                     existing.ReferencePageEnd = q.ReferencePageEnd;
                 }
+                existing.ApplyDetectedEssayMetadata(q.IsEssay, q.EssaySubject, q.EssayGenre, q.EssayMinWordCount);
                 RemoveUnboxedReferenceQuestion(q.Id);
                 matchedCount++;
             }

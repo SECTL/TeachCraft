@@ -232,6 +232,15 @@ public static class GradingMarkRenderer
     public static (double Earned, double Max) ResolveScores(GradingResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
+        if (result.EssayReport is { } essay && essay.MaxScore > 0d)
+        {
+            var maxEssay = essay.MaxScore;
+            var earnedEssay = result.Verdict is GradingVerdict.Blank or GradingVerdict.Unreadable
+                ? 0d
+                : Math.Clamp(essay.EarnedScore, 0d, maxEssay);
+            return (Math.Max(0d, earnedEssay), Math.Max(0d, maxEssay));
+        }
+
         var max = result.MaxScore is double explicitMax && explicitMax > 0d
             ? explicitMax
             : Math.Max(result.Score, 0d);

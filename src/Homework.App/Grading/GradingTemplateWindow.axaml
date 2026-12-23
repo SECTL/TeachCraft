@@ -264,9 +264,17 @@
                                         Regions="{Binding CurrentPageQuestions}"
                                         IsHitTestVisible="False"
                                         AutomationProperties.Name="全部题目区域" />
+                                    <controls:GradingRegionEditor
+                                        Regions="{Binding CurrentPageQuestions}"
+                                        SelectedRegion="{Binding SelectedQuestion, Mode=TwoWay}"
+                                        IsInteractionEnabled="{Binding !IsSelectingRegion}"
+                                        IsHitTestVisible="{Binding !IsSelectingRegion}"
+                                        RegionCommitted="OnRegionCommitted"
+                                        AutomationProperties.Name="题目区域调整" />
                                     <controls:NormalizedRectSelector
                                         Rect="{Binding DraftRect, Mode=TwoWay}"
                                         IsSelectionEnabled="{Binding IsSelectingRegion}"
+                                        IsHitTestVisible="{Binding IsSelectingRegion}"
                                         AutomationProperties.Name="题目区域框选" />
                                 </Grid>
                             </Viewbox>
@@ -855,6 +863,12 @@
                                                     <TextBlock Text="{Binding PageBadgeText}" FontSize="9.5"
                                                                Foreground="{StaticResource MutedBrush}" />
                                                 </Border>
+                                                <Border Classes="seat-tag assigned" IsVisible="{Binding ShowEssayBadge}"
+                                                        Padding="4,1" VerticalAlignment="Center"
+                                                        ToolTip.Tip="本题将使用高分辨率作文精批引擎并生成评价页">
+                                                    <TextBlock Text="作文" FontSize="9.5" FontWeight="SemiBold"
+                                                               Foreground="{StaticResource AccentDeepBrush}" />
+                                                </Border>
                                             </StackPanel>
                                             <TextBox Grid.Column="1" Classes="field"
                                                      Text="{Binding Answer, Mode=TwoWay}"
@@ -973,6 +987,84 @@
                                              Text="{Binding SelectedQuestion.Rubric, Mode=TwoWay}"
                                              PlaceholderText="例如：写出公式得 1 分，等效分数也判全对"
                                              AutomationProperties.Name="评分细则" />
+                                </StackPanel>
+
+                                <!-- 题级作文精批开关（原卷 / 答题卡模式均可用；自动模式下由 AI 自动识别） -->
+                                <StackPanel Spacing="6" IsVisible="{Binding IsPaperOrCardMode}">
+                                    <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                        <TextBlock Text="作文精批" Classes="field-label" VerticalAlignment="Center" />
+                                        <Border Grid.Column="1" Classes="segmented">
+                                            <Grid ColumnDefinitions="*,*,*">
+                                                <Button Grid.Column="0" Classes="segment"
+                                                        Classes.active="{Binding SelectedQuestion.IsEssayAuto}"
+                                                        Content="自动识别" Click="OnQuestionEssayAuto"
+                                                        ToolTip.Tip="默认：导入原卷或 AI 批改时自动判定是否作文题"
+                                                        AutomationProperties.Name="题目作文自动识别" />
+                                                <Button Grid.Column="1" Classes="segment"
+                                                        Classes.active="{Binding SelectedQuestion.IsEssayExplicit}"
+                                                        Content="作文精批" Click="OnQuestionEssayExplicit"
+                                                        ToolTip.Tip="强制按高分辨率作文精批引擎批改并生成评价页"
+                                                        AutomationProperties.Name="题目强制作文精批" />
+                                                <Button Grid.Column="2" Classes="segment"
+                                                        Classes.active="{Binding SelectedQuestion.IsEssayDisabled}"
+                                                        Content="普通题" Click="OnQuestionEssayDisabled"
+                                                        ToolTip.Tip="按普通主观题批改，不触发作文深度评价"
+                                                        AutomationProperties.Name="题目按普通题批改" />
+                                            </Grid>
+                                        </Border>
+                                    </Grid>
+
+                                    <Border Classes="chart-card" Padding="8,7"
+                                            IsVisible="{Binding SelectedQuestion.IsEssayExplicit}">
+                                        <StackPanel Spacing="6">
+                                            <Grid ColumnDefinitions="126,*,92" ColumnSpacing="6">
+                                                <StackPanel Grid.Column="0" Spacing="2">
+                                                    <TextBlock Text="作文科目" Classes="field-label" />
+                                                    <Border Classes="segmented">
+                                                        <Grid ColumnDefinitions="*,*">
+                                                            <Button Grid.Column="0" Classes="segment" Padding="6,2"
+                                                                    Classes.active="{Binding SelectedQuestion.IsQuestionChineseEssay}"
+                                                                    Content="语文" Click="OnQuestionEssayChinese" />
+                                                            <Button Grid.Column="1" Classes="segment" Padding="6,2"
+                                                                    Classes.active="{Binding SelectedQuestion.IsQuestionEnglishEssay}"
+                                                                    Content="英语" Click="OnQuestionEssayEnglish" />
+                                                        </Grid>
+                                                    </Border>
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="1" Spacing="2">
+                                                    <TextBlock Text="体裁（选填）" Classes="field-label" />
+                                                    <TextBox Classes="field"
+                                                             Text="{Binding SelectedQuestion.EssayGenre, Mode=TwoWay}"
+                                                             PlaceholderText="如：记叙文 / 演讲稿 / 书信" />
+                                                </StackPanel>
+                                                <StackPanel Grid.Column="2" Spacing="2">
+                                                    <TextBlock Text="{Binding SelectedQuestion.EssayWordCountLabel}" Classes="field-label" />
+                                                    <NumericUpDown Classes="field" Minimum="0" Maximum="5000" Increment="20"
+                                                                   FormatString="0" ShowButtonSpinner="False"
+                                                                   Value="{Binding SelectedQuestion.EssayMinWordCountValue, Mode=TwoWay}" />
+                                                </StackPanel>
+                                            </Grid>
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                <TextBlock Text="评分倾向" Classes="field-label" VerticalAlignment="Center" />
+                                                <Border Grid.Column="1" Classes="segmented">
+                                                    <Grid ColumnDefinitions="*,*">
+                                                        <Button Grid.Column="0" Classes="segment" Padding="6,2"
+                                                                Classes.active="{Binding SelectedQuestion.IsQuestionEssayLenient}"
+                                                                Content="宽松（鼓励）" Click="OnQuestionEssayLenient" />
+                                                        <Button Grid.Column="1" Classes="segment" Padding="6,2"
+                                                                Classes.active="{Binding SelectedQuestion.IsQuestionEssayStrict}"
+                                                                Content="严格（考试）" Click="OnQuestionEssayStrict" />
+                                                    </Grid>
+                                                </Border>
+                                            </Grid>
+                                            <StackPanel Spacing="2">
+                                                <TextBlock Text="本题写作要求 / 自定义评价重点（选填）" Classes="field-label" />
+                                                <TextBox Classes="field" TextWrapping="Wrap"
+                                                         Text="{Binding SelectedQuestion.EssayRequirements, Mode=TwoWay}"
+                                                         PlaceholderText="例如：需覆盖思维导图 3 个要点，注意时态与人称一致性" />
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
                             </StackPanel>
                         </Border>

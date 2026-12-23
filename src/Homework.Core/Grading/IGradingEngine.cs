@@ -33,6 +33,18 @@ public interface IGradingEngine
         GradeAsync(crop, question, source, token);
 
     /// <summary>
+    /// 深度作文精批入口：单篇高清裁图独立评阅，一次返回完整结构化 <see cref="EssayEvaluationReport"/>。
+    /// 默认转发到 <see cref="GradeWithContextAsync"/>，保证既有测试桩与 Noop 引擎无需改动。
+    /// </summary>
+    Task<GradingResult> GradeEssayAsync(
+        SKBitmap crop, GradingQuestion question, EssayGradingConfig essayConfig,
+        GradingRunContext context, CancellationToken token) =>
+        GradeWithContextAsync(
+            crop, question, GradingAnswerSource.AiSolved,
+            context with { WorkMode = GradingWorkMode.Essay, EssayConfig = essayConfig },
+            token);
+
+    /// <summary>
     /// 批量批改：一次调用处理多个裁切图。默认实现逐项调用 <see cref="GradeAsync"/>，
     /// Noop 与测试假引擎无需改动即可继续工作；HTTP 引擎覆盖为一次请求多张裁图。
     /// Core 只处理给定的项，绝不为凑批自己裁页或发送整页。
@@ -84,6 +96,9 @@ public static class GradingOptions
 
     /// <summary>单题裁图发往视觉模型的长边上限；保证手写清晰同时避免 4000px 大图拖垮多图批量请求导致超时。</summary>
     public const int GradingCropMaxEdge = 1600;
+
+    /// <summary>深度作文精批专用高清裁图长边上限：确保长篇语文/英语手写字迹清晰可辨。</summary>
+    public const int EssayCropMaxEdge = 2200;
 }
 
 /// <summary>AI 默写/听写清单生成接口；仅在用户在「布置作业 · 默写/听写」显式点 AI 生成时调用。</summary>
