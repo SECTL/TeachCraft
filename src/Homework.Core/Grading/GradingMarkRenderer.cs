@@ -142,13 +142,18 @@ public static class GradingMarkRenderer
                 return;
             }
 
-            var (_, _, baseR) = ResolveAnchor(box, null, pageWidth, pageHeight);
+            var (fallbackX, fallbackY, baseR) = ResolveAnchor(box, null, pageWidth, pageHeight);
             var subRadius = Math.Max(14, (int)Math.Round(baseR * 0.88d));
+            if (style is not null && box.Height > 0 && box.Height < subRadius * 2.1d)
+                subRadius = Math.Clamp((int)Math.Round(box.Height * 0.44d), 8, subRadius);
             var rightmostAnchor = (X: int.MinValue, Y: 0);
 
             for (var i = 0; i < subMarks.Count; i++)
             {
                 var sub = subMarks[i];
+                // 空白未填的小空不画多余标记，确保只对真正有作答的每个填空/小问精准落笔。
+                if (sub.Verdict == GradingVerdict.Blank) continue;
+
                 var (sx, sy) = ResolveSubMarkAnchor(box, sub, i, subMarks.Count, subRadius, pageWidth, pageHeight);
                 var subColor = sub.Verdict == GradingVerdict.Unreadable
                     ? ManualReviewColor
@@ -159,6 +164,9 @@ public static class GradingMarkRenderer
                 if (sx > rightmostAnchor.X || (sx == rightmostAnchor.X && sy > rightmostAnchor.Y))
                     rightmostAnchor = (sx, sy);
             }
+
+            if (rightmostAnchor.X == int.MinValue)
+                rightmostAnchor = (fallbackX, fallbackY);
 
             var manual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
             var summaryColor = manual ? ManualReviewColor
@@ -189,13 +197,17 @@ public static class GradingMarkRenderer
             return;
         }
 
-        var singleAnswer = result.AnswerRect is { IsUsable: true } directAns
+        var singleAnswer = result.AnswerRect is { IsUsableSubMark: true } directAns
             ? directAns
-            : result.SubMarks?.FirstOrDefault(s => s.AnswerRect is { IsUsable: true })?.AnswerRect;
-        SKRectI? answerBox = singleAnswer is { IsUsable: true } validAns
+            : result.SubMarks?.FirstOrDefault(s => s.AnswerRect is { IsUsableSubMark: true })?.AnswerRect;
+        SKRectI? answerBox = singleAnswer is { IsUsableSubMark: true } validAns
             ? validAns.ToPixelRect(pageWidth, pageHeight)
             : null;
         var (cx, cy, radius) = ResolveAnchor(box, answerBox, pageWidth, pageHeight);
+        // 紧凑单行填空格（如 21–25、66–75、76–80）自动收小笔锋半径，避免勾叉跨行压到邻空。
+        var effectiveRadius = style is not null && box.Height > 0 && box.Height < radius * 2.1d
+            ? Math.Clamp((int)Math.Round(box.Height * 0.44d), 8, radius)
+            : radius;
         var isManual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
         var color = isManual ? ManualReviewColor
             : result.Unstable ? ReviewColor
@@ -208,23 +220,23 @@ public static class GradingMarkRenderer
         {
             var pillLabel = isManual ? "待人工审查" : "待复核";
             var onAnswer = answerBox is { Width: >= 2, Height: >= 2 };
-            DrawReviewBadge(canvas, cx, cy, radius, pillLabel, color, pageWidth, result.Verdict,
+            DrawReviewBadge(canvas, cx, cy, effectiveRadius, pillLabel, color, pageWidth, result.Verdict,
                 preferRightOfMark: onAnswer, hasScorePill: drawSingleScore, style: style);
         }
         else
         {
-            DrawPenStrokeMark(canvas, cx, cy, radius, result.Verdict, color, style);
+            DrawPenStrokeMark(canvas, cx, cy, effectiveRadius, result.Verdict, color, style);
         }
 
         if (drawSingleScore)
         {
             if (style?.ShowMainQuestionScore == true && !style.ShouldDrawSingleScorePill)
-                DrawMainQuestionScoreTag(canvas, cx, cy, radius, result, color, pageWidth, pageHeight);
+                DrawMainQuestionScoreTag(canvas, cx, cy, effectiveRadius, result, color, pageWidth, pageHeight);
             else
-                DrawScoreCalloutForResult(canvas, cx, cy, radius, result, color, pageWidth, pageHeight, style);
+                DrawScoreCalloutForResult(canvas, cx, cy, effectiveRadius, result, color, pageWidth, pageHeight, style);
         }
         if (style is not null)
-            DrawResultAnnotation(canvas, box, cx, cy, radius, result, color, pageWidth, pageHeight, style, hasScorePill: drawSingleScore);
+            DrawResultAnnotation(canvas, box, cx, cy, effectiveRadius, result, color, pageWidth, pageHeight, style, hasScorePill: drawSingleScore);
     }
 
     /// <summary>
@@ -1006,9 +1018,9 @@ public static class GradingMarkRenderer
         SKColor color,
         GradingMarkStyle? style = null)
     {
-        var u = Math.Max(14f, radius * 1.12f);
-        var baseWidth = Math.Max(3.2f, radius * 0.22f);
-        var haloExtra = Math.Max(3.6f, baseWidth * 0.9f);
+        var u = Math.Max(8f, radius * 1.12f);
+        var baseWidth = Math.Max(2.0f, radius * 0.22f);
+        var haloExtra = Math.Max(2.4f, baseWidth * 0.9f);
 
         using var haloPaint = new SKPaint
         {

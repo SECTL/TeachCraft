@@ -59,8 +59,8 @@ public sealed record GradingResult(
     /// <summary>落笔优先锚定区域：已知学生作答框时直接落在答案上，否则回退到整道题区域。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public NormalizedRect EffectiveMarkRect =>
-        AnswerRect is { IsUsable: true } ans ? ans.Clamp()
-        : SubMarks?.FirstOrDefault(s => s.AnswerRect is { IsUsable: true })?.AnswerRect is { IsUsable: true } subAns ? subAns.Clamp()
+        AnswerRect is { IsUsableSubMark: true } ans ? ans.Clamp()
+        : SubMarks?.FirstOrDefault(s => s.AnswerRect is { IsUsableSubMark: true })?.AnswerRect is { IsUsableSubMark: true } subAns ? subAns.Clamp()
         : Rect;
     /// <summary>
     /// 把一页的批改结果序列化成云存档旁车 JSON（枚举写成名字，方便老师日后打开阅读）；
@@ -234,7 +234,7 @@ public sealed record GradingResult(
         foreach (var key in new[] { "answer_rect", "answerRect", "answer_region", "answerRegion" })
         {
             if (!root.TryGetProperty(key, out var node)) continue;
-            var parsed = ParseNormalizedRect(node);
+            var parsed = ParseNormalizedRect(node, allowSubMarkSize: true);
             if (parsed is not null) return parsed;
         }
         return null;

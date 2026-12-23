@@ -4277,40 +4277,53 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         GradingQuestion? question = null,
         bool answerCardMode = false)
     {
-        var mappedTop = result.Verdict == GradingVerdict.Blank || result.AnswerRect is not { IsUsable: true } ans
-            ? null
-            : GradingRegionCropper.MapCropRectToPage(questionRect, marginRatio, ans);
+        var isChoiceBlock = answerCardMode && question is not null && result.SubMarks is { Count: >= 2 } &&
+                            (result.IsObjective == true ||
+                             GradingChoiceBubbleLocator.LooksLikeChoiceBlock(question) ||
+                             GradingChoiceBubbleLocator.LooksLikeChoiceResult(result));
 
-        IReadOnlyList<GradingSubMark>? mappedSubs = null;
-        bool? isObjective = result.IsObjective;
-        if (result.SubMarks is { Count: > 0 } subs)
+        if (isChoiceBlock)
         {
-            var isChoiceBlock = answerCardMode && question is not null &&
-                                (result.IsObjective == true ||
-                                 GradingChoiceBubbleLocator.LooksLikeChoiceBlock(question) ||
-                                 GradingChoiceBubbleLocator.LooksLikeChoiceResult(result));
-            if (isChoiceBlock)
-            {
-                isObjective ??= true;
-                mappedSubs = crop is not null && question is not null
-                    ? GradingChoiceBubbleLocator.LocateAndMapSubMarks(crop, question, marginRatio, subs)
-                    : subs
-                        .Select(sub => sub.Verdict == GradingVerdict.Blank || sub.AnswerRect is not { IsUsableSubMark: true } subAns
-                            ? sub with { AnswerRect = null }
-                            : sub with { AnswerRect = GradingRegionCropper.MapSubMarkCropRectToPage(questionRect, marginRatio, subAns) })
-                        .ToArray();
-            }
-            else
-            {
-                mappedSubs = subs
+            var mappedTopChoice = result.Verdict == GradingVerdict.Blank || result.AnswerRect is not { IsUsableSubMark: true } ansChoice
+                ? null
+                : GradingRegionCropper.MapSubMarkCropRectToPage(questionRect, marginRatio, ansChoice);
+            var mappedSubsChoice = crop is not null
+                ? GradingChoiceBubbleLocator.LocateAndMapSubMarks(crop, question!, marginRatio, result.SubMarks!)
+                : result.SubMarks!
                     .Select(sub => sub.Verdict == GradingVerdict.Blank || sub.AnswerRect is not { IsUsableSubMark: true } subAns
                         ? sub with { AnswerRect = null }
                         : sub with { AnswerRect = GradingRegionCropper.MapSubMarkCropRectToPage(questionRect, marginRatio, subAns) })
                     .ToArray();
-            }
+            return result with
+            {
+                AnswerRect = mappedTopChoice,
+                SubMarks = mappedSubsChoice,
+                IsObjective = result.IsObjective ?? true,
+            };
         }
 
-        return result with { AnswerRect = mappedTop, SubMarks = mappedSubs, IsObjective = isObjective };
+        if (crop is not null && question is not null && !result.IsEssay)
+        {
+            var (refinedTop, refinedSubs) = GradingBlankAnswerLocator.RefineAndMapFillInMarks(
+                crop, question, marginRatio, result);
+            return result with { AnswerRect = refinedTop, SubMarks = refinedSubs };
+        }
+
+        var mappedTop = result.Verdict == GradingVerdict.Blank || result.AnswerRect is not { IsUsableSubMark: true } ans
+            ? null
+            : GradingRegionCropper.MapSubMarkCropRectToPage(questionRect, marginRatio, ans);
+
+        IReadOnlyList<GradingSubMark>? mappedSubs = null;
+        if (result.SubMarks is { Count: > 0 } subs)
+        {
+            mappedSubs = subs
+                .Select(sub => sub.Verdict == GradingVerdict.Blank || sub.AnswerRect is not { IsUsableSubMark: true } subAns
+                    ? sub with { AnswerRect = null }
+                    : sub with { AnswerRect = GradingRegionCropper.MapSubMarkCropRectToPage(questionRect, marginRatio, subAns) })
+                .ToArray();
+        }
+
+        return result with { AnswerRect = mappedTop, SubMarks = mappedSubs };
     }
 
     /// <summary>作答归一化：去首尾空白、忽略大小写后比较；未作答与空串视为一致。</summary>
