@@ -57,6 +57,17 @@ public enum IncorrectMarkStroke
     Backslash,
 }
 
+/// <summary>答题卡选择题留痕样式：直接在原填涂选项上印色块框，或沿用手写勾叉。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum GradingChoiceMarkMode
+{
+    /// <summary>色块框选：在学生填涂的原选项框上叠加半透明彩色框（对绿/错红/待审橙），清晰不遮字。</summary>
+    ColorBox,
+
+    /// <summary>手写勾叉：按传统 ✓ / ✕ 笔迹标记。</summary>
+    PenStroke,
+}
+
 /// <summary>解答题批改策略。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
 public enum GradingSubjectiveStrategy
@@ -229,7 +240,8 @@ public sealed record GradingMarkStyle(
     bool ShowSubQuestionScore = false,
     IReadOnlyList<GradingGradeThreshold>? GradeThresholds = null,
     double? SummaryScale = null,
-    double? StudentInfoScale = null)
+    double? StudentInfoScale = null,
+    GradingChoiceMarkMode ChoiceMarkMode = GradingChoiceMarkMode.ColorBox)
 {
     public const double MinBadgeScale = 0.5d;
     public const double MaxBadgeScale = 2.5d;
@@ -459,6 +471,7 @@ public sealed record GradingMarkStyle(
         if (ScoreCalloutMode != GradingScoreCalloutMode.None)
             parts.Add(GradingAnnotationText.ScoreCalloutLabel(ScoreCalloutMode));
         if (ShowGradedDate) parts.Add("打印日期");
+        if (ChoiceMarkMode == GradingChoiceMarkMode.ColorBox) parts.Add("答题卡色块框选");
         return string.Join(" · ", parts);
     }
 }
@@ -537,5 +550,11 @@ public static class GradingAnnotationText
         GradingScoreCalloutMode.EarnedPoints => "强调得分（+N）",
         GradingScoreCalloutMode.DeductedPoints => "强调扣分（-N）",
         _ => "不标分数",
+    };
+
+    public static string ChoiceMarkModeLabel(GradingChoiceMarkMode mode) => mode switch
+    {
+        GradingChoiceMarkMode.PenStroke => "手写勾叉",
+        _ => "色块框选",
     };
 }

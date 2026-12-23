@@ -599,7 +599,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
             using var marks = GradingMarkPreviewRenderer.Render(
                 ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks, effectiveStyle,
-                showSummaryBadge: drawSummary, studentInfo: studentInfo, summaryResults: summaryResults);
+                showSummaryBadge: drawSummary, studentInfo: studentInfo, summaryResults: summaryResults,
+                answerCardMode: ws.IsAnswerCardMode);
             image = GradingPreviewBitmap.ToBitmap(marks);
 
             if (allowSummary && effectiveStyle is not null)

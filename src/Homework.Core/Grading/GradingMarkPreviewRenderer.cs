@@ -1,3 +1,4 @@
+using System.Globalization;
 using SkiaSharp;
 
 namespace Homework.Core.Grading;
@@ -23,7 +24,8 @@ public static class GradingMarkPreviewRenderer
         DateTimeOffset? gradedAt = null,
         bool showSummaryBadge = true,
         GradingStudentStampInfo? studentInfo = null,
-        IReadOnlyList<GradingResult>? summaryResults = null)
+        IReadOnlyList<GradingResult>? summaryResults = null,
+        bool answerCardMode = false)
     {
         ArgumentNullException.ThrowIfNull(marks);
         width = Math.Max(1, width);
@@ -47,7 +49,7 @@ public static class GradingMarkPreviewRenderer
             var dict = new Dictionary<string, GradingResult>(marks.Count, StringComparer.Ordinal);
             for (var i = 0; i < marks.Count; i++)
                 dict[$"{i + 1}"] = marks[i];
-            GradingMarkRenderer.DrawPage(canvas, dict, bitmapWidth, bitmapHeight, style, gradedAt, showSummaryBadge, studentInfo, summaryResults);
+            GradingMarkRenderer.DrawPage(canvas, dict, bitmapWidth, bitmapHeight, style, gradedAt, showSummaryBadge, studentInfo, summaryResults, answerCardMode: answerCardMode);
         }
         return bitmap;
     }
@@ -232,12 +234,67 @@ public static class GradingMarkDemoRenderer
 
         canvas.DrawText("第 1 页 · 演示样例（非真实学生答卷）", width * 0.37f, height * 0.96f, smallFont, muted);
 
-        // 用真实渲染器叠加留痕（总分 75 / 100）
+        // 右下留白处绘制迷你「答题卡涂卡示例」，方便实时对比色块框选与手写勾叉
+        var cardLeft = col2X;
+        var cardTop = height * 0.72f;
+        var cardRect = new SKRect(cardLeft, cardTop, width - margin, height * 0.895f);
+        canvas.DrawText("答题卡涂卡示例（选择题样式）", cardLeft, cardTop - 8f, bodyFont, ink);
+        canvas.DrawRoundRect(cardRect, 4, 4, border);
+        var demoChoiceRows = new (int Num, int ShadedOpt, GradingVerdict Verdict)[]
+        {
+            (1, 0, GradingVerdict.Correct),
+            (2, 2, GradingVerdict.Incorrect),
+            (3, 1, GradingVerdict.Correct),
+            (4, 3, GradingVerdict.Correct),
+        };
+        var demoSubMarks = new List<GradingSubMark>(demoChoiceRows.Length);
+        using var filledBubble = new SKPaint { Color = new SKColor(38, 42, 48), IsAntialias = true };
+        using var bubbleOutline = new SKPaint { Color = new SKColor(150, 148, 140), Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true };
+        var rowStep = cardRect.Height / (demoChoiceRows.Length + 0.8f);
+        var bw = width * 0.044f;
+        var bh = rowStep * 0.56f;
+        var optGap = width * 0.016f;
+        var optStartX = cardLeft + width * 0.068f;
+        string[] optLetters = ["A", "B", "C", "D"];
+        for (var r = 0; r < demoChoiceRows.Length; r++)
+        {
+            var (num, shadedOpt, verdict) = demoChoiceRows[r];
+            var ry = cardRect.Top + rowStep * (0.4f + r) + (rowStep - bh) * 0.5f;
+            canvas.DrawText($"{num}", cardLeft + width * 0.025f, ry + bh * 0.80f, smallFont, ink);
+            for (var o = 0; o < 4; o++)
+            {
+                var bx = optStartX + o * (bw + optGap);
+                var bRect = new SKRect(bx, ry, bx + bw, ry + bh);
+                if (o == shadedOpt)
+                {
+                    canvas.DrawRoundRect(bRect, 2f, 2f, filledBubble);
+                    demoSubMarks.Add(new GradingSubMark(
+                        num.ToString(CultureInfo.InvariantCulture),
+                        verdict,
+                        new Homework.Core.Recognition.NormalizedRect(bx / width, ry / height, bw / width, bh / height),
+                        optLetters[o]));
+                }
+                else
+                {
+                    canvas.DrawRoundRect(bRect, 2f, 2f, bubbleOutline);
+                    canvas.DrawText(optLetters[o], bRect.MidX - smallFont.Size * 0.34f, bRect.MidY + smallFont.Size * 0.36f, smallFont, muted);
+                }
+            }
+        }
+
+        // 用真实渲染器叠加留痕（含常规试卷题 + 右下答题卡涂卡示例）
         var sampleDate = gradedAt ?? DateTimeOffset.Now;
         var sampleMarks = BuildDemoMarks(sampleDate);
         GradingMarkRenderer.DrawPage(
             canvas, sampleMarks, width, height, style, sampleDate,
             showSummaryBadge: showSummaryBadge, studentInfo: DemoStudent, showStudentInfo: showStudentInfo);
+
+        var cardResult = new GradingResult(
+            GradingVerdict.Partial, "1.A 2.C 3.B 4.D", "1.A 2.B 3.B 4.D", "1.A 2.B 3.B 4.D", 0.96,
+            "第 2 题有误", "demo", sampleDate,
+            new Homework.Core.Recognition.NormalizedRect(cardRect.Left / width, cardRect.Top / height, cardRect.Width / width, cardRect.Height / height),
+            Score: 3, ShowScore: true, SubMarks: demoSubMarks, MaxScore: 4, IsObjective: true);
+        GradingMarkRenderer.DrawResult(canvas, cardResult, width, height, style, answerCardMode: true);
         return bitmap;
     }
 }

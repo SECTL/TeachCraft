@@ -551,6 +551,25 @@
                                     <Button Classes="choice-pill" Classes.active="{Binding IsIncorrectBackslash}" Content="短斜杠" Click="OnIncorrectBackslash" />
                                 </StackPanel>
                             </StackPanel>
+
+                            <Border Classes="inspector-divider" Margin="0,2" />
+
+                            <!-- 答题卡选择题留痕 -->
+                            <StackPanel Spacing="4">
+                                <Grid ColumnDefinitions="64,*" ColumnSpacing="8">
+                                    <TextBlock Text="答题卡选择" Classes="field-label" VerticalAlignment="Center" />
+                                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                                        <Button Classes="choice-pill" Classes.active="{Binding IsChoiceColorBox}"
+                                                Content="色块框选" Click="OnChoiceColorBox"
+                                                AutomationProperties.Name="答题卡选择题色块框选" />
+                                        <Button Classes="choice-pill" Classes.active="{Binding IsChoicePenStroke}"
+                                                Content="手写勾叉" Click="OnChoicePenStroke"
+                                                AutomationProperties.Name="答题卡选择题手写勾叉" />
+                                    </StackPanel>
+                                </Grid>
+                                <TextBlock Text="答题卡选择题用半透明色块直接框印在原填涂选项上（见演示卷右下角）。"
+                                           Classes="helper" FontSize="10" Margin="72,0,0,0" TextWrapping="Wrap" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 

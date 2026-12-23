@@ -340,6 +340,16 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
     public void SetIncorrectStroke(IncorrectMarkStroke stroke) { _markStyle = _markStyle with { IncorrectStroke = stroke }; RaiseAllAndRefresh(); }
     public void SetIncorrectColor(GradingMarkColor color) { _markStyle = _markStyle with { IncorrectColor = color }; RaiseAllAndRefresh(); }
 
+    public GradingChoiceMarkMode ChoiceMarkMode => _markStyle.ChoiceMarkMode;
+    public bool IsChoiceColorBox => ChoiceMarkMode == GradingChoiceMarkMode.ColorBox;
+    public bool IsChoicePenStroke => ChoiceMarkMode == GradingChoiceMarkMode.PenStroke;
+    public void SetChoiceMarkMode(GradingChoiceMarkMode mode)
+    {
+        if (_markStyle.ChoiceMarkMode == mode) return;
+        _markStyle = _markStyle with { ChoiceMarkMode = mode };
+        RaiseAllAndRefresh();
+    }
+
     public void ApplyClassicRedPreset()
     {
         _markStyle = GradingMarkStyle.ClassicRed with

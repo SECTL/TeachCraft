@@ -626,6 +626,10 @@ public sealed partial class GradingMarkSettingsWindow : Window
     private void OnIncorrectCircle(object? sender, RoutedEventArgs e) => _viewModel.SetIncorrectStroke(IncorrectMarkStroke.Circle);
     private void OnIncorrectBackslash(object? sender, RoutedEventArgs e) => _viewModel.SetIncorrectStroke(IncorrectMarkStroke.Backslash);
 
+    // ---------------- 答题卡选择题留痕 ----------------
+    private void OnChoiceColorBox(object? sender, RoutedEventArgs e) => _viewModel.SetChoiceMarkMode(GradingChoiceMarkMode.ColorBox);
+    private void OnChoicePenStroke(object? sender, RoutedEventArgs e) => _viewModel.SetChoiceMarkMode(GradingChoiceMarkMode.PenStroke);
+
     // ---------------- 批改配置 ----------------
     private void OnStrategyByStep(object? sender, RoutedEventArgs e) => _viewModel.SetSubjectiveStrategy(GradingSubjectiveStrategy.ByStep);
     private void OnStrategyByAnswer(object? sender, RoutedEventArgs e) => _viewModel.SetSubjectiveStrategy(GradingSubjectiveStrategy.ByAnswer);

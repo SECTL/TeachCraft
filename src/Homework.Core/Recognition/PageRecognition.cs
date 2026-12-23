@@ -37,6 +37,9 @@ public sealed record NormalizedRect(double X, double Y, double Width, double Hei
     /// <summary>最小可用宽 / 高，低于此值视为无效选区。</summary>
     public const double MinUsableSize = 0.02;
 
+    /// <summary>小题/涂卡选项框最小可用宽 / 高（答题卡单颗涂卡格在整页空间通常仅 0.01–0.018）。</summary>
+    public const double MinSubMarkSize = 0.003;
+
     /// <summary>非有限坐标直接拒绝；其余逐项夹到 0..1。</summary>
     public NormalizedRect Clamp()
     {
@@ -53,6 +56,9 @@ public sealed record NormalizedRect(double X, double Y, double Width, double Hei
 
     /// <summary>宽高都达到最小尺寸才算可用。</summary>
     public bool IsUsable => Width >= MinUsableSize && Height >= MinUsableSize;
+
+    /// <summary>作为小题/答题卡填涂格坐标是否可用（避免单颗气泡在整页坐标系下被 0.02 阈值误丢弃）。</summary>
+    public bool IsUsableSubMark => Width >= MinSubMarkSize && Height >= MinSubMarkSize;
 
     /// <summary>换算到像素矩形；先夹取再按宽高取整。</summary>
     public SKRectI ToPixelRect(int width, int height)

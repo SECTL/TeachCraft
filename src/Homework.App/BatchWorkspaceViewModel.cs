@@ -2696,6 +2696,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     public bool HasTemplate => _selectedGradingTemplate is not null;
     public bool IsGradingEnabled => _gradingEnabled;
     public bool IsAiMatchingEnabled => _aiMatchingEnabled;
+    public bool IsAnswerCardMode => _selectedGradingTemplate?.WorkMode == GradingWorkMode.AnswerCard;
 
     public string AiServiceStatusText => _gradingEnabled ? "已开启" : "未开启";
 
@@ -3890,12 +3891,16 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                             graded = secondFailed
                                 ? graded with { Unstable = true }
                                 : MergeDoublePass(graded, second);
-                            result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
+                            result = WithMappedAnswerRect(
+                                    graded, slot.Question.Rect, settings.RegionMargin,
+                                    slot.Crop, slot.Question, template.WorkMode == GradingWorkMode.AnswerCard)
                                 with { ShowScore = showScore, MaxScore = slot.Question.Score };
                         }
                         else
                         {
-                            result = WithMappedAnswerRect(graded, slot.Question.Rect, settings.RegionMargin)
+                            result = WithMappedAnswerRect(
+                                    graded, slot.Question.Rect, settings.RegionMargin,
+                                    slot.Crop, slot.Question, template.WorkMode == GradingWorkMode.AnswerCard)
                                 with { ShowScore = showScore, MaxScore = slot.Question.Score };
                         }
 
@@ -4265,23 +4270,47 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
     /// 让留痕直接落在学生答案与各小题答案上；假引擎或未返回坐标时安全回退。
     /// </summary>
     internal static GradingResult WithMappedAnswerRect(
-        GradingResult result, NormalizedRect questionRect, double marginRatio)
+        GradingResult result,
+        NormalizedRect questionRect,
+        double marginRatio,
+        SKBitmap? crop = null,
+        GradingQuestion? question = null,
+        bool answerCardMode = false)
     {
         var mappedTop = result.Verdict == GradingVerdict.Blank || result.AnswerRect is not { IsUsable: true } ans
             ? null
             : GradingRegionCropper.MapCropRectToPage(questionRect, marginRatio, ans);
 
         IReadOnlyList<GradingSubMark>? mappedSubs = null;
+        bool? isObjective = result.IsObjective;
         if (result.SubMarks is { Count: > 0 } subs)
         {
-            mappedSubs = subs
-                .Select(sub => sub.Verdict == GradingVerdict.Blank || sub.AnswerRect is not { IsUsable: true } subAns
-                    ? sub with { AnswerRect = null }
-                    : sub with { AnswerRect = GradingRegionCropper.MapCropRectToPage(questionRect, marginRatio, subAns) })
-                .ToArray();
+            var isChoiceBlock = answerCardMode && question is not null &&
+                                (result.IsObjective == true ||
+                                 GradingChoiceBubbleLocator.LooksLikeChoiceBlock(question) ||
+                                 GradingChoiceBubbleLocator.LooksLikeChoiceResult(result));
+            if (isChoiceBlock)
+            {
+                isObjective ??= true;
+                mappedSubs = crop is not null && question is not null
+                    ? GradingChoiceBubbleLocator.LocateAndMapSubMarks(crop, question, marginRatio, subs)
+                    : subs
+                        .Select(sub => sub.Verdict == GradingVerdict.Blank || sub.AnswerRect is not { IsUsableSubMark: true } subAns
+                            ? sub with { AnswerRect = null }
+                            : sub with { AnswerRect = GradingRegionCropper.MapSubMarkCropRectToPage(questionRect, marginRatio, subAns) })
+                        .ToArray();
+            }
+            else
+            {
+                mappedSubs = subs
+                    .Select(sub => sub.Verdict == GradingVerdict.Blank || sub.AnswerRect is not { IsUsableSubMark: true } subAns
+                        ? sub with { AnswerRect = null }
+                        : sub with { AnswerRect = GradingRegionCropper.MapSubMarkCropRectToPage(questionRect, marginRatio, subAns) })
+                    .ToArray();
+            }
         }
 
-        return result with { AnswerRect = mappedTop, SubMarks = mappedSubs };
+        return result with { AnswerRect = mappedTop, SubMarks = mappedSubs, IsObjective = isObjective };
     }
 
     /// <summary>作答归一化：去首尾空白、忽略大小写后比较；未作答与空串视为一致。</summary>

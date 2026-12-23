@@ -20,7 +20,8 @@ public enum GradingVerdict
 public sealed record GradingSubMark(
     string? Label,
     GradingVerdict Verdict,
-    NormalizedRect? AnswerRect = null);
+    NormalizedRect? AnswerRect = null,
+    string? StudentAnswer = null);
 
 /// <summary>
 /// 一道题的批改结论。Rect / Score 由引擎从 GradingQuestion 抄进来，导出端只读本记录即可落笔。
@@ -260,18 +261,33 @@ public sealed record GradingResult(
                     ?? ReadString(item, "id")
                     ?? ReadString(item, "sub_id")
                     ?? ReadString(item, "subId");
-                var subRect = subVerdict == GradingVerdict.Blank ? null : ReadAnswerRect(item);
+                var subRect = subVerdict == GradingVerdict.Blank ? null : ReadSubMarkAnswerRect(item);
+                var subAnswer = ReadString(item, "student_answer")
+                    ?? ReadString(item, "studentAnswer")
+                    ?? ReadString(item, "answer");
                 list.Add(new GradingSubMark(
                     string.IsNullOrWhiteSpace(label) ? null : label.Trim(),
                     subVerdict,
-                    subRect));
+                    subRect,
+                    string.IsNullOrWhiteSpace(subAnswer) ? null : subAnswer.Trim()));
             }
             if (list.Count > 0) return list;
         }
         return null;
     }
 
-    private static NormalizedRect? ParseNormalizedRect(JsonElement node)
+    private static NormalizedRect? ReadSubMarkAnswerRect(JsonElement root)
+    {
+        foreach (var key in new[] { "answer_rect", "answerRect", "answer_region", "answerRegion" })
+        {
+            if (!root.TryGetProperty(key, out var node)) continue;
+            var parsed = ParseNormalizedRect(node, allowSubMarkSize: true);
+            if (parsed is not null) return parsed;
+        }
+        return null;
+    }
+
+    private static NormalizedRect? ParseNormalizedRect(JsonElement node, bool allowSubMarkSize = false)
     {
         if (node.ValueKind == JsonValueKind.Array && node.GetArrayLength() >= 4)
         {
@@ -281,7 +297,7 @@ public sealed record GradingResult(
                 && TryGetFiniteDouble(node[3], out var h))
             {
                 var rect = new NormalizedRect(x, y, w, h).Clamp();
-                return rect.IsUsable ? rect : null;
+                return (allowSubMarkSize ? rect.IsUsableSubMark : rect.IsUsable) ? rect : null;
             }
             return null;
         }
@@ -294,7 +310,7 @@ public sealed record GradingResult(
                 && TryReadNumber(node, "height", out var h))
             {
                 var rect = new NormalizedRect(x, y, w, h).Clamp();
-                return rect.IsUsable ? rect : null;
+                return (allowSubMarkSize ? rect.IsUsableSubMark : rect.IsUsable) ? rect : null;
             }
         }
         return null;

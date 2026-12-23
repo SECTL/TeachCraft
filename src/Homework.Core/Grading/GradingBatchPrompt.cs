@@ -48,7 +48,7 @@ public static class GradingBatchPrompt
         1. 先依据文本给出的「原卷背景」「原卷题目」「标准答案」「评分细则」理解题目要求与条件；若同时附带了标注为【原卷参考图】的图片，务必直接看原图核对题干、选项、几何图/电路图/函数图像/表格等关键视觉条件（绝不把原卷参考图误当作学生作答），再在【学生答题卡作答区】截图中只辨认学生实际填涂或手写的部分。
         2. 无论是否提供标准答案，你都必须根据原卷题目自己解一遍，把结果填进 model_solved_answer；即使已给标准答案也要解，不得留空。
         3. 提供了标准答案时，以标准答案为准判定答题卡作答的对错，并把它回填进 correct_answer。
-        4. 选择题涂卡：识别涂黑/勾选的选项（如只涂黑 B 则填 B）；若当前项为整块集中选择题涂卡区（如 1–7 题合框），请逐题核对每道小题并在 sub_marks 中按题号标出对错及各自涂黑位置 answer_rect，全对判 correct、部分对判 partial、全错判 incorrect，在 reason 写明错题号与得分；未涂返回 blank；涂改重涂无法确认时将 needs_manual_review 置为 true 并写明原因。
+        4. 选择题涂卡：识别涂黑/勾选的选项（如只涂黑 B 则填 B）；若当前项为整块集中选择题涂卡区（如 1–7 题或 1–10 题合框），请将该项的 is_objective 置为 true，按列优先顺序（左列从上到下，再右列从上到下）逐题核对每道小题，并在 sub_marks 中填入每题的 label（题号）、student_answer（识别出的字母如 "B"，未涂填 null）、verdict 与紧贴该题填涂选项方格的裁图内归一化坐标 answer_rect（如 [{"label":"1","student_answer":"A","verdict":"correct","answer_rect":[0.08,0.08,0.09,0.14]}, ...]），允许宽/高小于 0.05；全对判 correct、部分对判 partial、全错判 incorrect，在 reason 写明错题号与得分；未涂返回 blank；涂改重涂无法确认时将 needs_manual_review 置为 true 并写明原因。
         5. 等价形式算对（3V 与 3.0V、1/2 与 0.5、x=3 与 3）；单位写错算 incorrect 或 partial 并在 reason 指出。
         6. 解答题步骤对一部分或漏答小问结合原卷题目与评分细则判 partial 并在 reason 指明。
         7. 作图题 / 实物连线题 / 电路图补全题：只要学生的连接拓扑、元器件符号、接线柱正负与量程、滑片方向、串并联关系及导线不交叉等均符合题目全部要求，**等效连接同样判 correct**（不要因为走线形状或画法与参考图不同而判错）；只要对连接端点、接线柱/量程、正负极或交叉情况有任何不确定，务必将 needs_manual_review 置为 true 并在 review_reason 说明，切勿猜测给分。
@@ -58,7 +58,7 @@ public static class GradingBatchPrompt
         11. 若某一项属于语文/英语作文、书面表达、看图写作或短文写作大题，请将该项的 is_essay 置为 true；其余普通题填 false。
 
         输出 JSON 必须包含以下键：
-        {"results": [{"page": 0, "question_id": "题号", "student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": [], "is_essay": false}]}
+        {"results": [{"page": 0, "question_id": "题号", "student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": [], "is_objective": false, "is_essay": false}]}
 
         results 数组必须按文本顺序覆盖每一个列出的项：page 填文本里给的页号，question_id 填文本里给的题号，一项都不能少。
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。

@@ -23,11 +23,23 @@ public static class GradingRegionCropper
     /// 把裁图内部（0..1）定位到的答案矩形映射回整页（0..1）归一化坐标；输入无效时返回 null。
     /// </summary>
     public static NormalizedRect? MapCropRectToPage(
-        NormalizedRect questionRect, double marginRatio, NormalizedRect? cropLocalRect)
+        NormalizedRect questionRect, double marginRatio, NormalizedRect? cropLocalRect) =>
+        MapCropRectToPageCore(questionRect, marginRatio, cropLocalRect, requireStandardSize: true);
+
+    /// <summary>
+    /// 把裁图内部（0..1）定位到的小题/涂卡选项框映射回整页（0..1）归一化坐标。
+    /// 使用 <see cref="NormalizedRect.MinSubMarkSize"/>，避免答题卡单颗填涂气泡在整页坐标系下被 0.02 阈值丢弃。
+    /// </summary>
+    public static NormalizedRect? MapSubMarkCropRectToPage(
+        NormalizedRect questionRect, double marginRatio, NormalizedRect? cropLocalRect) =>
+        MapCropRectToPageCore(questionRect, marginRatio, cropLocalRect, requireStandardSize: false);
+
+    private static NormalizedRect? MapCropRectToPageCore(
+        NormalizedRect questionRect, double marginRatio, NormalizedRect? cropLocalRect, bool requireStandardSize)
     {
         if (cropLocalRect is not { } local) return null;
         var clampedLocal = local.Clamp();
-        if (!clampedLocal.IsUsable) return null;
+        if (requireStandardSize ? !clampedLocal.IsUsable : !clampedLocal.IsUsableSubMark) return null;
 
         var exp = ExpandedRect(questionRect, marginRatio);
         if (!exp.IsUsable) return null;
@@ -37,7 +49,7 @@ public static class GradingRegionCropper
             exp.Y + clampedLocal.Y * exp.Height,
             clampedLocal.Width * exp.Width,
             clampedLocal.Height * exp.Height).Clamp();
-        return mapped.IsUsable ? mapped : null;
+        return (requireStandardSize ? mapped.IsUsable : mapped.IsUsableSubMark) ? mapped : null;
     }
 
     /// <summary>

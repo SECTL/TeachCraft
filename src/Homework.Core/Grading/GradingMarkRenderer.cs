@@ -89,8 +89,9 @@ public static class GradingMarkRenderer
         GradingResult result,
         int pageWidth,
         int pageHeight,
-        GradingMarkStyle? style) =>
-        DrawResultCore(canvas, result, pageWidth, pageHeight, style, drawFrame: true);
+        GradingMarkStyle? style,
+        bool answerCardMode = false) =>
+        DrawResultCore(canvas, result, pageWidth, pageHeight, style, drawFrame: true, answerCardMode: answerCardMode);
 
     private static void DrawProcessFrame(
         SKCanvas canvas,
@@ -123,7 +124,8 @@ public static class GradingMarkRenderer
         int pageWidth,
         int pageHeight,
         GradingMarkStyle? style,
-        bool drawFrame)
+        bool drawFrame,
+        bool answerCardMode = false)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(result);
@@ -134,6 +136,12 @@ public static class GradingMarkRenderer
 
         if (result.SubMarks is { Count: >= 2 } subMarks)
         {
+            if (ShouldDrawChoiceColorBoxes(result, style, answerCardMode))
+            {
+                DrawChoiceColorBoxes(canvas, box, result, subMarks, pageWidth, pageHeight, style!);
+                return;
+            }
+
             var (_, _, baseR) = ResolveAnchor(box, null, pageWidth, pageHeight);
             var subRadius = Math.Max(14, (int)Math.Round(baseR * 0.88d));
             var rightmostAnchor = (X: int.MinValue, Y: 0);
@@ -284,6 +292,213 @@ public static class GradingMarkRenderer
         return (Math.Max(0d, earned), Math.Max(0d, max));
     }
 
+    /// <summary>判断是否应以答题卡「色块框选」方式直接框印选择题原填涂项。</summary>
+    public static bool ShouldDrawChoiceColorBoxes(
+        GradingResult result, GradingMarkStyle? style, bool answerCardMode = false)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        if (style is null || style.ChoiceMarkMode != GradingChoiceMarkMode.ColorBox) return false;
+        if (result.SubMarks is not { Count: >= 2 }) return false;
+        if (result.IsEssay) return false;
+        if (result.IsObjective == true && (answerCardMode || GradingChoiceBubbleLocator.LooksLikeChoiceResult(result)))
+            return true;
+        return result.IsObjective != false && GradingChoiceBubbleLocator.LooksLikeChoiceResult(result);
+    }
+
+    private static void DrawChoiceColorBoxes(
+        SKCanvas canvas,
+        SKRectI box,
+        GradingResult result,
+        IReadOnlyList<GradingSubMark> subMarks,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle style)
+    {
+        var safeHeight = pageHeight <= 0 ? int.MaxValue : pageHeight;
+        var count = subMarks.Count;
+
+        for (var i = 0; i < count; i++)
+        {
+            var sub = subMarks[i];
+            if (sub.Verdict == GradingVerdict.Blank) continue;
+
+            var targetRect = sub.AnswerRect is { IsUsableSubMark: true } subAns
+                ? ToFloatPixelRect(subAns, pageWidth, safeHeight)
+                : ResolveFallbackChoiceCellRect(box, i, count);
+            if (targetRect.Width < 2f || targetRect.Height < 2f) continue;
+
+            var subColor = sub.Verdict == GradingVerdict.Unreadable
+                ? ManualReviewColor
+                : VerdictColor(sub.Verdict, style);
+            var minDim = Math.Min(targetRect.Width, targetRect.Height);
+            var pad = Math.Clamp(minDim * 0.14f, 1.2f, 4f);
+            var fillRect = new SKRect(
+                Math.Max(0f, targetRect.Left - pad),
+                Math.Max(0f, targetRect.Top - pad),
+                Math.Min(pageWidth, targetRect.Right + pad),
+                safeHeight == int.MaxValue ? targetRect.Bottom + pad : Math.Min(safeHeight, targetRect.Bottom + pad));
+            var cornerR = Math.Clamp(minDim * 0.16f, 2f, 5f);
+            var fillAlpha = sub.Verdict == GradingVerdict.Correct ? (byte)96 : (byte)112;
+            var strokeW = Math.Clamp(minDim * 0.11f, 1.2f, 2.4f);
+
+            using (var fill = new SKPaint
+            {
+                Color = subColor.WithAlpha(fillAlpha),
+                Style = SKPaintStyle.Fill,
+                IsAntialias = true,
+            })
+            {
+                canvas.DrawRoundRect(fillRect, cornerR, cornerR, fill);
+            }
+
+            using (var stroke = new SKPaint
+            {
+                Color = subColor.WithAlpha(232),
+                Style = SKPaintStyle.Stroke,
+                StrokeWidth = strokeW,
+                IsAntialias = true,
+            })
+            {
+                canvas.DrawRoundRect(fillRect, cornerR, cornerR, stroke);
+            }
+        }
+
+        // 块级角标：放在涂卡区右上角，不压住任何选项气泡。
+        var (earned, max) = ResolveScores(result);
+        var manual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
+        var summaryColor = manual ? ManualReviewColor
+            : result.Unstable ? ReviewColor
+            : VerdictColor(result.Verdict, style);
+
+        string? cornerText = null;
+        SKColor cornerColor = summaryColor;
+        if (style.ShouldDrawSingleScorePill)
+        {
+            if (style.ScoreCalloutMode == GradingScoreCalloutMode.DeductedPoints && max > 0d)
+            {
+                var deducted = Math.Max(0d, max - earned);
+                if (deducted > 0.001d)
+                {
+                    cornerText = $"-{deducted:0.##}";
+                    cornerColor = GradingMarkStyle.ResolveColor(style.IncorrectColor);
+                }
+            }
+            else if (style.ScoreCalloutMode == GradingScoreCalloutMode.EarnedPoints)
+            {
+                cornerText = earned > 0d ? $"+{earned:0.##}" : "0";
+            }
+        }
+        else if (style.ShowMainQuestionScore)
+        {
+            cornerText = max > 0d ? $"{earned:0.##}/{max:0.##}" : $"{earned:0.##}";
+        }
+
+        if (!string.IsNullOrEmpty(cornerText))
+            DrawChoiceBlockCornerText(canvas, box, cornerText, cornerColor, pageWidth, safeHeight);
+
+        if (manual || result.Unstable)
+        {
+            var pillLabel = manual ? "待人工审查" : "待复核";
+            var radius = Math.Max(14, (int)Math.Round(pageWidth * 0.011d));
+            DrawReviewPillLabel(canvas, box.Left + radius, Math.Max(radius + 4, box.Top - radius), radius,
+                pillLabel, summaryColor, pageWidth, preferRightOfMark: false, hasScorePill: false);
+        }
+
+        if (style.ShowObjectiveCorrectAnswer &&
+            result.Verdict is GradingVerdict.Incorrect or GradingVerdict.Partial &&
+            !string.IsNullOrWhiteSpace(result.CorrectAnswer) &&
+            pageWidth >= 220)
+        {
+            var note = $"正解：{result.CorrectAnswer.Trim()}";
+            DrawChoiceBlockBottomNote(canvas, box, note, summaryColor, pageWidth, safeHeight);
+        }
+    }
+
+    private static SKRect ToFloatPixelRect(Homework.Core.Recognition.NormalizedRect r, int pageWidth, int safeHeight)
+    {
+        var c = r.Clamp();
+        var hBase = safeHeight == int.MaxValue ? pageWidth : safeHeight;
+        return new SKRect(
+            (float)(c.X * pageWidth),
+            (float)(c.Y * hBase),
+            (float)((c.X + c.Width) * pageWidth),
+            (float)((c.Y + c.Height) * hBase));
+    }
+
+    private static SKRect ResolveFallbackChoiceCellRect(SKRectI box, int index, int totalCount)
+    {
+        var count = Math.Max(1, totalCount);
+        var rows = count % 5 == 0 && count / 5 <= 6 ? 5 : Math.Max(1, (int)Math.Ceiling(Math.Sqrt(count)));
+        var cols = Math.Max(1, (int)Math.Ceiling(count / (double)rows));
+        var ci = index / rows;
+        var ri = index % rows;
+        var cellW = box.Width / (float)cols;
+        var cellH = box.Height / (float)rows;
+        var boxW = Math.Clamp(cellW * 0.30f, 10f, 28f);
+        var boxH = Math.Clamp(cellH * 0.62f, 8f, 22f);
+        var cx = box.Left + (ci + 0.62f) * cellW;
+        var cy = box.Top + (ri + 0.50f) * cellH;
+        return new SKRect(cx - boxW / 2f, cy - boxH / 2f, cx + boxW / 2f, cy + boxH / 2f);
+    }
+
+    private static void DrawChoiceBlockCornerText(
+        SKCanvas canvas, SKRectI box, string text, SKColor color, int pageWidth, int safeHeight)
+    {
+        using var typeface = ResolveCjkTypeface();
+        if (typeface is null) return;
+        var size = Math.Clamp(box.Height * 0.24f, 14f, 26f);
+        using var font = new SKFont(typeface) { Size = size, Embolden = true };
+        var tw = font.MeasureText(text);
+        var th = font.Metrics.Descent - font.Metrics.Ascent;
+        var tx = Math.Clamp(box.Right - tw - 2f, 4f, Math.Max(4f, pageWidth - tw - 4f));
+        var ty = box.Top - 2f;
+        if (ty - th < 2f) ty = Math.Min(safeHeight - 4f, box.Top + th + 2f);
+
+        using var halo = new SKPaint
+        {
+            Color = new SKColor(255, 255, 255, 245),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = Math.Max(3.4f, size * 0.26f),
+            StrokeJoin = SKStrokeJoin.Round,
+            IsAntialias = true,
+        };
+        using var ink = new SKPaint { Color = color, IsAntialias = true };
+        canvas.DrawText(text, tx, ty, font, halo);
+        canvas.DrawText(text, tx, ty, font, ink);
+    }
+
+    private static void DrawChoiceBlockBottomNote(
+        SKCanvas canvas, SKRectI box, string text, SKColor color, int pageWidth, int safeHeight)
+    {
+        using var typeface = ResolveCjkTypeface();
+        if (typeface is null) return;
+        var fontSize = Math.Clamp(pageWidth * 0.0085f, 9.5f, 13f);
+        using var font = new SKFont(typeface) { Size = fontSize };
+        var maxW = Math.Max(60f, Math.Min(pageWidth - 12f, Math.Max(box.Width * 1.15f, 140f)));
+        var clipped = text.Length > 48 ? text[..47] + "…" : text;
+        var tw = Math.Min(maxW, font.MeasureText(clipped));
+        var th = font.Metrics.Descent - font.Metrics.Ascent;
+        var padX = 5f;
+        var padY = 2.5f;
+        var pw = tw + padX * 2f;
+        var ph = th + padY * 2f;
+        var px = Math.Clamp((float)box.Left, 4f, Math.Max(4f, pageWidth - pw - 4f));
+        var py = box.Bottom + 3f;
+        if (safeHeight != int.MaxValue && py + ph > safeHeight - 2f)
+            py = Math.Max(2f, box.Top - ph - 3f);
+
+        var rect = new SKRect(px, py, px + pw, py + ph);
+        using var bg = new SKPaint { Color = new SKColor(255, 252, 248, 232), IsAntialias = true };
+        using var border = new SKPaint { Color = color.WithAlpha(165), Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true };
+        using var ink = new SKPaint { Color = color, IsAntialias = true };
+        canvas.DrawRoundRect(rect, 3f, 3f, bg);
+        canvas.DrawRoundRect(rect, 3f, 3f, border);
+        canvas.Save();
+        canvas.ClipRect(rect);
+        canvas.DrawText(clipped, px + padX, py + padY - font.Metrics.Ascent, font, ink);
+        canvas.Restore();
+    }
+
     public static void DrawPage(
         SKCanvas canvas,
         IReadOnlyDictionary<string, GradingResult> grading,
@@ -294,7 +509,8 @@ public static class GradingMarkRenderer
         bool showSummaryBadge = true,
         GradingStudentStampInfo? studentInfo = null,
         IReadOnlyList<GradingResult>? summaryResults = null,
-        bool? showStudentInfo = null)
+        bool? showStudentInfo = null,
+        bool answerCardMode = false)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(grading);
@@ -316,7 +532,7 @@ public static class GradingMarkRenderer
 
         foreach (var result in orderedResults)
         {
-            DrawResultCore(canvas, result, pageWidth, pageHeight, style, drawFrame: false);
+            DrawResultCore(canvas, result, pageWidth, pageHeight, style, drawFrame: false, answerCardMode: answerCardMode);
         }
 
         var drawSummary = showSummaryBadge;
@@ -698,7 +914,7 @@ public static class GradingMarkRenderer
         int pageWidth,
         int pageHeight = int.MaxValue)
     {
-        if (sub.AnswerRect is { IsUsable: true } subAns)
+        if (sub.AnswerRect is { IsUsableSubMark: true } subAns)
         {
             var ansBox = subAns.ToPixelRect(pageWidth, pageHeight);
             var (ax, ay, _) = ResolveAnchor(box, ansBox, pageWidth, pageHeight);

@@ -42,7 +42,7 @@ public static class GradingPrompt
         1. 优先读懂文本提供的「原卷背景」「原卷题目」和「评分细则」；若本次同时附带了标注为【原卷参考图】的图片，务必直接看原图核对题干、选项、几何图/电路图/函数图像/表格等关键视觉条件（不要把原卷参考图当作学生作答），再在标注为【学生答题卡作答区】的截图中只辨认学生真正填涂或手写的部分（印刷边框与空选项字母不是答案）。
         2. 无论是否提供标准答案，你都必须根据原卷题目自己解一遍这道题，把结果填进 model_solved_answer；即使已给标准答案也要解，不得留空。
         3. 提供了标准答案时，以标准答案为准判定学生答题卡作答的对错，并把它回填进 correct_answer。
-        4. 选择题涂卡：识别实际涂黑/勾选/写出的选项（例如只涂黑 B 则填 B）；若当前框是整块集中选择题涂卡区（如 1–7 题合框），请逐题识别每道小题的涂卡项并在 sub_marks 中按题号逐题给出判定与涂黑位置 answer_rect（如 [{"label":"1","verdict":"correct","answer_rect":[...]}, ...]），全对判 correct、部分对判 partial、全错判 incorrect，并在 reason 列出各错题号与应得总分；完全未涂返回 blank；多个选项涂改不清或重涂无法辨认时，将 needs_manual_review 置为 true 并在 review_reason 说明。
+        4. 选择题涂卡：识别实际涂黑/勾选/写出的选项（例如只涂黑 B 则填 B）；若当前框是整块集中选择题涂卡区（如 1–7 题或 1–10 题合框），请将 is_objective 置为 true，按列优先顺序（左列从上到下，再右列从上到下）逐题识别每道小题的涂卡项，并在 sub_marks 中按题号逐题给出 label（题号）、student_answer（填涂字母如 "B"，未涂填 null）、verdict 与紧贴填涂方格的裁图内归一化坐标 answer_rect（如 [{"label":"1","student_answer":"B","verdict":"correct","answer_rect":[0.08,0.08,0.09,0.14]}, ...]），允许宽/高小于 0.05；全对判 correct、部分对判 partial、全错判 incorrect，并在 reason 列出各错题号与应得总分；完全未涂返回 blank；多个选项涂改不清或重涂无法辨认时，将 needs_manual_review 置为 true 并在 review_reason 说明。
         5. 等价形式算对：3V 与 3.0V、1/2 与 0.5、x=3 与 3；单位写错（例如把 V 写成 Ω）算 incorrect 或 partial，并在 reason 里指出。
         6. 解答题计算过程有错但最终答案正确或只写对部分步骤，结合原卷题目与评分细则判 partial；漏答小问算 partial 并在 reason 指明漏问。
         7. 作图题 / 实物连线题 / 电路图补全题：只要学生的连接拓扑、元器件符号、接线柱正负与量程选择、滑片调节方向、串并联关系及导线不交叉等均符合题目全部要求，**等效连接同样判 correct**（不要因为走线形状、绕线位置或画法与参考图不同而判错）；但只要对导线连接端点、接线柱/量程、正负极性或是否交叉存在任何不确定，务必将 needs_manual_review 置为 true 并在 review_reason 说明，切勿猜测给分。
@@ -52,7 +52,7 @@ public static class GradingPrompt
         11. 若该题属于语文/英语作文、书面表达、看图写作或短文写作大题，请将 is_essay 置为 true；其余普通题一律填 false。
 
         输出 JSON 必须包含以下键：
-        {"student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": [], "is_essay": false}
+        {"student_answer": "辨认出的填涂选项或手写作答，看不清填 null", "correct_answer": "标准答案；用户未提供时填你自己算出的", "model_solved_answer": "你根据原卷题目解题的结果，必须填写", "verdict": "correct|incorrect|partial|blank|unreadable", "confidence": 0.0到1.0, "reason": "结合原卷题目的一句话说明", "needs_manual_review": false, "review_reason": null, "answer_rect": [0.35, 0.55, 0.25, 0.18], "sub_marks": [], "is_objective": false, "is_essay": false}
 
         只输出一个 JSON 对象，不要任何解释、不要 Markdown 代码块。
         """;
