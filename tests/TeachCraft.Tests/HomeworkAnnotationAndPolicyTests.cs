@@ -719,6 +719,111 @@ public sealed class HomeworkAnnotationAndPolicyTests : IDisposable
         }
     }
 
+    [Fact]
+    public void BadgeScale_RoundTrips_ResizesLayouts_AndHandwrittenScoreRendersCrisply()
+    {
+        // 1. 缩放倍率钳制与非有限值复位
+        var scaled = GradingMarkStyle.Default
+            .WithSummaryPlacement(0.80d, 0.15d, 1.5d)
+            .WithStudentInfoPlacement(0.20d, 0.12d, 1.4d);
+        Assert.Equal(1.5d, scaled.EffectiveSummaryScale, 3);
+        Assert.Equal(1.4d, scaled.EffectiveStudentInfoScale, 3);
+        Assert.Equal(GradingMarkStyle.MinBadgeScale, scaled.WithSummaryScale(0.1d).EffectiveSummaryScale, 3);
+        Assert.Equal(GradingMarkStyle.MaxBadgeScale, scaled.WithSummaryScale(9.0d).EffectiveSummaryScale, 3);
+        Assert.Equal(1.0d, scaled.WithSummaryScale(double.NaN).EffectiveSummaryScale, 3);
+        Assert.Equal(GradingMarkStyle.MinBadgeScale, scaled.WithStudentInfoScale(0.05d).EffectiveStudentInfoScale, 3);
+        Assert.Equal(GradingMarkStyle.MaxBadgeScale, scaled.WithStudentInfoScale(5.0d).EffectiveStudentInfoScale, 3);
+
+        // 2. 序列化往返 + 传统红笔预设保留位置与缩放 + 恢复默认清空
+        var settingsStore = new FileHomeworkGradingSettingsStore(_root);
+        Assert.True(settingsStore.TrySave(HomeworkGradingSettings.Default with { DefaultMarkStyle = scaled }));
+        var loaded = settingsStore.Load().DefaultMarkStyle!;
+        Assert.Equal(1.5d, loaded.SummaryScale);
+        Assert.Equal(1.4d, loaded.StudentInfoScale);
+
+        using var vm = new GradingMarkSettingsViewModel(initialStyle: loaded, renderPreviewBitmap: false);
+        vm.ApplyClassicRedPreset();
+        Assert.Equal(1.5d, vm.MarkStyle.SummaryScale);
+        Assert.Equal(1.4d, vm.MarkStyle.StudentInfoScale);
+        Assert.Equal(0.80d, vm.MarkStyle.SummaryAnchorX);
+        vm.ResetSummaryAnchor();
+        Assert.False(vm.MarkStyle.HasCustomSummaryAnchor);
+        Assert.Equal(1.0d, vm.MarkStyle.EffectiveSummaryScale, 3);
+        vm.ResetToDefault();
+        Assert.Equal(1.0d, vm.MarkStyle.EffectiveStudentInfoScale, 3);
+
+        // 3. 几何测量随倍率缩放且始终钳制在纸面范围内
+        var date = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+        var marks = new[]
+        {
+            new GradingResult(GradingVerdict.Correct, "A", "A", "A", 0.99, null, "demo", date,
+                new(0.20, 0.70, 0.40, 0.12), Score: 89, MaxScore: 100, ShowScore: false),
+        };
+        var baseStyle = GradingMarkStyle.Default with { ShowStudentName = true, ShowStudentNumber = true, ShowGradedDate = true };
+        var smallStyle = baseStyle.WithSummaryScale(0.7d).WithStudentInfoScale(0.7d);
+        var largeStyle = baseStyle.WithSummaryScale(1.6d).WithStudentInfoScale(1.6d);
+
+        var sumSmall = GradingMarkRenderer.MeasurePageSummaryBadge(marks, 900, 1200, smallStyle, date)!.Value;
+        var sumBase = GradingMarkRenderer.MeasurePageSummaryBadge(marks, 900, 1200, baseStyle, date)!.Value;
+        var sumLarge = GradingMarkRenderer.MeasurePageSummaryBadge(marks, 900, 1200, largeStyle, date)!.Value;
+        Assert.True(sumSmall.IsHandwritten);
+        Assert.True(sumBase.Bounds.Width > sumSmall.Bounds.Width * 1.25f);
+        Assert.True(sumLarge.Bounds.Width > sumBase.Bounds.Width * 1.35f);
+        Assert.True(sumLarge.Bounds.Height > sumBase.Bounds.Height * 1.35f);
+        Assert.InRange(sumLarge.Bounds.Left, 0f, 900f);
+        Assert.InRange(sumLarge.Bounds.Right, 0f, 900f);
+
+        var stuInfo = new GradingStudentStampInfo("林知微", "20240101");
+        var stuSmall = GradingMarkRenderer.MeasureStudentInfoBadge(stuInfo, 900, 1200, smallStyle, date)!.Value;
+        var stuLarge = GradingMarkRenderer.MeasureStudentInfoBadge(stuInfo, 900, 1200, largeStyle, date)!.Value;
+        Assert.True(stuLarge.Bounds.Width > stuSmall.Bounds.Width * 1.8f);
+        Assert.True(stuLarge.Bounds.Height > stuSmall.Bounds.Height * 1.8f);
+
+        // 4. 手写渲染：覆盖数字、小数、百分号、字母等级与中文等级，且背面仍为 0 红像素
+        Assert.True(HandwrittenScoreRenderer.CanRenderPureVector("0123456789.%/+-ABCDE"));
+        Assert.False(HandwrittenScoreRenderer.CanRenderPureVector("良好"));
+        foreach (var text in new[] { "98", "85.5", "100%", "A", "良好" })
+        {
+            using var bmp = new SKBitmap(420, 220, SKColorType.Bgra8888, SKAlphaType.Premul);
+            using (var c = new SKCanvas(bmp))
+            {
+                c.Clear(SKColors.Transparent);
+                HandwrittenScoreRenderer.Draw(c, text, 24f, 130f, 78f,
+                    GradingMarkRenderer.IncorrectColor, new SKColor(250, 249, 245, 170));
+            }
+            Assert.True(CountRedPixelsInRect(bmp, new SKRect(0, 0, bmp.Width, bmp.Height)) > 120,
+                $"手写渲染 '{text}' 应输出清晰红笔像素");
+        }
+
+        // 5. 紧凑位图预览 RenderSummaryBadgeOnly + 导出背面隐藏
+        using (var badgeBmp = GradingMarkRenderer.RenderSummaryBadgeOnly(marks, 900, 1200, largeStyle, date))
+        {
+            Assert.NotNull(badgeBmp);
+            Assert.True(CountRedPixelsInRect(badgeBmp!, new SKRect(0, 0, badgeBmp!.Width, badgeBmp.Height)) > 180);
+        }
+        using (var backBmp = GradingMarkPreviewRenderer.Render(900, 1200, marks, largeStyle, date, showSummaryBadge: false))
+        {
+            Assert.Equal(0, CountRedPixelsInRect(backBmp, sumLarge.Bounds));
+        }
+
+        // 6. 四角等比例缩放：对角固定点不漂移
+        var (nwL, nwT, nwW, nwH, nwScale) = GradingMarkSettingsWindow.ComputeCornerResize(
+            "NW", new Avalonia.Point(100, 80), new Avalonia.Size(120, 80),
+            new Avalonia.Point(100, 80), new Avalonia.Point(40, 40),
+            1.0d, 600d, 800d);
+        Assert.True(nwScale > 1.3d);
+        Assert.Equal(220d, nwL + nwW, 1);
+        Assert.Equal(160d, nwT + nwH, 1);
+
+        var (seL, seT, _, _, seScale) = GradingMarkSettingsWindow.ComputeCornerResize(
+            "SE", new Avalonia.Point(100, 80), new Avalonia.Size(120, 80),
+            new Avalonia.Point(220, 160), new Avalonia.Point(160, 120),
+            1.0d, 600d, 800d);
+        Assert.True(seScale < 0.8d);
+        Assert.Equal(100d, seL, 1);
+        Assert.Equal(80d, seT, 1);
+    }
+
     private static int CountNonTransparentPixelsInRect(SKBitmap bmp, SKRect rect)
     {
         var left = Math.Clamp((int)Math.Floor(rect.Left) - 2, 0, bmp.Width - 1);

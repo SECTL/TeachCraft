@@ -99,12 +99,25 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private Point _aiMatchNoteDragStart;
     private Point _aiMatchNoteStartOffset;
     private bool _isDraggingSummaryBadge;
+    private bool _isResizingSummaryBadge;
+    private string _summaryBadgeResizeCorner = string.Empty;
     private Point _summaryBadgeDragStart;
     private Point _summaryBadgeStartOffset;
+    private Size _summaryBadgeStartSize;
+    private double _summaryBadgeStartScale = 1d;
+    private double _pendingSummaryBadgeScale = 1d;
+    private Bitmap? _summaryDragPreviewBitmap;
     private GradingMarkRenderer.SummaryBadgeLayout? _lastSummaryBadgeLayout;
     private bool _isDraggingStudentInfo;
+    private bool _isResizingStudentInfo;
+    private string _studentInfoResizeCorner = string.Empty;
     private Point _studentInfoDragStart;
     private Point _studentInfoStartOffset;
+    private Size _studentInfoStartSize;
+    private double _studentInfoStartScale = 1d;
+    private double _pendingStudentInfoScale = 1d;
+    private double _studentInfoBaseFontPx = 12d;
+    private double _studentInfoBaseDateFontPx = 10d;
     private GradingMarkRenderer.StudentInfoBadgeLayout? _lastStudentInfoLayout;
     private (int Width, int Height) _lastSummaryRenderSize;
 
@@ -616,7 +629,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
     private void LayoutSummaryBadgeHandle()
     {
         LayoutStudentInfoHandle();
-        if (SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr || _isDraggingSummaryBadge)
+        if (SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr ||
+            _isDraggingSummaryBadge || _isResizingSummaryBadge)
             return;
 
         var ws = Workspace;
@@ -643,6 +657,9 @@ public partial class HomeworkWindow : Window, IScanImportSink
         SummaryBadgeDragHandle.BorderBrush = SummaryHandleIdleBorder;
         SummaryBadgeDragHandle.Background = Brushes.Transparent;
         if (SummaryBadgeDragPreview is not null) SummaryBadgeDragPreview.IsVisible = false;
+        if (SummaryBadgePreviewImage is not null) SummaryBadgePreviewImage.IsVisible = false;
+        if (SummaryBadgeScalePill is not null) SummaryBadgeScalePill.IsVisible = false;
+        if (SummaryBadgeResizeGrips is not null) SummaryBadgeResizeGrips.IsVisible = false;
         SummaryBadgeDragHandle.IsVisible = true;
     }
 
@@ -1128,29 +1145,74 @@ public partial class HomeworkWindow : Window, IScanImportSink
         EndPreviewPan();
     }
 
+    private static bool IsVisualWithin(Visual? source, Visual target)
+    {
+        for (var cur = source; cur is not null; cur = cur.GetVisualParent())
+        {
+            if (ReferenceEquals(cur, target)) return true;
+        }
+        return false;
+    }
+
     private bool IsPointerOverSummaryBadgeHandle(PointerPressedEventArgs e)
     {
         if (SummaryBadgeDragHandle is not { IsVisible: true }) return false;
-        if (e.Source is Visual v && (ReferenceEquals(v, SummaryBadgeDragHandle) || v.FindAncestorOfType<Border>() == SummaryBadgeDragHandle))
+        if (e.Source is Visual v && IsVisualWithin(v, SummaryBadgeDragHandle))
             return true;
         var pos = e.GetPosition(PreviewSurface);
         if (SummaryBadgeTransform is not { } tr) return false;
-        var rect = new Rect(tr.X, tr.Y, SummaryBadgeDragHandle.Width, SummaryBadgeDragHandle.Height);
+        var rect = new Rect(tr.X - 6, tr.Y - 6, SummaryBadgeDragHandle.Width + 12, SummaryBadgeDragHandle.Height + 12);
         return rect.Contains(pos);
     }
 
     private void OnSummaryBadgePointerEntered(object? sender, PointerEventArgs e)
     {
-        if (SummaryBadgeDragHandle is null || _isDraggingSummaryBadge) return;
+        if (SummaryBadgeDragHandle is null || _isDraggingSummaryBadge || _isResizingSummaryBadge) return;
         SummaryBadgeDragHandle.BorderBrush = SummaryHandleHoverBorder;
         SummaryBadgeDragHandle.Background = SummaryHandleHoverFill;
+        if (SummaryBadgeResizeGrips is not null) SummaryBadgeResizeGrips.IsVisible = true;
     }
 
     private void OnSummaryBadgePointerExited(object? sender, PointerEventArgs e)
     {
-        if (SummaryBadgeDragHandle is null || _isDraggingSummaryBadge) return;
+        if (SummaryBadgeDragHandle is null || _isDraggingSummaryBadge || _isResizingSummaryBadge) return;
         SummaryBadgeDragHandle.BorderBrush = SummaryHandleIdleBorder;
         SummaryBadgeDragHandle.Background = Brushes.Transparent;
+        if (SummaryBadgeResizeGrips is not null) SummaryBadgeResizeGrips.IsVisible = false;
+    }
+
+    private void ClearSummaryDragPreviewBitmap()
+    {
+        var old = _summaryDragPreviewBitmap;
+        _summaryDragPreviewBitmap = null;
+        if (SummaryBadgePreviewImage is not null)
+        {
+            SummaryBadgePreviewImage.Source = null;
+            SummaryBadgePreviewImage.IsVisible = false;
+        }
+        old?.Dispose();
+    }
+
+    private void ShowSummaryLivePreview(BatchWorkspaceViewModel ws, GradingMarkRenderer.SummaryBadgeLayout layout)
+    {
+        ClearSummaryDragPreviewBitmap();
+        if (ws.EffectiveMarkStyle is { } style && _lastSummaryRenderSize.Width > 0 && _lastSummaryRenderSize.Height > 0 &&
+            SummaryBadgePreviewImage is not null)
+        {
+            var sourceResults = ws.PreviewSummaryResults.Count > 0 ? ws.PreviewSummaryResults : ws.PreviewGradingMarks;
+            using var sk = GradingMarkRenderer.RenderSummaryBadgeOnly(
+                sourceResults, _lastSummaryRenderSize.Width, _lastSummaryRenderSize.Height, style);
+            if (sk is not null)
+            {
+                _summaryDragPreviewBitmap = GradingPreviewBitmap.ToBitmap(sk);
+                SummaryBadgePreviewImage.Source = _summaryDragPreviewBitmap;
+                SummaryBadgePreviewImage.IsVisible = true;
+                if (SummaryBadgeDragPreview is not null) SummaryBadgeDragPreview.IsVisible = false;
+                return;
+            }
+        }
+        PopulateSummaryBadgeDragPreview(layout, ws.PreviewDisplayWidth);
+        if (SummaryBadgeDragPreview is not null) SummaryBadgeDragPreview.IsVisible = true;
     }
 
     private void OnSummaryBadgePointerPressed(object? sender, PointerPressedEventArgs e)
@@ -1163,8 +1225,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         if (e.ClickCount >= 2)
         {
-            SaveSummaryBadgeAnchor(null, null);
-            ws.SetStatus("已将分数 / 得分率 / 等级制位置复位到右上角（所有试卷正面统一生效，背面隐藏）。");
+            SaveSummaryBadgePlacement(null, null, null);
+            ws.SetStatus("已将手写分数 / 得分率 / 等级制位置与大小复位到右上角（所有试卷正面统一生效，背面隐藏）。");
             e.Handled = true;
             return;
         }
@@ -1173,13 +1235,13 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _summaryBadgeDragStart = e.GetPosition(PreviewSurface);
         _summaryBadgeStartOffset = new Point(tr.X, tr.Y);
 
-        // 拖动期间暂时隐藏底图上的 Skia 印章，由浮层实时跟随光标呈现。
+        // 拖动期间暂时隐藏底图上的 Skia 印章，由紧凑位图浮层实时跟随光标呈现。
         UpdateGradingPreviewOverlay(showSummaryOverride: false);
-        PopulateSummaryBadgeDragPreview(layout, ws.PreviewDisplayWidth);
+        ShowSummaryLivePreview(ws, layout);
         SummaryBadgeDragHandle.BorderBrush = SummaryHandleHoverBorder;
         SummaryBadgeDragHandle.Background = SummaryHandleDragFill;
+        if (SummaryBadgeResizeGrips is not null) SummaryBadgeResizeGrips.IsVisible = true;
         SummaryBadgeDragHandle.IsVisible = true;
-        if (SummaryBadgeDragPreview is not null) SummaryBadgeDragPreview.IsVisible = true;
 
         e.Pointer.Capture(SummaryBadgeDragHandle);
         e.Handled = true;
@@ -1239,6 +1301,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         _isDraggingSummaryBadge = false;
         e.Pointer.Capture(null);
+        ClearSummaryDragPreviewBitmap();
 
         double? anchorX = null;
         double? anchorY = null;
@@ -1264,6 +1327,92 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         if (!_isDraggingSummaryBadge) return;
         _isDraggingSummaryBadge = false;
+        ClearSummaryDragPreviewBitmap();
+        UpdateGradingPreviewOverlay();
+    }
+
+    private void OnSummaryBadgeGripPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border grip || grip.Tag is not string corner ||
+            Workspace is not { } ws || SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr ||
+            _lastSummaryBadgeLayout is not { } layout)
+            return;
+        if (!e.GetCurrentPoint(PreviewSurface).Properties.IsLeftButtonPressed)
+            return;
+
+        _isResizingSummaryBadge = true;
+        _summaryBadgeResizeCorner = corner;
+        _summaryBadgeDragStart = e.GetPosition(PreviewSurface);
+        _summaryBadgeStartOffset = new Point(tr.X, tr.Y);
+        _summaryBadgeStartSize = new Size(SummaryBadgeDragHandle.Width, SummaryBadgeDragHandle.Height);
+        _summaryBadgeStartScale = ws.EffectiveMarkStyle?.EffectiveSummaryScale ?? 1d;
+        _pendingSummaryBadgeScale = _summaryBadgeStartScale;
+
+        UpdateGradingPreviewOverlay(showSummaryOverride: false);
+        ShowSummaryLivePreview(ws, layout);
+        SummaryBadgeDragHandle.BorderBrush = SummaryHandleHoverBorder;
+        SummaryBadgeDragHandle.Background = SummaryHandleDragFill;
+        if (SummaryBadgeResizeGrips is not null) SummaryBadgeResizeGrips.IsVisible = true;
+        if (SummaryBadgeScalePill is not null && SummaryBadgeScaleText is not null)
+        {
+            SummaryBadgeScaleText.Text = $"{Math.Round(_pendingSummaryBadgeScale * 100d)}%";
+            SummaryBadgeScalePill.IsVisible = true;
+        }
+        SummaryBadgeDragHandle.IsVisible = true;
+
+        e.Pointer.Capture(grip);
+        e.Handled = true;
+    }
+
+    private void OnSummaryBadgeGripMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isResizingSummaryBadge || Workspace is not { } ws || SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr)
+            return;
+
+        var cur = e.GetPosition(PreviewSurface);
+        var (nx, ny, nw, nh, nextScale) = GradingMarkSettingsWindow.ComputeCornerResize(
+            _summaryBadgeResizeCorner, _summaryBadgeStartOffset, _summaryBadgeStartSize, _summaryBadgeDragStart, cur,
+            _summaryBadgeStartScale, ws.PreviewDisplayWidth, ws.PreviewDisplayHeight);
+        tr.X = nx;
+        tr.Y = ny;
+        SummaryBadgeDragHandle.Width = nw;
+        SummaryBadgeDragHandle.Height = nh;
+        _pendingSummaryBadgeScale = nextScale;
+        if (SummaryBadgeScaleText is not null)
+            SummaryBadgeScaleText.Text = $"{Math.Round(nextScale * 100d)}%";
+        e.Handled = true;
+    }
+
+    private void OnSummaryBadgeGripReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isResizingSummaryBadge || Workspace is not { } ws || SummaryBadgeDragHandle is null || SummaryBadgeTransform is not { } tr)
+            return;
+
+        _isResizingSummaryBadge = false;
+        e.Pointer.Capture(null);
+        if (SummaryBadgeScalePill is not null) SummaryBadgeScalePill.IsVisible = false;
+        ClearSummaryDragPreviewBitmap();
+
+        if (ws.PreviewDisplayWidth > 1 && ws.PreviewDisplayHeight > 1)
+        {
+            var anchorX = (tr.X + SummaryBadgeDragHandle.Width / 2d) / ws.PreviewDisplayWidth;
+            var anchorY = (tr.Y + SummaryBadgeDragHandle.Height / 2d) / ws.PreviewDisplayHeight;
+            SaveSummaryBadgePlacement(anchorX, anchorY, _pendingSummaryBadgeScale);
+            ws.SetStatus($"已更新汇总角标大小（{Math.Round(_pendingSummaryBadgeScale * 100d)}%）与位置，所有试卷正面统一生效（背面隐藏）。");
+        }
+        else
+        {
+            UpdateGradingPreviewOverlay();
+        }
+        e.Handled = true;
+    }
+
+    private void OnSummaryBadgeGripCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!_isResizingSummaryBadge) return;
+        _isResizingSummaryBadge = false;
+        if (SummaryBadgeScalePill is not null) SummaryBadgeScalePill.IsVisible = false;
+        ClearSummaryDragPreviewBitmap();
         UpdateGradingPreviewOverlay();
     }
 
@@ -1295,11 +1444,36 @@ public partial class HomeworkWindow : Window, IScanImportSink
             UpdateGradingPreviewOverlay();
     }
 
-    // ----------------------------- 学生基础信息角标拖动（仅正面，所有试卷统一位置） -----------------------------
+    private void SaveSummaryBadgePlacement(double? anchorX, double? anchorY, double? scale)
+    {
+        var currentSettings = _gradingSettingsStore.Load();
+        var nextDefaultStyle = (currentSettings.DefaultMarkStyle ?? GradingMarkStyle.Default)
+            .WithSummaryPlacement(anchorX, anchorY, scale);
+        _gradingSettingsStore.TrySave(currentSettings with { DefaultMarkStyle = nextDefaultStyle });
+
+        GradingTemplate? updatedTemplate = null;
+        var activeTemplate = Workspace?.SelectedGradingTemplate;
+        if (activeTemplate is not null)
+        {
+            var nextTemplateStyle = (activeTemplate.MarkStyle ?? nextDefaultStyle)
+                .WithSummaryPlacement(anchorX, anchorY, scale);
+            updatedTemplate = activeTemplate with { MarkStyle = nextTemplateStyle };
+            _gradingTemplateStore.Save(updatedTemplate);
+        }
+
+        var styleForWorkspace = updatedTemplate?.MarkStyle ?? nextDefaultStyle;
+        if (Workspace is { } ws)
+            ws.ApplyMarkStyleInPlace(styleForWorkspace, updatedTemplate);
+        else
+            UpdateGradingPreviewOverlay();
+    }
+
+    // ----------------------------- 学生基础信息角标拖动与缩放（仅正面，所有试卷统一位置） -----------------------------
 
     private void LayoutStudentInfoHandle()
     {
-        if (StudentInfoDragHandle is null || StudentInfoTransform is not { } tr || _isDraggingStudentInfo)
+        if (StudentInfoDragHandle is null || StudentInfoTransform is not { } tr ||
+            _isDraggingStudentInfo || _isResizingStudentInfo)
             return;
 
         var ws = Workspace;
@@ -1326,31 +1500,35 @@ public partial class HomeworkWindow : Window, IScanImportSink
         StudentInfoDragHandle.BorderBrush = SummaryHandleIdleBorder;
         StudentInfoDragHandle.Background = Brushes.Transparent;
         if (StudentInfoDragPreview is not null) StudentInfoDragPreview.IsVisible = false;
+        if (StudentInfoScalePill is not null) StudentInfoScalePill.IsVisible = false;
+        if (StudentInfoResizeGrips is not null) StudentInfoResizeGrips.IsVisible = false;
         StudentInfoDragHandle.IsVisible = true;
     }
 
     private bool IsPointerOverStudentInfoHandle(PointerPressedEventArgs e)
     {
         if (StudentInfoDragHandle is not { IsVisible: true }) return false;
-        if (e.Source is Visual v && (ReferenceEquals(v, StudentInfoDragHandle) || v.FindAncestorOfType<Border>() == StudentInfoDragHandle))
+        if (e.Source is Visual v && IsVisualWithin(v, StudentInfoDragHandle))
             return true;
         if (StudentInfoTransform is not { } tr) return false;
         var pos = e.GetPosition(PreviewSurface);
-        return new Rect(tr.X, tr.Y, StudentInfoDragHandle.Width, StudentInfoDragHandle.Height).Contains(pos);
+        return new Rect(tr.X - 6, tr.Y - 6, StudentInfoDragHandle.Width + 12, StudentInfoDragHandle.Height + 12).Contains(pos);
     }
 
     private void OnStudentInfoPointerEntered(object? sender, PointerEventArgs e)
     {
-        if (StudentInfoDragHandle is null || _isDraggingStudentInfo) return;
+        if (StudentInfoDragHandle is null || _isDraggingStudentInfo || _isResizingStudentInfo) return;
         StudentInfoDragHandle.BorderBrush = StudentHandleHoverBorder;
         StudentInfoDragHandle.Background = StudentHandleHoverFill;
+        if (StudentInfoResizeGrips is not null) StudentInfoResizeGrips.IsVisible = true;
     }
 
     private void OnStudentInfoPointerExited(object? sender, PointerEventArgs e)
     {
-        if (StudentInfoDragHandle is null || _isDraggingStudentInfo) return;
+        if (StudentInfoDragHandle is null || _isDraggingStudentInfo || _isResizingStudentInfo) return;
         StudentInfoDragHandle.BorderBrush = SummaryHandleIdleBorder;
         StudentInfoDragHandle.Background = Brushes.Transparent;
+        if (StudentInfoResizeGrips is not null) StudentInfoResizeGrips.IsVisible = false;
     }
 
     private void OnStudentInfoPointerPressed(object? sender, PointerPressedEventArgs e)
@@ -1363,8 +1541,8 @@ public partial class HomeworkWindow : Window, IScanImportSink
 
         if (e.ClickCount >= 2)
         {
-            SaveStudentInfoAnchor(null, null);
-            ws.SetStatus("已将【学生基础信息】位置复位到左上角（所有试卷正面统一生效，背面隐藏）。");
+            SaveStudentInfoPlacement(null, null, null);
+            ws.SetStatus("已将【学生基础信息】位置与大小复位到左上角（所有试卷正面统一生效，背面隐藏）。");
             e.Handled = true;
             return;
         }
@@ -1377,6 +1555,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         PopulateStudentInfoDragPreview(layout, ws.PreviewDisplayWidth);
         StudentInfoDragHandle.BorderBrush = StudentHandleHoverBorder;
         StudentInfoDragHandle.Background = SummaryHandleDragFill;
+        if (StudentInfoResizeGrips is not null) StudentInfoResizeGrips.IsVisible = true;
         StudentInfoDragHandle.IsVisible = true;
         if (StudentInfoDragPreview is not null) StudentInfoDragPreview.IsVisible = true;
 
@@ -1392,14 +1571,17 @@ public partial class HomeworkWindow : Window, IScanImportSink
         var borderColor = Color.FromArgb(layout.BorderColor.Alpha, layout.BorderColor.Red, layout.BorderColor.Green, layout.BorderColor.Blue);
         var textColor = Color.FromArgb(layout.TextColor.Alpha, layout.TextColor.Red, layout.TextColor.Green, layout.TextColor.Blue);
 
+        _studentInfoBaseFontPx = Math.Max(8d, layout.FontSize * scale / Math.Max(0.1d, layout.Scale));
+        _studentInfoBaseDateFontPx = Math.Max(7d, layout.DateFontSize * scale / Math.Max(0.1d, layout.Scale));
+
         StudentInfoPreviewPrimary.IsVisible = !string.IsNullOrEmpty(layout.PrimaryLine);
         StudentInfoPreviewPrimary.Text = layout.PrimaryLine;
-        StudentInfoPreviewPrimary.FontSize = Math.Max(9.5d, layout.FontSize * scale);
+        StudentInfoPreviewPrimary.FontSize = Math.Max(8d, layout.FontSize * scale);
         StudentInfoPreviewPrimary.Foreground = new SolidColorBrush(textColor);
 
         StudentInfoPreviewDate.IsVisible = !string.IsNullOrEmpty(layout.DateLine);
         StudentInfoPreviewDate.Text = layout.DateLine;
-        StudentInfoPreviewDate.FontSize = Math.Max(8.5d, layout.DateFontSize * scale);
+        StudentInfoPreviewDate.FontSize = Math.Max(7d, layout.DateFontSize * scale);
         StudentInfoPreviewDate.Foreground = new SolidColorBrush(borderColor);
     }
 
@@ -1444,6 +1626,93 @@ public partial class HomeworkWindow : Window, IScanImportSink
         UpdateGradingPreviewOverlay();
     }
 
+    private void OnStudentInfoGripPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border grip || grip.Tag is not string corner ||
+            Workspace is not { } ws || StudentInfoDragHandle is null || StudentInfoTransform is not { } tr ||
+            _lastStudentInfoLayout is not { } layout)
+            return;
+        if (!e.GetCurrentPoint(PreviewSurface).Properties.IsLeftButtonPressed)
+            return;
+
+        _isResizingStudentInfo = true;
+        _studentInfoResizeCorner = corner;
+        _studentInfoDragStart = e.GetPosition(PreviewSurface);
+        _studentInfoStartOffset = new Point(tr.X, tr.Y);
+        _studentInfoStartSize = new Size(StudentInfoDragHandle.Width, StudentInfoDragHandle.Height);
+        _studentInfoStartScale = ws.EffectiveMarkStyle?.EffectiveStudentInfoScale ?? 1d;
+        _pendingStudentInfoScale = _studentInfoStartScale;
+
+        UpdateGradingPreviewOverlay(showSummaryOverride: false);
+        PopulateStudentInfoDragPreview(layout, ws.PreviewDisplayWidth);
+        StudentInfoDragHandle.BorderBrush = StudentHandleHoverBorder;
+        StudentInfoDragHandle.Background = SummaryHandleDragFill;
+        if (StudentInfoDragPreview is not null) StudentInfoDragPreview.IsVisible = true;
+        if (StudentInfoResizeGrips is not null) StudentInfoResizeGrips.IsVisible = true;
+        if (StudentInfoScalePill is not null && StudentInfoScaleText is not null)
+        {
+            StudentInfoScaleText.Text = $"{Math.Round(_pendingStudentInfoScale * 100d)}%";
+            StudentInfoScalePill.IsVisible = true;
+        }
+        StudentInfoDragHandle.IsVisible = true;
+
+        e.Pointer.Capture(grip);
+        e.Handled = true;
+    }
+
+    private void OnStudentInfoGripMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isResizingStudentInfo || Workspace is not { } ws || StudentInfoDragHandle is null || StudentInfoTransform is not { } tr)
+            return;
+        var cur = e.GetPosition(PreviewSurface);
+        var (nx, ny, nw, nh, nextScale) = GradingMarkSettingsWindow.ComputeCornerResize(
+            _studentInfoResizeCorner, _studentInfoStartOffset, _studentInfoStartSize, _studentInfoDragStart, cur,
+            _studentInfoStartScale, ws.PreviewDisplayWidth, ws.PreviewDisplayHeight);
+        tr.X = nx;
+        tr.Y = ny;
+        StudentInfoDragHandle.Width = nw;
+        StudentInfoDragHandle.Height = nh;
+        _pendingStudentInfoScale = nextScale;
+        if (StudentInfoPreviewPrimary is not null)
+            StudentInfoPreviewPrimary.FontSize = Math.Max(7d, _studentInfoBaseFontPx * nextScale);
+        if (StudentInfoPreviewDate is not null)
+            StudentInfoPreviewDate.FontSize = Math.Max(6d, _studentInfoBaseDateFontPx * nextScale);
+        if (StudentInfoScaleText is not null)
+            StudentInfoScaleText.Text = $"{Math.Round(nextScale * 100d)}%";
+        e.Handled = true;
+    }
+
+    private void OnStudentInfoGripReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isResizingStudentInfo || Workspace is not { } ws || StudentInfoDragHandle is null || StudentInfoTransform is not { } tr)
+            return;
+
+        _isResizingStudentInfo = false;
+        e.Pointer.Capture(null);
+        if (StudentInfoScalePill is not null) StudentInfoScalePill.IsVisible = false;
+
+        if (ws.PreviewDisplayWidth > 1 && ws.PreviewDisplayHeight > 1)
+        {
+            var anchorX = (tr.X + StudentInfoDragHandle.Width / 2d) / ws.PreviewDisplayWidth;
+            var anchorY = (tr.Y + StudentInfoDragHandle.Height / 2d) / ws.PreviewDisplayHeight;
+            SaveStudentInfoPlacement(anchorX, anchorY, _pendingStudentInfoScale);
+            ws.SetStatus($"已更新【学生基础信息】大小（{Math.Round(_pendingStudentInfoScale * 100d)}%）与位置，所有试卷正面统一生效（背面隐藏）。");
+        }
+        else
+        {
+            UpdateGradingPreviewOverlay();
+        }
+        e.Handled = true;
+    }
+
+    private void OnStudentInfoGripCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!_isResizingStudentInfo) return;
+        _isResizingStudentInfo = false;
+        if (StudentInfoScalePill is not null) StudentInfoScalePill.IsVisible = false;
+        UpdateGradingPreviewOverlay();
+    }
+
     private void SaveStudentInfoAnchor(double? anchorX, double? anchorY)
     {
         var currentSettings = _gradingSettingsStore.Load();
@@ -1457,6 +1726,30 @@ public partial class HomeworkWindow : Window, IScanImportSink
         {
             var nextTemplateStyle = (activeTemplate.MarkStyle ?? nextDefaultStyle)
                 .WithStudentInfoAnchor(anchorX, anchorY);
+            updatedTemplate = activeTemplate with { MarkStyle = nextTemplateStyle };
+            _gradingTemplateStore.Save(updatedTemplate);
+        }
+
+        var styleForWorkspace = updatedTemplate?.MarkStyle ?? nextDefaultStyle;
+        if (Workspace is { } ws)
+            ws.ApplyMarkStyleInPlace(styleForWorkspace, updatedTemplate);
+        else
+            UpdateGradingPreviewOverlay();
+    }
+
+    private void SaveStudentInfoPlacement(double? anchorX, double? anchorY, double? scale)
+    {
+        var currentSettings = _gradingSettingsStore.Load();
+        var nextDefaultStyle = (currentSettings.DefaultMarkStyle ?? GradingMarkStyle.Default)
+            .WithStudentInfoPlacement(anchorX, anchorY, scale);
+        _gradingSettingsStore.TrySave(currentSettings with { DefaultMarkStyle = nextDefaultStyle });
+
+        GradingTemplate? updatedTemplate = null;
+        var activeTemplate = Workspace?.SelectedGradingTemplate;
+        if (activeTemplate is not null)
+        {
+            var nextTemplateStyle = (activeTemplate.MarkStyle ?? nextDefaultStyle)
+                .WithStudentInfoPlacement(anchorX, anchorY, scale);
             updatedTemplate = activeTemplate with { MarkStyle = nextTemplateStyle };
             _gradingTemplateStore.Save(updatedTemplate);
         }
@@ -3295,6 +3588,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
     {
         StopZoomSpring();
         _hasPendingZoomAnchor = false;
+        ClearSummaryDragPreviewBitmap();
         PreviewScroll.LayoutUpdated -= OnPreviewScrollLayoutUpdated;
         _masterAgentWindow?.Close();
         _masterAgentWindow = null;

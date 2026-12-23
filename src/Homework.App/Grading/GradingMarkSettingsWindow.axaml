@@ -127,46 +127,124 @@
                                 <Border x:Name="DemoStudentInfoHandle"
                                         HorizontalAlignment="Left" VerticalAlignment="Top"
                                         Background="Transparent"
-                                        BorderBrush="#005A7A4B" BorderThickness="1.5"
+                                        BorderBrush="#555A7A4B" BorderThickness="1.25"
                                         CornerRadius="6"
                                         Cursor="SizeAll"
                                         IsVisible="False"
-                                        ToolTip.Tip="按住拖动【学生基础信息】位置（所有试卷正面统一生效，背面自动隐藏）；双击复位到左上角"
+                                        ToolTip.Tip="拖动调整【学生基础信息】位置，拖拽四角缩放大小（正面统一生效，背面隐藏）；双击复位"
                                         PointerEntered="OnDemoStudentPointerEntered"
                                         PointerExited="OnDemoStudentPointerExited"
                                         PointerPressed="OnDemoStudentPointerPressed"
                                         PointerMoved="OnDemoStudentPointerMoved"
                                         PointerReleased="OnDemoStudentPointerReleased"
                                         PointerCaptureLost="OnDemoStudentPointerCaptureLost"
-                                        AutomationProperties.Name="拖动演示卷学生基础信息位置">
+                                        AutomationProperties.Name="拖动或缩放演示卷学生基础信息">
                                     <Border.RenderTransform>
                                         <TranslateTransform X="0" Y="0" />
                                     </Border.RenderTransform>
+                                    <Grid>
+                                        <Border x:Name="DemoStudentScalePill" IsVisible="False"
+                                                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-22,0,0"
+                                                Background="#EB3E5734" CornerRadius="4" Padding="5,1" IsHitTestVisible="False">
+                                            <TextBlock x:Name="DemoStudentScaleText" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                        </Border>
+                                        <Border x:Name="DemoStudentGripNW" Tag="NW" Width="9" Height="9" CornerRadius="2"
+                                                Margin="-5,-5,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                Cursor="TopLeftCorner"
+                                                PointerPressed="OnDemoStudentGripPressed"
+                                                PointerMoved="OnDemoStudentGripMoved"
+                                                PointerReleased="OnDemoStudentGripReleased"
+                                                PointerCaptureLost="OnDemoStudentGripCaptureLost" />
+                                        <Border x:Name="DemoStudentGripNE" Tag="NE" Width="9" Height="9" CornerRadius="2"
+                                                Margin="0,-5,-5,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                Cursor="TopRightCorner"
+                                                PointerPressed="OnDemoStudentGripPressed"
+                                                PointerMoved="OnDemoStudentGripMoved"
+                                                PointerReleased="OnDemoStudentGripReleased"
+                                                PointerCaptureLost="OnDemoStudentGripCaptureLost" />
+                                        <Border x:Name="DemoStudentGripSW" Tag="SW" Width="9" Height="9" CornerRadius="2"
+                                                Margin="-5,0,0,-5" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                Cursor="BottomLeftCorner"
+                                                PointerPressed="OnDemoStudentGripPressed"
+                                                PointerMoved="OnDemoStudentGripMoved"
+                                                PointerReleased="OnDemoStudentGripReleased"
+                                                PointerCaptureLost="OnDemoStudentGripCaptureLost" />
+                                        <Border x:Name="DemoStudentGripSE" Tag="SE" Width="9" Height="9" CornerRadius="2"
+                                                Margin="0,0,-5,-5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                Cursor="BottomRightCorner"
+                                                PointerPressed="OnDemoStudentGripPressed"
+                                                PointerMoved="OnDemoStudentGripMoved"
+                                                PointerReleased="OnDemoStudentGripReleased"
+                                                PointerCaptureLost="OnDemoStudentGripCaptureLost" />
+                                    </Grid>
                                 </Border>
                                 <Border x:Name="DemoSummaryHandle"
                                         HorizontalAlignment="Left" VerticalAlignment="Top"
                                         Background="Transparent"
-                                        BorderBrush="#00D97757" BorderThickness="1.5"
+                                        BorderBrush="#66D97757" BorderThickness="1.25"
                                         CornerRadius="6"
                                         Cursor="SizeAll"
                                         IsVisible="False"
-                                        ToolTip.Tip="按住拖动【作业汇总信息】位置（所有试卷正面统一生效，背面自动隐藏）；双击复位到右上角"
+                                        ToolTip.Tip="拖动调整【作业汇总信息】位置，拖拽四角缩放大小（正面统一生效，背面隐藏）；双击复位"
                                         PointerEntered="OnDemoSummaryPointerEntered"
                                         PointerExited="OnDemoSummaryPointerExited"
                                         PointerPressed="OnDemoSummaryPointerPressed"
                                         PointerMoved="OnDemoSummaryPointerMoved"
                                         PointerReleased="OnDemoSummaryPointerReleased"
                                         PointerCaptureLost="OnDemoSummaryPointerCaptureLost"
-                                        AutomationProperties.Name="拖动演示卷总分角标位置">
+                                        AutomationProperties.Name="拖动或缩放演示卷总分角标">
                                     <Border.RenderTransform>
                                         <TranslateTransform X="0" Y="0" />
                                     </Border.RenderTransform>
+                                    <Grid>
+                                        <Border x:Name="DemoSummaryScalePill" IsVisible="False"
+                                                HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-22,0,0"
+                                                Background="#EBC83C32" CornerRadius="4" Padding="5,1" IsHitTestVisible="False">
+                                            <TextBlock x:Name="DemoSummaryScaleText" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                        </Border>
+                                        <Border x:Name="DemoSummaryGripNW" Tag="NW" Width="9" Height="9" CornerRadius="2"
+                                                Margin="-5,-5,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                Cursor="TopLeftCorner"
+                                                PointerPressed="OnDemoSummaryGripPressed"
+                                                PointerMoved="OnDemoSummaryGripMoved"
+                                                PointerReleased="OnDemoSummaryGripReleased"
+                                                PointerCaptureLost="OnDemoSummaryGripCaptureLost" />
+                                        <Border x:Name="DemoSummaryGripNE" Tag="NE" Width="9" Height="9" CornerRadius="2"
+                                                Margin="0,-5,-5,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                Cursor="TopRightCorner"
+                                                PointerPressed="OnDemoSummaryGripPressed"
+                                                PointerMoved="OnDemoSummaryGripMoved"
+                                                PointerReleased="OnDemoSummaryGripReleased"
+                                                PointerCaptureLost="OnDemoSummaryGripCaptureLost" />
+                                        <Border x:Name="DemoSummaryGripSW" Tag="SW" Width="9" Height="9" CornerRadius="2"
+                                                Margin="-5,0,0,-5" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                Cursor="BottomLeftCorner"
+                                                PointerPressed="OnDemoSummaryGripPressed"
+                                                PointerMoved="OnDemoSummaryGripMoved"
+                                                PointerReleased="OnDemoSummaryGripReleased"
+                                                PointerCaptureLost="OnDemoSummaryGripCaptureLost" />
+                                        <Border x:Name="DemoSummaryGripSE" Tag="SE" Width="9" Height="9" CornerRadius="2"
+                                                Margin="0,0,-5,-5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                Cursor="BottomRightCorner"
+                                                PointerPressed="OnDemoSummaryGripPressed"
+                                                PointerMoved="OnDemoSummaryGripMoved"
+                                                PointerReleased="OnDemoSummaryGripReleased"
+                                                PointerCaptureLost="OnDemoSummaryGripCaptureLost" />
+                                    </Grid>
                                 </Border>
                             </Panel>
                         </Border>
                     </ScrollViewer>
                     <TextBlock Grid.Row="1"
-                               Text="【学生基础信息】和【作业汇总信息】可在图中拖动位置（正面统一生效，背面隐藏；双击复位）。"
+                               Text="【学生基础信息】和【作业汇总信息】可在图中拖动位置、拖拽四角缩放大小（正面统一生效，背面隐藏；双击复位）。"
                                Classes="helper" FontSize="10.5" TextAlignment="Center" TextWrapping="Wrap" />
                 </Grid>
             </Border>

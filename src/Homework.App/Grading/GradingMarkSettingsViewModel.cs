@@ -316,8 +316,10 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
         {
             SummaryAnchorX = _markStyle.SummaryAnchorX,
             SummaryAnchorY = _markStyle.SummaryAnchorY,
+            SummaryScale = _markStyle.SummaryScale,
             StudentInfoAnchorX = _markStyle.StudentInfoAnchorX,
             StudentInfoAnchorY = _markStyle.StudentInfoAnchorY,
+            StudentInfoScale = _markStyle.StudentInfoScale,
             GradeThresholds = _markStyle.GradeThresholds,
         };
         _policy = new GradingPolicy(
@@ -345,7 +347,18 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
         RaiseAllAndRefresh();
     }
 
-    public void ResetSummaryAnchor() => SetSummaryAnchor(null, null);
+    public void SetSummaryPlacement(double? anchorX, double? anchorY, double? scale)
+    {
+        var next = _markStyle.WithSummaryPlacement(anchorX, anchorY, scale);
+        if (Nullable.Equals(next.SummaryAnchorX, _markStyle.SummaryAnchorX) &&
+            Nullable.Equals(next.SummaryAnchorY, _markStyle.SummaryAnchorY) &&
+            Nullable.Equals(next.SummaryScale, _markStyle.SummaryScale))
+            return;
+        _markStyle = next;
+        RaiseAllAndRefresh();
+    }
+
+    public void ResetSummaryAnchor() => SetSummaryPlacement(null, null, null);
 
     public void SetStudentInfoAnchor(double? anchorX, double? anchorY)
     {
@@ -357,7 +370,18 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
         RaiseAllAndRefresh();
     }
 
-    public void ResetStudentInfoAnchor() => SetStudentInfoAnchor(null, null);
+    public void SetStudentInfoPlacement(double? anchorX, double? anchorY, double? scale)
+    {
+        var next = _markStyle.WithStudentInfoPlacement(anchorX, anchorY, scale);
+        if (Nullable.Equals(next.StudentInfoAnchorX, _markStyle.StudentInfoAnchorX) &&
+            Nullable.Equals(next.StudentInfoAnchorY, _markStyle.StudentInfoAnchorY) &&
+            Nullable.Equals(next.StudentInfoScale, _markStyle.StudentInfoScale))
+            return;
+        _markStyle = next;
+        RaiseAllAndRefresh();
+    }
+
+    public void ResetStudentInfoAnchor() => SetStudentInfoPlacement(null, null, null);
 
     // ---------------- 留痕信息开关 ----------------
 

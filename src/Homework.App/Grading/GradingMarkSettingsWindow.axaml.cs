@@ -13,22 +13,33 @@ public sealed partial class GradingMarkSettingsWindow : Window
 {
     private const int DemoRenderWidth = GradingMarkSettingsViewModel.DemoWidth;
     private const int DemoRenderHeight = GradingMarkSettingsViewModel.DemoHeight;
-    private static readonly IBrush HandleIdleBorder = new SolidColorBrush(Colors.Transparent);
-    private static readonly IBrush HandleHoverBorder = new SolidColorBrush(Color.Parse("#CCD97757"));
+    private static readonly IBrush HandleIdleBorder = new SolidColorBrush(Color.Parse("#66D97757"));
+    private static readonly IBrush HandleHoverBorder = new SolidColorBrush(Color.Parse("#E6D97757"));
     private static readonly IBrush HandleHoverFill = new SolidColorBrush(Color.Parse("#14D97757"));
     private static readonly IBrush HandleDragFill = new SolidColorBrush(Color.Parse("#22D97757"));
-    private static readonly IBrush StudentHoverBorder = new SolidColorBrush(Color.Parse("#CC5A7A4B"));
+    private static readonly IBrush StudentIdleBorder = new SolidColorBrush(Color.Parse("#555A7A4B"));
+    private static readonly IBrush StudentHoverBorder = new SolidColorBrush(Color.Parse("#E65A7A4B"));
     private static readonly IBrush StudentHoverFill = new SolidColorBrush(Color.Parse("#145A7A4B"));
     private static readonly IBrush StudentDragFill = new SolidColorBrush(Color.Parse("#225A7A4B"));
 
     private readonly GradingMarkSettingsViewModel _viewModel;
     private readonly IReadOnlyList<GradingResult> _demoMarks = GradingMarkDemoRenderer.BuildDemoMarks().Values.ToList();
     private bool _isDraggingSummary;
+    private bool _isResizingSummary;
+    private string _summaryResizeCorner = string.Empty;
     private Point _dragStart;
     private Point _dragStartOffset;
+    private Size _dragStartSize;
+    private double _dragStartScale = 1d;
+    private double _pendingSummaryScale = 1d;
     private bool _isDraggingStudent;
+    private bool _isResizingStudent;
+    private string _studentResizeCorner = string.Empty;
     private Point _studentDragStart;
     private Point _studentDragStartOffset;
+    private Size _studentDragStartSize;
+    private double _studentDragStartScale = 1d;
+    private double _pendingStudentScale = 1d;
 
     public GradingMarkSettingsWindow() : this(new GradingMarkSettingsViewModel())
     {
@@ -70,7 +81,7 @@ public sealed partial class GradingMarkSettingsWindow : Window
     private void UpdateDemoSummaryHandle()
     {
         UpdateDemoStudentHandle();
-        if (_isDraggingSummary || DemoPreviewImage is null || DemoSummaryHandle is null || DemoSummaryTransform is not { } tr)
+        if (_isDraggingSummary || _isResizingSummary || DemoPreviewImage is null || DemoSummaryHandle is null || DemoSummaryTransform is not { } tr)
             return;
 
         var surfaceW = DemoPreviewImage.Bounds.Width;
@@ -98,19 +109,22 @@ public sealed partial class GradingMarkSettingsWindow : Window
         DemoSummaryHandle.Height = h;
         tr.X = Math.Clamp(left, 0d, Math.Max(0d, surfaceW - w));
         tr.Y = Math.Clamp(top, 0d, Math.Max(0d, surfaceH - h));
+        DemoSummaryHandle.BorderBrush = HandleIdleBorder;
+        DemoSummaryHandle.Background = Brushes.Transparent;
+        if (DemoSummaryScalePill is not null) DemoSummaryScalePill.IsVisible = false;
         DemoSummaryHandle.IsVisible = true;
     }
 
     private void OnDemoSummaryPointerEntered(object? sender, PointerEventArgs e)
     {
-        if (DemoSummaryHandle is null || _isDraggingSummary) return;
+        if (DemoSummaryHandle is null || _isDraggingSummary || _isResizingSummary) return;
         DemoSummaryHandle.BorderBrush = HandleHoverBorder;
         DemoSummaryHandle.Background = HandleHoverFill;
     }
 
     private void OnDemoSummaryPointerExited(object? sender, PointerEventArgs e)
     {
-        if (DemoSummaryHandle is null || _isDraggingSummary) return;
+        if (DemoSummaryHandle is null || _isDraggingSummary || _isResizingSummary) return;
         DemoSummaryHandle.BorderBrush = HandleIdleBorder;
         DemoSummaryHandle.Background = Brushes.Transparent;
     }
@@ -176,17 +190,83 @@ public sealed partial class GradingMarkSettingsWindow : Window
     {
         if (!_isDraggingSummary) return;
         _isDraggingSummary = false;
-        if (DemoSummaryHandle is not null)
+        UpdateDemoSummaryHandle();
+    }
+
+    private void OnDemoSummaryGripPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border grip || grip.Tag is not string corner ||
+            DemoSummaryHandle is null || DemoSummaryTransform is not { } tr) return;
+        if (!e.GetCurrentPoint(DemoPreviewSurface).Properties.IsLeftButtonPressed) return;
+
+        _isResizingSummary = true;
+        _summaryResizeCorner = corner;
+        _dragStart = e.GetPosition(DemoPreviewSurface);
+        _dragStartOffset = new Point(tr.X, tr.Y);
+        _dragStartSize = new Size(DemoSummaryHandle.Width, DemoSummaryHandle.Height);
+        _dragStartScale = _viewModel.MarkStyle.EffectiveSummaryScale;
+        _pendingSummaryScale = _dragStartScale;
+        DemoSummaryHandle.BorderBrush = HandleHoverBorder;
+        DemoSummaryHandle.Background = HandleDragFill;
+        if (DemoSummaryScalePill is not null && DemoSummaryScaleText is not null)
         {
-            DemoSummaryHandle.BorderBrush = HandleIdleBorder;
-            DemoSummaryHandle.Background = Brushes.Transparent;
+            DemoSummaryScaleText.Text = $"{Math.Round(_pendingSummaryScale * 100d)}%";
+            DemoSummaryScalePill.IsVisible = true;
         }
+        e.Pointer.Capture(grip);
+        e.Handled = true;
+    }
+
+    private void OnDemoSummaryGripMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isResizingSummary || DemoSummaryHandle is null || DemoSummaryTransform is not { } tr) return;
+        var surfaceW = DemoPreviewImage.Bounds.Width;
+        var surfaceH = DemoPreviewImage.Bounds.Height;
+        if (surfaceW <= 1 || surfaceH <= 1) return;
+
+        var cur = e.GetPosition(DemoPreviewSurface);
+        var (nx, ny, nw, nh, nextScale) = ComputeCornerResize(
+            _summaryResizeCorner, _dragStartOffset, _dragStartSize, _dragStart, cur,
+            _dragStartScale, surfaceW, surfaceH);
+        tr.X = nx;
+        tr.Y = ny;
+        DemoSummaryHandle.Width = nw;
+        DemoSummaryHandle.Height = nh;
+        _pendingSummaryScale = nextScale;
+        if (DemoSummaryScaleText is not null)
+            DemoSummaryScaleText.Text = $"{Math.Round(nextScale * 100d)}%";
+        e.Handled = true;
+    }
+
+    private void OnDemoSummaryGripReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isResizingSummary || DemoSummaryHandle is null || DemoSummaryTransform is not { } tr) return;
+        _isResizingSummary = false;
+        e.Pointer.Capture(null);
+        if (DemoSummaryScalePill is not null) DemoSummaryScalePill.IsVisible = false;
+
+        var surfaceW = DemoPreviewImage.Bounds.Width;
+        var surfaceH = DemoPreviewImage.Bounds.Height;
+        if (surfaceW > 1 && surfaceH > 1)
+        {
+            var anchorX = (tr.X + DemoSummaryHandle.Width / 2d) / surfaceW;
+            var anchorY = (tr.Y + DemoSummaryHandle.Height / 2d) / surfaceH;
+            _viewModel.SetSummaryPlacement(anchorX, anchorY, _pendingSummaryScale);
+        }
+        UpdateDemoSummaryHandle();
+        e.Handled = true;
+    }
+
+    private void OnDemoSummaryGripCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!_isResizingSummary) return;
+        _isResizingSummary = false;
         UpdateDemoSummaryHandle();
     }
 
     private void UpdateDemoStudentHandle()
     {
-        if (_isDraggingStudent || DemoPreviewImage is null || DemoStudentInfoHandle is null || DemoStudentTransform is not { } tr)
+        if (_isDraggingStudent || _isResizingStudent || DemoPreviewImage is null || DemoStudentInfoHandle is null || DemoStudentTransform is not { } tr)
             return;
 
         var surfaceW = DemoPreviewImage.Bounds.Width;
@@ -214,20 +294,23 @@ public sealed partial class GradingMarkSettingsWindow : Window
         DemoStudentInfoHandle.Height = h;
         tr.X = Math.Clamp(left, 0d, Math.Max(0d, surfaceW - w));
         tr.Y = Math.Clamp(top, 0d, Math.Max(0d, surfaceH - h));
+        DemoStudentInfoHandle.BorderBrush = StudentIdleBorder;
+        DemoStudentInfoHandle.Background = Brushes.Transparent;
+        if (DemoStudentScalePill is not null) DemoStudentScalePill.IsVisible = false;
         DemoStudentInfoHandle.IsVisible = true;
     }
 
     private void OnDemoStudentPointerEntered(object? sender, PointerEventArgs e)
     {
-        if (DemoStudentInfoHandle is null || _isDraggingStudent) return;
+        if (DemoStudentInfoHandle is null || _isDraggingStudent || _isResizingStudent) return;
         DemoStudentInfoHandle.BorderBrush = StudentHoverBorder;
         DemoStudentInfoHandle.Background = StudentHoverFill;
     }
 
     private void OnDemoStudentPointerExited(object? sender, PointerEventArgs e)
     {
-        if (DemoStudentInfoHandle is null || _isDraggingStudent) return;
-        DemoStudentInfoHandle.BorderBrush = HandleIdleBorder;
+        if (DemoStudentInfoHandle is null || _isDraggingStudent || _isResizingStudent) return;
+        DemoStudentInfoHandle.BorderBrush = StudentIdleBorder;
         DemoStudentInfoHandle.Background = Brushes.Transparent;
     }
 
@@ -273,7 +356,7 @@ public sealed partial class GradingMarkSettingsWindow : Window
         if (!_isDraggingStudent || DemoStudentInfoHandle is null || DemoStudentTransform is not { } tr) return;
         _isDraggingStudent = false;
         e.Pointer.Capture(null);
-        DemoStudentInfoHandle.BorderBrush = HandleIdleBorder;
+        DemoStudentInfoHandle.BorderBrush = StudentIdleBorder;
         DemoStudentInfoHandle.Background = Brushes.Transparent;
 
         var surfaceW = DemoPreviewImage.Bounds.Width;
@@ -292,12 +375,122 @@ public sealed partial class GradingMarkSettingsWindow : Window
     {
         if (!_isDraggingStudent) return;
         _isDraggingStudent = false;
-        if (DemoStudentInfoHandle is not null)
+        UpdateDemoStudentHandle();
+    }
+
+    private void OnDemoStudentGripPressed(object? sender, PointerPressedEventArgs e)
+    {
+        if (sender is not Border grip || grip.Tag is not string corner ||
+            DemoStudentInfoHandle is null || DemoStudentTransform is not { } tr) return;
+        if (!e.GetCurrentPoint(DemoPreviewSurface).Properties.IsLeftButtonPressed) return;
+
+        _isResizingStudent = true;
+        _studentResizeCorner = corner;
+        _studentDragStart = e.GetPosition(DemoPreviewSurface);
+        _studentDragStartOffset = new Point(tr.X, tr.Y);
+        _studentDragStartSize = new Size(DemoStudentInfoHandle.Width, DemoStudentInfoHandle.Height);
+        _studentDragStartScale = _viewModel.MarkStyle.EffectiveStudentInfoScale;
+        _pendingStudentScale = _studentDragStartScale;
+        DemoStudentInfoHandle.BorderBrush = StudentHoverBorder;
+        DemoStudentInfoHandle.Background = StudentDragFill;
+        if (DemoStudentScalePill is not null && DemoStudentScaleText is not null)
         {
-            DemoStudentInfoHandle.BorderBrush = HandleIdleBorder;
-            DemoStudentInfoHandle.Background = Brushes.Transparent;
+            DemoStudentScaleText.Text = $"{Math.Round(_pendingStudentScale * 100d)}%";
+            DemoStudentScalePill.IsVisible = true;
+        }
+        e.Pointer.Capture(grip);
+        e.Handled = true;
+    }
+
+    private void OnDemoStudentGripMoved(object? sender, PointerEventArgs e)
+    {
+        if (!_isResizingStudent || DemoStudentInfoHandle is null || DemoStudentTransform is not { } tr) return;
+        var surfaceW = DemoPreviewImage.Bounds.Width;
+        var surfaceH = DemoPreviewImage.Bounds.Height;
+        if (surfaceW <= 1 || surfaceH <= 1) return;
+
+        var cur = e.GetPosition(DemoPreviewSurface);
+        var (nx, ny, nw, nh, nextScale) = ComputeCornerResize(
+            _studentResizeCorner, _studentDragStartOffset, _studentDragStartSize, _studentDragStart, cur,
+            _studentDragStartScale, surfaceW, surfaceH);
+        tr.X = nx;
+        tr.Y = ny;
+        DemoStudentInfoHandle.Width = nw;
+        DemoStudentInfoHandle.Height = nh;
+        _pendingStudentScale = nextScale;
+        if (DemoStudentScaleText is not null)
+            DemoStudentScaleText.Text = $"{Math.Round(nextScale * 100d)}%";
+        e.Handled = true;
+    }
+
+    private void OnDemoStudentGripReleased(object? sender, PointerReleasedEventArgs e)
+    {
+        if (!_isResizingStudent || DemoStudentInfoHandle is null || DemoStudentTransform is not { } tr) return;
+        _isResizingStudent = false;
+        e.Pointer.Capture(null);
+        if (DemoStudentScalePill is not null) DemoStudentScalePill.IsVisible = false;
+
+        var surfaceW = DemoPreviewImage.Bounds.Width;
+        var surfaceH = DemoPreviewImage.Bounds.Height;
+        if (surfaceW > 1 && surfaceH > 1)
+        {
+            var anchorX = (tr.X + DemoStudentInfoHandle.Width / 2d) / surfaceW;
+            var anchorY = (tr.Y + DemoStudentInfoHandle.Height / 2d) / surfaceH;
+            _viewModel.SetStudentInfoPlacement(anchorX, anchorY, _pendingStudentScale);
         }
         UpdateDemoStudentHandle();
+        e.Handled = true;
+    }
+
+    private void OnDemoStudentGripCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (!_isResizingStudent) return;
+        _isResizingStudent = false;
+        UpdateDemoStudentHandle();
+    }
+
+    /// <summary>
+    /// 按对角固定点进行等比例四角缩放计算，供演示卷与主画布共用同一手感。
+    /// </summary>
+    internal static (double Left, double Top, double Width, double Height, double Scale) ComputeCornerResize(
+        string corner,
+        Point startOffset,
+        Size startSize,
+        Point startCursor,
+        Point currentCursor,
+        double startScale,
+        double surfaceWidth,
+        double surfaceHeight)
+    {
+        var safeStartScale = Math.Clamp(startScale, GradingMarkStyle.MinBadgeScale, GradingMarkStyle.MaxBadgeScale);
+        var baseW = Math.Max(1d, startSize.Width / safeStartScale);
+        var baseH = Math.Max(1d, startSize.Height / safeStartScale);
+
+        var pinX = corner is "NW" or "SW" ? startOffset.X + startSize.Width : startOffset.X;
+        var pinY = corner is "NW" or "NE" ? startOffset.Y + startSize.Height : startOffset.Y;
+
+        var dirX = corner is "NW" or "SW" ? -1d : 1d;
+        var dirY = corner is "NW" or "NE" ? -1d : 1d;
+        var rawW = Math.Max(12d, (currentCursor.X - pinX) * dirX);
+        var rawH = Math.Max(12d, (currentCursor.Y - pinY) * dirY);
+
+        var startDiagSq = Math.Max(1d, startSize.Width * startSize.Width + startSize.Height * startSize.Height);
+        var proj = (rawW * startSize.Width + rawH * startSize.Height) / startDiagSq;
+        var maxScaleW = Math.Max(GradingMarkStyle.MinBadgeScale, surfaceWidth * 0.96d / baseW);
+        var maxScaleH = Math.Max(GradingMarkStyle.MinBadgeScale, surfaceHeight * 0.96d / baseH);
+        var nextScale = Math.Clamp(
+            safeStartScale * proj,
+            GradingMarkStyle.MinBadgeScale,
+            Math.Min(GradingMarkStyle.MaxBadgeScale, Math.Min(maxScaleW, maxScaleH)));
+
+        var nextW = baseW * nextScale;
+        var nextH = baseH * nextScale;
+        var left = corner is "NW" or "SW" ? pinX - nextW : pinX;
+        var top = corner is "NW" or "NE" ? pinY - nextH : pinY;
+
+        left = Math.Clamp(left, 0d, Math.Max(0d, surfaceWidth - nextW));
+        top = Math.Clamp(top, 0d, Math.Max(0d, surfaceHeight - nextH));
+        return (left, top, nextW, nextH, Math.Round(nextScale, 3));
     }
 
     // ---------------- 学生基础信息 / 汇总 / 题目批改 多选 ----------------

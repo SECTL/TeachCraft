@@ -227,9 +227,28 @@ public sealed record GradingMarkStyle(
     bool ShowProcessGradingFrame = false,
     bool ShowMainQuestionScore = false,
     bool ShowSubQuestionScore = false,
-    IReadOnlyList<GradingGradeThreshold>? GradeThresholds = null)
+    IReadOnlyList<GradingGradeThreshold>? GradeThresholds = null,
+    double? SummaryScale = null,
+    double? StudentInfoScale = null)
 {
+    public const double MinBadgeScale = 0.5d;
+    public const double MaxBadgeScale = 2.5d;
+
     public static GradingMarkStyle Default { get; } = new();
+
+    /// <summary>生效的统一汇总角标缩放倍率（0.5–2.5，默认 1.0）。</summary>
+    [JsonIgnore]
+    public double EffectiveSummaryScale =>
+        SummaryScale is double s && double.IsFinite(s)
+            ? Math.Clamp(s, MinBadgeScale, MaxBadgeScale)
+            : 1.0d;
+
+    /// <summary>生效的统一学生基础信息角标缩放倍率（0.5–2.5，默认 1.0）。</summary>
+    [JsonIgnore]
+    public double EffectiveStudentInfoScale =>
+        StudentInfoScale is double s && double.IsFinite(s)
+            ? Math.Clamp(s, MinBadgeScale, MaxBadgeScale)
+            : 1.0d;
 
     /// <summary>是否有自定义统一汇总角标位置（分数制 / 得分率 / 等级制 / 汇总信息共用）。</summary>
     [JsonIgnore]
@@ -299,6 +318,32 @@ public sealed record GradingMarkStyle(
             StudentInfoAnchorY = Math.Clamp(ay, 0d, 1d),
         };
     }
+
+    /// <summary>写入并钳制统一汇总角标缩放倍率（0.5–2.5；传 null 或非有限值恢复默认 1.0）。</summary>
+    public GradingMarkStyle WithSummaryScale(double? scale) =>
+        this with
+        {
+            SummaryScale = scale is double s && double.IsFinite(s)
+                ? Math.Round(Math.Clamp(s, MinBadgeScale, MaxBadgeScale), 3)
+                : null,
+        };
+
+    /// <summary>同时写入统一汇总角标中心坐标与缩放倍率。</summary>
+    public GradingMarkStyle WithSummaryPlacement(double? anchorX, double? anchorY, double? scale) =>
+        WithSummaryAnchor(anchorX, anchorY).WithSummaryScale(scale);
+
+    /// <summary>写入并钳制统一学生基础信息角标缩放倍率（0.5–2.5；传 null 或非有限值恢复默认 1.0）。</summary>
+    public GradingMarkStyle WithStudentInfoScale(double? scale) =>
+        this with
+        {
+            StudentInfoScale = scale is double s && double.IsFinite(s)
+                ? Math.Round(Math.Clamp(s, MinBadgeScale, MaxBadgeScale), 3)
+                : null,
+        };
+
+    /// <summary>同时写入统一学生基础信息角标中心坐标与缩放倍率。</summary>
+    public GradingMarkStyle WithStudentInfoPlacement(double? anchorX, double? anchorY, double? scale) =>
+        WithStudentInfoAnchor(anchorX, anchorY).WithStudentInfoScale(scale);
 
     public string ResolveGradeLabel(double ratio)
     {

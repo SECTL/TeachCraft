@@ -1745,8 +1745,8 @@
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
-                                                    <!-- 统一学生基础信息拖动热区（姓名 / 学号 / 打印日期）：
-                                                         随缩放与平移锁定在纸面坐标，仅正面可见，拖动后所有试卷正面统一同步。 -->
+                                                    <!-- 统一学生基础信息拖动与四角缩放热区（姓名 / 学号 / 打印日期）：
+                                                         随缩放与平移锁定在纸面坐标，仅正面可见，调整后所有试卷正面统一同步。 -->
                                                     <Border x:Name="StudentInfoDragHandle" ZIndex="8"
                                                             HorizontalAlignment="Left" VerticalAlignment="Top"
                                                             Background="Transparent"
@@ -1754,30 +1754,71 @@
                                                             CornerRadius="6"
                                                             Cursor="SizeAll"
                                                             IsVisible="False"
-                                                            ToolTip.Tip="按住拖动【学生基础信息】统一位置（背面自动隐藏）；双击复位到左上角"
+                                                            ToolTip.Tip="拖动调整【学生基础信息】统一位置，拖拽四角缩放大小（背面自动隐藏）；双击复位"
                                                             PointerEntered="OnStudentInfoPointerEntered"
                                                             PointerExited="OnStudentInfoPointerExited"
                                                             PointerPressed="OnStudentInfoPointerPressed"
                                                             PointerMoved="OnStudentInfoPointerMoved"
                                                             PointerReleased="OnStudentInfoPointerReleased"
                                                             PointerCaptureLost="OnStudentInfoPointerCaptureLost"
-                                                            AutomationProperties.Name="拖动学生基础信息位置">
+                                                            AutomationProperties.Name="拖动或缩放学生基础信息">
                                                         <Border.RenderTransform>
                                                             <TranslateTransform X="0" Y="0" />
                                                         </Border.RenderTransform>
-                                                        <StackPanel x:Name="StudentInfoDragPreview"
-                                                                    IsVisible="False"
-                                                                    HorizontalAlignment="Left"
-                                                                    VerticalAlignment="Center"
-                                                                    Margin="6,3"
-                                                                    Spacing="1">
-                                                            <TextBlock x:Name="StudentInfoPreviewPrimary"
-                                                                       FontWeight="SemiBold" />
-                                                            <TextBlock x:Name="StudentInfoPreviewDate" />
-                                                        </StackPanel>
+                                                        <Grid>
+                                                            <StackPanel x:Name="StudentInfoDragPreview"
+                                                                        IsVisible="False"
+                                                                        HorizontalAlignment="Left"
+                                                                        VerticalAlignment="Center"
+                                                                        Margin="6,3"
+                                                                        Spacing="1">
+                                                                <TextBlock x:Name="StudentInfoPreviewPrimary"
+                                                                           FontWeight="SemiBold" />
+                                                                <TextBlock x:Name="StudentInfoPreviewDate" />
+                                                            </StackPanel>
+                                                            <Border x:Name="StudentInfoScalePill" IsVisible="False"
+                                                                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-22,0,0"
+                                                                    Background="#EB3E5734" CornerRadius="4" Padding="5,1" IsHitTestVisible="False">
+                                                                <TextBlock x:Name="StudentInfoScaleText" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                                            </Border>
+                                                            <Grid x:Name="StudentInfoResizeGrips" IsVisible="False">
+                                                                <Border Tag="NW" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="-5,-5,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                                        Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                                        Cursor="TopLeftCorner"
+                                                                        PointerPressed="OnStudentInfoGripPressed"
+                                                                        PointerMoved="OnStudentInfoGripMoved"
+                                                                        PointerReleased="OnStudentInfoGripReleased"
+                                                                        PointerCaptureLost="OnStudentInfoGripCaptureLost" />
+                                                                <Border Tag="NE" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="0,-5,-5,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                                        Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                                        Cursor="TopRightCorner"
+                                                                        PointerPressed="OnStudentInfoGripPressed"
+                                                                        PointerMoved="OnStudentInfoGripMoved"
+                                                                        PointerReleased="OnStudentInfoGripReleased"
+                                                                        PointerCaptureLost="OnStudentInfoGripCaptureLost" />
+                                                                <Border Tag="SW" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="-5,0,0,-5" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                                        Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                                        Cursor="BottomLeftCorner"
+                                                                        PointerPressed="OnStudentInfoGripPressed"
+                                                                        PointerMoved="OnStudentInfoGripMoved"
+                                                                        PointerReleased="OnStudentInfoGripReleased"
+                                                                        PointerCaptureLost="OnStudentInfoGripCaptureLost" />
+                                                                <Border Tag="SE" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="0,0,-5,-5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                                        Background="White" BorderBrush="#CC5A7A4B" BorderThickness="1.5"
+                                                                        Cursor="BottomRightCorner"
+                                                                        PointerPressed="OnStudentInfoGripPressed"
+                                                                        PointerMoved="OnStudentInfoGripMoved"
+                                                                        PointerReleased="OnStudentInfoGripReleased"
+                                                                        PointerCaptureLost="OnStudentInfoGripCaptureLost" />
+                                                            </Grid>
+                                                        </Grid>
                                                     </Border>
-                                                    <!-- 统一汇总角标拖动热区（分数制 / 得分率 / 等级制 / 日期）：
-                                                         随缩放与平移锁定在纸面坐标，仅正面可见，拖动后所有试卷正面统一同步。 -->
+                                                    <!-- 统一汇总角标拖动与四角缩放热区（手写分数制 / 得分率 / 等级制 / 日期）：
+                                                         随缩放与平移锁定在纸面坐标，仅正面可见，调整后所有试卷正面统一同步。 -->
                                                     <Border x:Name="SummaryBadgeDragHandle" ZIndex="8"
                                                             HorizontalAlignment="Left" VerticalAlignment="Top"
                                                             Background="Transparent"
@@ -1785,34 +1826,79 @@
                                                             CornerRadius="6"
                                                             Cursor="SizeAll"
                                                             IsVisible="False"
-                                                            ToolTip.Tip="按住拖动调整所有试卷的统一位置（背面自动隐藏）；双击复位到右上角"
+                                                            ToolTip.Tip="按住拖动调整所有试卷的统一位置，拖拽四角缩放大小（背面自动隐藏）；双击复位"
                                                             PointerEntered="OnSummaryBadgePointerEntered"
                                                             PointerExited="OnSummaryBadgePointerExited"
                                                             PointerPressed="OnSummaryBadgePointerPressed"
                                                             PointerMoved="OnSummaryBadgePointerMoved"
                                                             PointerReleased="OnSummaryBadgePointerReleased"
                                                             PointerCaptureLost="OnSummaryBadgePointerCaptureLost"
-                                                            AutomationProperties.Name="拖动总分角标位置">
+                                                            AutomationProperties.Name="拖动或缩放总分角标">
                                                         <Border.RenderTransform>
                                                             <TranslateTransform X="0" Y="0" />
                                                         </Border.RenderTransform>
-                                                        <StackPanel x:Name="SummaryBadgeDragPreview"
-                                                                    IsVisible="False"
-                                                                    HorizontalAlignment="Center"
-                                                                    VerticalAlignment="Center"
-                                                                    Spacing="1">
-                                                            <TextBlock x:Name="SummaryBadgePreviewText"
-                                                                       FontWeight="Bold"
-                                                                       HorizontalAlignment="Center" />
-                                                            <Border x:Name="SummaryBadgePreviewLine1" Height="2"
-                                                                    HorizontalAlignment="Stretch" CornerRadius="1" />
-                                                            <Border x:Name="SummaryBadgePreviewLine2" Height="1.5"
-                                                                    Margin="3,0,2,0"
-                                                                    HorizontalAlignment="Stretch" CornerRadius="1" />
-                                                            <TextBlock x:Name="SummaryBadgePreviewDate"
-                                                                       HorizontalAlignment="Center"
-                                                                       Margin="0,3,0,0" />
-                                                        </StackPanel>
+                                                        <Grid>
+                                                            <Image x:Name="SummaryBadgePreviewImage"
+                                                                   IsVisible="False"
+                                                                   Stretch="Uniform"
+                                                                   IsHitTestVisible="False" />
+                                                            <StackPanel x:Name="SummaryBadgeDragPreview"
+                                                                        IsVisible="False"
+                                                                        HorizontalAlignment="Center"
+                                                                        VerticalAlignment="Center"
+                                                                        Spacing="1">
+                                                                <TextBlock x:Name="SummaryBadgePreviewText"
+                                                                           FontWeight="Bold"
+                                                                           HorizontalAlignment="Center" />
+                                                                <Border x:Name="SummaryBadgePreviewLine1" Height="2"
+                                                                        HorizontalAlignment="Stretch" CornerRadius="1" />
+                                                                <Border x:Name="SummaryBadgePreviewLine2" Height="1.5"
+                                                                        Margin="3,0,2,0"
+                                                                        HorizontalAlignment="Stretch" CornerRadius="1" />
+                                                                <TextBlock x:Name="SummaryBadgePreviewDate"
+                                                                           HorizontalAlignment="Center"
+                                                                           Margin="0,3,0,0" />
+                                                            </StackPanel>
+                                                            <Border x:Name="SummaryBadgeScalePill" IsVisible="False"
+                                                                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-22,0,0"
+                                                                    Background="#EBC83C32" CornerRadius="4" Padding="5,1" IsHitTestVisible="False">
+                                                                <TextBlock x:Name="SummaryBadgeScaleText" FontSize="10" Foreground="White" FontWeight="SemiBold" />
+                                                            </Border>
+                                                            <Grid x:Name="SummaryBadgeResizeGrips" IsVisible="False">
+                                                                <Border Tag="NW" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="-5,-5,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                                                                        Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                                        Cursor="TopLeftCorner"
+                                                                        PointerPressed="OnSummaryBadgeGripPressed"
+                                                                        PointerMoved="OnSummaryBadgeGripMoved"
+                                                                        PointerReleased="OnSummaryBadgeGripReleased"
+                                                                        PointerCaptureLost="OnSummaryBadgeGripCaptureLost" />
+                                                                <Border Tag="NE" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="0,-5,-5,0" HorizontalAlignment="Right" VerticalAlignment="Top"
+                                                                        Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                                        Cursor="TopRightCorner"
+                                                                        PointerPressed="OnSummaryBadgeGripPressed"
+                                                                        PointerMoved="OnSummaryBadgeGripMoved"
+                                                                        PointerReleased="OnSummaryBadgeGripReleased"
+                                                                        PointerCaptureLost="OnSummaryBadgeGripCaptureLost" />
+                                                                <Border Tag="SW" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="-5,0,0,-5" HorizontalAlignment="Left" VerticalAlignment="Bottom"
+                                                                        Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                                        Cursor="BottomLeftCorner"
+                                                                        PointerPressed="OnSummaryBadgeGripPressed"
+                                                                        PointerMoved="OnSummaryBadgeGripMoved"
+                                                                        PointerReleased="OnSummaryBadgeGripReleased"
+                                                                        PointerCaptureLost="OnSummaryBadgeGripCaptureLost" />
+                                                                <Border Tag="SE" Width="9" Height="9" CornerRadius="2"
+                                                                        Margin="0,0,-5,-5" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                                                        Background="White" BorderBrush="#CCD97757" BorderThickness="1.5"
+                                                                        Cursor="BottomRightCorner"
+                                                                        PointerPressed="OnSummaryBadgeGripPressed"
+                                                                        PointerMoved="OnSummaryBadgeGripMoved"
+                                                                        PointerReleased="OnSummaryBadgeGripReleased"
+                                                                        PointerCaptureLost="OnSummaryBadgeGripCaptureLost" />
+                                                            </Grid>
+                                                        </Grid>
                                                     </Border>
                                                 </Panel>
                                             </ScrollViewer>
