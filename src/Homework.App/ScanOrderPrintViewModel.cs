@@ -1,0 +1,383 @@
+using Avalonia.Media.Imaging;
+using CommunityToolkit.Mvvm.ComponentModel;
+using Homework.App.Grading;
+using Homework.Core;
+using Homework.Core.Export;
+using Homework.Core.Grading;
+using Homework.Core.Models;
+using TeachCraft.Shared;
+
+namespace Homework.App;
+
+public sealed record ScanOrderDuplexOption(ScanOrderDuplexMode Mode, string Label);
+public sealed record ScanOrderPaperOption(ScanOrderPaperMode Mode, string Label);
+
+/// <summary>
+/// 「按扫描顺序打印留痕」弹窗视图模型：
+/// 严格按原始扫描顺序（page.Index）预览、导出整份 PDF 或直连系统打印机打印；
+/// 未匹配学生与未批改页面始终保留原页位，便于套打回原始纸质答卷。
+/// </summary>
+public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
+{
+    private readonly HomeworkBatch _batch;
+    private readonly GradingMarkStyle _markStyle;
+    private readonly ISystemPrinterService _printerService;
+    private readonly IReadOnlyList<HomeworkPage> _orderedPages;
+    private readonly bool _renderPreviewBitmap;
+
+    private IReadOnlyList<SystemPrinterInfo> _printers = [];
+    private SystemPrinterInfo? _selectedPrinter;
+    private ScanOrderContentMode _contentMode = ScanOrderContentMode.WithOriginalPage;
+    private ScanOrderDuplexOption _selectedDuplex;
+    private ScanOrderPaperOption _selectedPaper;
+    private decimal _copies = 1;
+    private string _pageRangeText = string.Empty;
+    private decimal _offsetXMm;
+    private decimal _offsetYMm;
+    private int _previewPosition;
+    private Bitmap? _previewBitmap;
+    private string _rangeError = string.Empty;
+    private string _summaryLine = string.Empty;
+    private string _statusText = string.Empty;
+    private bool _isBusy;
+    private int _progressPercent;
+
+    public ScanOrderPrintViewModel(
+        HomeworkBatch batch,
+        GradingMarkStyle? markStyle = null,
+        ISystemPrinterService? printerService = null,
+        bool renderPreviewBitmap = true)
+    {
+        _batch = batch ?? throw new ArgumentNullException(nameof(batch));
+        _markStyle = markStyle ?? GradingMarkStyle.Default;
+        _printerService = printerService ?? SystemPrinterService.Default;
+        _renderPreviewBitmap = renderPreviewBitmap;
+        _orderedPages = ScanOrderPrintRenderer.GetOrderedPages(_batch);
+
+        DuplexOptions =
+        [
+            new(ScanOrderDuplexMode.Simplex, "单面打印"),
+            new(ScanOrderDuplexMode.LongEdge, "双面（长边翻转）"),
+            new(ScanOrderDuplexMode.ShortEdge, "双面（短边翻转）"),
+        ];
+        PaperOptions =
+        [
+            new(ScanOrderPaperMode.AutoMatchPage, "自动适配原页"),
+            new(ScanOrderPaperMode.A4, "A4（210×297 mm）"),
+            new(ScanOrderPaperMode.A3, "A3（297×420 mm）"),
+            new(ScanOrderPaperMode.B5, "B5（176×250 mm）"),
+        ];
+        _selectedDuplex = DuplexOptions[0];
+        _selectedPaper = PaperOptions[0];
+
+        var hasAnyGrading = _orderedPages.Any(p => p.Grading is { Count: > 0 });
+        _statusText = hasAnyGrading
+            ? "所有页面均按原始扫描顺序排列，未匹配/未批改页保留原页位。"
+            : "当前批次还没有批改结果，仍可按扫描顺序预览或导出原卷 PDF。";
+
+        RefreshPrinters();
+        RefreshSummary();
+        RebuildPreview();
+    }
+
+    public HomeworkBatch Batch => _batch;
+    public GradingMarkStyle MarkStyle => _markStyle;
+    public IReadOnlyList<ScanOrderDuplexOption> DuplexOptions { get; }
+    public IReadOnlyList<ScanOrderPaperOption> PaperOptions { get; }
+    public int TotalPages => _orderedPages.Count;
+    public string AnnotationStyleSummary => _markStyle.Summary();
+
+    public IReadOnlyList<SystemPrinterInfo> Printers
+    {
+        get => _printers;
+        private set
+        {
+            if (SetProperty(ref _printers, value))
+            {
+                OnPropertyChanged(nameof(HasPrinters));
+                OnPropertyChanged(nameof(CanPrint));
+                OnPropertyChanged(nameof(PrinterHintText));
+            }
+        }
+    }
+
+    public bool HasPrinters => _printers.Count > 0;
+
+    public string PrinterHintText => HasPrinters
+        ? "如打印机提示不支持双面，将按驱动默认设置回退。"
+        : "未检测到可用打印机，仍可点击「导出整份 PDF…」保存后打开打印。";
+
+    public SystemPrinterInfo? SelectedPrinter
+    {
+        get => _selectedPrinter;
+        set
+        {
+            if (SetProperty(ref _selectedPrinter, value))
+                OnPropertyChanged(nameof(CanPrint));
+        }
+    }
+
+    public ScanOrderContentMode ContentMode
+    {
+        get => _contentMode;
+        set
+        {
+            if (SetProperty(ref _contentMode, value))
+            {
+                OnPropertyChanged(nameof(IsWithOriginalPage));
+                OnPropertyChanged(nameof(IsMarksOnlyOverlay));
+                OnPropertyChanged(nameof(ContentModeDescription));
+                OnPropertyChanged(nameof(PreviewMetaText));
+                RebuildPreview();
+            }
+        }
+    }
+
+    public bool IsWithOriginalPage => _contentMode == ScanOrderContentMode.WithOriginalPage;
+    public bool IsMarksOnlyOverlay => _contentMode == ScanOrderContentMode.MarksOnlyOverlay;
+
+    public string ContentModeDescription => IsMarksOnlyOverlay
+        ? "白底只打批改红笔痕；未批改页自动留白占位，放回原叠纸质答卷即可 1:1 套打且绝不错位。"
+        : "保留原始扫描页画面并叠印批改留痕，直接打印出一叠全新批改后的纸质作业。";
+
+    public ScanOrderDuplexOption SelectedDuplex
+    {
+        get => _selectedDuplex;
+        set => SetProperty(ref _selectedDuplex, value);
+    }
+
+    public ScanOrderPaperOption SelectedPaper
+    {
+        get => _selectedPaper;
+        set => SetProperty(ref _selectedPaper, value);
+    }
+
+    public decimal Copies
+    {
+        get => _copies;
+        set => SetProperty(ref _copies, Math.Clamp(Math.Round(value), 1m, 99m));
+    }
+
+    public string PageRangeText
+    {
+        get => _pageRangeText;
+        set
+        {
+            if (SetProperty(ref _pageRangeText, value))
+                RefreshSummary();
+        }
+    }
+
+    public decimal OffsetXMm
+    {
+        get => _offsetXMm;
+        set => SetProperty(ref _offsetXMm, Math.Clamp(Math.Round(value, 1), -15m, 15m));
+    }
+
+    public decimal OffsetYMm
+    {
+        get => _offsetYMm;
+        set => SetProperty(ref _offsetYMm, Math.Clamp(Math.Round(value, 1), -15m, 15m));
+    }
+
+    public string RangeError
+    {
+        get => _rangeError;
+        private set
+        {
+            if (SetProperty(ref _rangeError, value))
+            {
+                OnPropertyChanged(nameof(HasRangeError));
+                OnPropertyChanged(nameof(CanPrint));
+                OnPropertyChanged(nameof(CanExportPdf));
+            }
+        }
+    }
+
+    public bool HasRangeError => !string.IsNullOrEmpty(_rangeError);
+
+    public string SummaryLine
+    {
+        get => _summaryLine;
+        private set => SetProperty(ref _summaryLine, value);
+    }
+
+    public string StatusText
+    {
+        get => _statusText;
+        set => SetProperty(ref _statusText, value);
+    }
+
+    public bool IsBusy
+    {
+        get => _isBusy;
+        set
+        {
+            if (SetProperty(ref _isBusy, value))
+            {
+                OnPropertyChanged(nameof(CanPrint));
+                OnPropertyChanged(nameof(CanExportPdf));
+                OnPropertyChanged(nameof(CanClose));
+            }
+        }
+    }
+
+    public int ProgressPercent
+    {
+        get => _progressPercent;
+        set => SetProperty(ref _progressPercent, Math.Clamp(value, 0, 100));
+    }
+
+    public bool CanPrint => !IsBusy && _orderedPages.Count > 0 && !HasRangeError && SelectedPrinter is not null;
+    public bool CanExportPdf => !IsBusy && _orderedPages.Count > 0 && !HasRangeError;
+    public bool CanClose => !IsBusy;
+
+    public Bitmap? PreviewBitmap
+    {
+        get => _previewBitmap;
+        private set
+        {
+            var old = _previewBitmap;
+            if (!SetProperty(ref _previewBitmap, value)) return;
+            old?.Dispose();
+        }
+    }
+
+    public int PreviewPosition => _previewPosition;
+    public bool CanPrevPreview => _previewPosition > 0;
+    public bool CanNextPreview => _previewPosition < _orderedPages.Count - 1;
+
+    public string PreviewTitle => _orderedPages.Count == 0
+        ? "暂无页面"
+        : $"扫描顺序第 {_previewPosition + 1} / {_orderedPages.Count} 页";
+
+    public string PreviewMetaText
+    {
+        get
+        {
+            if (_orderedPages.Count == 0) return string.Empty;
+            var page = _orderedPages[_previewPosition];
+            var student = page.StudentId is { } sid ? _batch.Students.FirstOrDefault(s => s.Id == sid) : null;
+            var who = student is null ? "未匹配学生（保留原页位）" : $"{student.Number} {student.Name}".Trim();
+            var side = GradingTemplate.IsBackSidePage(_batch.Pages, page, _batch.ExpectedPagesPerStudent)
+                ? "背面（隐藏统一角标）"
+                : "正面";
+            var graded = page.Grading is { Count: > 0 }
+                ? $"已批改（{page.Grading.Count} 题）"
+                : (IsMarksOnlyOverlay ? "未批改（套打留白占位）" : "未批改（保留原卷）");
+            return $"{who}  ·  {side}  ·  {graded}";
+        }
+    }
+
+    public void RefreshPrinters()
+    {
+        var previousName = _selectedPrinter?.Name;
+        var list = _printerService.ListPrinters();
+        Printers = list;
+        SelectedPrinter = list.FirstOrDefault(p =>
+                                  !string.IsNullOrEmpty(previousName) &&
+                                  string.Equals(p.Name, previousName, StringComparison.OrdinalIgnoreCase))
+                              ?? list.FirstOrDefault(p => p.IsDefault)
+                              ?? list.FirstOrDefault();
+    }
+
+    public void PrevPreview()
+    {
+        if (!CanPrevPreview) return;
+        _previewPosition--;
+        NotifyPreviewNav();
+        RebuildPreview();
+    }
+
+    public void NextPreview()
+    {
+        if (!CanNextPreview) return;
+        _previewPosition++;
+        NotifyPreviewNav();
+        RebuildPreview();
+    }
+
+    public void ResetOffsets()
+    {
+        OffsetXMm = 0m;
+        OffsetYMm = 0m;
+    }
+
+    public IReadOnlyList<int> ResolveSelectedPages() =>
+        ScanOrderPageRangeParser.Parse(PageRangeText, _orderedPages.Count);
+
+    public ScanOrderPrintOptions BuildPrintOptions() => new(
+        PrinterName: SelectedPrinter?.Name,
+        ContentMode: ContentMode,
+        Duplex: SelectedDuplex.Mode,
+        PaperMode: SelectedPaper.Mode,
+        Copies: (int)Copies,
+        PageRangeText: PageRangeText,
+        OffsetXMm: (double)OffsetXMm,
+        OffsetYMm: (double)OffsetYMm);
+
+    public int RunPrint(IProgress<int>? progress, CancellationToken ct) =>
+        _printerService.PrintBatch(_batch, _markStyle, BuildPrintOptions(), progress, ct);
+
+    public void ExportPdf(string targetPath, IProgress<int>? progress, CancellationToken ct)
+    {
+        var pages = ResolveSelectedPages();
+        ScanOrderPrintRenderer.WriteScanOrderPdf(
+            _batch, targetPath, _markStyle, ContentMode, SelectedPaper.Mode,
+            pages, (double)OffsetXMm, (double)OffsetYMm, progress, ct);
+    }
+
+    public void Dispose()
+    {
+        var old = _previewBitmap;
+        _previewBitmap = null;
+        old?.Dispose();
+    }
+
+    private void RefreshSummary()
+    {
+        try
+        {
+            var pages = ScanOrderPageRangeParser.Parse(PageRangeText, _orderedPages.Count);
+            RangeError = string.Empty;
+            var s = ScanOrderPrintRenderer.Summarize(_batch, pages);
+            SummaryLine = $"本次输出 {s.SelectedPages} / {s.TotalPages} 页 · 已匹配 {s.MatchedPages} · 未匹配 {s.UnmatchedPages} · 已批改 {s.GradedPages} · 未批改 {s.UngradedPages}";
+        }
+        catch (HomeworkException ex)
+        {
+            RangeError = ex.Message;
+            SummaryLine = $"共 {_orderedPages.Count} 页（请修正页码范围）";
+        }
+    }
+
+    private void NotifyPreviewNav()
+    {
+        OnPropertyChanged(nameof(PreviewPosition));
+        OnPropertyChanged(nameof(CanPrevPreview));
+        OnPropertyChanged(nameof(CanNextPreview));
+        OnPropertyChanged(nameof(PreviewTitle));
+        OnPropertyChanged(nameof(PreviewMetaText));
+    }
+
+    private void RebuildPreview()
+    {
+        if (!_renderPreviewBitmap || _orderedPages.Count == 0)
+        {
+            PreviewBitmap = null;
+            return;
+        }
+
+        try
+        {
+            var page = _orderedPages[_previewPosition];
+            using var sk = ScanOrderPrintRenderer.RenderPageToOpaqueBitmap(
+                _batch, page, _markStyle, ContentMode, ScanOrderPrintRenderer.DefaultPreviewMaxEdge, GradingOptions.PdfDpi);
+            PreviewBitmap = GradingPreviewBitmap.ToBitmap(sk);
+        }
+        catch (Exception ex)
+        {
+            PreviewBitmap = null;
+            StatusText = ErrorText.Describe(ex, "生成打印预览");
+        }
+    }
+}

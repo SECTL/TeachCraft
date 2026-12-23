@@ -145,11 +145,11 @@ public sealed class HomeworkExportOptionsViewModelTests : IDisposable
     }
 
     [Fact]
-    public void Modes_CoversAllSixExportFormats()
+    public void Modes_CoversAllSevenExportFormats()
     {
         var vm = new ExportOptionsViewModel();
 
-        Assert.Equal(6, vm.Modes.Count);
+        Assert.Equal(7, vm.Modes.Count);
         Assert.Equal(new[]
         {
             HomeworkExportMode.RenameArchive,
@@ -158,13 +158,14 @@ public sealed class HomeworkExportOptionsViewModelTests : IDisposable
             HomeworkExportMode.CopyToFolders,
             HomeworkExportMode.GradedArchive,
             HomeworkExportMode.MarksOnly,
+            HomeworkExportMode.ScanOrderPdf,
         }, vm.Modes.Select(m => m.Mode));
         Assert.All(vm.Modes, m =>
         {
             Assert.False(string.IsNullOrWhiteSpace(m.Title));
             Assert.False(string.IsNullOrWhiteSpace(m.Description));
         });
-        // 六种方式在同一份选择列表里，标题两两不同才可辨认。
+        // 七种方式在同一份选择列表里，标题两两不同才可辨认。
         Assert.Equal(vm.Modes.Count, vm.Modes.Select(m => m.Title).Distinct().Count());
     }
 

@@ -22,6 +22,7 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
     private string _outputDirectory = string.Empty;
     private bool _overwriteExisting;
     private bool _includeMarksInPdf = true;
+    private bool _scanOrderMarksOnly;
     private string _annotationSummaryText = string.Empty;
     private string _previewText = "请先选择输出目录。";
     private IReadOnlyList<string> _conflicts = [];
@@ -39,6 +40,7 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
             new ExportModeOption(HomeworkExportMode.CopyToFolders, "复制到文件夹", "按班级与学生分文件夹复制原文件"),
             new ExportModeOption(HomeworkExportMode.GradedArchive, "批改版导出", "每页导出 PNG，已批改的页画上批改标记"),
             new ExportModeOption(HomeworkExportMode.MarksOnly, "透明批改层（仅结果）", "每页导出透明底 PNG，只画批改标记，便于叠加到原页上"),
+            new ExportModeOption(HomeworkExportMode.ScanOrderPdf, "按扫描顺序合并 PDF", "全部页按原始扫描顺序合并为一份 PDF，未匹配/未批改页保留原位"),
         ];
     }
 
@@ -52,6 +54,7 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
             if (SetProperty(ref _mode, value))
             {
                 OnPropertyChanged(nameof(ShowPdfMarksToggle));
+                OnPropertyChanged(nameof(ShowScanOrderMarksOnlyToggle));
                 RefreshPreview();
             }
         }
@@ -136,6 +139,16 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
         set => SetProperty(ref _includeMarksInPdf, value);
     }
 
+    public bool ScanOrderMarksOnly
+    {
+        get => _scanOrderMarksOnly;
+        set
+        {
+            if (SetProperty(ref _scanOrderMarksOnly, value))
+                RefreshPreview();
+        }
+    }
+
     public string AnnotationSummaryText
     {
         get => _annotationSummaryText;
@@ -150,6 +163,8 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
 
     public bool ShowPdfMarksToggle => Mode == HomeworkExportMode.MergePdf;
 
+    public bool ShowScanOrderMarksOnlyToggle => Mode == HomeworkExportMode.ScanOrderPdf;
+
     public void ConfigureAnnotation(string summaryText, bool hasAnyGrading)
     {
         AnnotationSummaryText = summaryText ?? string.Empty;
@@ -158,7 +173,7 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
     }
 
     public HomeworkExportOptions BuildOptions() =>
-        new(OutputDirectory, Mode, OverwriteExisting, IncludeMarksInPdf: IncludeMarksInPdf);
+        new(OutputDirectory, Mode, OverwriteExisting, IncludeMarksInPdf: IncludeMarksInPdf, ScanOrderMarksOnly: ScanOrderMarksOnly);
 
     private void RefreshPreview()
     {
@@ -194,6 +209,11 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
             PreviewText = plan.Conflicts.Count == 1
                 ? $"发现 1 处冲突：{first}"
                 : $"发现 {plan.Conflicts.Count} 处冲突：{first}…";
+        }
+        else if (Mode == HomeworkExportMode.ScanOrderPdf)
+        {
+            var modeLabel = ScanOrderMarksOnly ? "仅留痕套打（白底）" : "含原卷与留痕";
+            PreviewText = $"将写入 1 份 PDF（共 {plan.PageCount} 页 · {modeLabel}），严格按原始扫描顺序且不跳过未匹配/未批改页";
         }
         else
         {

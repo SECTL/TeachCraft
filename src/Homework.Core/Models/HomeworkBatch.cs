@@ -759,6 +759,15 @@ public sealed class HomeworkBatch
         State = HomeworkBatchState.Abandoned;
     }
 
+    /// <summary>将已提交（已导出过）的批次重新打开编辑，便于补批超时题、改判后再次导出；已放弃的批次不可恢复。</summary>
+    public void ReopenForEditing()
+    {
+        if (State == HomeworkBatchState.Editing) return;
+        if (State == HomeworkBatchState.Abandoned)
+            throw new HomeworkException("当前批次已放弃，无法重新打开编辑。");
+        State = HomeworkBatchState.Editing;
+    }
+
     private void EnsureEditing()
     {
         if (State != HomeworkBatchState.Editing)

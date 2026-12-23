@@ -167,6 +167,8 @@ public sealed partial class ExportOptionsWindow : Window, INotifyPropertyChanged
                 "按班级与学生分文件夹，保留每页的原始文件名。",
             HomeworkExportMode.GradedArchive =>
                 "每页输出一张 PNG；已批改的页画上批改标记，未批改的页按原样导出。",
+            HomeworkExportMode.ScanOrderPdf =>
+                "全部页面严格按原始扫描顺序（page.Index）合并成一份 PDF；未匹配和未批改页均保留原页位，方便直接打印或放回原纸套打。",
             _ =>
                 "按班级与姓名逐页重命名，直接放进对应班级文件夹。",
         };
@@ -199,6 +201,12 @@ public sealed partial class ExportOptionsWindow : Window, INotifyPropertyChanged
             "    第2页.png\n" +
             "八年级2班/\n" +
             "  八年级2班_01_林知夏/",
+        HomeworkExportMode.ScanOrderPdf =>
+            "按扫描顺序_批次名.pdf\n" +
+            "  第 1 页 · 原始扫描第 1 张\n" +
+            "  第 2 页 · 原始扫描第 2 张\n" +
+            "  ...\n" +
+            "  （未匹配 / 未批改页保留原位）",
         HomeworkExportMode.ArchiveWithIndex =>
             "八年级1班/\n" +
             "  八年级1班_01_苏晚晴_第1页.png\n" +

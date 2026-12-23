@@ -1,0 +1,249 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:app="using:Homework.App"
+        xmlns:export="using:Homework.Core.Export"
+        x:Class="Homework.App.ScanOrderPrintWindow"
+        x:DataType="app:ScanOrderPrintViewModel"
+        Title="按扫描顺序打印留痕"
+        Width="1060" Height="740"
+        MinWidth="900" MinHeight="620"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource PaperBrush}">
+    <Window.Styles>
+        <Style Selector="Button.mode-card">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="Padding" Value="12,10" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Left" />
+        </Style>
+        <Style Selector="Button.mode-card.active">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource AccentBrush}" />
+        </Style>
+    </Window.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto">
+        <!-- 顶栏 -->
+        <Border Grid.Row="0" Classes="dialog-header">
+            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                <StackPanel Spacing="3">
+                    <TextBlock Text="按扫描顺序打印留痕" Classes="section-title" FontSize="18" />
+                    <TextBlock Text="严格按原始扫描页序输出，未匹配与未批改页保留原页位，支持整卷打印或白底套打回原纸。"
+                               Classes="helper" />
+                </StackPanel>
+                <TextBlock Grid.Column="1" Text="SCAN ORDER PRINT" Classes="eyebrow" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
+        <!-- 主体：左设置 + 右预览 -->
+        <Grid Grid.Row="1" ColumnDefinitions="410,*" ColumnSpacing="14" Margin="16,12">
+            <!-- 左：打印参数 -->
+            <Border Grid.Column="0" Classes="workspace-panel">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="12" Margin="14,12">
+                        <!-- 内容形态 -->
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="打印内容" Classes="section-title" />
+                                <TextBlock Grid.Column="1" Text="MODE" Classes="eyebrow" VerticalAlignment="Center" />
+                            </Grid>
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <Button Grid.Column="0" Classes="mode-card" Classes.active="{Binding IsWithOriginalPage}"
+                                        Click="OnSelectWithOriginal"
+                                        AutomationProperties.Name="含原卷打印">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="含原卷打印" FontSize="12.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource InkBrush}" />
+                                        <TextBlock Text="原图 + 批改留痕" Classes="helper" FontSize="10.5" />
+                                    </StackPanel>
+                                </Button>
+                                <Button Grid.Column="1" Classes="mode-card" Classes.active="{Binding IsMarksOnlyOverlay}"
+                                        Click="OnSelectMarksOnly"
+                                        AutomationProperties.Name="仅留痕套打">
+                                    <StackPanel Spacing="2">
+                                        <TextBlock Text="仅留痕套打" FontSize="12.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource InkBrush}" />
+                                        <TextBlock Text="白底红笔，套打原纸" Classes="helper" FontSize="10.5" />
+                                    </StackPanel>
+                                </Button>
+                            </Grid>
+                            <TextBlock Text="{Binding ContentModeDescription}" Classes="helper"
+                                       FontSize="10.5" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border Classes="inspector-divider" />
+
+                        <!-- 打印机 -->
+                        <StackPanel Spacing="6">
+                            <Grid ColumnDefinitions="*,Auto">
+                                <TextBlock Text="打印机" Classes="section-title" />
+                                <Button Grid.Column="1" Classes="ghost" Content="刷新" Padding="8,2" FontSize="10.5"
+                                        Click="OnRefreshPrinters"
+                                        AutomationProperties.Name="刷新打印机列表" />
+                            </Grid>
+                            <ComboBox ItemsSource="{Binding Printers}"
+                                      SelectedItem="{Binding SelectedPrinter, Mode=TwoWay}"
+                                      HorizontalAlignment="Stretch"
+                                      PlaceholderText="未检测到可用打印机"
+                                      AutomationProperties.Name="选择打印机">
+                                <ComboBox.ItemTemplate>
+                                    <DataTemplate x:DataType="export:SystemPrinterInfo">
+                                        <StackPanel Orientation="Horizontal" Spacing="6">
+                                            <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                            <TextBlock Text="默认" FontSize="10"
+                                                       Foreground="{StaticResource AccentDeepBrush}"
+                                                       IsVisible="{Binding IsDefault}"
+                                                       VerticalAlignment="Center" />
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ComboBox.ItemTemplate>
+                            </ComboBox>
+                            <TextBlock Text="{Binding PrinterHintText}" Classes="helper"
+                                       FontSize="10.5" TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <Border Classes="inspector-divider" />
+
+                        <!-- 纸张 / 单双面 / 份数 / 页码范围 -->
+                        <StackPanel Spacing="8">
+                            <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="4">
+                                    <TextBlock Text="纸张尺寸" Classes="field-label" />
+                                    <ComboBox ItemsSource="{Binding PaperOptions}"
+                                              SelectedItem="{Binding SelectedPaper, Mode=TwoWay}"
+                                              DisplayMemberBinding="{Binding Label}"
+                                              HorizontalAlignment="Stretch"
+                                              AutomationProperties.Name="纸张尺寸" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Text="单双面" Classes="field-label" />
+                                    <ComboBox ItemsSource="{Binding DuplexOptions}"
+                                              SelectedItem="{Binding SelectedDuplex, Mode=TwoWay}"
+                                              DisplayMemberBinding="{Binding Label}"
+                                              HorizontalAlignment="Stretch"
+                                              AutomationProperties.Name="单双面模式" />
+                                </StackPanel>
+                            </Grid>
+
+                            <Grid ColumnDefinitions="110,*" ColumnSpacing="8">
+                                <StackPanel Grid.Column="0" Spacing="4">
+                                    <TextBlock Text="份数" Classes="field-label" />
+                                    <NumericUpDown Classes="field" Minimum="1" Maximum="99" Increment="1"
+                                                   FormatString="0" Value="{Binding Copies, Mode=TwoWay}"
+                                                   AutomationProperties.Name="打印份数" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Spacing="4">
+                                    <TextBlock Text="页码范围（留空打全部）" Classes="field-label" />
+                                    <TextBox Classes="field" Text="{Binding PageRangeText, Mode=TwoWay}"
+                                             PlaceholderText="如：1-10, 12, 15-18"
+                                             AutomationProperties.Name="打印页码范围" />
+                                </StackPanel>
+                            </Grid>
+
+                            <TextBlock Text="{Binding RangeError}" IsVisible="{Binding HasRangeError}"
+                                       FontSize="10.5" Foreground="{StaticResource AccentDeepBrush}"
+                                       TextWrapping="Wrap" />
+                        </StackPanel>
+
+                        <!-- 套打微调偏移 -->
+                        <Border Classes="chart-card" IsVisible="{Binding IsMarksOnlyOverlay}">
+                            <StackPanel Spacing="6">
+                                <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="套打偏移校准（mm）" Classes="field-label" VerticalAlignment="Center" />
+                                    <Button Grid.Column="1" Classes="ghost" Content="归零" Padding="6,1" FontSize="10"
+                                            Click="OnResetOffsets" />
+                                </Grid>
+                                <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+                                    <StackPanel Grid.Column="0" Spacing="3">
+                                        <TextBlock Text="水平 X（右为正）" Classes="helper" FontSize="10" />
+                                        <NumericUpDown Classes="field" Minimum="-15" Maximum="15" Increment="0.5"
+                                                       FormatString="0.0" Value="{Binding OffsetXMm, Mode=TwoWay}"
+                                                       AutomationProperties.Name="水平偏移毫米" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="1" Spacing="3">
+                                        <TextBlock Text="垂直 Y（下为正）" Classes="helper" FontSize="10" />
+                                        <NumericUpDown Classes="field" Minimum="-15" Maximum="15" Increment="0.5"
+                                                       FormatString="0.0" Value="{Binding OffsetYMm, Mode=TwoWay}"
+                                                       AutomationProperties.Name="垂直偏移毫米" />
+                                    </StackPanel>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- 统计与留痕摘要 -->
+                        <Border Classes="chart-card">
+                            <StackPanel Spacing="4">
+                                <TextBlock Text="页位与顺序核对" Classes="field-label" />
+                                <TextBlock Text="{Binding SummaryLine}" FontSize="11"
+                                           Foreground="{StaticResource InkBrush}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding AnnotationStyleSummary}" Classes="helper"
+                                           FontSize="10" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+
+            <!-- 右：逐页按扫描顺序预览 -->
+            <Border Grid.Column="1" Classes="workspace-panel" Padding="14,12">
+                <Grid RowDefinitions="Auto,*,Auto" RowSpacing="10">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding PreviewTitle}" Classes="section-title" />
+                            <TextBlock Text="{Binding PreviewMetaText}" Classes="helper" FontSize="11"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <Button Grid.Column="1" Classes="ghost top" Content="上一页" Padding="10,5"
+                                IsEnabled="{Binding CanPrevPreview}" Click="OnPrevPreview"
+                                AutomationProperties.Name="预览上一页" />
+                        <Button Grid.Column="2" Classes="ghost top" Content="下一页" Padding="10,5"
+                                IsEnabled="{Binding CanNextPreview}" Click="OnNextPreview"
+                                AutomationProperties.Name="预览下一页" />
+                    </Grid>
+
+                    <Border Grid.Row="1" Background="{StaticResource PaperDeepBrush}"
+                            BorderBrush="{StaticResource LineBrush}"
+                            BorderThickness="1" CornerRadius="8" Padding="12">
+                        <Border Background="White" BorderBrush="{StaticResource LineStrongBrush}"
+                                BorderThickness="1" CornerRadius="3"
+                                HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Image Source="{Binding PreviewBitmap}" Stretch="Uniform"
+                                   AutomationProperties.Name="按扫描顺序打印预览图" />
+                        </Border>
+                    </Border>
+
+                    <TextBlock Grid.Row="2"
+                               Text="提示：套打前建议先只打 1–2 页（例如页码范围填「1-2」）验证进纸方向与对齐偏移。"
+                               Classes="helper" FontSize="10.5" TextAlignment="Center" TextWrapping="Wrap" />
+                </Grid>
+            </Border>
+        </Grid>
+
+        <!-- 页脚 -->
+        <Border Grid.Row="2" Classes="dialog-footer">
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+                <StackPanel Grid.Column="0" Spacing="3" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding StatusText}" Classes="helper" FontSize="10.5"
+                               TextTrimming="CharacterEllipsis" />
+                    <ProgressBar Minimum="0" Maximum="100" Value="{Binding ProgressPercent}"
+                                 Height="4" IsVisible="{Binding IsBusy}"
+                                 Foreground="{StaticResource AccentBrush}" />
+                </StackPanel>
+                <Button Grid.Column="1" Classes="ghost top" Content="取消任务"
+                        IsVisible="{Binding IsBusy}" Click="OnCancelJob" Padding="12,7" />
+                <Button Grid.Column="2" Classes="ghost top" Content="导出整份 PDF…"
+                        IsEnabled="{Binding CanExportPdf}" Click="OnExportPdf" Padding="14,7"
+                        AutomationProperties.Name="导出按扫描顺序整份 PDF" />
+                <Button Grid.Column="3" Classes="primary top" Content="直接打印"
+                        IsEnabled="{Binding CanPrint}" Click="OnPrint" Padding="18,7"
+                        AutomationProperties.Name="直接打印留痕" />
+                <Button Grid.Column="4" Classes="ghost top" Content="关闭"
+                        IsEnabled="{Binding CanClose}" Click="OnClose" Padding="14,7" IsCancel="True"
+                        AutomationProperties.Name="关闭打印窗口" />
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

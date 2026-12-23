@@ -2784,8 +2784,33 @@ public partial class HomeworkWindow : Window, IScanImportSink
         OpenMasterAgentWindow();
     }
 
-    private void OnResolveTimeoutInMasterAgent(object? sender, RoutedEventArgs e)
+    private void OnReopenEditing(object? sender, RoutedEventArgs e)
     {
+        if (ViewModel.IsBusy) return;
+        Workspace?.ReopenForEditing();
+    }
+
+    private async Task<bool> EnsureBatchEditableForAgentAsync()
+    {
+        if (Workspace is not { } ws) return false;
+        if (ws.Batch.State == HomeworkBatchState.Editing) return true;
+        if (ws.Batch.State != HomeworkBatchState.Committed) return false;
+
+        var reopen = await ConfirmDialog.ShowAsync(
+            this,
+            "重新打开编辑以便写回？",
+            "当前批次已提交/导出过，处于只读锁定状态；如果不解锁，总 Agent 补批后的结果将无法写回。是否重新打开编辑？",
+            "解锁并继续",
+            "取消",
+            danger: false);
+        if (!reopen) return false;
+        ws.ReopenForEditing();
+        return ws.Batch.State == HomeworkBatchState.Editing;
+    }
+
+    private async void OnResolveTimeoutInMasterAgent(object? sender, RoutedEventArgs e)
+    {
+        if (!await EnsureBatchEditableForAgentAsync()) return;
         if (OpenMasterAgentWindow() is not { } agentVm) return;
         var summary = Workspace?.LastGradingSummary;
         var timeoutCount = summary?.TimeoutCount ?? 0;
@@ -2800,9 +2825,10 @@ public partial class HomeworkWindow : Window, IScanImportSink
         _ = agentVm.SubmitOrPrefillAsync(prompt);
     }
 
-    private void OnResolveQuestionErrorInMasterAgent(object? sender, RoutedEventArgs e)
+    private async void OnResolveQuestionErrorInMasterAgent(object? sender, RoutedEventArgs e)
     {
         if (sender is not Control { DataContext: GradingQuestionRowViewModel row }) return;
+        if (!await EnsureBatchEditableForAgentAsync()) return;
         if (OpenMasterAgentWindow() is not { } agentVm) return;
 
         var page = Workspace?.SelectedPage;
@@ -3387,6 +3413,23 @@ public partial class HomeworkWindow : Window, IScanImportSink
     }
 
     // ----------------------------- 提交 / 放弃 -----------------------------
+
+    private async void OnOpenScanOrderPrint(object? sender, RoutedEventArgs e)
+    {
+        var ws = Workspace;
+        if (ws is null || ViewModel.IsBusy) return;
+        if (!ws.HasPages)
+        {
+            ws.SetStatus("还没有导入或扫描任何作业页，暂时无法打印留痕。");
+            return;
+        }
+
+        var vm = new ScanOrderPrintViewModel(
+            ws.Batch,
+            ws.EffectiveMarkStyle ?? GradingMarkStyle.Default);
+        var dialog = new ScanOrderPrintWindow(vm);
+        await dialog.ShowDialog(this);
+    }
 
     private async void OnCommit(object? sender, RoutedEventArgs e) => await CommitAsync();
 

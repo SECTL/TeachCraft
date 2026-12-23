@@ -577,12 +577,18 @@
                         </Button>
                         <Border Width="1" Height="20" Background="{StaticResource LineBrush}" Margin="2,0"
                                 VerticalAlignment="Center" />
+                        <Button Classes="ghost top" Content="打印留痕…" Click="OnOpenScanOrderPrint"
+                                IsEnabled="{Binding Workspace.HasPages}"
+                                AutomationProperties.Name="按扫描顺序打印留痕" />
                         <Button Classes="primary top" Content="提交本批次" Click="OnCommit"
                                 AutomationProperties.Name="提交本批次" />
                         <Button Classes="ghost top" Content="更多 ▾" Padding="10,6"
                                 AutomationProperties.Name="更多批次操作">
                             <Button.Flyout>
                                 <MenuFlyout Placement="BottomEdgeAlignedRight">
+                                    <MenuItem Header="重新打开编辑" Click="OnReopenEditing"
+                                              IsVisible="{Binding Workspace.CanReopenForEditing}"
+                                              AutomationProperties.Name="重新打开批次编辑" />
                                     <MenuItem Classes="danger" Header="放弃本批次…" Click="OnAbandon"
                                               AutomationProperties.Name="放弃本批次" />
                                 </MenuFlyout>

@@ -2085,6 +2085,24 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
 
     // ----------------------------- 提交 / 放弃 / 导出 -----------------------------
 
+    public bool CanReopenForEditing => Batch.State == HomeworkBatchState.Committed;
+
+    public void ReopenForEditing()
+    {
+        if (Batch.State != HomeworkBatchState.Committed) return;
+        try
+        {
+            Batch.ReopenForEditing();
+            Refresh();
+            RaiseUndoRedo();
+            SetStatus("已重新打开批次编辑，可以继续补批超时题、改判或重新导出。");
+        }
+        catch (HomeworkException ex)
+        {
+            SetStatus(ErrorText.Describe(ex, "重新打开编辑"));
+        }
+    }
+
     public void MarkCommitted()
     {
         try
@@ -2308,6 +2326,9 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         // 班级进度表的行同样来自批次状态；换模板由 ConfigureGrading / SelectedGradingTemplate 触发。
         RebuildProgressRows();
 
+        // 总控 Agent 补批、改判或撤销后同步重算完成横幅计数（防止仍停留在旧的「请求超时 N」）。
+        RefreshLastGradingSummary();
+
         RaiseDerived();
         if (!_suppressContentChanged)
             ContentChanged?.Invoke(this, EventArgs.Empty);
@@ -2393,6 +2414,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(MissingPageCount));
         OnPropertyChanged(nameof(ExpectedPagesPerStudent));
         OnPropertyChanged(nameof(CanCommit));
+        OnPropertyChanged(nameof(CanReopenForEditing));
         OnPropertyChanged(nameof(CommitBlockedReason));
         OnPropertyChanged(nameof(FillInRegion));
         OnPropertyChanged(nameof(FillInColumns));
@@ -2844,6 +2866,24 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         : 0;
 
     public void DismissGradingSummary() => LastGradingSummary = null;
+
+    private void RefreshLastGradingSummary()
+    {
+        if (_lastGradingSummary is not { } current) return;
+        var gradedPages = Batch.Pages.Where(p => p.Grading is { Count: > 0 }).ToList();
+        if (gradedPages.Count == 0)
+        {
+            LastGradingSummary = null;
+            return;
+        }
+
+        var allResults = gradedPages.SelectMany(p => p.Grading!.Values).ToList();
+        var breakdown = GradingVerdictBreakdown.FromResults(allResults);
+        var timeoutCount = allResults.Count(GradingVerdictOption.IsTimeoutFailure);
+        var serviceErrorCount = allResults.Count(GradingVerdictOption.IsServiceFailure);
+        LastGradingSummary = new GradingCompletionSummary(
+            gradedPages.Count, allResults.Count, current.Elapsed, breakdown, timeoutCount, serviceErrorCount);
+    }
 
     /// <summary>批改完成后一键筛出所有待人工审查的页并跳到第一题。</summary>
     public void ReviewNeedsManualFromSummary()

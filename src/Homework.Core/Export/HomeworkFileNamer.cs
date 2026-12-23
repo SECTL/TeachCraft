@@ -70,6 +70,12 @@ public static class HomeworkFileNamer
         string className, string number, string name, int pageNumber) =>
         $"{StudentStem(className, number, name)}_{PageSuffix(pageNumber)}_批改层.png";
 
+    /// <summary>按扫描顺序整份合并 PDF 的文件名：按扫描顺序_批次名[_仅留痕套打].pdf。</summary>
+    public static string ScanOrderPdfFileName(string batchName, bool marksOnly = false) =>
+        marksOnly
+            ? $"按扫描顺序_{Sanitize(batchName)}_仅留痕套打.pdf"
+            : $"按扫描顺序_{Sanitize(batchName)}.pdf";
+
     /// <summary>按班级建的输出文件夹名。</summary>
     public static string ClassFolderName(string className) => Sanitize(className);
 

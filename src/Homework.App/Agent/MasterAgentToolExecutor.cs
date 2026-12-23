@@ -1066,7 +1066,12 @@ public sealed class MasterAgentToolExecutor
         {
             var batch = _workspace.Batch;
             if (batch.State != HomeworkBatchState.Editing)
-                return (Error: "当前批次已提交或已放弃，不能再重新批改。", Items: new List<(HomeworkPage Page, GradingQuestion Question, GradingResult? OldResult)>(), Template: (GradingTemplate?)null);
+            {
+                var reason = batch.State == HomeworkBatchState.Committed
+                    ? "当前批次已提交/导出过，处于只读锁定状态，补批结果无法写回。请先在主窗口点「更多 → 重新打开编辑」（或重新点击「总 Agent 解决超时」确认解锁）后再重试。"
+                    : "当前批次已放弃，不能再重新批改。";
+                return (Error: reason, Items: new List<(HomeworkPage Page, GradingQuestion Question, GradingResult? OldResult)>(), Template: (GradingTemplate?)null);
+            }
 
             var template = ResolveTargetTemplate(GetString(args, "templateId"), out var tErr);
             if (template is null)
@@ -1371,7 +1376,7 @@ public sealed class MasterAgentToolExecutor
             }).ConfigureAwait(false);
 
             if (!writeOutcome.Applied)
-                return Fail("regrade_targets", "当前批次已结束编辑", "批次已提交或放弃，无法写回重批结果。");
+                return Fail("regrade_targets", "当前批次已锁定", "批次已提交/导出或已放弃，无法写回重批结果。若需写回，请先在主窗口点「更多 → 重新打开编辑」后再重试。");
 
             var writtenValues = newResults.Where(kv => writtenKeys.Contains(kv.Key)).Select(kv => kv.Value).ToList();
             var correctNow = writtenValues.Count(r => r.Verdict == GradingVerdict.Correct);
@@ -1414,7 +1419,12 @@ public sealed class MasterAgentToolExecutor
     private MasterAgentToolOutcome OverrideGrades(JsonObject args)
     {
         if (_workspace.Batch.State != HomeworkBatchState.Editing)
-            return Fail("override_grades", "禁止修改", "当前批次已结束编辑。");
+        {
+            var reason = _workspace.Batch.State == HomeworkBatchState.Committed
+                ? "当前批次已提交/导出过，处于只读锁定状态。请先在主窗口点「更多 → 重新打开编辑」后再改判。"
+                : "当前批次已放弃，不能改判。";
+            return Fail("override_grades", "禁止修改", reason);
+        }
 
         if (!args.TryGetPropertyValue("overrides", out var node) || node is not JsonArray arr || arr.Count == 0)
             return Fail("override_grades", "参数缺失", "请至少传入一条改判项。");
@@ -2007,6 +2017,9 @@ public sealed class MasterAgentToolExecutor
             && string.Equals(left.Model, right.Model, StringComparison.Ordinal)
             && left.Rect == right.Rect
             && left.Score.Equals(right.Score)
+            && Nullable.Equals(left.MaxScore, right.MaxScore)
+            && string.Equals(left.StepBreakdown, right.StepBreakdown, StringComparison.Ordinal)
+            && left.IsObjective == right.IsObjective
             && left.Unstable == right.Unstable
             && left.NeedsManualReview == right.NeedsManualReview
             && string.Equals(left.ReviewReason, right.ReviewReason, StringComparison.Ordinal)

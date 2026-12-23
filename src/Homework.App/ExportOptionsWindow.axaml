@@ -123,6 +123,12 @@
                                           FontSize="11.5"
                                           AutomationProperties.Name="在合并 PDF 中叠印批改留痕" />
 
+                                <CheckBox Content="仅留痕套打（白底只画批改痕，未批改页留白占位）"
+                                          IsVisible="{Binding ShowScanOrderMarksOnlyToggle}"
+                                          IsChecked="{Binding ScanOrderMarksOnly, Mode=TwoWay}"
+                                          FontSize="11.5"
+                                          AutomationProperties.Name="仅留痕套打" />
+
                                 <Border Classes="chart-card" IsVisible="{Binding HasAnnotationSummary}">
                                     <StackPanel Spacing="3">
                                         <TextBlock Text="当前留痕配置" Classes="field-label" />

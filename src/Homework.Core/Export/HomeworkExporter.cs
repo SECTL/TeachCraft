@@ -148,7 +148,7 @@ public static class HomeworkExporter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var entry = plan.Entries[i];
-                    WriteEntry(entry, batch, transaction.GetStagedPath(relatives[i]), writeOverride, pdfSources, options.MarkStyle, options.IncludeMarksInPdf);
+                    WriteEntry(entry, batch, transaction.GetStagedPath(relatives[i]), writeOverride, pdfSources, options.MarkStyle, options.IncludeMarksInPdf, options.ScanOrderMarksOnly, cancellationToken);
                     written++;
                     completed++;
                     if (total > 0) progress?.Report(completed * 100 / total);
@@ -226,7 +226,9 @@ public static class HomeworkExporter
         Action<HomeworkExportEntry, string>? writeOverride,
         PdfSourceCache pdfSources,
         GradingMarkStyle? markStyle,
-        bool includeMarksInPdf)
+        bool includeMarksInPdf,
+        bool scanOrderMarksOnly,
+        CancellationToken cancellationToken)
     {
         if (writeOverride is not null)
         {
@@ -256,6 +258,19 @@ public static class HomeworkExporter
 
             case HomeworkExportEntryKind.MarksOverlay:
                 WriteMarksOverlay(entry, batch, stagedPath, markStyle);
+                break;
+
+            case HomeworkExportEntryKind.ScanOrderMergedPdf:
+                ScanOrderPrintRenderer.WriteScanOrderPdf(
+                    batch,
+                    stagedPath,
+                    markStyle,
+                    scanOrderMarksOnly
+                        ? ScanOrderContentMode.MarksOnlyOverlay
+                        : ScanOrderContentMode.WithOriginalPage,
+                    ScanOrderPaperMode.AutoMatchPage,
+                    oneBasedPages: null,
+                    cancellationToken: cancellationToken);
                 break;
 
             default:

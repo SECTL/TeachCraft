@@ -15,6 +15,8 @@ public enum HomeworkExportMode
     GradedArchive,
     /// <summary>每页一张透明底 PNG：只画批改标记，不含页面、题目与背景。</summary>
     MarksOnly,
+    /// <summary>全部页严格按原始扫描顺序（page.Index）合并成一份 PDF，未匹配与未批改页保留原位不跳过。</summary>
+    ScanOrderPdf,
 }
 
 /// <summary>导出选项。覆盖开关只影响「目标已存在」这一类冲突，对导入来源永远无效。</summary>
@@ -23,4 +25,5 @@ public sealed record HomeworkExportOptions(
     HomeworkExportMode Mode,
     bool OverwriteExisting = false,
     Homework.Core.Grading.GradingMarkStyle? MarkStyle = null,
-    bool IncludeMarksInPdf = true);
+    bool IncludeMarksInPdf = true,
+    bool ScanOrderMarksOnly = false);

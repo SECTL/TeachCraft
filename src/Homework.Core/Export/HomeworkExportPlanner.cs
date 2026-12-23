@@ -48,8 +48,29 @@ public static class HomeworkExportPlanner
         var ungradedPages = 0;
         var ungradedOverlayPages = 0;
 
-        foreach (var student in batch.Students)
+        if (options.Mode == HomeworkExportMode.ScanOrderPdf)
         {
+            // 按扫描顺序模式绝不按名单重排、绝不跳过未匹配页或未批改页。
+            var orderedPages = ScanOrderPrintRenderer.GetOrderedPages(batch);
+            var fileName = HomeworkFileNamer.ScanOrderPdfFileName(batch.Name, options.ScanOrderMarksOnly);
+            var first = orderedPages[0];
+            entries.Add(new HomeworkExportEntry(
+                HomeworkExportEntryKind.ScanOrderMergedPdf, null, null,
+                first.SourcePath, first.SourcePageNumber, Path.Combine(options.OutputDirectory, fileName)));
+
+            var unmatched = orderedPages.Count(p => !p.StudentId.HasValue);
+            var ungraded = orderedPages.Count(p => p.Grading is not { Count: > 0 });
+            if (unmatched > 0)
+                warnings.Add($"有 {unmatched} 页未匹配学生，将按原扫描页位保留。");
+            if (ungraded > 0)
+                warnings.Add(options.ScanOrderMarksOnly
+                    ? $"有 {ungraded} 页未批改，套打模式将以空白页占位以保持纸序一致。"
+                    : $"有 {ungraded} 页未批改，将保留原卷页面以保持纸序一致。");
+        }
+        else
+        {
+            foreach (var student in batch.Students)
+            {
             if (!pagesByStudent.TryGetValue(student.Id, out var pages) || pages.Count == 0) continue;
 
             classes.TryGetValue(student.ClassId, out var classInfo);
@@ -146,6 +167,7 @@ public static class HomeworkExportPlanner
                 default:
                     throw new HomeworkException($"未知的导出模式：{options.Mode}。");
             }
+            }
         }
 
         if (ungradedPages > 0)
@@ -190,12 +212,16 @@ public static class HomeworkExportPlanner
             indexPath = Path.Combine(options.OutputDirectory, name);
         }
 
-        var pageCount = finalEntries.Count(e => e.PageId.HasValue);
-        var studentCount = finalEntries
-            .Where(e => e.StudentId.HasValue)
-            .Select(e => e.StudentId!.Value)
-            .Distinct()
-            .Count();
+        var pageCount = options.Mode == HomeworkExportMode.ScanOrderPdf
+            ? batch.Pages.Count
+            : finalEntries.Count(e => e.PageId.HasValue);
+        var studentCount = options.Mode == HomeworkExportMode.ScanOrderPdf
+            ? batch.Pages.Where(p => p.StudentId.HasValue).Select(p => p.StudentId!.Value).Distinct().Count()
+            : finalEntries
+                .Where(e => e.StudentId.HasValue)
+                .Select(e => e.StudentId!.Value)
+                .Distinct()
+                .Count();
 
         return new HomeworkExportPlan(
             finalEntries, conflicts, batch.StudentsWithoutPages.ToList(), warnings,

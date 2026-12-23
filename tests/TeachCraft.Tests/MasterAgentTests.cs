@@ -1063,6 +1063,81 @@ public sealed class MasterAgentTests : IDisposable
         Assert.Contains("300s", workspace.Batch.Pages.Single(p => p.Id == p2.Id).Grading!["1"].Reason);
     }
 
+    [Fact]
+    public async Task MasterAgent_RegradeUpdatesCompletionSummary_AndReopenAllowsCommittedBatchWriteBack()
+    {
+        var (workspace, p1, p2, template, _, _) = CreateDemoWorkspace();
+        var templateStore = new FileGradingTemplateStore(Path.Combine(_root, "templates-summary-sync"));
+        templateStore.Save(template);
+
+        var settingsStore = new InMemorySettingsStore(new HomeworkGradingSettings(
+            Enabled: true,
+            BaseUrl: "https://api.example.test/v1",
+            Model: "vision-v1",
+            ApiKey: "sk-summary-sync",
+            MaxParallelism: 2,
+            TimeoutSeconds: 120));
+        workspace.ConfigureGrading(settingsStore.Load(), templateStore.List());
+        workspace.SelectedGradingTemplate = workspace.GradingTemplates[0];
+
+        // 1. 先让主批改引擎跑出 1 道超时题，生成真实 LastGradingSummary 横幅
+        var timeoutEngine = new CallbackBatchEngine((items, _) =>
+            items.Select(i =>
+            {
+                if (i.PageId == p1.Id && i.Question.Id == "2")
+                {
+                    return new GradingBatchResult(i.PageId, i.Question.Id,
+                        GradingResult.Unreadable("批改服务请求超时（等待 120.1s，上限 120s）") with { Rect = i.Question.Rect, Score = i.Question.Score });
+                }
+                return new GradingBatchResult(i.PageId, i.Question.Id,
+                    new GradingResult(GradingVerdict.Correct, "A", "A", "A", 0.96, "正确", "vision-v1", DateTimeOffset.UtcNow, i.Question.Rect, i.Question.Score));
+            }).ToList());
+        await workspace.RunGradingAsync(template, timeoutEngine, settingsStore.Load(), null, CancellationToken.None);
+
+        Assert.NotNull(workspace.LastGradingSummary);
+        Assert.Equal(1, workspace.LastGradingSummary!.TimeoutCount);
+        Assert.True(workspace.LastGradingSummary.HasTimeoutErrors);
+
+        // 2. 模拟导出后批次进入 Committed 锁定态：未解锁前 regrade_targets 应给出清晰的解锁提示
+        workspace.MarkCommitted();
+        Assert.True(workspace.CanReopenForEditing);
+
+        var fixedEngine = new CallbackBatchEngine((items, _) =>
+            items.Select(i => new GradingBatchResult(i.PageId, i.Question.Id,
+                new GradingResult(GradingVerdict.Correct, "42", "42", "42", 0.97, "补批成功", "vision-v1", DateTimeOffset.UtcNow, i.Question.Rect, i.Question.Score))).ToList());
+        var executor = new MasterAgentToolExecutor(
+            workspace, settingsStore, templateStore, _ => fixedEngine,
+            _ => new TrackingRosterReader(_ => RosterMatchReading.Empty("vision-v1")), () => { });
+
+        var lockedOutcome = await executor.ExecuteAsync(
+            new MasterAgentToolCall("locked", "regrade_targets", """{"verdictFilter":"timeout"}"""),
+            CancellationToken.None);
+        Assert.False(lockedOutcome.Success);
+        Assert.Contains("重新打开编辑", lockedOutcome.JsonPayload);
+
+        // 3. 重新打开编辑后再补批：结果写回且顶部 LastGradingSummary 横幅实时清零超时计数
+        workspace.ReopenForEditing();
+        Assert.Equal(HomeworkBatchState.Editing, workspace.Batch.State);
+        Assert.False(workspace.CanReopenForEditing);
+
+        var regradeOutcome = await executor.ExecuteAsync(
+            new MasterAgentToolCall("regrade", "regrade_targets", """{"verdictFilter":"timeout"}"""),
+            CancellationToken.None);
+        Assert.True(regradeOutcome.Success);
+        Assert.Equal(GradingVerdict.Correct, workspace.Batch.Pages.Single(p => p.Id == p1.Id).Grading!["2"].Verdict);
+        Assert.NotNull(workspace.LastGradingSummary);
+        Assert.Equal(0, workspace.LastGradingSummary!.TimeoutCount);
+        Assert.Equal(0, workspace.LastGradingSummary.TotalServiceErrorCount);
+        Assert.False(workspace.LastGradingSummary.HasTimeoutErrors);
+        Assert.Equal(4, workspace.LastGradingSummary.Breakdown.Correct);
+
+        // 4. 已放弃批次仍不可重新打开编辑
+        var abandoned = HomeworkBatch.Create("已放弃批次");
+        abandoned.Abandon();
+        Assert.Throws<HomeworkException>(() => abandoned.ReopenForEditing());
+        Assert.NotNull(p2);
+    }
+
     private sealed class CallbackBatchEngine(
         Func<IReadOnlyList<GradingBatchItem>, GradingAnswerSource, IReadOnlyList<GradingBatchResult>> handler)
         : IGradingEngine
