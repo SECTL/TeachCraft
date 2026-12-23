@@ -284,7 +284,8 @@ public static class GradingMarkRenderer
         DateTimeOffset? gradedAt = null,
         bool showSummaryBadge = true,
         GradingStudentStampInfo? studentInfo = null,
-        IReadOnlyList<GradingResult>? summaryResults = null)
+        IReadOnlyList<GradingResult>? summaryResults = null,
+        bool? showStudentInfo = null)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(grading);
@@ -309,14 +310,18 @@ public static class GradingMarkRenderer
             DrawResultCore(canvas, result, pageWidth, pageHeight, style, drawFrame: false);
         }
 
-        if (!showSummaryBadge || style is null) return;
+        var drawSummary = showSummaryBadge;
+        var drawStudentInfo = showStudentInfo ?? showSummaryBadge;
+        if ((!drawSummary && !drawStudentInfo) || style is null) return;
 
         var badgeSource = summaryResults is { Count: > 0 } ? summaryResults : grading.Values.ToArray();
         if (badgeSource.Count == 0) return;
 
         var effectiveDate = gradedAt ?? badgeSource.Max(r => r.GradedAt);
-        DrawStudentInfoBadge(canvas, studentInfo, pageWidth, pageHeight, style, effectiveDate);
-        DrawPageSummaryBadge(canvas, badgeSource, pageWidth, pageHeight, style, effectiveDate);
+        if (drawStudentInfo)
+            DrawStudentInfoBadge(canvas, studentInfo, pageWidth, pageHeight, style, effectiveDate);
+        if (drawSummary)
+            DrawPageSummaryBadge(canvas, badgeSource, pageWidth, pageHeight, style, effectiveDate);
     }
 
     /// <summary>学生基础信息角标（姓名 / 学号 / 打印日期）的统一几何测量结果。</summary>
@@ -554,9 +559,9 @@ public static class GradingMarkRenderer
         {
             using var handFace = HandwrittenScoreRenderer.ResolveHandwrittenCjkTypeface();
             var hwMetrics = HandwrittenScoreRenderer.Measure(summaryText, bigFontSize, handFace);
-            padX = Math.Max(7f, bigFontSize * 0.14f);
-            padTop = Math.Max(5f, bigFontSize * 0.10f);
-            padBottom = Math.Max(4f, bigFontSize * 0.06f);
+            padX = Math.Max(10f, bigFontSize * 0.21f);
+            padTop = Math.Max(6f, bigFontSize * 0.11f);
+            padBottom = Math.Max(6f, bigFontSize * 0.09f);
             inkBottomOffset = hwMetrics.InkBottomOffset;
             summaryBoxW = hwMetrics.Width + padX * 2f;
             summaryBoxH = hwMetrics.Height + padTop + padBottom;
@@ -628,7 +633,8 @@ public static class GradingMarkRenderer
         int pageWidth,
         int pageHeight,
         GradingMarkStyle style,
-        DateTimeOffset? gradedAt = null)
+        DateTimeOffset? gradedAt = null,
+        int padding = 0)
     {
         var list = results as IReadOnlyCollection<GradingResult> ?? results.ToList();
         if (list.Count == 0) return null;
@@ -636,7 +642,7 @@ public static class GradingMarkRenderer
         if (MeasurePageSummaryBadge(list, pageWidth, pageHeight, style, effectiveDate) is not { } layout)
             return null;
 
-        var pad = 8;
+        var pad = Math.Max(0, padding);
         var w = Math.Max(8, (int)Math.Ceiling(layout.Bounds.Width) + pad * 2);
         var h = Math.Max(8, (int)Math.Ceiling(layout.Bounds.Height) + pad * 2);
         var bmp = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
@@ -644,6 +650,29 @@ public static class GradingMarkRenderer
         canvas.Clear(SKColors.Transparent);
         canvas.Translate(-layout.Bounds.Left + pad, -layout.Bounds.Top + pad);
         DrawSummaryBadgeFromLayout(canvas, layout);
+        return bmp;
+    }
+
+    /// <summary>单独将当前学生基础信息角标（姓名 / 学号 / 打印日期）渲染到紧凑透明位图，供交互拖动/缩放期间流畅显示。</summary>
+    public static SKBitmap? RenderStudentInfoBadgeOnly(
+        GradingStudentStampInfo? studentInfo,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle style,
+        DateTimeOffset? gradedAt = null,
+        int padding = 0)
+    {
+        if (MeasureStudentInfoBadge(studentInfo, pageWidth, pageHeight, style, gradedAt) is not { } layout)
+            return null;
+
+        var pad = Math.Max(0, padding);
+        var w = Math.Max(8, (int)Math.Ceiling(layout.Bounds.Width) + pad * 2);
+        var h = Math.Max(8, (int)Math.Ceiling(layout.Bounds.Height) + pad * 2);
+        var bmp = new SKBitmap(w, h, SKColorType.Bgra8888, SKAlphaType.Premul);
+        using var canvas = new SKCanvas(bmp);
+        canvas.Clear(SKColors.Transparent);
+        canvas.Translate(-layout.Bounds.Left + pad, -layout.Bounds.Top + pad);
+        DrawStudentInfoBadgeFromLayout(canvas, layout);
         return bmp;
     }
 
@@ -1338,6 +1367,11 @@ public static class GradingMarkRenderer
         if (MeasureStudentInfoBadge(studentInfo, pageWidth, pageHeight, style, gradedAt) is not { } layout)
             return;
 
+        DrawStudentInfoBadgeFromLayout(canvas, layout);
+    }
+
+    private static void DrawStudentInfoBadgeFromLayout(SKCanvas canvas, StudentInfoBadgeLayout layout)
+    {
         using var typeface = ResolveCjkTypeface();
         if (typeface is null) return;
 
@@ -1351,7 +1385,7 @@ public static class GradingMarkRenderer
         {
             Color = layout.BorderColor.WithAlpha(140),
             Style = SKPaintStyle.Stroke,
-            StrokeWidth = Math.Max(1.0f, pageWidth * 0.0014f * scale),
+            StrokeWidth = Math.Max(1.0f, layout.FontSize * 0.08f),
             IsAntialias = true,
         };
         var corner = Math.Max(3f, 5f * scale);

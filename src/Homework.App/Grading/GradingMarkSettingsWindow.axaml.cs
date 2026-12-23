@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Homework.Core.Grading;
 using TeachCraft.Shared;
 
@@ -40,6 +41,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
     private Size _studentDragStartSize;
     private double _studentDragStartScale = 1d;
     private double _pendingStudentScale = 1d;
+    private Bitmap? _demoSummaryDragBitmap;
+    private Bitmap? _demoStudentDragBitmap;
 
     public GradingMarkSettingsWindow() : this(new GradingMarkSettingsViewModel())
     {
@@ -59,6 +62,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         };
         Closed += (_, _) =>
         {
+            ClearDemoSummaryDragBitmap();
+            ClearDemoStudentDragBitmap();
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.Dispose();
         };
@@ -129,6 +134,54 @@ public sealed partial class GradingMarkSettingsWindow : Window
         DemoSummaryHandle.Background = Brushes.Transparent;
     }
 
+    private void ClearDemoSummaryDragBitmap()
+    {
+        var old = _demoSummaryDragBitmap;
+        _demoSummaryDragBitmap = null;
+        if (DemoSummaryPreviewImage is not null)
+        {
+            DemoSummaryPreviewImage.Source = null;
+            DemoSummaryPreviewImage.IsVisible = false;
+        }
+        old?.Dispose();
+    }
+
+    private void ShowDemoSummaryLivePreview()
+    {
+        ClearDemoSummaryDragBitmap();
+        if (DemoSummaryPreviewImage is null) return;
+        using var sk = GradingMarkRenderer.RenderSummaryBadgeOnly(
+            _demoMarks, DemoRenderWidth, DemoRenderHeight, _viewModel.MarkStyle, padding: 0);
+        if (sk is null) return;
+        _demoSummaryDragBitmap = GradingPreviewBitmap.ToBitmap(sk);
+        DemoSummaryPreviewImage.Source = _demoSummaryDragBitmap;
+        DemoSummaryPreviewImage.IsVisible = true;
+    }
+
+    private void ClearDemoStudentDragBitmap()
+    {
+        var old = _demoStudentDragBitmap;
+        _demoStudentDragBitmap = null;
+        if (DemoStudentPreviewImage is not null)
+        {
+            DemoStudentPreviewImage.Source = null;
+            DemoStudentPreviewImage.IsVisible = false;
+        }
+        old?.Dispose();
+    }
+
+    private void ShowDemoStudentLivePreview()
+    {
+        ClearDemoStudentDragBitmap();
+        if (DemoStudentPreviewImage is null) return;
+        using var sk = GradingMarkRenderer.RenderStudentInfoBadgeOnly(
+            GradingMarkDemoRenderer.DemoStudent, DemoRenderWidth, DemoRenderHeight, _viewModel.MarkStyle, padding: 0);
+        if (sk is null) return;
+        _demoStudentDragBitmap = GradingPreviewBitmap.ToBitmap(sk);
+        DemoStudentPreviewImage.Source = _demoStudentDragBitmap;
+        DemoStudentPreviewImage.IsVisible = true;
+    }
+
     private void OnDemoSummaryPointerPressed(object? sender, PointerPressedEventArgs e)
     {
         if (DemoSummaryHandle is null || DemoSummaryTransform is not { } tr) return;
@@ -145,6 +198,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         _isDraggingSummary = true;
         _dragStart = e.GetPosition(DemoPreviewSurface);
         _dragStartOffset = new Point(tr.X, tr.Y);
+        ShowDemoSummaryLivePreview();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: true, hideStudentInfo: false);
         DemoSummaryHandle.BorderBrush = HandleHoverBorder;
         DemoSummaryHandle.Background = HandleDragFill;
         e.Pointer.Capture(DemoSummaryHandle);
@@ -171,6 +226,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         if (!_isDraggingSummary || DemoSummaryHandle is null || DemoSummaryTransform is not { } tr) return;
         _isDraggingSummary = false;
         e.Pointer.Capture(null);
+        ClearDemoSummaryDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
         DemoSummaryHandle.BorderBrush = HandleIdleBorder;
         DemoSummaryHandle.Background = Brushes.Transparent;
 
@@ -190,6 +247,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
     {
         if (!_isDraggingSummary) return;
         _isDraggingSummary = false;
+        ClearDemoSummaryDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
         UpdateDemoSummaryHandle();
     }
 
@@ -206,6 +265,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         _dragStartSize = new Size(DemoSummaryHandle.Width, DemoSummaryHandle.Height);
         _dragStartScale = _viewModel.MarkStyle.EffectiveSummaryScale;
         _pendingSummaryScale = _dragStartScale;
+        ShowDemoSummaryLivePreview();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: true, hideStudentInfo: false);
         DemoSummaryHandle.BorderBrush = HandleHoverBorder;
         DemoSummaryHandle.Background = HandleDragFill;
         if (DemoSummaryScalePill is not null && DemoSummaryScaleText is not null)
@@ -244,6 +305,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         _isResizingSummary = false;
         e.Pointer.Capture(null);
         if (DemoSummaryScalePill is not null) DemoSummaryScalePill.IsVisible = false;
+        ClearDemoSummaryDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
 
         var surfaceW = DemoPreviewImage.Bounds.Width;
         var surfaceH = DemoPreviewImage.Bounds.Height;
@@ -261,6 +324,9 @@ public sealed partial class GradingMarkSettingsWindow : Window
     {
         if (!_isResizingSummary) return;
         _isResizingSummary = false;
+        if (DemoSummaryScalePill is not null) DemoSummaryScalePill.IsVisible = false;
+        ClearDemoSummaryDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
         UpdateDemoSummaryHandle();
     }
 
@@ -330,6 +396,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         _isDraggingStudent = true;
         _studentDragStart = e.GetPosition(DemoPreviewSurface);
         _studentDragStartOffset = new Point(tr.X, tr.Y);
+        ShowDemoStudentLivePreview();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: true);
         DemoStudentInfoHandle.BorderBrush = StudentHoverBorder;
         DemoStudentInfoHandle.Background = StudentDragFill;
         e.Pointer.Capture(DemoStudentInfoHandle);
@@ -356,6 +424,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         if (!_isDraggingStudent || DemoStudentInfoHandle is null || DemoStudentTransform is not { } tr) return;
         _isDraggingStudent = false;
         e.Pointer.Capture(null);
+        ClearDemoStudentDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
         DemoStudentInfoHandle.BorderBrush = StudentIdleBorder;
         DemoStudentInfoHandle.Background = Brushes.Transparent;
 
@@ -375,6 +445,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
     {
         if (!_isDraggingStudent) return;
         _isDraggingStudent = false;
+        ClearDemoStudentDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
         UpdateDemoStudentHandle();
     }
 
@@ -391,6 +463,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         _studentDragStartSize = new Size(DemoStudentInfoHandle.Width, DemoStudentInfoHandle.Height);
         _studentDragStartScale = _viewModel.MarkStyle.EffectiveStudentInfoScale;
         _pendingStudentScale = _studentDragStartScale;
+        ShowDemoStudentLivePreview();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: true);
         DemoStudentInfoHandle.BorderBrush = StudentHoverBorder;
         DemoStudentInfoHandle.Background = StudentDragFill;
         if (DemoStudentScalePill is not null && DemoStudentScaleText is not null)
@@ -429,6 +503,8 @@ public sealed partial class GradingMarkSettingsWindow : Window
         _isResizingStudent = false;
         e.Pointer.Capture(null);
         if (DemoStudentScalePill is not null) DemoStudentScalePill.IsVisible = false;
+        ClearDemoStudentDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
 
         var surfaceW = DemoPreviewImage.Bounds.Width;
         var surfaceH = DemoPreviewImage.Bounds.Height;
@@ -446,6 +522,9 @@ public sealed partial class GradingMarkSettingsWindow : Window
     {
         if (!_isResizingStudent) return;
         _isResizingStudent = false;
+        if (DemoStudentScalePill is not null) DemoStudentScalePill.IsVisible = false;
+        ClearDemoStudentDragBitmap();
+        _viewModel.SetDemoBadgeDragHide(hideSummary: false, hideStudentInfo: false);
         UpdateDemoStudentHandle();
     }
 

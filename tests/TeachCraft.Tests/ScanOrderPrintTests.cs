@@ -133,6 +133,47 @@ public sealed class ScanOrderPrintTests : IDisposable
         Assert.Equal(-1.0d, fakePrinter.LastOptions?.OffsetYMm);
     }
 
+    [Fact]
+    public void PaperCatalog_IncludesChineseExamSizes_AndComputesExactPdfPoints()
+    {
+        var allModes = Enum.GetValues<ScanOrderPaperMode>();
+        Assert.Equal(12, allModes.Length);
+        Assert.Equal(allModes.Length, allModes.Select(ScanOrderPaperCatalog.Label).Distinct().Count());
+
+        var batch = BuildMixedScanOrderBatch(out _);
+        using var vm = new ScanOrderPrintViewModel(batch, printerService: new FakePrinterService(), renderPreviewBitmap: false);
+        Assert.Equal(12, vm.PaperOptions.Count);
+        Assert.Contains(vm.PaperOptions, p => p.Mode == ScanOrderPaperMode.K8 && p.Label.Contains("8K"));
+        Assert.Contains(vm.PaperOptions, p => p.Mode == ScanOrderPaperMode.K16 && p.Label.Contains("16K"));
+        Assert.Contains(vm.PaperOptions, p => p.Mode == ScanOrderPaperMode.B4 && p.Label.Contains("B4"));
+        Assert.Contains(vm.PaperOptions, p => p.Mode == ScanOrderPaperMode.A5 && p.Label.Contains("A5"));
+        Assert.Contains(vm.PaperOptions, p => p.Mode == ScanOrderPaperMode.Letter && p.Label.Contains("Letter"));
+
+        var mmToPt = 72d / 25.4d;
+        var (k8W, k8H) = ScanOrderPrintRenderer.ResolvePdfPageSizePoints(2700, 3900, ScanOrderPaperMode.K8);
+        Assert.Equal(270d * mmToPt, k8W, 2);
+        Assert.Equal(390d * mmToPt, k8H, 2);
+
+        var (k8LandW, k8LandH) = ScanOrderPrintRenderer.ResolvePdfPageSizePoints(3900, 2700, ScanOrderPaperMode.K8);
+        Assert.Equal(390d * mmToPt, k8LandW, 2);
+        Assert.Equal(270d * mmToPt, k8LandH, 2);
+
+        var (k16W, k16H) = ScanOrderPrintRenderer.ResolvePdfPageSizePoints(1950, 2700, ScanOrderPaperMode.K16);
+        Assert.Equal(195d * mmToPt, k16W, 2);
+        Assert.Equal(270d * mmToPt, k16H, 2);
+
+        var (b4W, b4H) = ScanOrderPrintRenderer.ResolvePdfPageSizePoints(2570, 3640, ScanOrderPaperMode.B4);
+        Assert.Equal(257d * mmToPt, b4W, 2);
+        Assert.Equal(364d * mmToPt, b4H, 2);
+
+        var (b5JisW, b5JisH) = ScanOrderPrintRenderer.ResolvePdfPageSizePoints(1820, 2570, ScanOrderPaperMode.B5);
+        Assert.Equal(182d * mmToPt, b5JisW, 2);
+        Assert.Equal(257d * mmToPt, b5JisH, 2);
+
+        Assert.Equal("8K", ScanOrderPaperCatalog.NameKeyword(ScanOrderPaperMode.K8));
+        Assert.Equal("16K", ScanOrderPaperCatalog.NameKeyword(ScanOrderPaperMode.K16));
+    }
+
     private HomeworkBatch BuildMixedScanOrderBatch(out string[] imgPaths)
     {
         var colors = new[]

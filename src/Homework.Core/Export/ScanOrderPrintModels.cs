@@ -18,13 +18,65 @@ public enum ScanOrderDuplexMode
     ShortEdge,
 }
 
-/// <summary>打印/导出纸张尺寸策略。</summary>
+/// <summary>打印/导出纸张尺寸策略（覆盖国内学校常用试卷与办公规格）。</summary>
 public enum ScanOrderPaperMode
 {
     AutoMatchPage,
     A4,
     A3,
+    A5,
+    B4,
     B5,
+    B5Iso,
+    K8,
+    K8Small,
+    K16,
+    K16Small,
+    Letter,
+}
+
+/// <summary>常用纸张规格尺寸定义（单位：毫米；短边在前、长边在后）。</summary>
+public static class ScanOrderPaperCatalog
+{
+    public static (double ShortMm, double LongMm) ResolveDimensionsMm(ScanOrderPaperMode mode) => mode switch
+    {
+        ScanOrderPaperMode.A3 => (297d, 420d),
+        ScanOrderPaperMode.A5 => (148d, 210d),
+        ScanOrderPaperMode.B4 => (257d, 364d),
+        ScanOrderPaperMode.B5 => (182d, 257d),
+        ScanOrderPaperMode.B5Iso => (176d, 250d),
+        ScanOrderPaperMode.K8 => (270d, 390d),
+        ScanOrderPaperMode.K8Small => (260d, 368d),
+        ScanOrderPaperMode.K16 => (195d, 270d),
+        ScanOrderPaperMode.K16Small => (184d, 260d),
+        ScanOrderPaperMode.Letter => (215.9d, 279.4d),
+        _ => (210d, 297d), // AutoMatchPage 与 A4 均以标准 A4 为基准
+    };
+
+    public static string Label(ScanOrderPaperMode mode) => mode switch
+    {
+        ScanOrderPaperMode.AutoMatchPage => "自动适配原页",
+        ScanOrderPaperMode.A4 => "A4（210×297 mm）",
+        ScanOrderPaperMode.A3 => "A3（297×420 mm）",
+        ScanOrderPaperMode.A5 => "A5（148×210 mm）",
+        ScanOrderPaperMode.B4 => "B4（257×364 mm，JIS）",
+        ScanOrderPaperMode.B5 => "B5（182×257 mm，JIS）",
+        ScanOrderPaperMode.B5Iso => "B5（176×250 mm，ISO）",
+        ScanOrderPaperMode.K8 => "8K（270×390 mm）",
+        ScanOrderPaperMode.K8Small => "8K 正度（260×368 mm）",
+        ScanOrderPaperMode.K16 => "16K（195×270 mm）",
+        ScanOrderPaperMode.K16Small => "16K 正度（184×260 mm）",
+        ScanOrderPaperMode.Letter => "Letter（216×279 mm）",
+        _ => "自动适配原页",
+    };
+
+    public static string? NameKeyword(ScanOrderPaperMode mode) => mode switch
+    {
+        ScanOrderPaperMode.K8 or ScanOrderPaperMode.K8Small => "8K",
+        ScanOrderPaperMode.K16 or ScanOrderPaperMode.K16Small => "16K",
+        ScanOrderPaperMode.B5Iso => "B5",
+        _ => null,
+    };
 }
 
 /// <summary>按扫描顺序打印参数。</summary>

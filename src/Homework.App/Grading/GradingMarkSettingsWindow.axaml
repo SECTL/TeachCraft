@@ -143,6 +143,10 @@
                                         <TranslateTransform X="0" Y="0" />
                                     </Border.RenderTransform>
                                     <Grid>
+                                        <Image x:Name="DemoStudentPreviewImage"
+                                               IsVisible="False"
+                                               Stretch="Uniform"
+                                               IsHitTestVisible="False" />
                                         <Border x:Name="DemoStudentScalePill" IsVisible="False"
                                                 HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-22,0,0"
                                                 Background="#EB3E5734" CornerRadius="4" Padding="5,1" IsHitTestVisible="False">
@@ -201,6 +205,10 @@
                                         <TranslateTransform X="0" Y="0" />
                                     </Border.RenderTransform>
                                     <Grid>
+                                        <Image x:Name="DemoSummaryPreviewImage"
+                                               IsVisible="False"
+                                               Stretch="Uniform"
+                                               IsHitTestVisible="False" />
                                         <Border x:Name="DemoSummaryScalePill" IsVisible="False"
                                                 HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,-22,0,0"
                                                 Background="#EBC83C32" CornerRadius="4" Padding="5,1" IsHitTestVisible="False">

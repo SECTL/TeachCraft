@@ -22,6 +22,8 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
     private bool _saveAsDefault;
     private Bitmap? _demoPreview;
     private bool _syncing;
+    private bool _hideSummaryInDemo;
+    private bool _hideStudentInfoInDemo;
 
     public GradingMarkSettingsViewModel(
         GradingPolicy? initialPolicy = null,
@@ -552,10 +554,21 @@ public sealed class GradingMarkSettingsViewModel : ObservableObject, IDisposable
     public const int DemoWidth = 840;
     public const int DemoHeight = 1080;
 
+    /// <summary>拖动或缩放演示卷角标期间临时隐藏底图对应印章，由浮层位图实时跟随光标移动与缩放。</summary>
+    public void SetDemoBadgeDragHide(bool hideSummary, bool hideStudentInfo)
+    {
+        if (_hideSummaryInDemo == hideSummary && _hideStudentInfoInDemo == hideStudentInfo) return;
+        _hideSummaryInDemo = hideSummary;
+        _hideStudentInfoInDemo = hideStudentInfo;
+        RebuildPreview();
+    }
+
     private void RebuildPreview()
     {
         if (!_renderPreviewBitmap) return;
-        using var sk = GradingMarkDemoRenderer.RenderDemoSheet(_markStyle, DateTimeOffset.Now, width: DemoWidth, height: DemoHeight);
+        using var sk = GradingMarkDemoRenderer.RenderDemoSheet(
+            _markStyle, DateTimeOffset.Now, width: DemoWidth, height: DemoHeight,
+            showSummaryBadge: !_hideSummaryInDemo, showStudentInfo: !_hideStudentInfoInDemo);
         DemoPreview = GradingPreviewBitmap.ToBitmap(sk);
     }
 }

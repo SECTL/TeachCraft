@@ -206,12 +206,7 @@ public static class ScanOrderPrintRenderer
         int pixelWidth, int pixelHeight, ScanOrderPaperMode paperMode)
     {
         var landscape = pixelWidth > pixelHeight;
-        var (shortMm, longMm) = paperMode switch
-        {
-            ScanOrderPaperMode.A3 => (297d, 420d),
-            ScanOrderPaperMode.B5 => (176d, 250d),
-            _ => (210d, 297d), // AutoMatchPage 与 A4 均以标准 A4 物理尺寸（595.28 × 841.89 pt）为基准
-        };
+        var (shortMm, longMm) = ScanOrderPaperCatalog.ResolveDimensionsMm(paperMode);
 
         var mmToPt = 72d / 25.4d;
         if (paperMode == ScanOrderPaperMode.AutoMatchPage && pixelWidth > 0 && pixelHeight > 0)

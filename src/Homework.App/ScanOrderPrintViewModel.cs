@@ -62,10 +62,18 @@ public sealed class ScanOrderPrintViewModel : ObservableObject, IDisposable
         ];
         PaperOptions =
         [
-            new(ScanOrderPaperMode.AutoMatchPage, "自动适配原页"),
-            new(ScanOrderPaperMode.A4, "A4（210×297 mm）"),
-            new(ScanOrderPaperMode.A3, "A3（297×420 mm）"),
-            new(ScanOrderPaperMode.B5, "B5（176×250 mm）"),
+            new(ScanOrderPaperMode.AutoMatchPage, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.AutoMatchPage)),
+            new(ScanOrderPaperMode.A4, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.A4)),
+            new(ScanOrderPaperMode.A3, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.A3)),
+            new(ScanOrderPaperMode.A5, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.A5)),
+            new(ScanOrderPaperMode.B4, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.B4)),
+            new(ScanOrderPaperMode.B5, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.B5)),
+            new(ScanOrderPaperMode.B5Iso, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.B5Iso)),
+            new(ScanOrderPaperMode.K8, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.K8)),
+            new(ScanOrderPaperMode.K8Small, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.K8Small)),
+            new(ScanOrderPaperMode.K16, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.K16)),
+            new(ScanOrderPaperMode.K16Small, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.K16Small)),
+            new(ScanOrderPaperMode.Letter, ScanOrderPaperCatalog.Label(ScanOrderPaperMode.Letter)),
         ];
         _selectedDuplex = DuplexOptions[0];
         _selectedPaper = PaperOptions[0];

@@ -85,22 +85,34 @@ public sealed class SystemPrinterService : ISystemPrinterService
         private const int DmFieldsOffset = 72;
         private const int DmOrientationOffset = 76;
         private const int DmPaperSizeOffset = 78;
+        private const int DmPaperLengthOffset = 80;
+        private const int DmPaperWidthOffset = 82;
         private const int DmCopiesOffset = 86;
         private const int DmDuplexOffset = 94;
 
         private const uint DmOrientation = 0x00000001u;
         private const uint DmPaperSize = 0x00000002u;
+        private const uint DmPaperLength = 0x00000004u;
+        private const uint DmPaperWidth = 0x00000008u;
         private const uint DmCopies = 0x00000100u;
         private const uint DmDuplex = 0x00001000u;
 
         private const short DmOrientPortrait = 1;
         private const short DmOrientLandscape = 2;
+        private const short DmPaperLetter = 1;
         private const short DmPaperA3 = 8;
         private const short DmPaperA4 = 9;
+        private const short DmPaperA5 = 11;
+        private const short DmPaperB4 = 12;
         private const short DmPaperB5 = 13;
+        private const short DmPaperUser = 256;
         private const short DmDupSimplex = 1;
         private const short DmDupVertical = 2;
         private const short DmDupHorizontal = 3;
+
+        private const ushort DcPapers = 2;
+        private const ushort DcPaperSize = 3;
+        private const ushort DcPaperNames = 16;
 
         private const int LogPixelsX = 88;
         private const int LogPixelsY = 90;
@@ -167,6 +179,10 @@ public sealed class SystemPrinterService : ISystemPrinterService
         private static extern int DocumentPropertiesW(
             IntPtr hwnd, IntPtr hPrinter, string pDeviceName,
             IntPtr pDevModeOutput, IntPtr pDevModeInput, uint fMode);
+
+        [DllImport("winspool.drv", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern int DeviceCapabilitiesW(
+            string pDevice, string? pPort, ushort fwCapability, IntPtr pOutput, IntPtr pDevMode);
 
         [DllImport("gdi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern IntPtr CreateDCW(string lpszDriver, string lpszDevice, string? lpszOutput, IntPtr lpInitData);
@@ -282,13 +298,14 @@ public sealed class SystemPrinterService : ISystemPrinterService
             {
                 var firstPage = orderedPages[pageNumbers[0] - 1];
                 var currentLandscape = firstPage.PixelWidth > firstPage.PixelHeight;
+                var driverPaperId = TryMatchDriverPaperId(printerName, options.PaperMode);
                 var devModeSize = DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, IntPtr.Zero, IntPtr.Zero, 0);
                 if (devModeSize >= DmDuplexOffset + 2)
                 {
                     devModePtr = Marshal.AllocHGlobal(devModeSize);
                     if (DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, devModePtr, IntPtr.Zero, DmOutBuffer) >= 0)
                     {
-                        ApplyDevMode(devModePtr, currentLandscape, options);
+                        ApplyDevMode(devModePtr, currentLandscape, options, driverPaperId);
                         DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, devModePtr, devModePtr, DmInBuffer | DmOutBuffer);
                     }
                     else
@@ -329,7 +346,7 @@ public sealed class SystemPrinterService : ISystemPrinterService
                         pageLandscape != currentLandscape &&
                         devModePtr != IntPtr.Zero)
                     {
-                        ApplyDevMode(devModePtr, pageLandscape, options);
+                        ApplyDevMode(devModePtr, pageLandscape, options, driverPaperId);
                         DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, devModePtr, devModePtr, DmInBuffer | DmOutBuffer);
                         ResetDCW(hdc, devModePtr);
                         currentLandscape = pageLandscape;
@@ -376,23 +393,47 @@ public sealed class SystemPrinterService : ISystemPrinterService
             }
         }
 
-        private static void ApplyDevMode(IntPtr devModePtr, bool landscape, ScanOrderPrintOptions options)
+        private static void ApplyDevMode(IntPtr devModePtr, bool landscape, ScanOrderPrintOptions options, short? driverPaperId)
         {
             var fields = (uint)Marshal.ReadInt32(devModePtr, DmFieldsOffset);
             fields |= DmOrientation | DmCopies | DmDuplex;
             Marshal.WriteInt16(devModePtr, DmOrientationOffset, landscape ? DmOrientLandscape : DmOrientPortrait);
 
-            var paper = options.PaperMode switch
+            var standardPaper = options.PaperMode switch
             {
-                ScanOrderPaperMode.A4 => DmPaperA4,
                 ScanOrderPaperMode.A3 => DmPaperA3,
+                ScanOrderPaperMode.A4 => DmPaperA4,
+                ScanOrderPaperMode.A5 => DmPaperA5,
+                ScanOrderPaperMode.B4 => DmPaperB4,
                 ScanOrderPaperMode.B5 => DmPaperB5,
+                ScanOrderPaperMode.Letter => DmPaperLetter,
                 _ => (short)0,
             };
-            if (paper != 0)
+
+            if (options.PaperMode == ScanOrderPaperMode.AutoMatchPage)
+            {
+                // 保持驱动默认纸张
+            }
+            else if (driverPaperId is short matchedId && matchedId > 0)
             {
                 fields |= DmPaperSize;
-                Marshal.WriteInt16(devModePtr, DmPaperSizeOffset, paper);
+                fields &= ~(DmPaperWidth | DmPaperLength);
+                Marshal.WriteInt16(devModePtr, DmPaperSizeOffset, matchedId);
+            }
+            else if (standardPaper != 0)
+            {
+                fields |= DmPaperSize;
+                fields &= ~(DmPaperWidth | DmPaperLength);
+                Marshal.WriteInt16(devModePtr, DmPaperSizeOffset, standardPaper);
+            }
+            else
+            {
+                // 驱动未内置 8K / 16K / ISO B5 等名目时，使用 DMPAPER_USER + 0.1 mm 精确宽高下发
+                var (shortMm, longMm) = ScanOrderPaperCatalog.ResolveDimensionsMm(options.PaperMode);
+                fields |= DmPaperSize | DmPaperWidth | DmPaperLength;
+                Marshal.WriteInt16(devModePtr, DmPaperSizeOffset, DmPaperUser);
+                Marshal.WriteInt16(devModePtr, DmPaperWidthOffset, (short)Math.Round(shortMm * 10d));
+                Marshal.WriteInt16(devModePtr, DmPaperLengthOffset, (short)Math.Round(longMm * 10d));
             }
 
             var copies = (short)Math.Clamp(options.Copies, 1, 99);
@@ -406,6 +447,80 @@ public sealed class SystemPrinterService : ISystemPrinterService
             };
             Marshal.WriteInt16(devModePtr, DmDuplexOffset, duplex);
             Marshal.WriteInt32(devModePtr, DmFieldsOffset, unchecked((int)fields));
+        }
+
+        /// <summary>
+        /// 查询打印机驱动自身声明的纸张表（如复印机驱动内建的 8K / 16K / B4 纸盒），
+        /// 优先按实际物理尺寸（±3 mm 容差）匹配，其次按名称关键词匹配。
+        /// </summary>
+        private static short? TryMatchDriverPaperId(string printerName, ScanOrderPaperMode mode)
+        {
+            if (mode is ScanOrderPaperMode.AutoMatchPage) return null;
+            var isCustomFamily = mode is ScanOrderPaperMode.K8 or ScanOrderPaperMode.K8Small
+                or ScanOrderPaperMode.K16 or ScanOrderPaperMode.K16Small or ScanOrderPaperMode.B5Iso;
+            if (!isCustomFamily) return null;
+
+            try
+            {
+                var count = DeviceCapabilitiesW(printerName, null, DcPapers, IntPtr.Zero, IntPtr.Zero);
+                if (count <= 0) return null;
+
+                var idBuf = Marshal.AllocHGlobal(count * sizeof(ushort));
+                var sizeBuf = Marshal.AllocHGlobal(count * 8);
+                var nameBuf = Marshal.AllocHGlobal(count * 64 * sizeof(char));
+                try
+                {
+                    var idsRead = DeviceCapabilitiesW(printerName, null, DcPapers, idBuf, IntPtr.Zero);
+                    var sizesRead = DeviceCapabilitiesW(printerName, null, DcPaperSize, sizeBuf, IntPtr.Zero);
+                    var namesRead = DeviceCapabilitiesW(printerName, null, DcPaperNames, nameBuf, IntPtr.Zero);
+                    var n = Math.Min(count, idsRead);
+                    var (targetShort, targetLong) = ScanOrderPaperCatalog.ResolveDimensionsMm(mode);
+                    var keyword = ScanOrderPaperCatalog.NameKeyword(mode);
+
+                    short? nameMatch = null;
+                    double bestDelta = 6.5d; // 宽+高合计容差（每边约 ±3 mm）
+                    short? sizeMatch = null;
+
+                    for (var i = 0; i < n; i++)
+                    {
+                        var id = (short)Marshal.ReadInt16(idBuf, i * 2);
+                        if (id <= 0) continue;
+
+                        if (i < sizesRead)
+                        {
+                            var px = Marshal.ReadInt32(sizeBuf, i * 8) / 10d;
+                            var py = Marshal.ReadInt32(sizeBuf, i * 8 + 4) / 10d;
+                            var sMm = Math.Min(px, py);
+                            var lMm = Math.Max(px, py);
+                            var delta = Math.Abs(sMm - targetShort) + Math.Abs(lMm - targetLong);
+                            if (delta < bestDelta)
+                            {
+                                bestDelta = delta;
+                                sizeMatch = id;
+                            }
+                        }
+
+                        if (nameMatch is null && !string.IsNullOrEmpty(keyword) && i < namesRead)
+                        {
+                            var name = Marshal.PtrToStringUni(IntPtr.Add(nameBuf, i * 64 * 2), 64)?.TrimEnd('\0').Trim();
+                            if (!string.IsNullOrEmpty(name) && name.Contains(keyword, StringComparison.OrdinalIgnoreCase))
+                                nameMatch = id;
+                        }
+                    }
+
+                    return sizeMatch ?? nameMatch;
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(idBuf);
+                    Marshal.FreeHGlobal(sizeBuf);
+                    Marshal.FreeHGlobal(nameBuf);
+                }
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         private static void DrawBitmapToPrinterDc(IntPtr hdc, SKBitmap bmp, double offsetXMm, double offsetYMm)
@@ -528,10 +643,16 @@ public sealed class SystemPrinterService : ISystemPrinterService
                     ScanOrderDuplexMode.ShortEdge => "sides=two-sided-short-edge",
                     _ => "sides=one-sided",
                 });
-                if (options.PaperMode is ScanOrderPaperMode.A4 or ScanOrderPaperMode.A3 or ScanOrderPaperMode.B5)
+                if (options.PaperMode != ScanOrderPaperMode.AutoMatchPage)
                 {
                     psi.ArgumentList.Add("-o");
-                    psi.ArgumentList.Add($"media={options.PaperMode}");
+                    var media = options.PaperMode switch
+                    {
+                        ScanOrderPaperMode.A3 or ScanOrderPaperMode.A4 or ScanOrderPaperMode.A5
+                            or ScanOrderPaperMode.B4 or ScanOrderPaperMode.B5 or ScanOrderPaperMode.Letter => options.PaperMode.ToString(),
+                        _ => BuildCustomMediaArg(options.PaperMode),
+                    };
+                    psi.ArgumentList.Add($"media={media}");
                 }
                 psi.ArgumentList.Add(tempPdf);
 
@@ -549,6 +670,12 @@ public sealed class SystemPrinterService : ISystemPrinterService
             {
                 try { if (File.Exists(tempPdf)) File.Delete(tempPdf); } catch { }
             }
+        }
+
+        private static string BuildCustomMediaArg(ScanOrderPaperMode mode)
+        {
+            var (sMm, lMm) = ScanOrderPaperCatalog.ResolveDimensionsMm(mode);
+            return $"Custom.{sMm:0.##}x{lMm:0.##}mm";
         }
 
         private static string RunCommand(string file, IReadOnlyList<string> args)

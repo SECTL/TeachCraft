@@ -138,7 +138,9 @@ public static class GradingMarkDemoRenderer
         GradingMarkStyle style,
         DateTimeOffset? gradedAt = null,
         int width = 920,
-        int height = 1180)
+        int height = 1180,
+        bool showSummaryBadge = true,
+        bool showStudentInfo = true)
     {
         ArgumentNullException.ThrowIfNull(style);
         width = Math.Max(420, width);
@@ -233,7 +235,9 @@ public static class GradingMarkDemoRenderer
         // 用真实渲染器叠加留痕（总分 75 / 100）
         var sampleDate = gradedAt ?? DateTimeOffset.Now;
         var sampleMarks = BuildDemoMarks(sampleDate);
-        GradingMarkRenderer.DrawPage(canvas, sampleMarks, width, height, style, sampleDate, studentInfo: DemoStudent);
+        GradingMarkRenderer.DrawPage(
+            canvas, sampleMarks, width, height, style, sampleDate,
+            showSummaryBadge: showSummaryBadge, studentInfo: DemoStudent, showStudentInfo: showStudentInfo);
         return bitmap;
     }
 }
