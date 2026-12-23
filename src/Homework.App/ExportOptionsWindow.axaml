@@ -117,6 +117,20 @@
                                           FontSize="11.5"
                                           AutomationProperties.Name="覆盖已存在的同名文件" />
 
+                                <CheckBox Content="在合并 PDF 中叠印批改留痕"
+                                          IsVisible="{Binding ShowPdfMarksToggle}"
+                                          IsChecked="{Binding IncludeMarksInPdf, Mode=TwoWay}"
+                                          FontSize="11.5"
+                                          AutomationProperties.Name="在合并 PDF 中叠印批改留痕" />
+
+                                <Border Classes="chart-card" IsVisible="{Binding HasAnnotationSummary}">
+                                    <StackPanel Spacing="3">
+                                        <TextBlock Text="当前留痕配置" Classes="field-label" />
+                                        <TextBlock Text="{Binding AnnotationSummaryText}" FontSize="11"
+                                                   Foreground="{StaticResource InkSoftBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Border>
+
                                 <Border Classes="chart-card">
                                     <StackPanel Spacing="4">
                                         <TextBlock Text="写入摘要" Classes="field-label" />

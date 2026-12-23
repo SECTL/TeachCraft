@@ -22,7 +22,8 @@ public static class GradingMarkPreviewRenderer
         GradingMarkStyle? style = null,
         DateTimeOffset? gradedAt = null,
         bool showSummaryBadge = true,
-        GradingStudentStampInfo? studentInfo = null)
+        GradingStudentStampInfo? studentInfo = null,
+        IReadOnlyList<GradingResult>? summaryResults = null)
     {
         ArgumentNullException.ThrowIfNull(marks);
         width = Math.Max(1, width);
@@ -32,7 +33,7 @@ public static class GradingMarkPreviewRenderer
         var bitmapHeight = Math.Max(1, (int)Math.Round(height * scale));
 
         var bitmap = new SKBitmap(bitmapWidth, bitmapHeight, SKColorType.Bgra8888, SKAlphaType.Premul);
-        if (marks.Count == 0) return bitmap;
+        if (marks.Count == 0 && summaryResults is not { Count: > 0 }) return bitmap;
 
         using var canvas = new SKCanvas(bitmap);
         canvas.Clear(SKColors.Transparent);
@@ -45,8 +46,8 @@ public static class GradingMarkPreviewRenderer
         {
             var dict = new Dictionary<string, GradingResult>(marks.Count, StringComparer.Ordinal);
             for (var i = 0; i < marks.Count; i++)
-                dict[$"q{i + 1}"] = marks[i];
-            GradingMarkRenderer.DrawPage(canvas, dict, bitmapWidth, bitmapHeight, style, gradedAt, showSummaryBadge, studentInfo);
+                dict[$"{i + 1}"] = marks[i];
+            GradingMarkRenderer.DrawPage(canvas, dict, bitmapWidth, bitmapHeight, style, gradedAt, showSummaryBadge, studentInfo, summaryResults);
         }
         return bitmap;
     }

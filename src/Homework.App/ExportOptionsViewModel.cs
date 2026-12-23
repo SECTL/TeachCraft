@@ -21,6 +21,8 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
     private HomeworkExportMode _mode = HomeworkExportMode.RenameArchive;
     private string _outputDirectory = string.Empty;
     private bool _overwriteExisting;
+    private bool _includeMarksInPdf = true;
+    private string _annotationSummaryText = string.Empty;
     private string _previewText = "请先选择输出目录。";
     private IReadOnlyList<string> _conflicts = [];
     private IReadOnlyList<string> _warnings = [];
@@ -32,7 +34,7 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
         Modes =
         [
             new ExportModeOption(HomeworkExportMode.RenameArchive, "逐页重命名", "按班级与姓名逐页重命名归档"),
-            new ExportModeOption(HomeworkExportMode.MergePdf, "合并为 PDF", "每位学生已匹配的页合并成一份 PDF"),
+            new ExportModeOption(HomeworkExportMode.MergePdf, "合并为 PDF", "每位学生已匹配的页合并成一份 PDF（含批改留痕）"),
             new ExportModeOption(HomeworkExportMode.ArchiveWithIndex, "归档并生成索引", "逐页重命名并额外生成索引工作簿"),
             new ExportModeOption(HomeworkExportMode.CopyToFolders, "复制到文件夹", "按班级与学生分文件夹复制原文件"),
             new ExportModeOption(HomeworkExportMode.GradedArchive, "批改版导出", "每页导出 PNG，已批改的页画上批改标记"),
@@ -47,7 +49,11 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
         get => _mode;
         set
         {
-            if (SetProperty(ref _mode, value)) RefreshPreview();
+            if (SetProperty(ref _mode, value))
+            {
+                OnPropertyChanged(nameof(ShowPdfMarksToggle));
+                RefreshPreview();
+            }
         }
     }
 
@@ -124,8 +130,35 @@ public sealed partial class ExportOptionsViewModel : ObservableObject
         RefreshPreview();
     }
 
+    public bool IncludeMarksInPdf
+    {
+        get => _includeMarksInPdf;
+        set => SetProperty(ref _includeMarksInPdf, value);
+    }
+
+    public string AnnotationSummaryText
+    {
+        get => _annotationSummaryText;
+        private set
+        {
+            if (SetProperty(ref _annotationSummaryText, value))
+                OnPropertyChanged(nameof(HasAnnotationSummary));
+        }
+    }
+
+    public bool HasAnnotationSummary => !string.IsNullOrWhiteSpace(_annotationSummaryText);
+
+    public bool ShowPdfMarksToggle => Mode == HomeworkExportMode.MergePdf;
+
+    public void ConfigureAnnotation(string summaryText, bool hasAnyGrading)
+    {
+        AnnotationSummaryText = summaryText ?? string.Empty;
+        if (hasAnyGrading && Mode == HomeworkExportMode.RenameArchive)
+            Mode = HomeworkExportMode.GradedArchive;
+    }
+
     public HomeworkExportOptions BuildOptions() =>
-        new(OutputDirectory, Mode, OverwriteExisting);
+        new(OutputDirectory, Mode, OverwriteExisting, IncludeMarksInPdf: IncludeMarksInPdf);
 
     private void RefreshPreview()
     {

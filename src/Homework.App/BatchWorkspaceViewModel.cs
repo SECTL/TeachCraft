@@ -2880,6 +2880,12 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             ? new GradingStudentStampInfo(student.Name, student.Number)
             : null;
 
+    /// <summary>当前预览页所属学生的全部批改结果（跨正反面汇总），供正面统一角标与导出完全一致。</summary>
+    public IReadOnlyList<GradingResult> PreviewSummaryResults =>
+        _selectedPage is { } selected
+            ? GradingTemplate.CollectStudentGradingResults(Batch.Pages, selected.Page)
+            : [];
+
     /// <summary>当前预览页是否应展示汇总角标与学生基础信息（仅正面第 1 页展示，背面自动隐藏）。</summary>
     public bool ShowPreviewSummaryBadge =>
         _selectedPage is not null
@@ -2963,6 +2969,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(PreviewGradingMarks));
         OnPropertyChanged(nameof(HasPreviewGradingMarks));
         OnPropertyChanged(nameof(PreviewStudentStampInfo));
+        OnPropertyChanged(nameof(PreviewSummaryResults));
         OnPropertyChanged(nameof(ShowPreviewSummaryBadge));
         OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         OnPropertyChanged(nameof(CanvasGradingItems));
@@ -3141,6 +3148,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(PreviewGradingMarks));
         OnPropertyChanged(nameof(HasPreviewGradingMarks));
         OnPropertyChanged(nameof(PreviewStudentStampInfo));
+        OnPropertyChanged(nameof(PreviewSummaryResults));
         OnPropertyChanged(nameof(ShowPreviewSummaryBadge));
         OnPropertyChanged(nameof(ShowMatchRegionOverlay));
         OnPropertyChanged(nameof(CanvasGradingItems));
@@ -5136,7 +5144,7 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         {
             next[questionId] = GradingResult.Manual(
                 verdict, score ?? question.Score, question.Rect, note,
-                showScore: template.ScoreMode == GradingScoreMode.Points);
+                showScore: template.ScoreMode == GradingScoreMode.Points) with { MaxScore = question.Score };
         }
 
         if (old is not null && GradingsEqual(old, next))

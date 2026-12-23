@@ -148,7 +148,7 @@ public static class HomeworkExporter
                 {
                     cancellationToken.ThrowIfCancellationRequested();
                     var entry = plan.Entries[i];
-                    WriteEntry(entry, batch, transaction.GetStagedPath(relatives[i]), writeOverride, pdfSources, options.MarkStyle);
+                    WriteEntry(entry, batch, transaction.GetStagedPath(relatives[i]), writeOverride, pdfSources, options.MarkStyle, options.IncludeMarksInPdf);
                     written++;
                     completed++;
                     if (total > 0) progress?.Report(completed * 100 / total);
@@ -225,7 +225,8 @@ public static class HomeworkExporter
         string stagedPath,
         Action<HomeworkExportEntry, string>? writeOverride,
         PdfSourceCache pdfSources,
-        GradingMarkStyle? markStyle)
+        GradingMarkStyle? markStyle,
+        bool includeMarksInPdf)
     {
         if (writeOverride is not null)
         {
@@ -246,7 +247,7 @@ public static class HomeworkExporter
                 break;
 
             case HomeworkExportEntryKind.MergedPdf:
-                WriteMergedPdf(entry, batch, stagedPath, pdfSources);
+                WriteMergedPdf(entry, batch, stagedPath, pdfSources, markStyle, includeMarksInPdf);
                 break;
 
             case HomeworkExportEntryKind.GradedPage:
@@ -289,9 +290,10 @@ public static class HomeworkExporter
         var showSummaryBadge = !GradingTemplate.IsBackSidePage(batch.Pages, page, batch.ExpectedPagesPerStudent);
         var student = page.StudentId is { } sid ? batch.Students.FirstOrDefault(s => s.Id == sid) : null;
         var studentInfo = student is null ? null : new GradingStudentStampInfo(student.Name, student.Number);
+        var summaryResults = GradingTemplate.CollectStudentGradingResults(batch.Pages, page);
         using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
         using (var canvas = new SKCanvas(decoded.Bitmap))
-            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle, showSummaryBadge, studentInfo);
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle, showSummaryBadge, studentInfo, summaryResults);
 
         using var image = SKImage.FromBitmap(decoded.Bitmap);
         using var data = image.Encode(SKEncodedImageFormat.Png, 100);
@@ -319,13 +321,14 @@ public static class HomeworkExporter
         var showSummaryBadge = !GradingTemplate.IsBackSidePage(batch.Pages, page, batch.ExpectedPagesPerStudent);
         var student = page.StudentId is { } sid ? batch.Students.FirstOrDefault(s => s.Id == sid) : null;
         var studentInfo = student is null ? null : new GradingStudentStampInfo(student.Name, student.Number);
+        var summaryResults = GradingTemplate.CollectStudentGradingResults(batch.Pages, page);
         using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
         using var overlay = new SKBitmap(
             new SKImageInfo(decoded.Width, decoded.Height, SKColorType.Bgra8888, SKAlphaType.Premul));
         using (var canvas = new SKCanvas(overlay))
         {
             canvas.Clear(SKColors.Transparent);
-            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle, showSummaryBadge, studentInfo);
+            DrawPageMarks(canvas, grading, decoded.Width, decoded.Height, markStyle, showSummaryBadge, studentInfo, summaryResults);
         }
 
         using var image = SKImage.FromBitmap(overlay);
@@ -341,20 +344,16 @@ public static class HomeworkExporter
         int height,
         GradingMarkStyle? markStyle,
         bool showSummaryBadge,
-        GradingStudentStampInfo? studentInfo)
+        GradingStudentStampInfo? studentInfo,
+        IReadOnlyList<GradingResult>? summaryResults = null)
     {
-        if (markStyle is not null)
-        {
-            GradingMarkRenderer.DrawPage(canvas, grading, width, height, markStyle, showSummaryBadge: showSummaryBadge, studentInfo: studentInfo);
-            return;
-        }
-
-        foreach (var result in grading
-                     .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                     .Select(pair => pair.Value))
-        {
-            GradingMarkRenderer.DrawResult(canvas, result, width, height);
-        }
+        // 未自定义过留痕样式时也回落到默认样式，确保批改版 / 批改层 / PDF 导出始终能画出统一总分角标与标记。
+        var effectiveStyle = markStyle ?? GradingMarkStyle.Default;
+        GradingMarkRenderer.DrawPage(
+            canvas, grading, width, height, effectiveStyle,
+            showSummaryBadge: showSummaryBadge,
+            studentInfo: studentInfo,
+            summaryResults: summaryResults);
     }
 
     /// <summary>
@@ -401,12 +400,19 @@ public static class HomeworkExporter
     }
 
     private static void WriteMergedPdf(
-        HomeworkExportEntry entry, HomeworkBatch batch, string target, PdfSourceCache pdfSources)
+        HomeworkExportEntry entry,
+        HomeworkBatch batch,
+        string target,
+        PdfSourceCache pdfSources,
+        GradingMarkStyle? markStyle,
+        bool includeMarksInPdf)
     {
         if (!entry.StudentId.HasValue)
             throw new HomeworkException("合并条目缺少学生信息，无法导出。");
 
         var pages = batch.PagesOf(entry.StudentId.Value).OrderBy(p => p.Index).ToList();
+        var student = batch.Students.FirstOrDefault(s => s.Id == entry.StudentId.Value);
+        var studentInfo = student is null ? null : new GradingStudentStampInfo(student.Name, student.Number);
         using var doc = new PdfDocument();
         // PdfSharp 可能把图片数据的读取推迟到 Save；图片流必须活到保存结束，提前 Dispose 会抛 ObjectDisposedException。
         var keepAlive = new List<IDisposable>();
@@ -415,7 +421,35 @@ public static class HomeworkExporter
         {
             foreach (var page in pages)
             {
-                if (page.Kind == HomeworkPageKind.Image)
+                var hasMarks = includeMarksInPdf && page.Grading is { Count: > 0 };
+                if (hasMarks)
+                {
+                    using var decoded = PageImageDecoder.DecodePage(page, 4000, GradingOptions.PdfDpi);
+                    var showSummaryBadge = !GradingTemplate.IsBackSidePage(batch.Pages, page, batch.ExpectedPagesPerStudent);
+                    var summaryResults = GradingTemplate.CollectStudentGradingResults(batch.Pages, page);
+                    using (var canvas = new SKCanvas(decoded.Bitmap))
+                    {
+                        DrawPageMarks(canvas, page.Grading!, decoded.Width, decoded.Height,
+                            markStyle, showSummaryBadge, studentInfo, summaryResults);
+                    }
+
+                    var w = Math.Max(1, decoded.Width);
+                    var h = Math.Max(1, decoded.Height);
+                    var pdfPage = doc.AddPage();
+                    pdfPage.Orientation = w > h ? PageOrientation.Landscape : PageOrientation.Portrait;
+                    pdfPage.Width = XUnit.FromPoint(w);
+                    pdfPage.Height = XUnit.FromPoint(h);
+
+                    var png = new MemoryStream();
+                    decoded.Bitmap.Encode(png, SKEncodedImageFormat.Png, 100);
+                    png.Position = 0;
+                    keepAlive.Add(png);
+                    var image = XImage.FromStream(png);
+                    keepAlive.Add(image);
+                    using var gfx = XGraphics.FromPdfPage(pdfPage);
+                    gfx.DrawImage(image, 0, 0, pdfPage.Width.Point, pdfPage.Height.Point);
+                }
+                else if (page.Kind == HomeworkPageKind.Image)
                 {
                     // 走与预览相同的 EXIF 摆正解码：XImage.FromFile 不认 EXIF，手机竖拍会横着进 PDF。
                     using var decoded = PageImageDecoder.DecodePreview(page.SourcePath, 4000);

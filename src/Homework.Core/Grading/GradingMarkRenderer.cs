@@ -89,27 +89,48 @@ public static class GradingMarkRenderer
         GradingResult result,
         int pageWidth,
         int pageHeight,
+        GradingMarkStyle? style) =>
+        DrawResultCore(canvas, result, pageWidth, pageHeight, style, drawFrame: true);
+
+    private static void DrawProcessFrame(
+        SKCanvas canvas,
+        GradingResult result,
+        int pageWidth,
+        int pageHeight,
         GradingMarkStyle? style)
+    {
+        if (style?.ShowProcessGradingFrame != true) return;
+        var box = result.Rect.ToPixelRect(pageWidth, pageHeight);
+        if (box.Width < 8 || box.Height < 8) return;
+
+        var frameManual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
+        var frameColor = frameManual ? ManualReviewColor
+            : result.Unstable ? ReviewColor
+            : VerdictColor(result.Verdict, style);
+        using var framePaint = new SKPaint
+        {
+            Color = frameColor.WithAlpha(125),
+            Style = SKPaintStyle.Stroke,
+            StrokeWidth = Math.Max(1.2f, pageWidth * 0.0018f),
+            IsAntialias = true,
+        };
+        canvas.DrawRoundRect(box.Left, box.Top, box.Width, box.Height, 4f, 4f, framePaint);
+    }
+
+    private static void DrawResultCore(
+        SKCanvas canvas,
+        GradingResult result,
+        int pageWidth,
+        int pageHeight,
+        GradingMarkStyle? style,
+        bool drawFrame)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(result);
 
         var box = result.Rect.ToPixelRect(pageWidth, pageHeight);
-        if (style?.ShowProcessGradingFrame == true && box.Width >= 8 && box.Height >= 8)
-        {
-            var frameManual = result.NeedsManualReview || result.Verdict == GradingVerdict.Unreadable;
-            var frameColor = frameManual ? ManualReviewColor
-                : result.Unstable ? ReviewColor
-                : VerdictColor(result.Verdict, style);
-            using var framePaint = new SKPaint
-            {
-                Color = frameColor.WithAlpha(125),
-                Style = SKPaintStyle.Stroke,
-                StrokeWidth = Math.Max(1.2f, pageWidth * 0.0018f),
-                IsAntialias = true,
-            };
-            canvas.DrawRoundRect(box.Left, box.Top, box.Width, box.Height, 4f, 4f, framePaint);
-        }
+        if (drawFrame)
+            DrawProcessFrame(canvas, result, pageWidth, pageHeight, style);
 
         if (result.SubMarks is { Count: >= 2 } subMarks)
         {
@@ -203,6 +224,57 @@ public static class GradingMarkRenderer
     /// 汇总制式（分数制 / 得分率 / 等级制）与批改日期；<paramref name="showSummaryBadge"/> 为 false 时
     /// （例如试卷/答题卡背面）仅画逐题标记，不画总分/得分率/等级制与批改日期。
     /// </summary>
+    /// <summary>
+    /// 统一解析一道批改结果的「实得分 / 满分」。
+    /// 由于 AI 批改链路历史上将题面满分写入 <see cref="GradingResult.Score"/>（见 GradingBatchPrompt / HttpGradingEngine），
+    /// 直接累加 Score 会把错题/空白/超时题误算成满分；此处按判定结果严格换算实得分，预览、导出与加减分胶囊共用同一口径。
+    /// </summary>
+    public static (double Earned, double Max) ResolveScores(GradingResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var max = result.MaxScore is double explicitMax && explicitMax > 0d
+            ? explicitMax
+            : Math.Max(result.Score, 0d);
+
+        double earned;
+        switch (result.Verdict)
+        {
+            case GradingVerdict.Correct:
+                earned = result.MaxScore is double cm && cm > 0d
+                    ? (result.Score > 0d ? Math.Clamp(result.Score, 0d, cm) : cm)
+                    : max;
+                break;
+
+            case GradingVerdict.Partial:
+                if (result.Score > 0d && max > 0d && result.Score < max)
+                {
+                    earned = result.Score;
+                }
+                else if (result.SubMarks is { Count: >= 2 } subs && max > 0d)
+                {
+                    var units = subs.Sum(s => s.Verdict switch
+                    {
+                        GradingVerdict.Correct => 1d,
+                        GradingVerdict.Partial => 0.5d,
+                        _ => 0d,
+                    });
+                    earned = Math.Round(max * (units / subs.Count), 2);
+                }
+                else
+                {
+                    earned = Math.Round(max * 0.5d, 2);
+                }
+                break;
+
+            default:
+                // Incorrect / Blank / Unreadable 均不得计入满分
+                earned = 0d;
+                break;
+        }
+
+        return (Math.Max(0d, earned), Math.Max(0d, max));
+    }
+
     public static void DrawPage(
         SKCanvas canvas,
         IReadOnlyDictionary<string, GradingResult> grading,
@@ -211,23 +283,40 @@ public static class GradingMarkRenderer
         GradingMarkStyle? style = null,
         DateTimeOffset? gradedAt = null,
         bool showSummaryBadge = true,
-        GradingStudentStampInfo? studentInfo = null)
+        GradingStudentStampInfo? studentInfo = null,
+        IReadOnlyList<GradingResult>? summaryResults = null)
     {
         ArgumentNullException.ThrowIfNull(canvas);
         ArgumentNullException.ThrowIfNull(grading);
 
-        foreach (var result in grading
-                     .OrderBy(pair => pair.Key, StringComparer.Ordinal)
-                     .Select(pair => pair.Value))
+        var orderedResults = grading
+            .OrderBy(pair => pair.Key, GradingStatistics.QuestionIdComparer)
+            .Select(pair => pair.Value)
+            .ToList();
+
+        // 严格三层绘制顺序（Z-order）：
+        // Layer 1（底层）：全部过程批改框，避免后画题框压住前题的勾叉或批注胶囊；
+        // Layer 2（中层）：按自然题号顺序（1, 2, ..., 9, 10）绘制全部勾叉、小题/大题得分与错因批注；
+        // Layer 3（顶层）：首页统一绘制学生基础信息与作业汇总角标。
+        if (style?.ShowProcessGradingFrame == true)
         {
-            DrawResult(canvas, result, pageWidth, pageHeight, style);
+            foreach (var result in orderedResults)
+                DrawProcessFrame(canvas, result, pageWidth, pageHeight, style);
         }
 
-        if (!showSummaryBadge || style is null || grading.Count == 0) return;
+        foreach (var result in orderedResults)
+        {
+            DrawResultCore(canvas, result, pageWidth, pageHeight, style, drawFrame: false);
+        }
 
-        var effectiveDate = gradedAt ?? grading.Values.Max(r => r.GradedAt);
+        if (!showSummaryBadge || style is null) return;
+
+        var badgeSource = summaryResults is { Count: > 0 } ? summaryResults : grading.Values.ToArray();
+        if (badgeSource.Count == 0) return;
+
+        var effectiveDate = gradedAt ?? badgeSource.Max(r => r.GradedAt);
         DrawStudentInfoBadge(canvas, studentInfo, pageWidth, pageHeight, style, effectiveDate);
-        DrawPageSummaryBadge(canvas, grading.Values, pageWidth, pageHeight, style, effectiveDate);
+        DrawPageSummaryBadge(canvas, badgeSource, pageWidth, pageHeight, style, effectiveDate);
     }
 
     /// <summary>学生基础信息角标（姓名 / 学号 / 打印日期）的统一几何测量结果。</summary>
@@ -354,8 +443,14 @@ public static class GradingMarkRenderer
         var list = results as IReadOnlyCollection<GradingResult> ?? results.ToList();
         if (list.Count == 0) return null;
 
-        var earned = list.Sum(r => r.Score);
-        var total = list.Sum(r => r.MaxScore ?? Math.Max(r.Score, 0d));
+        var earned = 0d;
+        var total = 0d;
+        foreach (var item in list)
+        {
+            var (itemEarned, itemMax) = ResolveScores(item);
+            earned += itemEarned;
+            total += itemMax;
+        }
         if (total <= 0d) total = 100d;
         var wrongCount = list.Count(r => r.Verdict == GradingVerdict.Incorrect);
         var correctCount = list.Count(r => r.Verdict == GradingVerdict.Correct);
@@ -980,28 +1075,29 @@ public static class GradingMarkRenderer
         SKCanvas canvas, float cx, float cy, int radius, GradingResult result,
         SKColor color, int pageWidth, int pageHeight, GradingMarkStyle? style)
     {
+        var (earned, max) = ResolveScores(result);
         string text;
         if (style is null || style.ScoreCalloutMode == GradingScoreCalloutMode.None)
         {
-            text = result.Score.ToString("G", CultureInfo.InvariantCulture);
+            text = earned.ToString("0.##", CultureInfo.InvariantCulture);
         }
         else if (style.ScoreCalloutMode == GradingScoreCalloutMode.EarnedPoints)
         {
-            text = result.Score > 0 ? $"+{result.Score:0.##}" : "0";
+            text = earned > 0d ? $"+{earned:0.##}" : "0";
         }
         else
         {
             // DeductedPoints：已知满分时显示「-扣分」；无满分时仅在非全对题显示扣分提示。
-            if (result.MaxScore is double max && max > 0)
+            if (max > 0d)
             {
-                var deducted = Math.Max(0d, max - result.Score);
+                var deducted = Math.Max(0d, max - earned);
                 if (deducted <= 0.001d) return;
                 text = $"-{deducted:0.##}";
             }
             else
             {
                 if (result.Verdict == GradingVerdict.Correct) return;
-                text = result.Score > 0 ? $"-{result.Score:0.##}" : "−";
+                text = "−";
             }
         }
 
@@ -1065,14 +1161,25 @@ public static class GradingMarkRenderer
         if (pageWidth < 220) return;
 
         var notes = new List<string>();
-        var isObj = result.IsObjective ?? (box.Height > 0 && box.Height < pageHeight * 0.10d);
-
-        if (isObj && style.ShowObjectiveCorrectAnswer && !string.IsNullOrWhiteSpace(result.CorrectAnswer))
-            notes.Add($"正解：{result.CorrectAnswer.Trim()}");
-
-        if (!isObj)
+        if (result.IsObjective is true)
+        {
+            if (style.ShowObjectiveCorrectAnswer && !string.IsNullOrWhiteSpace(result.CorrectAnswer))
+                notes.Add($"正解：{result.CorrectAnswer.Trim()}");
+        }
+        else if (result.IsObjective is false)
         {
             if (style.ShowSubjectiveCorrectAnswer && !string.IsNullOrWhiteSpace(result.CorrectAnswer))
+                notes.Add($"正解：{result.CorrectAnswer.Trim()}");
+            if (style.ShowSubjectiveErrorReason && !string.IsNullOrWhiteSpace(result.Reason))
+                notes.Add($"错因：{result.Reason.Trim()}");
+            if (style.ShowStepScores && !string.IsNullOrWhiteSpace(result.StepBreakdown))
+                notes.Add($"步骤：{result.StepBreakdown.Trim()}");
+        }
+        else
+        {
+            // 模型未显式标注题型时，不再按题框高度猜测丢弃用户勾选的正解 / 错因 / 步骤得分。
+            if ((style.ShowObjectiveCorrectAnswer || style.ShowSubjectiveCorrectAnswer)
+                && !string.IsNullOrWhiteSpace(result.CorrectAnswer))
                 notes.Add($"正解：{result.CorrectAnswer.Trim()}");
             if (style.ShowSubjectiveErrorReason && !string.IsNullOrWhiteSpace(result.Reason))
                 notes.Add($"错因：{result.Reason.Trim()}");
@@ -1122,9 +1229,10 @@ public static class GradingMarkRenderer
     private static void DrawMainQuestionScoreTag(
         SKCanvas canvas, float cx, float cy, int radius, GradingResult result, SKColor color, int pageWidth, int pageHeight)
     {
-        var label = result.MaxScore is double max && max > 0d
-            ? $"{result.Score:0.##}/{max:0.##}分"
-            : $"{result.Score:0.##}分";
+        var (earned, max) = ResolveScores(result);
+        var label = max > 0d
+            ? $"{earned:0.##}/{max:0.##}分"
+            : $"{earned:0.##}分";
         DrawScorePillText(canvas, cx, cy, radius, label, color, pageWidth, pageHeight);
     }
 
@@ -1132,10 +1240,11 @@ public static class GradingMarkRenderer
         SKCanvas canvas, float sx, float sy, int subRadius, GradingSubMark sub, int subCount,
         GradingResult parent, SKColor color, int pageWidth)
     {
+        var (_, parentMax) = ResolveScores(parent);
         string text;
-        if (parent.MaxScore is double max && max > 0d && subCount > 0)
+        if (parentMax > 0d && subCount > 0)
         {
-            var unit = max / subCount;
+            var unit = parentMax / subCount;
             text = sub.Verdict switch
             {
                 GradingVerdict.Correct => $"+{unit:0.##}分",

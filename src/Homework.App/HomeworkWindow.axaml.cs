@@ -581,10 +581,11 @@ public partial class HomeworkWindow : Window, IScanImportSink
             var allowSummary = ws.ShowPreviewSummaryBadge && effectiveStyle is not null;
             var drawSummary = showSummaryOverride ?? allowSummary;
             var studentInfo = ws.PreviewStudentStampInfo;
+            var summaryResults = ws.PreviewSummaryResults;
 
             using var marks = GradingMarkPreviewRenderer.Render(
                 ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks, effectiveStyle,
-                showSummaryBadge: drawSummary, studentInfo: studentInfo);
+                showSummaryBadge: drawSummary, studentInfo: studentInfo, summaryResults: summaryResults);
             image = GradingPreviewBitmap.ToBitmap(marks);
 
             if (allowSummary && effectiveStyle is not null)
@@ -592,7 +593,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
                 _lastSummaryRenderSize = GradingMarkPreviewRenderer.GetRenderSize(
                     ws.PreviewPixelWidth, ws.PreviewPixelHeight);
                 _lastSummaryBadgeLayout = GradingMarkPreviewRenderer.MeasureSummaryBadgeForRender(
-                    ws.PreviewPixelWidth, ws.PreviewPixelHeight, ws.PreviewGradingMarks, effectiveStyle,
+                    ws.PreviewPixelWidth, ws.PreviewPixelHeight, summaryResults.Count > 0 ? summaryResults : ws.PreviewGradingMarks, effectiveStyle,
                     showSummaryBadge: true);
                 _lastStudentInfoLayout = GradingMarkPreviewRenderer.MeasureStudentInfoBadgeForRender(
                     ws.PreviewPixelWidth, ws.PreviewPixelHeight, studentInfo, effectiveStyle,
@@ -3129,6 +3130,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         {
             OutputDirectory = _lastOutputDirectory ?? DefaultOutputDirectory(),
         };
+        optionsVm.ConfigureAnnotation(ws.AnnotationSummaryText, ws.HasAnyGrading);
         optionsVm.UpdatePreview(ws.Batch, _probe);
 
         var dialog = new ExportOptionsWindow(optionsVm);
@@ -3142,7 +3144,7 @@ public partial class HomeworkWindow : Window, IScanImportSink
         try
         {
             // 弹窗里已经预览过一次；这里按最终选项重建计划，导出器只认这份计划。
-            options = options with { MarkStyle = ws.EffectiveMarkStyle };
+            options = options with { MarkStyle = ws.EffectiveMarkStyle ?? GradingMarkStyle.Default };
             var plan = ws.BuildExportPlan(options, _probe);
             BeginBusy("正在导出…");
             var progress = new Progress<int>(ReportProgress);

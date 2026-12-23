@@ -1239,6 +1239,7 @@ public sealed class MasterAgentToolExecutor
                         {
                             Rect = slot.Question.Rect,
                             ShowScore = template.ScoreMode == GradingScoreMode.Points,
+                            MaxScore = slot.Question.Score,
                             IsManual = false,
                         };
                     }
@@ -1258,6 +1259,7 @@ public sealed class MasterAgentToolExecutor
                         {
                             Rect = slot.Question.Rect,
                             Score = slot.Question.Score,
+                            MaxScore = slot.Question.Score,
                             ShowScore = template.ScoreMode == GradingScoreMode.Points,
                             IsManual = false,
                         };

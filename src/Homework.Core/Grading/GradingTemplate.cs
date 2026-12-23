@@ -304,6 +304,29 @@ public sealed record GradingTemplate(
         return false;
     }
 
+    /// <summary>
+    /// 收集指定页所属学生的全部已批改结果（跨正反面多页合并），供正面统一汇总角标计算整份答卷总分、得分率、等级制、错误数与正确率。
+    /// 未匹配学生时仅返回本页结果。
+    /// </summary>
+    public static IReadOnlyList<GradingResult> CollectStudentGradingResults(
+        IReadOnlyList<Homework.Core.Models.HomeworkPage> pages,
+        Homework.Core.Models.HomeworkPage page)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        ArgumentNullException.ThrowIfNull(page);
+
+        if (page.StudentId is not { } studentId)
+            return page.Grading?.Values.ToArray() ?? [];
+
+        var collected = new List<GradingResult>();
+        foreach (var p in pages.Where(x => x.StudentId == studentId).OrderBy(x => x.Index))
+        {
+            if (p.Grading is { Count: > 0 })
+                collected.AddRange(p.Grading.Values);
+        }
+        return collected;
+    }
+
     /// <summary>稳定序列化：枚举写成名字，字段顺序由记录声明固定。</summary>
     public static string ToJson(GradingTemplate template) => JsonSerializer.Serialize(template, JsonOptions);
 

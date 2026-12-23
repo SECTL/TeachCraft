@@ -22,4 +22,5 @@ public sealed record HomeworkExportOptions(
     string OutputDirectory,
     HomeworkExportMode Mode,
     bool OverwriteExisting = false,
-    Homework.Core.Grading.GradingMarkStyle? MarkStyle = null);
+    Homework.Core.Grading.GradingMarkStyle? MarkStyle = null,
+    bool IncludeMarksInPdf = true);

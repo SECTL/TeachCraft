@@ -479,6 +479,246 @@ public sealed class HomeworkAnnotationAndPolicyTests : IDisposable
         Assert.Equal("A", vm.GradeLabel0);
     }
 
+    [Fact]
+    public void PrintAuditFixes_ResolveScores_MultiPageAggregation_MergePdfMarks_AndNullStyleFallback()
+    {
+        var date = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+
+        // 1. ResolveScores：真实 AI 回填把满分写进 Score 时，错题 / 空白 / 超时必须记 0 分，半对不得记满分。
+        var qCorrect = new GradingResult(GradingVerdict.Correct, "A", "A", "A", 0.99, null, "ai", date,
+            new(0.1, 0.4, 0.3, 0.1), Score: 10, ShowScore: true, MaxScore: 10);
+        var qWrong = new GradingResult(GradingVerdict.Incorrect, "B", "A", "A", 0.95, "概念错", "ai", date,
+            new(0.5, 0.4, 0.3, 0.1), Score: 10, ShowScore: true, MaxScore: 10);
+        var qBlank = new GradingResult(GradingVerdict.Blank, null, "C", "C", 0.99, null, "ai", date,
+            new(0.1, 0.55, 0.3, 0.1), Score: 10, ShowScore: true, MaxScore: 10);
+        var qTimeout = GradingResult.Unreadable("批改服务请求超时") with { Rect = new(0.5, 0.55, 0.3, 0.1), Score = 10, MaxScore = 10 };
+        var qPartialFullScore = new GradingResult(GradingVerdict.Partial, "部分对", "标准", "标准", 0.9, "漏单位", "ai", date,
+            new(0.1, 0.7, 0.3, 0.1), Score: 10, ShowScore: true, MaxScore: 10,
+            SubMarks: [new("(1)", GradingVerdict.Correct), new("(2)", GradingVerdict.Incorrect)]);
+
+        Assert.Equal((10d, 10d), GradingMarkRenderer.ResolveScores(qCorrect));
+        Assert.Equal((0d, 10d), GradingMarkRenderer.ResolveScores(qWrong));
+        Assert.Equal((0d, 10d), GradingMarkRenderer.ResolveScores(qBlank));
+        Assert.Equal((0d, 10d), GradingMarkRenderer.ResolveScores(qTimeout));
+        Assert.Equal((5d, 10d), GradingMarkRenderer.ResolveScores(qPartialFullScore));
+
+        var sumLayout = GradingMarkRenderer.MeasurePageSummaryBadge(
+            [qCorrect, qWrong, qBlank, qTimeout, qPartialFullScore], 900, 1200, GradingMarkStyle.Default, date);
+        Assert.NotNull(sumLayout);
+        Assert.Equal("15", sumLayout!.Value.SummaryText); // 10 + 0 + 0 + 0 + 5 = 15（绝不是 50！）
+
+        // 2. 多页汇总：正面 40/40 + 背面 30/30 对、0/30 错 → 正面汇总显示 70（含背面），背面不画汇总角标。
+        var frontPath = Path.Combine(_root, "audit-front.png");
+        var backPath = Path.Combine(_root, "audit-back.png");
+        foreach (var path in new[] { frontPath, backPath })
+        {
+            using var white = new SKBitmap(800, 1000);
+            using (var c = new SKCanvas(white)) c.Clear(SKColors.White);
+            using var data = SKImage.FromBitmap(white).Encode(SKEncodedImageFormat.Png, 80);
+            File.WriteAllBytes(path, data.ToArray());
+        }
+
+        var batch = HomeworkBatch.Create("打印留痕核查");
+        var cls = new HomeworkClass(Guid.NewGuid(), "九年级2班");
+        var stu = new HomeworkStudent(Guid.NewGuid(), cls.Id, "02", "周明远");
+        batch.LoadRoster([cls], [stu]);
+        batch.SetExpectedPages(2);
+        Assert.True(batch.TryAddPage(frontPath, HomeworkPageKind.Image, 1, "af1", 800, 1000, out var front, out _));
+        Assert.True(batch.TryAddPage(backPath, HomeworkPageKind.Image, 1, "af2", 800, 1000, out var back, out _));
+        batch.Match(front!.Id, stu.Id);
+        batch.Match(back!.Id, stu.Id);
+        batch.SetGrading(front.Id, new Dictionary<string, GradingResult>
+        {
+            ["1"] = new(GradingVerdict.Correct, "A", "A", "A", 0.98, null, "ai", date, new(0.1, 0.65, 0.3, 0.1), Score: 40, MaxScore: 40),
+        });
+        batch.SetGrading(back.Id, new Dictionary<string, GradingResult>
+        {
+            ["2"] = new(GradingVerdict.Correct, "B", "B", "B", 0.98, null, "ai", date, new(0.1, 0.65, 0.3, 0.1), Score: 30, MaxScore: 30),
+            ["3"] = new(GradingVerdict.Incorrect, "C", "D", "D", 0.96, "符号错误", "ai", date, new(0.5, 0.65, 0.3, 0.1), Score: 30, MaxScore: 30),
+        });
+
+        var collected = GradingTemplate.CollectStudentGradingResults(batch.Pages, front);
+        Assert.Equal(3, collected.Count);
+        var multiLayout = GradingMarkRenderer.MeasurePageSummaryBadge(collected, 800, 1000, GradingMarkStyle.Default, date);
+        Assert.Equal("70", multiLayout!.Value.SummaryText);
+
+        // 3. MarkStyle: null 导出 MarksOnly 仍使用默认样式画出正面汇总角标（背面不画）
+        var nullStyleOut = Path.Combine(_root, "out-null-style");
+        var nullOpts = new HomeworkExportOptions(nullStyleOut, HomeworkExportMode.MarksOnly, OverwriteExisting: true, MarkStyle: null);
+        HomeworkExporter.Execute(batch, nullOpts, HomeworkExportPlanner.Build(batch, nullOpts, new FakeProbe()));
+        var exportedPngs = Directory.GetFiles(nullStyleOut, "*.png", SearchOption.AllDirectories).OrderBy(p => p, StringComparer.Ordinal).ToList();
+        Assert.Equal(2, exportedPngs.Count);
+        using (var frontBmp = SKBitmap.Decode(exportedPngs[0]))
+        using (var backBmp = SKBitmap.Decode(exportedPngs[1]))
+        {
+            Assert.True(CountRedPixelsInRect(frontBmp, multiLayout.Value.Bounds) > 20);
+            Assert.Equal(0, CountRedPixelsInRect(backBmp, multiLayout.Value.Bounds));
+        }
+
+        // 4. MergePdf：开启叠印（默认 true）生成的 PDF 字节长度明显不同于关闭叠印的原图 PDF
+        var pdfWithMarksDir = Path.Combine(_root, "out-pdf-marks");
+        var pdfRawDir = Path.Combine(_root, "out-pdf-raw");
+        var pdfWithOpts = new HomeworkExportOptions(pdfWithMarksDir, HomeworkExportMode.MergePdf, OverwriteExisting: true, IncludeMarksInPdf: true);
+        var pdfRawOpts = new HomeworkExportOptions(pdfRawDir, HomeworkExportMode.MergePdf, OverwriteExisting: true, IncludeMarksInPdf: false);
+        HomeworkExporter.Execute(batch, pdfWithOpts, HomeworkExportPlanner.Build(batch, pdfWithOpts, new FakeProbe()));
+        HomeworkExporter.Execute(batch, pdfRawOpts, HomeworkExportPlanner.Build(batch, pdfRawOpts, new FakeProbe()));
+        var markedPdf = Assert.Single(Directory.GetFiles(pdfWithMarksDir, "*.pdf", SearchOption.AllDirectories));
+        var rawPdf = Assert.Single(Directory.GetFiles(pdfRawDir, "*.pdf", SearchOption.AllDirectories));
+        Assert.NotEqual(new FileInfo(rawPdf).Length, new FileInfo(markedPdf).Length);
+
+        // 5. IsObjective == null 回退：较高客观题框与较矮主观题框都能正常画出批注像素（与关闭批注的基线像素对比）
+        var tallUnknown = new GradingResult(GradingVerdict.Incorrect, "A", "B", "B", 0.9, "概念混淆", "ai", date,
+            new(0.10, 0.20, 0.50, 0.25), Score: 5, MaxScore: 5, IsObjective: null);
+        var shortUnknown = new GradingResult(GradingVerdict.Incorrect, "1", "2", "2", 0.9, "漏写单位", "ai", date,
+            new(0.10, 0.65, 0.50, 0.05), Score: 5, MaxScore: 5, IsObjective: null);
+        var plainStyle = GradingMarkStyle.Default with { ShowObjectiveCorrectAnswer = false, ShowSubjectiveErrorReason = false };
+        var noteStyle = GradingMarkStyle.Default with { ShowObjectiveCorrectAnswer = true, ShowSubjectiveErrorReason = true };
+        using var plainBmp = GradingMarkPreviewRenderer.Render(900, 1200, [tallUnknown, shortUnknown], plainStyle, date, showSummaryBadge: false);
+        using var annotBmp = GradingMarkPreviewRenderer.Render(900, 1200, [tallUnknown, shortUnknown], noteStyle, date, showSummaryBadge: false);
+        var tallBand = new SKRect(0, 220, 900, 620);
+        var shortBand = new SKRect(0, 740, 900, 960);
+        Assert.True(CountRedPixelsInRect(annotBmp, tallBand) > CountRedPixelsInRect(plainBmp, tallBand) + 30);
+        Assert.True(CountRedPixelsInRect(annotBmp, shortBand) > CountRedPixelsInRect(plainBmp, shortBand) + 30);
+
+        // 6. ExportOptionsViewModel 有批改结果时默认切换到 GradedArchive
+        var exportVm = new ExportOptionsViewModel();
+        exportVm.ConfigureAnnotation("分数制 · 绿勾 · 按步骤批", hasAnyGrading: true);
+        Assert.Equal(HomeworkExportMode.GradedArchive, exportVm.Mode);
+        Assert.True(exportVm.HasAnnotationSummary);
+        Assert.True(exportVm.BuildOptions().IncludeMarksInPdf);
+    }
+
+    [Fact]
+    public void DrawPage_UsesNaturalQuestionOrder_AndStrictThreeLayerZOrder()
+    {
+        var date = new DateTimeOffset(2026, 12, 23, 0, 0, 0, TimeSpan.Zero);
+        const int width = 900;
+        const int height = 1200;
+        var minimalStyle = GradingMarkStyle.Default with
+        {
+            ShowProcessGradingFrame = false,
+            ShowObjectiveCorrectAnswer = false,
+            ShowSubjectiveErrorReason = false,
+            ShowStepScores = false,
+            ShowMainQuestionScore = false,
+            ShowSubQuestionScore = false,
+            ShowStudentName = false,
+            ShowStudentNumber = false,
+            ShowGradedDate = false,
+            ShowSummaryWrongCount = false,
+            ShowSummaryAccuracyRate = false,
+            SummaryDisplayMode = GradingSummaryDisplayMode.None,
+            ScoreCalloutMode = GradingScoreCalloutMode.None,
+        };
+
+        // 1. 自然题号顺序：题 2（绿勾）与题 10（红叉）共用同一作答锚点，
+        //    按字典序 "10" < "2" 时绿勾会盖住红叉；按自然序 2 < 10 时红叉最后落笔并盖住绿勾。
+        var sharedAnswer = new NormalizedRect(0.30, 0.30, 0.14, 0.08);
+        var q1 = new GradingResult(GradingVerdict.Correct, "A", "A", "A", 0.99, null, "ai", date,
+            new(0.10, 0.12, 0.40, 0.08), Score: 5, MaxScore: 5, AnswerRect: new(0.30, 0.13, 0.14, 0.06), ShowScore: false);
+        var q2 = new GradingResult(GradingVerdict.Correct, "B", "B", "B", 0.99, null, "ai", date,
+            new(0.10, 0.28, 0.40, 0.12), Score: 5, MaxScore: 5, AnswerRect: sharedAnswer, ShowScore: false);
+        var q10 = new GradingResult(GradingVerdict.Incorrect, "C", "D", "D", 0.99, null, "ai", date,
+            new(0.10, 0.28, 0.40, 0.12), Score: 0, MaxScore: 5, AnswerRect: sharedAnswer, ShowScore: false);
+
+        using (var onlyQ2 = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+        using (var onlyQ10 = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+        using (var combined = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+        {
+            using (var c = new SKCanvas(onlyQ2))
+                GradingMarkRenderer.DrawPage(c, new Dictionary<string, GradingResult> { ["2"] = q2 }, width, height, minimalStyle, date, showSummaryBadge: false);
+            using (var c = new SKCanvas(onlyQ10))
+                GradingMarkRenderer.DrawPage(c, new Dictionary<string, GradingResult> { ["10"] = q10 }, width, height, minimalStyle, date, showSummaryBadge: false);
+            using (var c = new SKCanvas(combined))
+                GradingMarkRenderer.DrawPage(c, new Dictionary<string, GradingResult> { ["10"] = q10, ["2"] = q2, ["1"] = q1 }, width, height, minimalStyle, date, showSummaryBadge: false);
+
+            var overlapRect = sharedAnswer.ToPixelRect(width, height);
+            var overlapHits = 0;
+            var redWins = 0;
+            for (var y = Math.Max(0, overlapRect.Top - 20); y < Math.Min(height, overlapRect.Bottom + 20); y++)
+            for (var x = Math.Max(0, overlapRect.Left - 20); x < Math.Min(width, overlapRect.Right + 20); x++)
+            {
+                var p2 = onlyQ2.GetPixel(x, y);
+                var p10 = onlyQ10.GetPixel(x, y);
+                if (p2.Alpha > 200 && p2.Green > 130 && p2.Red < 90 && p10.Alpha > 200 && p10.Red > 160 && p10.Green < 90)
+                {
+                    overlapHits++;
+                    var pc = combined.GetPixel(x, y);
+                    if (pc.Red > pc.Green + 40) redWins++;
+                }
+            }
+            Assert.True(overlapHits > 0, "测试夹具需让题 2 绿勾与题 10 红叉产生像素重叠");
+            Assert.Equal(overlapHits, redWins);
+        }
+
+        // 2. 预览渲染器合成键同样使用自然序（索引 9 的 "10" 覆盖索引 1 的 "2"）
+        var tenMarks = Enumerable.Range(0, 10)
+            .Select(i => i switch
+            {
+                1 => q2,
+                9 => q10,
+                _ => new GradingResult(GradingVerdict.Correct, "A", "A", "A", 0.99, null, "ai", date,
+                    new(0.10, 0.55 + i * 0.03, 0.20, 0.02), Score: 1, MaxScore: 1, ShowScore: false),
+            })
+            .ToList();
+        using (var onlyQ2 = GradingMarkPreviewRenderer.Render(width, height, [q2], minimalStyle, date, showSummaryBadge: false))
+        using (var onlyQ10 = GradingMarkPreviewRenderer.Render(width, height, [q10], minimalStyle, date, showSummaryBadge: false))
+        using (var previewTen = GradingMarkPreviewRenderer.Render(width, height, tenMarks, minimalStyle, date, showSummaryBadge: false))
+        {
+            var overlapRect = sharedAnswer.ToPixelRect(width, height);
+            var checkedPx = 0;
+            for (var y = Math.Max(0, overlapRect.Top - 20); y < Math.Min(height, overlapRect.Bottom + 20); y++)
+            for (var x = Math.Max(0, overlapRect.Left - 20); x < Math.Min(width, overlapRect.Right + 20); x++)
+            {
+                var p2 = onlyQ2.GetPixel(x, y);
+                var p10 = onlyQ10.GetPixel(x, y);
+                if (p2.Alpha > 200 && p2.Green > 130 && p2.Red < 90 && p10.Alpha > 200 && p10.Red > 160 && p10.Green < 90)
+                {
+                    checkedPx++;
+                    var pc = previewTen.GetPixel(x, y);
+                    Assert.True(pc.Red > pc.Green + 40, $"预览层第 10 题应覆盖第 2 题，实际像素=({pc.Red},{pc.Green},{pc.Blue})");
+                }
+            }
+            Assert.True(checkedPx > 0);
+        }
+
+        // 3. 严格三层 Z-order：后题（题 2）的过程批改框不得压住前题（题 1）的绿勾
+        var frameStyle = minimalStyle with { ShowProcessGradingFrame = true };
+        var q1MarkBox = q1.AnswerRect!.ToPixelRect(width, height);
+        var (q1X, q1Y, _) = GradingMarkRenderer.ResolveAnchor(q1.Rect.ToPixelRect(width, height), q1MarkBox, width, height);
+        var frameCrossingQ1 = new GradingResult(GradingVerdict.Incorrect, "X", "Y", "Y", 0.99, null, "ai", date,
+            // 题 2 的上边框正好横向穿过题 1 的绿勾锚点，而题 2 自身红叉远在右侧避免干扰
+            new(0.10, q1Y / (double)height, 0.75, 0.14), Score: 0, MaxScore: 5,
+            AnswerRect: new(0.70, q1Y / (double)height + 0.04, 0.12, 0.06), ShowScore: false);
+
+        using (var onlyMark = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+        using (var onlyFrame = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+        using (var layered = new SKBitmap(width, height, SKColorType.Bgra8888, SKAlphaType.Premul))
+        {
+            using (var c = new SKCanvas(onlyMark))
+                GradingMarkRenderer.DrawPage(c, new Dictionary<string, GradingResult> { ["1"] = q1 }, width, height, minimalStyle, date, showSummaryBadge: false);
+            using (var c = new SKCanvas(onlyFrame))
+                GradingMarkRenderer.DrawPage(c, new Dictionary<string, GradingResult> { ["2"] = frameCrossingQ1 }, width, height, frameStyle, date, showSummaryBadge: false);
+            using (var c = new SKCanvas(layered))
+                GradingMarkRenderer.DrawPage(c, new Dictionary<string, GradingResult> { ["1"] = q1, ["2"] = frameCrossingQ1 }, width, height, frameStyle, date, showSummaryBadge: false);
+
+            var crossingHits = 0;
+            for (var y = Math.Max(0, q1Y - 25); y < Math.Min(height, q1Y + 25); y++)
+            for (var x = Math.Max(0, q1X - 25); x < Math.Min(width, q1X + 25); x++)
+            {
+                var pm = onlyMark.GetPixel(x, y);
+                var pf = onlyFrame.GetPixel(x, y);
+                if (pm.Alpha > 200 && pm.Green > 130 && pm.Red < 90 && pf.Alpha > 80 && pf.Red > 150 && pf.Green < 90)
+                {
+                    crossingHits++;
+                    var pl = layered.GetPixel(x, y);
+                    Assert.True(pl.Red <= pm.Red + 3, $"Layer 1 过程批改框不得覆盖 Layer 2 绿勾（基线 R={pm.Red}，实际 R={pl.Red}）");
+                }
+            }
+            Assert.True(crossingHits > 0, "测试夹具需让题 2 的过程批改框横穿题 1 的绿勾");
+        }
+    }
+
     private static int CountNonTransparentPixelsInRect(SKBitmap bmp, SKRect rect)
     {
         var left = Math.Clamp((int)Math.Floor(rect.Left) - 2, 0, bmp.Width - 1);
