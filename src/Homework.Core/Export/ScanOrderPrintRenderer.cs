@@ -29,28 +29,245 @@ public static class ScanOrderPrintRenderer
         query = pageFilter switch
         {
             ScanOrderPageFilter.OriginalPagesOnly => query.Where(p => p.Kind != HomeworkPageKind.EssayEvaluation),
-            ScanOrderPageFilter.EssayEvaluationOnly => query.Where(p => p.Kind == HomeworkPageKind.EssayEvaluation),
+            ScanOrderPageFilter.EssayEvaluationOnly => query.Where(p =>
+                p.Kind == HomeworkPageKind.EssayEvaluation
+                && p.EssayEvaluationMeta?.IsBlankPlaceholder != true),
             _ => query,
         };
         return query.ToList();
     }
 
+    /// <summary>
+    /// 按原始扫描顺序构造严格对齐的输出页位序列：
+    /// 当批次包含作文评价页且筛选为 <see cref="ScanOrderPageFilter.AllPages"/> 时，
+    /// 对缺少评价页的奇数页原卷（空白作文 / 批改失败 / 未批改 / 未匹配）自动补齐纯白背面占位页，
+    /// 并对「原卷+评价」总数为奇数的溢出学生补齐翻页留白，确保双面打印/套打逐份严丝合缝不错位。
+    /// </summary>
+    public static ScanOrderAlignmentPlan BuildAlignedPlan(
+        HomeworkBatch batch,
+        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages,
+        bool padMissingEssayBacks = true)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        var ordered = batch.Pages.OrderBy(p => p.Index).ToList();
+
+        if (pageFilter == ScanOrderPageFilter.OriginalPagesOnly)
+        {
+            var slots = ordered
+                .Where(p => p.Kind != HomeworkPageKind.EssayEvaluation)
+                .Select(ToRealSlot)
+                .ToList();
+            return new ScanOrderAlignmentPlan(slots, slots.Count, 0, 0, 0, 0, 0, 0, 0, false, 0);
+        }
+
+        if (pageFilter == ScanOrderPageFilter.EssayEvaluationOnly)
+        {
+            var skipped = 0;
+            var slots = new List<ScanOrderPrintSlot>();
+            foreach (var p in ordered)
+            {
+                if (p.Kind != HomeworkPageKind.EssayEvaluation) continue;
+                if (p.EssayEvaluationMeta?.IsBlankPlaceholder == true)
+                {
+                    skipped++;
+                    continue;
+                }
+                slots.Add(ToRealSlot(p));
+            }
+            return new ScanOrderAlignmentPlan(slots, slots.Count, slots.Count, 0, 0, 0, skipped, 0, 0, false, 0);
+        }
+
+        var hasAnyEval = ordered.Any(p => p.Kind == HomeworkPageKind.EssayEvaluation);
+        if (!hasAnyEval)
+        {
+            var rawSlots = ordered.Select(ToRealSlot).ToList();
+            return new ScanOrderAlignmentPlan(rawSlots, rawSlots.Count, 0, 0, 0, 0, 0, 0, 0, false, 0);
+        }
+
+        var alignedSlots = new List<ScanOrderPrintSlot>(ordered.Count + 16);
+        var totalPackets = 0;
+        var packetsWithEval = 0;
+        var missingEvalPackets = 0;
+        var autoPadded = 0;
+        var explicitPlaceholders = 0;
+        var overflowPackets = 0;
+        var evenOriginalPackets = 0;
+        var hasStrayEval = false;
+        var unmatchedInMultiPage = 0;
+
+        var idx = 0;
+        while (idx < ordered.Count)
+        {
+            var current = ordered[idx];
+            if (current.Kind == HomeworkPageKind.EssayEvaluation)
+            {
+                hasStrayEval = true;
+                if (current.EssayEvaluationMeta?.IsBlankPlaceholder == true)
+                    explicitPlaceholders++;
+                alignedSlots.Add(ToRealSlot(current));
+                idx++;
+                continue;
+            }
+
+            var origPages = new List<HomeworkPage> { current };
+            var evalPages = new List<HomeworkPage>();
+            idx++;
+
+            if (current.StudentId is { } sid)
+            {
+                while (idx < ordered.Count &&
+                       ordered[idx].Kind != HomeworkPageKind.EssayEvaluation &&
+                       ordered[idx].StudentId == sid)
+                {
+                    origPages.Add(ordered[idx]);
+                    idx++;
+                }
+
+                while (idx < ordered.Count &&
+                       ordered[idx].Kind == HomeworkPageKind.EssayEvaluation &&
+                       ordered[idx].StudentId == sid)
+                {
+                    evalPages.Add(ordered[idx]);
+                    idx++;
+                }
+            }
+
+            totalPackets++;
+            foreach (var orig in origPages)
+                alignedSlots.Add(ToRealSlot(orig));
+
+            var refPage = origPages[^1];
+            var refW = refPage.PixelWidth > 0 ? refPage.PixelWidth : 2480;
+            var refH = refPage.PixelHeight > 0 ? refPage.PixelHeight : 3508;
+            var isOddOriginal = origPages.Count % 2 == 1;
+
+            if (evalPages.Count > 0)
+            {
+                packetsWithEval++;
+                var hasPlaceholderOnly = evalPages.All(e => e.EssayEvaluationMeta?.IsBlankPlaceholder == true);
+                if (hasPlaceholderOnly) explicitPlaceholders += evalPages.Count;
+                else explicitPlaceholders += evalPages.Count(e => e.EssayEvaluationMeta?.IsBlankPlaceholder == true);
+
+                foreach (var ev in evalPages)
+                    alignedSlots.Add(ToRealSlot(ev));
+
+                if (isOddOriginal && evalPages.Count > 1)
+                    overflowPackets++;
+                if (!isOddOriginal)
+                    evenOriginalPackets++;
+
+                if (padMissingEssayBacks && (origPages.Count + evalPages.Count) % 2 == 1)
+                {
+                    alignedSlots.Add(new ScanOrderPrintSlot(
+                        Page: null,
+                        ReferenceWidthPx: refW,
+                        ReferenceHeightPx: refH,
+                        StudentId: current.StudentId,
+                        IsAutoBlankBackPlaceholder: true,
+                        PlaceholderReason: "双面翻页对齐留白（防止下一位学生错印到背面）"));
+                    autoPadded++;
+                }
+            }
+            else if (isOddOriginal)
+            {
+                missingEvalPackets++;
+                var canSafelyPad = current.StudentId.HasValue || batch.ExpectedPagesPerStudent <= 1;
+                if (!canSafelyPad)
+                {
+                    unmatchedInMultiPage++;
+                }
+                else if (padMissingEssayBacks)
+                {
+                    alignedSlots.Add(new ScanOrderPrintSlot(
+                        Page: null,
+                        ReferenceWidthPx: refW,
+                        ReferenceHeightPx: refH,
+                        StudentId: current.StudentId,
+                        IsAutoBlankBackPlaceholder: true,
+                        PlaceholderReason: current.StudentId.HasValue
+                            ? "该生暂无作文评价（空白/未批改/失败），已自动补空白背面占位对齐双面打印"
+                            : "未匹配页暂无作文评价，已自动补空白背面占位对齐双面打印"));
+                    autoPadded++;
+                }
+            }
+            else
+            {
+                evenOriginalPackets++;
+            }
+        }
+
+        return new ScanOrderAlignmentPlan(
+            alignedSlots,
+            totalPackets,
+            packetsWithEval,
+            missingEvalPackets,
+            autoPadded,
+            explicitPlaceholders,
+            0,
+            overflowPackets,
+            evenOriginalPackets,
+            hasStrayEval,
+            unmatchedInMultiPage);
+    }
+
+    private static ScanOrderPrintSlot ToRealSlot(HomeworkPage page) => new(
+        Page: page,
+        ReferenceWidthPx: page.PixelWidth > 0 ? page.PixelWidth : 2480,
+        ReferenceHeightPx: page.PixelHeight > 0 ? page.PixelHeight : 3508,
+        StudentId: page.StudentId,
+        IsAutoBlankBackPlaceholder: false,
+        PlaceholderReason: null);
+
     public static ScanOrderJobSummary Summarize(
         HomeworkBatch batch,
         IReadOnlyList<int>? oneBasedPages = null,
-        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages)
+        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages,
+        bool padMissingEssayBacks = true)
     {
-        var ordered = GetOrderedPages(batch, pageFilter);
-        var selected = SelectPages(ordered, oneBasedPages);
-        var essayPages = selected.Count(p => p.Kind == HomeworkPageKind.EssayEvaluation);
+        var plan = BuildAlignedPlan(batch, pageFilter, padMissingEssayBacks);
+        return SummarizePlan(plan, oneBasedPages);
+    }
+
+    public static ScanOrderJobSummary SummarizePlan(
+        ScanOrderAlignmentPlan plan,
+        IReadOnlyList<int>? oneBasedPages = null)
+    {
+        ArgumentNullException.ThrowIfNull(plan);
+        var selected = SelectSlots(plan.Slots, oneBasedPages);
+        var essayPages = selected.Count(s => s.Page?.Kind == HomeworkPageKind.EssayEvaluation);
+        var autoBlanks = selected.Count(s => s.IsAutoBlankBackPlaceholder);
         return new ScanOrderJobSummary(
-            TotalPages: ordered.Count,
+            TotalPages: plan.Slots.Count,
             SelectedPages: selected.Count,
-            MatchedPages: selected.Count(p => p.StudentId.HasValue),
-            UnmatchedPages: selected.Count(p => !p.StudentId.HasValue),
-            GradedPages: selected.Count(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is { Count: > 0 }),
-            UngradedPages: selected.Count(p => p.Kind != HomeworkPageKind.EssayEvaluation && p.Grading is not { Count: > 0 }),
-            EssayEvaluationPages: essayPages);
+            MatchedPages: selected.Count(s => s.StudentId.HasValue),
+            UnmatchedPages: selected.Count(s => !s.StudentId.HasValue),
+            GradedPages: selected.Count(s => s.Page is { Kind: not HomeworkPageKind.EssayEvaluation, Grading.Count: > 0 }),
+            UngradedPages: selected.Count(s => s.Page is { Kind: not HomeworkPageKind.EssayEvaluation } p && p.Grading is not { Count: > 0 }),
+            EssayEvaluationPages: essayPages,
+            AutoBlankBackPages: autoBlanks,
+            SkippedPlaceholderPages: plan.SkippedPlaceholderCount);
+    }
+
+    /// <summary>渲染单个输出页位（含自动补齐的空白背面占位页）为不透明白底 BGRA 位图。</summary>
+    public static SKBitmap RenderSlotToOpaqueBitmap(
+        HomeworkBatch batch,
+        ScanOrderPrintSlot slot,
+        GradingMarkStyle? markStyle,
+        ScanOrderContentMode contentMode,
+        int maxEdge = DefaultPrintMaxEdge,
+        int pdfDpi = GradingOptions.PdfDpi)
+    {
+        ArgumentNullException.ThrowIfNull(slot);
+        if (slot.IsAutoBlankBackPlaceholder || slot.Page is null)
+        {
+            var (bw, bh) = ResolveOverlayPixelSize(slot.ReferenceWidthPx, slot.ReferenceHeightPx, Math.Max(64, maxEdge));
+            var blank = new SKBitmap(new SKImageInfo(bw, bh, SKColorType.Bgra8888, SKAlphaType.Premul));
+            using var canvas = new SKCanvas(blank);
+            canvas.Clear(SKColors.White);
+            return blank;
+        }
+
+        return RenderPageToOpaqueBitmap(batch, slot.Page, markStyle, contentMode, maxEdge, pdfDpi);
     }
 
     /// <summary>
@@ -147,17 +364,18 @@ public static class ScanOrderPrintRenderer
         double offsetYMm = 0d,
         IProgress<int>? progress = null,
         CancellationToken cancellationToken = default,
-        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages)
+        ScanOrderPageFilter pageFilter = ScanOrderPageFilter.AllPages,
+        bool padMissingEssayBacks = true)
     {
         ArgumentNullException.ThrowIfNull(batch);
         if (string.IsNullOrWhiteSpace(targetPath))
             throw new HomeworkException("PDF 输出路径不能为空。");
 
-        var ordered = GetOrderedPages(batch, pageFilter);
-        if (ordered.Count == 0)
+        var plan = BuildAlignedPlan(batch, pageFilter, padMissingEssayBacks);
+        if (plan.Slots.Count == 0)
             throw new HomeworkException("当前筛选范围内没有任何页面，无法导出扫描顺序 PDF。");
 
-        var selected = SelectPages(ordered, oneBasedPages);
+        var selected = SelectSlots(plan.Slots, oneBasedPages);
         if (selected.Count == 0)
             throw new HomeworkException("所选页码范围内没有任何页面。");
 
@@ -179,15 +397,18 @@ public static class ScanOrderPrintRenderer
                 for (var i = 0; i < selected.Count; i++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    var page = selected[i];
-                    var hasMarks = page.Grading is { Count: > 0 };
-                    var isBlankOverlay = contentMode == ScanOrderContentMode.MarksOnlyOverlay
-                                         && !hasMarks
-                                         && page.Kind != HomeworkPageKind.EssayEvaluation;
+                    var slot = selected[i];
+                    var page = slot.Page;
+                    var hasMarks = page?.Grading is { Count: > 0 };
+                    var isBlankSlot = slot.IsAutoBlankBackPlaceholder
+                                      || page is null
+                                      || (contentMode == ScanOrderContentMode.MarksOnlyOverlay
+                                          && !hasMarks
+                                          && page.Kind != HomeworkPageKind.EssayEvaluation);
 
-                    if (isBlankOverlay)
+                    if (isBlankSlot)
                     {
-                        var (ow, oh) = ResolveOverlayPixelSize(page, DefaultPdfMaxEdge);
+                        var (ow, oh) = ResolveOverlayPixelSize(slot.ReferenceWidthPx, slot.ReferenceHeightPx, DefaultPdfMaxEdge);
                         var (ptW, ptH) = ResolvePdfPageSizePoints(ow, oh, paperMode);
                         var pdfPage = doc.AddPage();
                         pdfPage.Orientation = ptW > ptH ? PageOrientation.Landscape : PageOrientation.Portrait;
@@ -197,7 +418,7 @@ public static class ScanOrderPrintRenderer
                     else
                     {
                         using var bmp = RenderPageToOpaqueBitmap(
-                            batch, page, markStyle, contentMode, DefaultPdfMaxEdge, GradingOptions.PdfDpi);
+                            batch, page!, markStyle, contentMode, DefaultPdfMaxEdge, GradingOptions.PdfDpi);
                         var (ptW, ptH) = ResolvePdfPageSizePoints(bmp.Width, bmp.Height, paperMode);
                         var pdfPage = doc.AddPage();
                         pdfPage.Orientation = ptW > ptH ? PageOrientation.Landscape : PageOrientation.Portrait;
@@ -268,11 +489,11 @@ public static class ScanOrderPrintRenderer
         return ((destWidth - w) / 2d, (destHeight - h) / 2d, w, h);
     }
 
-    private static IReadOnlyList<HomeworkPage> SelectPages(
-        IReadOnlyList<HomeworkPage> ordered, IReadOnlyList<int>? oneBasedPages)
+    private static IReadOnlyList<ScanOrderPrintSlot> SelectSlots(
+        IReadOnlyList<ScanOrderPrintSlot> ordered, IReadOnlyList<int>? oneBasedPages)
     {
         if (oneBasedPages is null) return ordered;
-        var list = new List<HomeworkPage>(oneBasedPages.Count);
+        var list = new List<ScanOrderPrintSlot>(oneBasedPages.Count);
         foreach (var pageNo in oneBasedPages)
         {
             if (pageNo >= 1 && pageNo <= ordered.Count)
@@ -281,10 +502,13 @@ public static class ScanOrderPrintRenderer
         return list;
     }
 
-    private static (int Width, int Height) ResolveOverlayPixelSize(HomeworkPage page, int maxEdge)
+    private static (int Width, int Height) ResolveOverlayPixelSize(HomeworkPage page, int maxEdge) =>
+        ResolveOverlayPixelSize(page.PixelWidth, page.PixelHeight, maxEdge);
+
+    private static (int Width, int Height) ResolveOverlayPixelSize(int pixelWidth, int pixelHeight, int maxEdge)
     {
-        var rawW = page.PixelWidth > 0 ? page.PixelWidth : 2480;
-        var rawH = page.PixelHeight > 0 ? page.PixelHeight : 3508;
+        var rawW = pixelWidth > 0 ? pixelWidth : 2480;
+        var rawH = pixelHeight > 0 ? pixelHeight : 3508;
         var scale = Math.Min(1d, maxEdge / (double)Math.Max(rawW, rawH));
         return (Math.Max(1, (int)Math.Round(rawW * scale)), Math.Max(1, (int)Math.Round(rawH * scale)));
     }

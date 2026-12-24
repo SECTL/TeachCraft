@@ -152,6 +152,8 @@ public sealed class SeatStyleState
     public required bool SpaceTwoCharNames { get; init; }
     public required bool ShowGroupRowHints { get; init; }
     public required int PodiumGap { get; init; }
+    public bool MentorEnabled { get; init; }
+    public int MentorSeatIndex { get; init; }
 
     public bool Equals(SeatStyleState? other) =>
         other is not null &&
@@ -170,7 +172,9 @@ public sealed class SeatStyleState
         MarkFemales == other.MarkFemales &&
         SpaceTwoCharNames == other.SpaceTwoCharNames &&
         ShowGroupRowHints == other.ShowGroupRowHints &&
-        PodiumGap == other.PodiumGap;
+        PodiumGap == other.PodiumGap &&
+        MentorEnabled == other.MentorEnabled &&
+        MentorSeatIndex == other.MentorSeatIndex;
 }
 
 /// <summary>约束里的一对（互斥 / 结对 / 上期同桌）。与 Core 的 StudentPair 同构，但可序列化比较。</summary>

@@ -258,6 +258,70 @@
             <Setter Property="Background" Value="#FBEDE7" />
             <Setter Property="BorderBrush" Value="#E9C4B6" />
         </Style>
+        <Style Selector="Border.constraint-subcard">
+            <Setter Property="Background" Value="{StaticResource WashBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="10,9" />
+        </Style>
+        <Style Selector="Border.constraint-rule">
+            <Setter Property="Background" Value="{StaticResource CardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="8,6" />
+            <Setter Property="Margin" Value="0,0,0,5" />
+        </Style>
+        <Style Selector="Button.filter-chip">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="FontSize" Value="10" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="Margin" Value="0,0,4,4" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.filter-chip /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineBrush}" />
+        </Style>
+        <Style Selector="Button.filter-chip:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource WashHoverBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.filter-chip.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="Button.filter-chip.active /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.filter-chip.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource PaperDeepBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource LineStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource InkBrush}" />
+        </Style>
+        <Style Selector="Button.rule-delete">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="4" />
+            <Setter Property="Width" Value="22" />
+            <Setter Property="Height" Value="22" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="FontSize" Value="13" />
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Cursor" Value="Hand" />
+        </Style>
+        <Style Selector="Button.rule-delete:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource DangerHoverBgBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+        </Style>
+        <Style Selector="Button.rule-delete:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource DangerPressedBgBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource AccentDeepBrush}" />
+        </Style>
         <Style Selector="Button.seat-cell">
             <Setter Property="Padding" Value="0" />
             <Setter Property="Cursor" Value="Hand" />
@@ -950,113 +1014,230 @@
                         <!-- 排座约束 -->
                         <Border Classes="inspector-section">
                             <StackPanel Spacing="10">
-                                <Grid ColumnDefinitions="*,Auto">
-                                    <TextBlock Classes="section-title" Text="排座约束" />
-                                    <TextBlock Grid.Column="1" Classes="eyebrow" Text="CONSTRAINTS" />
+                                <!-- 标题与总数 -->
+                                <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                    <TextBlock Classes="section-title" Text="排座约束" VerticalAlignment="Center" />
+                                    <Border Grid.Column="1" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                            Background="{StaticResource NeutralPillBgBrush}"
+                                            BorderBrush="{StaticResource NeutralPillBorderBrush}"
+                                            BorderThickness="1" CornerRadius="999" Padding="6,1">
+                                        <TextBlock Text="{Binding Constraints.TotalCountBadge}" FontSize="9.5"
+                                                   Foreground="{StaticResource InkSoftBrush}" FontWeight="SemiBold" />
+                                    </Border>
+                                    <TextBlock Grid.Column="2" Classes="eyebrow" Text="CONSTRAINTS" />
                                 </Grid>
 
-                                <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                    <TextBlock Text="{Binding Constraints.PinnedSummary}" Classes="helper"
-                                               VerticalAlignment="Center" />
-                                    <Button Grid.Column="1" Classes="link" Content="全部解锁"
-                                            Click="OnUnpinAll" FontSize="10.5"
-                                            Foreground="{StaticResource MutedBrush}"
-                                            IsEnabled="{Binding !IsExamMode}"
-                                            AutomationProperties.Name="解除全部座位锁定" />
-                                </Grid>
+                                <!-- 本机记忆与云同步状态 -->
+                                <Border Background="{StaticResource SurfaceSubtleBrush}"
+                                        BorderBrush="{StaticResource LineBrush}"
+                                        BorderThickness="1" CornerRadius="6" Padding="8,5">
+                                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6">
+                                        <Ellipse Width="6" Height="6" Fill="{StaticResource MossBrush}"
+                                                 VerticalAlignment="Center" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Constraints.PersistenceHint}"
+                                                   FontSize="9.5" Foreground="{StaticResource InkSoftBrush}"
+                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                                   ToolTip.Tip="排座约束按班级名单在本机自动记忆；登录并关联共享名单后，上传/自动同步座位表也会完整包含全部约束。" />
+                                        <Button Grid.Column="2" Classes="link" Content="清除记忆"
+                                                Click="OnClearConstraintsMemory" FontSize="9.5"
+                                                Foreground="{StaticResource MutedBrush}"
+                                                IsVisible="{Binding Constraints.HasMemoryRecord}"
+                                                AutomationProperties.Name="清除本机排座约束记忆" />
+                                    </Grid>
+                                </Border>
 
-                                <StackPanel Spacing="4" IsEnabled="{Binding !IsExamMode}">
-                                    <TextBlock Classes="field-label" Text="规则" />
-                                    <ItemsControl ItemsSource="{Binding Constraints.Rules}">
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate x:DataType="app:ConstraintRowViewModel">
-                                                <Border Background="{StaticResource WashBrush}"
-                                                        BorderBrush="{StaticResource LineBrush}"
-                                                        BorderThickness="1" CornerRadius="5"
-                                                        Padding="7,4" Margin="0,0,0,4">
-                                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                                        <TextBlock Text="{Binding Label}" FontSize="10.5"
-                                                                   Foreground="{StaticResource InkBrush}"
-                                                                   ToolTip.Tip="{Binding Detail}"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   VerticalAlignment="Center" />
-                                                        <Button Grid.Column="1" Classes="link" Content="×"
-                                                                FontSize="12" Padding="4,0"
-                                                                Foreground="{StaticResource MutedBrush}"
-                                                                Tag="{Binding}" Click="OnRemoveConstraint"
-                                                                AutomationProperties.Name="删除这条规则" />
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                    <TextBlock Text="还没有互斥或结对规则" Classes="helper"
-                                               IsVisible="{Binding !Constraints.HasRules}" />
+                                <!-- 快捷操作栏 -->
+                                <StackPanel Spacing="6" IsEnabled="{Binding !IsExamMode}">
+                                    <Button Classes="primary tool" Content="+ 添加配对规则"
+                                            Click="OnAddConstraint" Padding="10,7" FontSize="11.5"
+                                            AutomationProperties.Name="添加互斥、同桌或上期同桌规则" />
+
+                                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                                        <TextBlock Text="{Binding Constraints.PinnedSummary}" Classes="helper"
+                                                   VerticalAlignment="Center" />
+                                        <Button Grid.Column="1" Classes="link" Content="全部解锁"
+                                                Click="OnUnpinAll" FontSize="10"
+                                                Foreground="{StaticResource MutedBrush}"
+                                                AutomationProperties.Name="解除全部座位锁定" />
+                                        <Button Grid.Column="2" Classes="link" Content="清空规则"
+                                                Click="OnClearAllConstraints" FontSize="10"
+                                                Foreground="{StaticResource AccentDeepBrush}"
+                                                IsVisible="{Binding Constraints.HasRules}"
+                                                AutomationProperties.Name="清空全部排座规则" />
+                                    </Grid>
+
+                                    <!-- 分类筛选胶囊 -->
+                                    <WrapPanel Margin="0,2,0,-2">
+                                        <Button Classes="filter-chip"
+                                                Classes.active="{Binding Constraints.IsFilterAll}"
+                                                Content="{Binding Constraints.FilterAllLabel}"
+                                                Tag="all" Click="OnFilterConstraints" />
+                                        <Button Classes="filter-chip"
+                                                Classes.active="{Binding Constraints.IsFilterLock}"
+                                                Content="{Binding Constraints.FilterLockLabel}"
+                                                Tag="lock" Click="OnFilterConstraints" />
+                                        <Button Classes="filter-chip"
+                                                Classes.active="{Binding Constraints.IsFilterMutex}"
+                                                Content="{Binding Constraints.FilterMutexLabel}"
+                                                Tag="mutex" Click="OnFilterConstraints" />
+                                        <Button Classes="filter-chip"
+                                                Classes.active="{Binding Constraints.IsFilterDeskmate}"
+                                                Content="{Binding Constraints.FilterDeskmateLabel}"
+                                                Tag="deskmate" Click="OnFilterConstraints" />
+                                        <Button Classes="filter-chip"
+                                                Classes.active="{Binding Constraints.IsFilterAvoid}"
+                                                Content="{Binding Constraints.FilterAvoidLabel}"
+                                                Tag="avoid-deskmate" Click="OnFilterConstraints" />
+                                        <Button Classes="filter-chip"
+                                                Classes.active="{Binding Constraints.IsFilterZone}"
+                                                Content="{Binding Constraints.FilterZoneLabel}"
+                                                Tag="zone" Click="OnFilterConstraints" />
+                                    </WrapPanel>
+
+                                    <!-- 规则列表 -->
+                                    <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto"
+                                                  HorizontalScrollBarVisibility="Disabled"
+                                                  IsVisible="{Binding Constraints.HasFilteredRules}">
+                                        <ItemsControl ItemsSource="{Binding Constraints.FilteredRules}">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate x:DataType="app:ConstraintRowViewModel">
+                                                    <Border Classes="constraint-rule" ToolTip.Tip="{Binding Detail}">
+                                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
+                                                            <Border Background="{Binding BadgeBackground}"
+                                                                    BorderBrush="{Binding BadgeBorder}"
+                                                                    BorderThickness="1" CornerRadius="4"
+                                                                    Padding="5,2" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding BadgeText}" FontSize="9.5"
+                                                                           FontWeight="SemiBold"
+                                                                           Foreground="{Binding BadgeForeground}" />
+                                                            </Border>
+                                                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
+                                                                <TextBlock Text="{Binding Label}" FontSize="11"
+                                                                           FontWeight="Medium"
+                                                                           Foreground="{StaticResource InkBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                                <TextBlock Text="{Binding ShortHint}" FontSize="9.5"
+                                                                           Foreground="{StaticResource MutedBrush}"
+                                                                           TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                            <Button Grid.Column="2" Classes="rule-delete" Content="×"
+                                                                    Tag="{Binding}" Click="OnRemoveConstraint"
+                                                                    VerticalAlignment="Center"
+                                                                    AutomationProperties.Name="删除这条规则" />
+                                                        </Grid>
+                                                    </Border>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+
+                                    <!-- 空状态 -->
+                                    <Border Background="{StaticResource WashBrush}"
+                                            BorderBrush="{StaticResource LineBrush}"
+                                            BorderThickness="1" CornerRadius="6" Padding="10,12"
+                                            IsVisible="{Binding Constraints.ShowEmptyState}">
+                                        <StackPanel Spacing="3" HorizontalAlignment="Center">
+                                            <TextBlock Text="{Binding Constraints.EmptyFilterText}"
+                                                       FontSize="11" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource InkSoftBrush}"
+                                                       HorizontalAlignment="Center" TextWrapping="Wrap"
+                                                       TextAlignment="Center" />
+                                            <TextBlock Text="{Binding Constraints.EmptyFilterHint}"
+                                                       FontSize="9.5" LineHeight="14"
+                                                       Foreground="{StaticResource MutedBrush}"
+                                                       HorizontalAlignment="Center" TextWrapping="Wrap"
+                                                       TextAlignment="Center" />
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
 
-                                <Button Classes="ghost tool" Content="+ 添加规则" Click="OnAddConstraint"
-                                        IsEnabled="{Binding !IsExamMode}"
-                                        AutomationProperties.Name="添加互斥或结对规则" />
+                                <!-- 区域限制卡片 -->
+                                <Border Classes="constraint-subcard" IsEnabled="{Binding !IsExamMode}">
+                                    <StackPanel Spacing="7">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
+                                            <TextBlock Classes="subhead" Text="区域限制" VerticalAlignment="Center" />
+                                            <Border Grid.Column="1"
+                                                    Background="{StaticResource CardBrush}"
+                                                    BorderBrush="{StaticResource LineBrush}"
+                                                    BorderThickness="1" CornerRadius="999" Padding="7,1">
+                                                <TextBlock Text="{Binding Constraints.SelectedStudentHeader}"
+                                                           FontSize="9.5" Foreground="{StaticResource InkSoftBrush}"
+                                                           MaxWidth="135" TextTrimming="CharacterEllipsis" />
+                                            </Border>
+                                        </Grid>
 
-                                <StackPanel Spacing="5">
-                                    <CheckBox IsChecked="{Binding MentorEnabled, Mode=TwoWay}"
-                                              Content="小组导师制 · 组内成绩第一任组长" />
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                        <TextBlock Text="组长座位" Classes="field-label" VerticalAlignment="Center" />
-                                        <ComboBox Grid.Column="1" Classes="field" Width="92" FontSize="10.5"
-                                                  SelectedIndex="{Binding MentorSeatIndex, Mode=TwoWay}">
-                                            <ComboBoxItem Content="组中心" />
-                                            <ComboBoxItem Content="第一排" />
-                                        </ComboBox>
-                                    </Grid>
-                                    <TextBlock Classes="helper"
-                                               Text="导师制只影响谁更优先拿到候选座，不会推翻锁定、区域、互斥与结对。" />
-                                </StackPanel>
+                                        <TextBlock Text="{Binding Constraints.SelectedStudentZoneSummary}"
+                                                   FontSize="10" Foreground="{StaticResource MutedBrush}"
+                                                   TextWrapping="Wrap" />
 
-                                <StackPanel Spacing="5">
-                                    <TextBlock Classes="field-label" Text="区域限制（对选中的学生）" />
-                                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6">
-                                        <TextBlock Text="{Binding SelectedStudent.Name, FallbackValue='先在名单里选一名学生'}"
-                                                   FontSize="10.5" Foreground="{StaticResource MutedBrush}"
-                                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                                    </Grid>
-                                    <Grid ColumnDefinitions="*,*,*" ColumnSpacing="5">
-                                        <Button Classes="ghost tool" Content="只在前 2 排" FontSize="10"
-                                                Click="OnZoneFrontTwo" AutomationProperties.Name="限制在前两排" />
-                                        <Button Grid.Column="1" Classes="ghost tool" Content="避开后 2 排" FontSize="10"
-                                                Click="OnZoneAvoidBackTwo" AutomationProperties.Name="避开后两排" />
-                                        <Button Grid.Column="2" Classes="ghost tool" Content="清除" FontSize="10"
-                                                Click="OnZoneClear" AutomationProperties.Name="清除区域限制" />
-                                    </Grid>
-                                    <TextBlock Classes="helper"
-                                               Text="区域只裁剪可选座位，不改变排序——被限制在前 2 排的矮个仍落在最靠前的位置。" />
-                                </StackPanel>
+                                        <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto"
+                                              ColumnSpacing="5" RowSpacing="5"
+                                              IsEnabled="{Binding Constraints.HasSelectedStudent}">
+                                            <Button Classes="ghost tool" Content="只在前 2 排" FontSize="10"
+                                                    Click="OnZoneFrontTwo" AutomationProperties.Name="限制在前两排" />
+                                            <Button Grid.Column="1" Classes="ghost tool" Content="只在前 3 排" FontSize="10"
+                                                    Click="OnZoneFrontThree" AutomationProperties.Name="限制在前三排" />
+                                            <Button Grid.Row="1" Classes="ghost tool" Content="避开后 2 排" FontSize="10"
+                                                    Click="OnZoneAvoidBackTwo" AutomationProperties.Name="避开后两排" />
+                                            <Button Grid.Row="1" Grid.Column="1" Classes="ghost tool" Content="清除限制" FontSize="10"
+                                                    Click="OnZoneClear" AutomationProperties.Name="清除区域限制" />
+                                        </Grid>
+
+                                        <Button Classes="ghost tool" Content="自定义排 / 组范围…" FontSize="10"
+                                                Click="OnZoneCustom"
+                                                IsEnabled="{Binding Constraints.HasSelectedStudent}"
+                                                AutomationProperties.Name="自定义学生区域范围" />
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- 小组导师制卡片 -->
+                                <Border Classes="constraint-subcard" IsEnabled="{Binding !IsExamMode}">
+                                    <StackPanel Spacing="6">
+                                        <CheckBox IsChecked="{Binding MentorEnabled, Mode=TwoWay}"
+                                                  Content="小组导师制 · 组内成绩第一任组长" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="6"
+                                              IsEnabled="{Binding MentorEnabled}">
+                                            <TextBlock Text="组长座位" Classes="field-label" VerticalAlignment="Center" />
+                                            <ComboBox Grid.Column="1" Classes="field" Width="96" FontSize="10.5"
+                                                      SelectedIndex="{Binding MentorSeatIndex, Mode=TwoWay}">
+                                                <ComboBoxItem Content="组中心" />
+                                                <ComboBoxItem Content="第一排" />
+                                            </ComboBox>
+                                        </Grid>
+                                        <TextBlock Classes="helper"
+                                                   Text="仅影响候选座优先级，不会推翻锁定、区域、互斥与同桌规则。" />
+                                    </StackPanel>
+                                </Border>
 
                                 <TextBlock Classes="helper"
-                                           Text="锁定：选中座位后按 L 或点上方按钮；互斥 = 前后左右都不挨着，结对 = 坐同一张双人桌。" />
+                                           Text="快捷锁定：选中座位按 L 或点上方锁定按钮。考场模式下日常规则暂不生效。" />
 
-                                <!-- 排座说明：与规则行同款的行按钮，展开后列出每条未满足的规则 -->
+                                <!-- 排座说明 -->
                                 <shared:PaperSectionReveal IsExpanded="{Binding Constraints.HasIssues}" ResponseSeconds="0.17" SlideOffset="4">
                                     <StackPanel Spacing="6">
                                         <Button Classes="ghost tool" Click="OnToggleIssues"
                                                 HorizontalContentAlignment="Stretch"
+                                                Background="{StaticResource RunningPillBgBrush}"
+                                                BorderBrush="{StaticResource SoftTagBorderBrush}"
                                                 AutomationProperties.Name="展开或收起排座说明">
                                             <Grid ColumnDefinitions="*,Auto">
-                                                <TextBlock Text="{Binding Constraints.IssuesTitle}" FontSize="11" />
+                                                <TextBlock Text="{Binding Constraints.IssuesTitle}" FontSize="10.5"
+                                                           FontWeight="SemiBold"
+                                                           Foreground="{StaticResource RunningInkBrush}" />
                                                 <TextBlock Grid.Column="1" Text="{Binding Constraints.IssuesChevron}"
-                                                           FontSize="9" Foreground="{StaticResource MutedBrush}"
+                                                           FontSize="9" Foreground="{StaticResource RunningInkBrush}"
                                                            VerticalAlignment="Center" />
                                             </Grid>
                                         </Button>
                                         <shared:PaperSectionReveal IsExpanded="{Binding Constraints.IssuesExpanded}" ResponseSeconds="0.17" SlideOffset="4">
-                                            <Border Background="{StaticResource WashBrush}"
-                                                    BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
-                                                    CornerRadius="5" Padding="8,6">
+                                            <Border Background="{StaticResource WarningPillBgBrush}"
+                                                    BorderBrush="{StaticResource WarningPillBorderBrush}"
+                                                    BorderThickness="1" CornerRadius="6" Padding="9,7">
                                                 <ItemsControl ItemsSource="{Binding Constraints.Issues}">
                                                     <ItemsControl.ItemTemplate>
                                                         <DataTemplate>
                                                             <TextBlock Text="{Binding}" FontSize="10" LineHeight="15"
-                                                                       Foreground="{StaticResource AccentDeepBrush}"
+                                                                       Foreground="{StaticResource WarningInkBrush}"
                                                                        TextWrapping="Wrap" Margin="0,0,0,4" />
                                                         </DataTemplate>
                                                     </ItemsControl.ItemTemplate>

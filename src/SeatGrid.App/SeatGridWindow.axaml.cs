@@ -1329,6 +1329,37 @@ public partial class SeatGridWindow : Window
     private void OnAddConstraint(object? sender, RoutedEventArgs e) =>
         _ = ShowPairRuleDialogAsync();
 
+    private void OnFilterConstraints(object? sender, RoutedEventArgs e)
+    {
+        if ((sender as Button)?.Tag is string filter && !string.IsNullOrEmpty(filter))
+            ViewModel.Constraints.ActiveFilter = filter;
+    }
+
+    private async void OnClearAllConstraints(object? sender, RoutedEventArgs e)
+    {
+        var count = ViewModel.Constraints.TotalRuleCount;
+        if (count == 0) return;
+
+        if (!await ConfirmDialog.ShowAsync(
+                this, "清空全部排座规则？",
+                $"将移除 {count} 条锁定、互斥、同桌、避开与区域规则，可以撤销。",
+                "清空规则", "取消", danger: true))
+            return;
+
+        ViewModel.ClearAllConstraints();
+    }
+
+    private async void OnClearConstraintsMemory(object? sender, RoutedEventArgs e)
+    {
+        if (!await ConfirmDialog.ShowAsync(
+                this, "清除本机约束记忆？",
+                "只删除本机保存的该班级约束记忆，不影响当前屏幕上的规则。下次修改约束会重新自动记忆。",
+                "清除记忆", "取消", danger: false))
+            return;
+
+        ViewModel.ClearConstraintsMemory();
+    }
+
     private void OnToggleIssues(object? sender, RoutedEventArgs e) =>
         ViewModel.Constraints.IssuesExpanded = !ViewModel.Constraints.IssuesExpanded;
 
@@ -1470,22 +1501,37 @@ public partial class SeatGridWindow : Window
 
     private void OnTogglePin(object? sender, RoutedEventArgs e) => ViewModel.ToggleSelectedSeatPin();
 
+    private sealed class StudentPickerOption
+    {
+        public required StudentViewModel Student { get; init; }
+        public required string Display { get; init; }
+        public override string ToString() => Display;
+    }
+
     /// <summary>
     /// 一个「搜索框 + 过滤下拉」的学生选择位。
-    /// 搜索走 <see cref="SeatGridViewModel.FindStudents"/>，与快速换人同一套姓名 / 拼音匹配；
-    /// 搜索框为空时列出全部学生，选中后搜索框保留结果不打扰。
+    /// 直接持有 StudentViewModel，避免同名学生按姓名反查时串人。
     /// </summary>
     private (ComboBox Picker, TextBox Search) BuildStudentPicker()
     {
+        static StudentPickerOption Wrap(StudentViewModel student) => new()
+        {
+            Student = student,
+            Display = string.IsNullOrWhiteSpace(student.Model.Number)
+                ? student.Name
+                : $"{student.Name}（{student.Model.Number}）",
+        };
+
         var picker = new ComboBox
         {
-            ItemsSource = ViewModel.AllStudents.Select(s => s.Name).ToList(),
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = ViewModel.AllStudents.Select(Wrap).ToList(),
         };
         picker.Classes.Add("field");
 
         var search = new TextBox
         {
-            PlaceholderText = "输入姓名或拼音首字母筛选，如 ZS",
+            PlaceholderText = "姓名或拼音首字母筛选，如 ZS",
             Margin = new Thickness(0, 0, 0, 4),
         };
         search.Classes.Add("field");
@@ -1493,18 +1539,23 @@ public partial class SeatGridWindow : Window
         search.TextChanged += (_, _) =>
         {
             var keyword = search.Text?.Trim() ?? string.Empty;
-            var names = keyword.Length == 0
-                ? ViewModel.AllStudents.Select(s => s.Name).ToList()
-                : ViewModel.FindStudents(keyword, limit: 20).Select(s => s.Name).ToList();
+            var currentId = (picker.SelectedItem as StudentPickerOption)?.Student.Id;
+            var items = (keyword.Length == 0
+                    ? ViewModel.AllStudents
+                    : ViewModel.FindStudents(keyword, limit: 24))
+                .Select(Wrap)
+                .ToList();
 
-            picker.ItemsSource = names;
-            if (names.Count > 0) picker.SelectedIndex = 0;
+            picker.ItemsSource = items;
+            if (items.Count == 0) return;
+            var matchIdx = currentId is Guid id ? items.FindIndex(o => o.Student.Id == id) : -1;
+            picker.SelectedIndex = matchIdx >= 0 ? matchIdx : 0;
         };
 
         return (picker, search);
     }
 
-    /// <summary>添加互斥 / 结对规则：两个可搜索的学生选择器 + 类型单选。</summary>
+    /// <summary>添加互斥 / 同桌 / 上期同桌避开规则：双栏学生卡 + 三模式卡片 + 实时预览 + 连续添加。</summary>
     private async Task ShowPairRuleDialogAsync()
     {
         if (ViewModel.StudentCount < 2)
@@ -1516,7 +1567,7 @@ public partial class SeatGridWindow : Window
         var dialog = new Window
         {
             Title = "添加排座规则",
-            Width = 460,
+            Width = 540,
             SizeToContent = SizeToContent.Height,
             CanResize = false,
             ShowInTaskbar = false,
@@ -1524,24 +1575,232 @@ public partial class SeatGridWindow : Window
             Background = DialogPaper,
         };
 
-        // 每个选择位 = 一个搜索框 + 一个过滤后的下拉。
-        // 55 人的班里给两位学生设「绝不相邻」以前要滚动翻找两次，
-        // 而同应用的快速换人早就有姓名 + 拼音搜索（审计 P2-40）。
         var (first, firstSearch) = BuildStudentPicker();
         var (second, secondSearch) = BuildStudentPicker();
-        var mutex = new RadioButton { Content = "绝不相邻 · 前后左右都不挨着", IsChecked = true, FontSize = 11.5 };
-        var deskmate = new RadioButton { Content = "必须同桌 · 坐同一张双人桌", FontSize = 11.5 };
-        var error = new TextBlock { FontSize = 10.5, Foreground = DialogTerracotta, TextWrapping = TextWrapping.Wrap };
-        var applied = false;
+        if (ViewModel.SelectedStudent is { } selected && first.ItemsSource is System.Collections.Generic.List<StudentPickerOption> initItems)
+        {
+            var idx = initItems.FindIndex(o => o.Student.Id == selected.Id);
+            if (idx >= 0) first.SelectedIndex = idx;
+        }
+        else if (first.ItemCount > 0)
+        {
+            first.SelectedIndex = 0;
+        }
+        if (second.ItemCount > 1)
+            second.SelectedIndex = first.SelectedIndex == 0 ? 1 : 0;
+
+        var selectedKind = PairRuleKind.Mutex;
+        var addedCount = 0;
+
+        var opBadgeText = new TextBlock
+        {
+            Text = "↔",
+            FontSize = 15,
+            FontWeight = FontWeight.Bold,
+            Foreground = DialogTerracotta,
+            HorizontalAlignment = HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        var opBadge = new Border
+        {
+            Width = 34,
+            Height = 34,
+            CornerRadius = new CornerRadius(999),
+            BorderThickness = new Thickness(1),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 18, 0, 0),
+            Child = opBadgeText,
+        };
+
+        var previewBorder = new Border
+        {
+            CornerRadius = new CornerRadius(7),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(12, 8),
+        };
+        var previewText = new TextBlock
+        {
+            FontSize = 11.5,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        var previewSub = new TextBlock
+        {
+            FontSize = 10,
+            Foreground = DialogMuted,
+            TextWrapping = TextWrapping.Wrap,
+        };
+        previewBorder.Child = new StackPanel { Spacing = 2, Children = { previewText, previewSub } };
+
+        var feedback = new TextBlock
+        {
+            FontSize = 10.5,
+            TextWrapping = TextWrapping.Wrap,
+            IsVisible = false,
+        };
+
+        static (IBrush Bg, IBrush Border, IBrush Fg, string Symbol, string Title, string Hint, string PreviewDesc) KindTheme(PairRuleKind kind) => kind switch
+        {
+            PairRuleKind.Deskmate => (
+                new SolidColorBrush(Color.Parse("#EFF4EC")),
+                new SolidColorBrush(Color.Parse("#B9CFAF")),
+                new SolidColorBrush(Color.Parse("#446038")),
+                "=", "必须同桌", "坐同一张双人桌", "硬约束 · 两人坐同一张双人桌"),
+            PairRuleKind.AvoidDeskmate => (
+                new SolidColorBrush(Color.Parse("#FBF3E6")),
+                new SolidColorBrush(Color.Parse("#E2C594")),
+                new SolidColorBrush(Color.Parse("#8A5A17")),
+                "≠", "上期同桌", "尽量不重复安排", "软约束 · 尽量避免再次同桌"),
+            _ => (
+                new SolidColorBrush(Color.Parse("#F7E8E5")),
+                new SolidColorBrush(Color.Parse("#E1B2A8")),
+                new SolidColorBrush(Color.Parse("#8F3F2E")),
+                "↔", "绝不相邻", "前后左右不挨着", "硬约束 · 前后左右都不相邻"),
+        };
+
+        Border BuildModeCard(PairRuleKind kind, Action onSelect)
+        {
+            var theme = KindTheme(kind);
+            var titleBlock = new TextBlock
+            {
+                Text = $"{theme.Symbol} {theme.Title}",
+                FontSize = 11.5,
+                FontWeight = FontWeight.SemiBold,
+                Foreground = DialogInk,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            };
+            var hintBlock = new TextBlock
+            {
+                Text = theme.Hint,
+                FontSize = 9.5,
+                Foreground = DialogMuted,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+            };
+            var card = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1.2),
+                Padding = new Thickness(8, 9),
+                Cursor = new Cursor(StandardCursorType.Hand),
+                Child = new StackPanel { Spacing = 3, Children = { titleBlock, hintBlock } },
+                Tag = kind,
+            };
+            card.PointerPressed += (_, _) => onSelect();
+            return card;
+        }
+
+        Border[] modeCards = Array.Empty<Border>();
+
+        void RefreshPreview()
+        {
+            var theme = KindTheme(selectedKind);
+            opBadge.Background = theme.Bg;
+            opBadge.BorderBrush = theme.Border;
+            opBadgeText.Text = theme.Symbol;
+            opBadgeText.Foreground = theme.Fg;
+
+            previewBorder.Background = theme.Bg;
+            previewBorder.BorderBrush = theme.Border;
+            previewText.Foreground = theme.Fg;
+
+            foreach (var card in modeCards)
+            {
+                var isActive = card.Tag is PairRuleKind k && k == selectedKind;
+                card.Background = isActive ? theme.Bg : DialogCard;
+                card.BorderBrush = isActive ? theme.Border : DialogLine;
+                if (card.Child is StackPanel sp && sp.Children[0] is TextBlock tb)
+                    tb.Foreground = isActive ? theme.Fg : DialogInkSoft;
+            }
+
+            var a = (first.SelectedItem as StudentPickerOption)?.Student;
+            var b = (second.SelectedItem as StudentPickerOption)?.Student;
+            if (a is null || b is null)
+            {
+                previewText.Text = "请选择两位学生";
+                previewSub.Text = theme.PreviewDesc;
+            }
+            else if (a.Id == b.Id)
+            {
+                previewText.Text = $"{a.Name} 不能与自己配对";
+                previewSub.Text = "请在右侧改选另一位学生。";
+            }
+            else
+            {
+                var pair = SeatGrid.Core.Seating.StudentPair.Create(a.Id, b.Id);
+                var existing = ViewModel.Constraints.Mutex.Contains(pair) ? "绝不相邻"
+                    : ViewModel.Constraints.Deskmates.Contains(pair) ? "必须同桌"
+                    : ViewModel.Constraints.AvoidDeskmates.Contains(pair) ? "上期同桌"
+                    : null;
+                previewText.Text = $"{a.Name}  {theme.Symbol}  {b.Name}";
+                previewSub.Text = existing is null
+                    ? theme.PreviewDesc
+                    : $"{theme.PreviewDesc}（将覆盖原「{existing}」规则）";
+            }
+        }
+
+        modeCards = new[]
+        {
+            BuildModeCard(PairRuleKind.Mutex, () => { selectedKind = PairRuleKind.Mutex; RefreshPreview(); }),
+            BuildModeCard(PairRuleKind.Deskmate, () => { selectedKind = PairRuleKind.Deskmate; RefreshPreview(); }),
+            BuildModeCard(PairRuleKind.AvoidDeskmate, () => { selectedKind = PairRuleKind.AvoidDeskmate; RefreshPreview(); }),
+        };
+
+        first.SelectionChanged += (_, _) => { feedback.IsVisible = false; RefreshPreview(); };
+        second.SelectionChanged += (_, _) => { feedback.IsVisible = false; RefreshPreview(); };
+
+        bool TryAddCurrentRule()
+        {
+            var a = (first.SelectedItem as StudentPickerOption)?.Student;
+            var b = (second.SelectedItem as StudentPickerOption)?.Student;
+            if (a is null || b is null)
+            {
+                feedback.Foreground = DialogTerracotta;
+                feedback.Text = "请选择两名学生。";
+                feedback.IsVisible = true;
+                return false;
+            }
+
+            if (a.Id == b.Id)
+            {
+                feedback.Foreground = DialogTerracotta;
+                feedback.Text = "不能和自己配对。";
+                feedback.IsVisible = true;
+                return false;
+            }
+
+            var theme = KindTheme(selectedKind);
+            ViewModel.RecordWindowChange("添加规则", () =>
+            {
+                ViewModel.Constraints.AddPairRule(a, b, selectedKind);
+                ViewModel.RefreshSeatVisualsPublic();
+            });
+            addedCount++;
+            feedback.Foreground = new SolidColorBrush(Color.Parse("#446038"));
+            feedback.Text = $"已添加：{a.Name} {theme.Symbol} {b.Name}（{theme.Title}）";
+            feedback.IsVisible = true;
+            RefreshPreview();
+            return true;
+        }
 
         var confirm = new Button
         {
-            Content = "添加",
+            Content = "添加规则",
             IsDefault = true,
             Padding = new Thickness(16, 7),
             FontSize = 11.5,
         };
         confirm.Classes.Add("primary");
+
+        var addMore = new Button
+        {
+            Content = "添加并继续",
+            Padding = new Thickness(14, 7),
+            FontSize = 11.5,
+        };
+        addMore.Classes.Add("ghost");
+
         var cancel = new Button
         {
             Content = "取消",
@@ -1553,71 +1812,218 @@ public partial class SeatGridWindow : Window
 
         confirm.Click += (_, _) =>
         {
-            // 选择位里放的是姓名（搜索过滤后重建列表时会丢对象引用），按姓名找回学生。
-            var a = ViewModel.AllStudents.FirstOrDefault(s =>
-                string.Equals(s.Name, first.SelectedItem as string, StringComparison.Ordinal));
-            var b = ViewModel.AllStudents.FirstOrDefault(s =>
-                string.Equals(s.Name, second.SelectedItem as string, StringComparison.Ordinal));
-
-            if (a is null || b is null)
-            {
-                error.Text = "请选择两名学生。";
-                return;
-            }
-
-            if (a.Id == b.Id)
-            {
-                error.Text = "不能和自己配对。";
-                return;
-            }
-
-            ViewModel.RecordWindowChange("添加规则", () =>
-            {
-                ViewModel.Constraints.AddPairRule(a, b, mustBeDeskmates: deskmate.IsChecked == true);
-                ViewModel.RefreshSeatVisualsPublic();
-            });
-            applied = true;
-            dialog.Close();
+            if (TryAddCurrentRule()) dialog.Close();
+        };
+        addMore.Click += (_, _) =>
+        {
+            if (!TryAddCurrentRule()) return;
+            secondSearch.Text = string.Empty;
+            if (second.ItemCount > 1)
+                second.SelectedIndex = (second.SelectedIndex + 1) % second.ItemCount;
+            if ((second.SelectedItem as StudentPickerOption)?.Student.Id ==
+                (first.SelectedItem as StudentPickerOption)?.Student.Id && second.ItemCount > 1)
+                second.SelectedIndex = (second.SelectedIndex + 1) % second.ItemCount;
         };
         cancel.Click += (_, _) => dialog.Close();
 
-        var panel = new StackPanel { Margin = new Thickness(24, 20, 24, 20), Spacing = 10 };
-        var pairHeading = new TextBlock { Text = "添加排座规则", FontSize = 18 };
-        pairHeading.Classes.Add("section-title");
-        panel.Children.Add(pairHeading);
-        var pairSub = new TextBlock { Text = "配对规则会在自动排座时生效；与锁定冲突时以锁定为准。" };
-        pairSub.Classes.Add("helper");
-        panel.Children.Add(pairSub);
+        var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20), Spacing = 12 };
 
-        var firstLbl = new TextBlock { Text = "第一位学生" };
-        firstLbl.Classes.Add("field-label");
-        panel.Children.Add(firstLbl);
-        panel.Children.Add(firstSearch);
-        panel.Children.Add(first);
-        var secondLbl = new TextBlock { Text = "第二位学生" };
-        secondLbl.Classes.Add("field-label");
-        panel.Children.Add(secondLbl);
-        panel.Children.Add(secondSearch);
-        panel.Children.Add(second);
-        panel.Children.Add(mutex);
-        panel.Children.Add(deskmate);
-        panel.Children.Add(error);
+        var header = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto") };
+        var heading = new TextBlock { Text = "添加排座规则", FontSize = 18 };
+        heading.Classes.Add("section-title");
+        var eyebrow = new TextBlock { Text = "PAIR RULE", FontSize = 9.5, Foreground = DialogMuted, VerticalAlignment = VerticalAlignment.Center };
+        eyebrow.Classes.Add("eyebrow");
+        Grid.SetColumn(eyebrow, 1);
+        header.Children.Add(heading);
+        header.Children.Add(eyebrow);
+        root.Children.Add(header);
+
+        var sub = new TextBlock { Text = "支持姓名与拼音首字母筛选；与锁定冲突时以锁定为准，规则会自动记忆并参与云同步。" };
+        sub.Classes.Add("helper");
+        root.Children.Add(sub);
+
+        var pickersGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,Auto,*"),
+            ColumnSpacing = 10,
+        };
+        Border BuildStudentCard(string caption, TextBox searchBox, ComboBox combo)
+        {
+            var lbl = new TextBlock { Text = caption };
+            lbl.Classes.Add("field-label");
+            return new Border
+            {
+                Background = DialogCard,
+                BorderBrush = DialogLine,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 9),
+                Child = new StackPanel { Spacing = 4, Children = { lbl, searchBox, combo } },
+            };
+        }
+
+        var leftCard = BuildStudentCard("学生 A", firstSearch, first);
+        var rightCard = BuildStudentCard("学生 B", secondSearch, second);
+        Grid.SetColumn(opBadge, 1);
+        Grid.SetColumn(rightCard, 2);
+        pickersGrid.Children.Add(leftCard);
+        pickersGrid.Children.Add(opBadge);
+        pickersGrid.Children.Add(rightCard);
+        root.Children.Add(pickersGrid);
+
+        var modeLabel = new TextBlock { Text = "规则类型" };
+        modeLabel.Classes.Add("field-label");
+        root.Children.Add(modeLabel);
+
+        var modeGrid = new Grid
+        {
+            ColumnDefinitions = new ColumnDefinitions("*,*,*"),
+            ColumnSpacing = 8,
+        };
+        for (var i = 0; i < modeCards.Length; i++)
+        {
+            Grid.SetColumn(modeCards[i], i);
+            modeGrid.Children.Add(modeCards[i]);
+        }
+        root.Children.Add(modeGrid);
+
+        root.Children.Add(previewBorder);
+        root.Children.Add(feedback);
 
         var buttons = new StackPanel
         {
             Orientation = Orientation.Horizontal,
             HorizontalAlignment = HorizontalAlignment.Right,
             Spacing = 8,
+            Margin = new Thickness(0, 2, 0, 0),
         };
         buttons.Children.Add(cancel);
+        buttons.Children.Add(addMore);
         buttons.Children.Add(confirm);
-        panel.Children.Add(buttons);
+        root.Children.Add(buttons);
 
-        dialog.Content = panel;
+        RefreshPreview();
+        dialog.Content = root;
         await dialog.ShowDialog(this);
 
-        if (applied)
-            ViewModel.SetStatus("已添加排座规则。");
+        if (addedCount > 0)
+            ViewModel.SetStatus(addedCount == 1 ? "已添加 1 条排座规则。" : $"已添加 {addedCount} 条排座规则。");
+    }
+
+    /// <summary>自定义排 / 组区域限制对话框。</summary>
+    private async Task ShowZoneRuleDialogAsync()
+    {
+        var student = ViewModel.SelectedStudent;
+        if (student is null)
+        {
+            ViewModel.SetStatus("先在左侧名单里选一名学生。", true);
+            return;
+        }
+
+        var layout = ViewModel.CurrentLayoutPublic;
+        var dialog = new Window
+        {
+            Title = $"区域限制 · {student.Name}",
+            Width = 420,
+            SizeToContent = SizeToContent.Height,
+            CanResize = false,
+            ShowInTaskbar = false,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Background = DialogPaper,
+        };
+
+        var allowRadio = new RadioButton { Content = "只允许坐在以下范围", IsChecked = true, FontSize = 11.5 };
+        var denyRadio = new RadioButton { Content = "避开以下范围", FontSize = 11.5 };
+
+        var scopeRow = new RadioButton { Content = "按排数范围", IsChecked = true, FontSize = 11.5 };
+        var scopeGroup = new RadioButton { Content = "按小组", FontSize = 11.5 };
+
+        var rowFromBox = new ComboBox { ItemsSource = Enumerable.Range(1, Math.Max(1, layout.Rows)).Select(i => $"第 {i} 排").ToList(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var rowToBox = new ComboBox { ItemsSource = Enumerable.Range(1, Math.Max(1, layout.Rows)).Select(i => $"第 {i} 排").ToList(), SelectedIndex = Math.Min(1, Math.Max(0, layout.Rows - 1)), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var groupBox = new ComboBox { ItemsSource = Enumerable.Range(1, Math.Max(1, layout.Groups)).Select(i => $"第 {i} 组").ToList(), SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch };
+        rowFromBox.Classes.Add("field");
+        rowToBox.Classes.Add("field");
+        groupBox.Classes.Add("field");
+
+        var rowPanel = new Grid { ColumnDefinitions = new ColumnDefinitions("*,Auto,*"), ColumnSpacing = 8 };
+        rowPanel.Children.Add(rowFromBox);
+        var dash = new TextBlock { Text = "至", FontSize = 11, Foreground = DialogMuted, VerticalAlignment = VerticalAlignment.Center };
+        Grid.SetColumn(dash, 1);
+        Grid.SetColumn(rowToBox, 2);
+        rowPanel.Children.Add(dash);
+        rowPanel.Children.Add(rowToBox);
+
+        var groupPanel = new StackPanel { Spacing = 4, IsVisible = false };
+        groupPanel.Children.Add(groupBox);
+
+        scopeRow.IsCheckedChanged += (_, _) =>
+        {
+            var isRow = scopeRow.IsChecked == true;
+            rowPanel.IsVisible = isRow;
+            groupPanel.IsVisible = !isRow;
+        };
+
+        var confirm = new Button { Content = "应用限制", IsDefault = true, Padding = new Thickness(16, 7), FontSize = 11.5 };
+        confirm.Classes.Add("primary");
+        var cancel = new Button { Content = "取消", IsCancel = true, Padding = new Thickness(14, 7), FontSize = 11.5 };
+        cancel.Classes.Add("ghost");
+
+        confirm.Click += (_, _) =>
+        {
+            var isAllow = allowRadio.IsChecked == true;
+            SeatGrid.Core.Seating.SeatRect rect;
+            string desc;
+            if (scopeRow.IsChecked == true)
+            {
+                var r0 = Math.Min(Math.Max(0, rowFromBox.SelectedIndex), Math.Max(0, rowToBox.SelectedIndex));
+                var r1 = Math.Max(Math.Max(0, rowFromBox.SelectedIndex), Math.Max(0, rowToBox.SelectedIndex));
+                rect = SeatGrid.Core.Seating.SeatRect.RowBand(layout, r0, r1);
+                desc = (isAllow ? "限 " : "避开 ") + (r0 == r1 ? $"第{r0 + 1}排" : $"第{r0 + 1}–{r1 + 1}排");
+            }
+            else
+            {
+                var g = Math.Max(0, groupBox.SelectedIndex);
+                rect = SeatGrid.Core.Seating.SeatRect.GroupBand(layout, g);
+                desc = (isAllow ? "限 " : "避开 ") + $"第{g + 1}组";
+            }
+
+            ViewModel.SetSelectedStudentZoneRect(isAllow ? rect : null, isAllow ? null : rect, desc);
+            dialog.Close();
+        };
+        cancel.Click += (_, _) => dialog.Close();
+
+        var root = new StackPanel { Margin = new Thickness(24, 20, 24, 20), Spacing = 10 };
+        var heading = new TextBlock { Text = $"区域限制 · {student.Name}", FontSize = 17 };
+        heading.Classes.Add("section-title");
+        root.Children.Add(heading);
+        var helper = new TextBlock { Text = "区域只裁剪可选座位，不改变身高/视力/成绩排序。" };
+        helper.Classes.Add("helper");
+        root.Children.Add(helper);
+
+        var modeRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        modeRow.Children.Add(allowRadio);
+        modeRow.Children.Add(denyRadio);
+        root.Children.Add(modeRow);
+
+        var scopeLbl = new TextBlock { Text = "限制维度" };
+        scopeLbl.Classes.Add("field-label");
+        root.Children.Add(scopeLbl);
+
+        var scopeRowPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
+        scopeRowPanel.Children.Add(scopeRow);
+        scopeRowPanel.Children.Add(scopeGroup);
+        root.Children.Add(scopeRowPanel);
+
+        root.Children.Add(rowPanel);
+        root.Children.Add(groupPanel);
+
+        var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Margin = new Thickness(0, 6, 0, 0) };
+        btns.Children.Add(cancel);
+        btns.Children.Add(confirm);
+        root.Children.Add(btns);
+
+        dialog.Content = root;
+        await dialog.ShowDialog(this);
     }
 
     private void OnRotateLeft(object? sender, RoutedEventArgs e) => ViewModel.RotateGroups(-1);
@@ -1902,11 +2308,17 @@ public partial class SeatGridWindow : Window
     private void OnZoneFrontTwo(object? sender, RoutedEventArgs e) =>
         ViewModel.SetSelectedStudentZone(frontRows: 2, avoidBackRows: null);
 
+    private void OnZoneFrontThree(object? sender, RoutedEventArgs e) =>
+        ViewModel.SetSelectedStudentZone(frontRows: 3, avoidBackRows: null);
+
     private void OnZoneAvoidBackTwo(object? sender, RoutedEventArgs e) =>
         ViewModel.SetSelectedStudentZone(frontRows: null, avoidBackRows: 2);
 
     private void OnZoneClear(object? sender, RoutedEventArgs e) =>
         ViewModel.SetSelectedStudentZone(frontRows: null, avoidBackRows: null);
+
+    private void OnZoneCustom(object? sender, RoutedEventArgs e) =>
+        _ = ShowZoneRuleDialogAsync();
 
     private void OnResetStyle(object? sender, RoutedEventArgs e) => ViewModel.ResetStyle();
 
@@ -2058,13 +2470,18 @@ public partial class SeatGridWindow : Window
             return;
         }
 
-        ViewModel.BeginBusy("正在导出配置…", "保存当前名单与座位设置，便于以后导回。");
+        ViewModel.BeginBusy("正在导出配置…", "保存当前名单、座位设置与排座约束，便于以后导回。");
         try
         {
             var snapshot = ViewModel.BuildConfigSnapshot();
             await Task.Run(() => SeatGridConfigIO.Export(
                 path, snapshot.Settings, snapshot.Students, snapshot.Assignments, snapshot.Constraints));
-            ViewModel.SetStatus($"已导出配置：{Path.GetFileName(path)}");
+            var ruleCount = ViewModel.Constraints.TotalRuleCount;
+            var mentorNote = snapshot.Settings.MentorEnabled ? "、含导师制" : string.Empty;
+            var detail = ruleCount > 0
+                ? $"（含 {ruleCount} 条排座约束{mentorNote}）"
+                : snapshot.Settings.MentorEnabled ? "（含导师制）" : string.Empty;
+            ViewModel.SetStatus($"已导出配置{detail}：{Path.GetFileName(path)}");
         }
         catch (Exception ex)
         {

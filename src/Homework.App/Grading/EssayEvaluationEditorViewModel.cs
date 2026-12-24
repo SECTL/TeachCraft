@@ -111,6 +111,15 @@ public sealed class EssayPreviewThumbItem : ObservableObject, IDisposable
     }
 }
 
+/// <summary>原卷背面留痕模式下暂无作文评价、需自动补留白占位页的已匹配学生条目。</summary>
+public sealed record EssayMissingStudentItem(
+    Guid StudentId,
+    string StudentName,
+    string StudentNumber,
+    string ClassName,
+    HomeworkPage LastOriginalPage,
+    string Reason);
+
 /// <summary>作文评价留痕弹窗确认返回结果。</summary>
 public sealed record EssayEvaluationDialogResult(
     EssayEvaluationTraceSettings Settings,
@@ -128,6 +137,7 @@ public sealed class EssayEvaluationEditorViewModel : ObservableObject, IDisposab
     private const int PreviewRenderMaxEdge = 1500;
     private readonly bool _renderPreviewBitmap;
     private readonly List<EssayPreviewStudentItem> _students;
+    private readonly List<EssayMissingStudentItem> _missingEssayStudents;
     private readonly BatchEssayParitySummary _paritySummary;
 
     private EssayEvaluationTraceSettings _settings;
@@ -168,6 +178,7 @@ public sealed class EssayEvaluationEditorViewModel : ObservableObject, IDisposab
                         : EssayEvaluationTraceSettings.DefaultForBlankPaper);
 
         _students = batch is not null ? CollectEssayStudents(batch, template) : [];
+        _missingEssayStudents = batch is not null ? CollectMissingEssayStudents(batch, template) : [];
         if (_students.Count == 0)
             _students.Add(CreateDemoStudent(template));
 
@@ -217,6 +228,11 @@ public sealed class EssayEvaluationEditorViewModel : ObservableObject, IDisposab
 
     public bool IsBackPrintMode => _settings.PrintMode == EssayPrintMode.OriginalPaperBack;
     public bool IsBlankPaperMode => _settings.PrintMode == EssayPrintMode.BlankPaper;
+
+    public int MissingEssayStudentCount => _missingEssayStudents.Count;
+    public bool HasMissingEssayStudentsNotice => IsBackPrintMode && _missingEssayStudents.Count > 0;
+    public string MissingEssayNoticeText =>
+        $"检测到 {_missingEssayStudents.Count} 位学生暂无作文评价（未作答 / 批改失败 / 未批改），插入时将自动补 1 页背面留白占位，防止双面打印正反面错位。";
 
     public bool ShowEvenPageBackWarning => IsBackPrintMode && _paritySummary.EvenPageStudentCount > 0;
     public string ParityGuidanceText => _paritySummary.GuidanceText;
@@ -642,6 +658,65 @@ public sealed class EssayEvaluationEditorViewModel : ObservableObject, IDisposab
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 收集批次里已有原始作业页、但没有生成作文评阅报告的已匹配学生（空白未作答 / 失败 / 未批改）。
+    /// 原卷背面留痕模式下必须为这些学生补插 1 页背面留白占位，防止后续所有学生正反面错位。
+    /// </summary>
+    public static List<EssayMissingStudentItem> CollectMissingEssayStudents(HomeworkBatch batch, GradingTemplate? template)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        var classNames = batch.Classes.ToDictionary(c => c.Id, c => c.Name);
+        var studentsById = batch.Students.ToDictionary(s => s.Id);
+        var withReport = CollectEssayStudents(batch, template).Select(s => s.StudentId).ToHashSet();
+
+        var seen = new HashSet<Guid>();
+        var missing = new List<EssayMissingStudentItem>();
+        foreach (var page in batch.Pages.OrderBy(p => p.Index))
+        {
+            if (page.Kind == HomeworkPageKind.EssayEvaluation || page.StudentId is not { } sid)
+                continue;
+            if (withReport.Contains(sid) || !seen.Add(sid))
+                continue;
+
+            var origPages = batch.OriginalPagesOf(sid);
+            if (origPages.Count == 0) continue;
+            var lastOrig = origPages[^1];
+            studentsById.TryGetValue(sid, out var student);
+            var clsName = student is not null && classNames.TryGetValue(student.ClassId, out var cn) ? cn : string.Empty;
+
+            var reason = ResolveMissingEssayReason(origPages);
+            missing.Add(new EssayMissingStudentItem(
+                sid,
+                student?.Name ?? lastOrig.UnknownLabel,
+                student?.Number ?? string.Empty,
+                clsName,
+                lastOrig,
+                reason));
+        }
+
+        return missing;
+    }
+
+    private static string ResolveMissingEssayReason(IReadOnlyList<HomeworkPage> originalPages)
+    {
+        var allResults = originalPages
+            .Where(p => p.Grading is { Count: > 0 })
+            .SelectMany(p => p.Grading!.Values)
+            .ToList();
+        if (allResults.Count == 0)
+            return "本页尚未批改，背面留白占位（双面打印逐份对齐）。";
+
+        var essayResults = allResults.Where(r => r.IsEssay).ToList();
+        if (essayResults.Count > 0)
+        {
+            if (essayResults.All(r => r.Verdict == GradingVerdict.Blank))
+                return "作文区域未作答，背面留白占位（双面打印逐份对齐）。";
+            return "作文暂未生成评阅报告，背面留白占位（请人工查看）。";
+        }
+
+        return "未检测到作文评阅结果，背面留白占位（双面打印逐份对齐）。";
     }
 
     private static EssayPreviewStudentItem CreateDemoStudent(GradingTemplate? template)

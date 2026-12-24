@@ -2637,10 +2637,11 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         private set => SetProperty(ref _lastGradingDetectedEssay, value);
     }
 
-    /// <summary>当前已插入的作文评价页中内容超出 1 页的学生人数。</summary>
+    /// <summary>当前已插入的作文评价页中内容超出 1 页的学生人数（不含留白占位页）。</summary>
     public int EssayOverflowStudentCount => Batch.Pages
         .Where(p => p.Kind == HomeworkPageKind.EssayEvaluation
                     && p.StudentId.HasValue
+                    && p.EssayEvaluationMeta?.IsBlankPlaceholder != true
                     && p.EssayEvaluationMeta?.IsOverflow == true)
         .Select(p => p.StudentId!.Value)
         .Distinct()
@@ -3413,10 +3414,28 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
             return new EssayInsertOutcome(0, 0, 0, 0);
         }
 
-        var generated = new List<(Guid StudentId, IReadOnlyList<EssayInsertedPageSpec> Specs)>(students.Count);
+        // 原卷背面留痕模式下：为空白未作答/失败/未批改的已匹配学生补插 1 页背面留白占位，确保双面打印逐份对齐不错位。
+        var missingStudents = settings.PrintMode == EssayPrintMode.OriginalPaperBack
+            ? EssayEvaluationEditorViewModel.CollectMissingEssayStudents(Batch, SelectedGradingTemplate)
+            : [];
+        var stalePlaceholderStudentIds = settings.PrintMode == EssayPrintMode.BlankPaper
+            ? Batch.Pages
+                .Where(p => p.Kind == HomeworkPageKind.EssayEvaluation
+                            && p.EssayEvaluationMeta?.IsBlankPlaceholder == true
+                            && p.StudentId.HasValue)
+                .Select(p => p.StudentId!.Value)
+                .Distinct()
+                .Where(sid => students.All(s => s.StudentId != sid))
+                .ToList()
+            : [];
+
+        var generated = new List<(Guid StudentId, IReadOnlyList<EssayInsertedPageSpec> Specs)>(students.Count + missingStudents.Count);
         var totalInsertedPages = 0;
+        var placeholderPageCount = 0;
         var overflowStudents = 0;
         var backOverflowStudents = 0;
+        var totalWork = students.Count + missingStudents.Count;
+        var doneWork = 0;
         var cache = _cache;
 
         await Task.Run(() =>
@@ -3447,7 +3466,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                         SheetPageCount: rendered.Pages.Count,
                         PrintMode: settings.PrintMode,
                         IsOverflow: rendered.ExceedsSinglePage,
-                        PaperSizeLabel: targetPaper.DisplayLabel);
+                        PaperSizeLabel: targetPaper.DisplayLabel,
+                        IsBlankPlaceholder: false);
                     specs.Add(new EssayInsertedPageSpec(pngPath, bmp.Width, bmp.Height, hash, meta));
                 }
 
@@ -3455,7 +3475,38 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
                 if (rendered.IsBackPrintOverflow) backOverflowStudents++;
                 totalInsertedPages += specs.Count;
                 generated.Add((st.StudentId, specs));
-                progress?.Report((i + 1) * 100 / students.Count);
+                doneWork++;
+                progress?.Report(doneWork * 100 / Math.Max(1, totalWork));
+            }
+
+            for (var i = 0; i < missingStudents.Count; i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var ms = missingStudents[i];
+                var targetPaper = HomeworkPaperSizeReader.ResolveTargetPaper(settings, ms.LastOriginalPage);
+                var header = string.IsNullOrWhiteSpace(ms.StudentNumber)
+                    ? $"{ms.StudentName} · 作文评价"
+                    : $"{ms.StudentNumber} {ms.StudentName} · 作文评价";
+                using var bmp = EssayEvaluationSheetRenderer.RenderBlankPlaceholder(targetPaper, header, ms.Reason);
+                var pngPath = _essaySheetStore.SaveSheetPng(Batch.Id, ms.StudentId, 1, bmp, out var hash);
+                if (cache is not null)
+                {
+                    try { cache.SaveThumbnail(pngPath, 1, bmp); }
+                    catch { /* 缩略图失败时后台水合会自动补救 */ }
+                }
+
+                var meta = new EssayEvaluationPageMeta(
+                    SourceQuestionId: string.Empty,
+                    SheetPageIndex: 1,
+                    SheetPageCount: 1,
+                    PrintMode: EssayPrintMode.OriginalPaperBack,
+                    IsOverflow: false,
+                    PaperSizeLabel: targetPaper.DisplayLabel,
+                    IsBlankPlaceholder: true);
+                generated.Add((ms.StudentId, [new EssayInsertedPageSpec(pngPath, bmp.Width, bmp.Height, hash, meta)]));
+                placeholderPageCount++;
+                doneWork++;
+                progress?.Report(doneWork * 100 / Math.Max(1, totalWork));
             }
         }, token);
 
@@ -3465,6 +3516,8 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         RecordChange("插入作文评价页", () =>
         {
             Batch.SetEssayTraceSettings(settings);
+            foreach (var sid in stalePlaceholderStudentIds)
+                Batch.RemoveStudentEssayEvaluationPages(sid);
             foreach (var (studentId, specs) in generated)
                 Batch.ReplaceStudentEssayEvaluationPages(studentId, specs);
         });
@@ -3480,19 +3533,22 @@ public sealed class BatchWorkspaceViewModel : ObservableObject
         OnPropertyChanged(nameof(EffectiveEssayTraceSettings));
 
         var modeText = EssayEvaluationText.PrintModeLabel(settings.PrintMode);
+        var placeholderPart = placeholderPageCount > 0
+            ? $"，并为 {placeholderPageCount} 名暂无评价学生补插背面留白占位以对齐双面打印"
+            : string.Empty;
         if (overflowStudents > 0)
         {
             var hint = settings.PrintMode == EssayPrintMode.OriginalPaperBack
                 ? $"其中 {overflowStudents} 名学生评价超过 1 页（内容已完整输出不缺字，但背面仅能印 1 页，建议精简栏目或改用空白纸打印）"
                 : $"其中 {overflowStudents} 名学生评价共占多页（内容已完整输出无缺失）";
-            SetStatus($"已为 {students.Count} 名学生插入 {totalInsertedPages} 页作文评价（{modeText}）；{hint}。");
+            SetStatus($"已为 {students.Count} 名学生插入 {totalInsertedPages} 页作文评价（{modeText}）{placeholderPart}；{hint}。");
         }
         else
         {
-            SetStatus($"已为 {students.Count} 名学生插入 {totalInsertedPages} 页作文评价（{modeText}），可直接预览、导出或按扫描顺序打印留痕。");
+            SetStatus($"已为 {students.Count} 名学生插入 {totalInsertedPages} 页作文评价（{modeText}）{placeholderPart}，可直接预览、导出或按扫描顺序打印留痕。");
         }
 
-        return new EssayInsertOutcome(students.Count, totalInsertedPages, overflowStudents, backOverflowStudents);
+        return new EssayInsertOutcome(students.Count, totalInsertedPages + placeholderPageCount, overflowStudents, backOverflowStudents);
     }
 
     /// <summary>

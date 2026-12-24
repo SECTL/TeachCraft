@@ -139,13 +139,17 @@ public sealed partial class ScanOrderPrintWindow : Window
         }
 
         var modeText = _viewModel.IsMarksOnlyOverlay ? "仅留痕套打（白底）" : "含原卷打印";
+        var hasRisk = _viewModel.HasSevereAlignmentRisk;
+        var message = $"将按原始扫描顺序把 {pages.Count} 页（{modeText} · {(int)_viewModel.Copies} 份 · {_viewModel.SelectedDuplex.Label}）发送到「{printerName}」。未匹配与未批改页均保留原页位。";
+        if (hasRisk)
+            message += $"\n\n{_viewModel.OverlayParityWarningText}";
         var ok = await ConfirmDialog.ShowAsync(
             this,
-            "确认发送到打印机？",
-            $"将按原始扫描顺序把 {pages.Count} 页（{modeText} · {(int)_viewModel.Copies} 份 · {_viewModel.SelectedDuplex.Label}）发送到「{printerName}」。未匹配与未批改页均保留原页位。",
-            "开始打印",
+            hasRisk ? "存在正反面对齐风险，仍要打印？" : "确认发送到打印机？",
+            message,
+            hasRisk ? "仍然打印" : "开始打印",
             "取消",
-            danger: false);
+            danger: hasRisk);
         if (!ok) return;
 
         using var cts = new CancellationTokenSource();

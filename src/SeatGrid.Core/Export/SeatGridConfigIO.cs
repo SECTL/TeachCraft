@@ -67,8 +67,9 @@ public static class SeatGridConfigIO
     }
 
     /// <summary>
-    /// 写「座位约束」表（隐藏）。12 列：类型 / 学生A / 学生B / 组起止 / 排起止 / 列起止 / 说明 / 名单序号。
-    /// 学生用「名单序号 + 姓名」双校验定位——Student.Id 每次导入都重新生成，绝不能当持久键。
+    /// 写「座位约束」表（隐藏）。14 列：类型 / 学生A / 学生B / 组起止 / 排起止 / 列起止 / 说明 / 名单序号 / 学号。
+    /// 学生用「名单序号 + 姓名 + 学号」校验定位——Student.Id 每次导入都重新生成，绝不能当持久键。
+    /// 第 13–14 列为追加列，兼容旧版 12 列配置文件。
     /// </summary>
     internal static IXLWorksheet WriteConstraintSheet(
         XLWorkbook workbook, ArrangeConstraints constraints, IReadOnlyList<Student> students)
@@ -76,11 +77,11 @@ public static class SeatGridConfigIO
         var sheet = workbook.Worksheets.Add(ConstraintSheetName);
         var indexOf = new Dictionary<Guid, int>();
         for (var i = 0; i < students.Count; i++) indexOf[students[i].Id] = i + 1;
-        var nameOf = students.ToDictionary(s => s.Id, s => s.Name);
+        var studentOf = students.ToDictionary(s => s.Id);
 
         string[] headers =
         {
-            "类型", "学生A", "学生B", "组起", "组止", "排起", "排止", "列起", "列止", "说明", "序号A", "序号B",
+            "类型", "学生A", "学生B", "组起", "组止", "排起", "排止", "列起", "列止", "说明", "序号A", "序号B", "学号A", "学号B",
         };
         for (var c = 0; c < headers.Length; c++)
         {
@@ -97,14 +98,18 @@ public static class SeatGridConfigIO
             sheet.Cell(row, 1).Value = type;
             if (a is Guid idA)
             {
-                sheet.Cell(row, 2).Value = nameOf.GetValueOrDefault(idA, string.Empty);
+                studentOf.TryGetValue(idA, out var sa);
+                sheet.Cell(row, 2).Value = sa?.Name ?? string.Empty;
                 sheet.Cell(row, 11).Value = indexOf.GetValueOrDefault(idA, 0);
+                sheet.Cell(row, 13).Value = sa?.Number ?? string.Empty;
             }
 
             if (b is Guid idB)
             {
-                sheet.Cell(row, 3).Value = nameOf.GetValueOrDefault(idB, string.Empty);
+                studentOf.TryGetValue(idB, out var sb);
+                sheet.Cell(row, 3).Value = sb?.Name ?? string.Empty;
                 sheet.Cell(row, 12).Value = indexOf.GetValueOrDefault(idB, 0);
+                sheet.Cell(row, 14).Value = sb?.Number ?? string.Empty;
             }
 
             if (rect is SeatRect r)
@@ -228,6 +233,8 @@ public static class SeatGridConfigIO
         Add("PodiumLabel", source.PodiumLabel);
         Add("PodiumWidthPercent", source.PodiumWidthPercent);
         Add("PodiumHeight", source.PodiumHeight);
+        Add("MentorEnabled", source.MentorEnabled);
+        Add("MentorSeat", source.MentorSeat.ToString());
 
         // 只有考场导出才写这一行。日常导出的设置表与旧版逐行一致，旧读者读新表也不会多出键。
         if (examSnapshot) Add(ExamSnapshotKey, true);
@@ -358,7 +365,7 @@ public static class SeatGridConfigIO
 
             var settings = ReadSettings(sheet);
             var (students, assignments) = ReadRoster(workbook, settings.GetLayout(), warnings, accept: null);
-            var constraints = ReadConstraints(workbook, students, settings.GetLayout(), warnings);
+            var constraints = ReadConstraints(workbook, students, settings.GetLayout(), warnings, settings);
             return new SeatGridConfig(settings, students, assignments, warnings, constraints);
         }
 
@@ -392,14 +399,23 @@ public static class SeatGridConfigIO
     }
 
     /// <summary>
-    /// 读「座位约束」表。学生按「序号 + 姓名」双校验定位；序号对不上就按姓名唯一匹配；
-    /// 仍找不到就整行丢弃并 warning——绝不把规则挂到错的人头上。
+    /// 读「座位约束」表。学生按「序号 + 姓名 + 学号」校验定位；序号对不上时优先按「姓名 + 学号」唯一匹配，
+    /// 再回退到姓名唯一匹配；仍找不到就整行丢弃并 warning——绝不把规则挂到错的人头上。
     /// </summary>
     private static ArrangeConstraints? ReadConstraints(
-        XLWorkbook workbook, IReadOnlyList<Student> students, SeatChartLayout layout, List<string> warnings)
+        XLWorkbook workbook,
+        IReadOnlyList<Student> students,
+        SeatChartLayout layout,
+        List<string> warnings,
+        SeatChartSettings settings)
     {
         var sheet = workbook.Worksheets.FirstOrDefault(w => w.Name == ConstraintSheetName);
-        if (sheet is null) return null;
+        if (sheet is null)
+        {
+            return settings.MentorEnabled
+                ? new ArrangeConstraints { MentorEnabled = true, MentorSeat = settings.MentorSeat }
+                : null;
+        }
 
         var byIndex = students.ToList();
         var byName = new Dictionary<string, List<Student>>(StringComparer.Ordinal);
@@ -410,12 +426,21 @@ public static class SeatGridConfigIO
             list.Add(student);
         }
 
-        Student? Resolve(int indexCell, string name)
+        Student? Resolve(int indexCell, string name, string number)
         {
+            var num = number.Trim();
             if (indexCell >= 1 && indexCell <= byIndex.Count)
             {
                 var candidate = byIndex[indexCell - 1];
-                if (string.Equals(candidate.Name, name, StringComparison.Ordinal)) return candidate;
+                var nameMatches = string.Equals(candidate.Name, name, StringComparison.Ordinal);
+                var numMatches = num.Length == 0 || string.Equals(candidate.Number.Trim(), num, StringComparison.Ordinal);
+                if (nameMatches && numMatches) return candidate;
+            }
+
+            if (num.Length > 0 && byName.TryGetValue(name, out var sameName))
+            {
+                var exact = sameName.Where(s => string.Equals(s.Number.Trim(), num, StringComparison.Ordinal)).ToList();
+                if (exact.Count == 1) return exact[0];
             }
 
             return byName.TryGetValue(name, out var list) && list.Count == 1 ? list[0] : null;
@@ -439,9 +464,11 @@ public static class SeatGridConfigIO
             var nameB = sheet.Cell(row, 3).GetFormattedString().Trim();
             var indexA = (int)(Number(sheet, row, 11) ?? 0);
             var indexB = (int)(Number(sheet, row, 12) ?? 0);
+            var numberA = sheet.Cell(row, 13).GetFormattedString().Trim();
+            var numberB = sheet.Cell(row, 14).GetFormattedString().Trim();
 
-            var studentA = nameA.Length == 0 ? null : Resolve(indexA, nameA);
-            var studentB = nameB.Length == 0 ? null : Resolve(indexB, nameB);
+            var studentA = nameA.Length == 0 ? null : Resolve(indexA, nameA, numberA);
+            var studentB = nameB.Length == 0 ? null : Resolve(indexB, nameB, numberB);
 
             if (nameA.Length > 0 && studentA is null)
             {
@@ -507,7 +534,7 @@ public static class SeatGridConfigIO
                 denied.GetValueOrDefault(id, new List<SeatRect>()));
         }
 
-        if (pins.Count == 0 && mutex.Count == 0 && deskmates.Count == 0 && avoid.Count == 0 && zones.Count == 0)
+        if (pins.Count == 0 && mutex.Count == 0 && deskmates.Count == 0 && avoid.Count == 0 && zones.Count == 0 && !settings.MentorEnabled)
             return null;
 
         return new ArrangeConstraints
@@ -517,6 +544,8 @@ public static class SeatGridConfigIO
             Deskmates = deskmates,
             AvoidDeskmates = avoid,
             Zones = zones,
+            MentorEnabled = settings.MentorEnabled,
+            MentorSeat = settings.MentorSeat,
         };
     }
 
@@ -592,6 +621,8 @@ public static class SeatGridConfigIO
             PodiumLabel = Get(values, "PodiumLabel", "讲　台"),
             PodiumWidthPercent = GetInt(values, "PodiumWidthPercent", 55),
             PodiumHeight = GetInt(values, "PodiumHeight", 40),
+            MentorEnabled = GetBool(values, "MentorEnabled", false),
+            MentorSeat = GetEnum(values, "MentorSeat", MentorSeat.Center),
         };
         settings.Normalize();
         return settings;

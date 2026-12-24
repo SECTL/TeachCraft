@@ -30,6 +30,8 @@ public partial class SeatGridViewModel : ObservableObject
     // ----------------------------- 云端存档 -----------------------------
 
     private ISeatGridCloudBridge? _cloud;
+    private ISeatConstraintsMemoryStore _constraintsMemory = NullSeatConstraintsMemoryStore.Instance;
+    private string _lastSavedConstraintsDigest = string.Empty;
     private string _linkedRosterId = string.Empty;
     private string _linkedRosterName = string.Empty;
     private int _linkedRosterVersion;
@@ -96,6 +98,137 @@ public partial class SeatGridViewModel : ObservableObject
         NotifyCloudProperties();
     }
 
+    /// <summary>宿主注入本机排座约束记忆存储（默认空实现，避免单测与走查写磁盘）。</summary>
+    public void AttachConstraintsMemory(ISeatConstraintsMemoryStore? store)
+    {
+        _constraintsMemory = store ?? NullSeatConstraintsMemoryStore.Instance;
+        _lastSavedConstraintsDigest = string.Empty;
+        UpdateConstraintsPersistenceHint();
+    }
+
+    /// <summary>清除当前班级在本机记住的排座约束记录（不删当前内存规则）。</summary>
+    public void ClearConstraintsMemory()
+    {
+        if (!_constraintsMemory.IsPersistent || _students.Count == 0)
+        {
+            SetStatus("当前没有可清除的本机约束记忆。");
+            return;
+        }
+
+        _constraintsMemory.Clear(GetModels());
+        _lastSavedConstraintsDigest = string.Empty;
+        UpdateConstraintsPersistenceHint();
+        SetStatus("已清除当前班级的本机排座约束记忆。");
+    }
+
+    private void UpdateConstraintsPersistenceHint()
+    {
+        var hasRecord = _constraintsMemory.IsPersistent && _students.Count > 0 && _constraintsMemory.HasRecord(GetModels());
+        Constraints.HasMemoryRecord = hasRecord;
+
+        var localPart = _constraintsMemory.IsPersistent
+            ? (hasRecord ? "已自动记忆（本机）" : "本机自动记忆已开启")
+            : "本机内存态";
+        var cloudPart = CanUseCloud
+            ? (_cloud?.IsSignedIn == true
+                ? (HasLinkedRoster ? "云同步已包含约束" : "关联共享名单后可云同步")
+                : "登录云账号后可同步")
+            : "可导出配置留档";
+        Constraints.PersistenceHint = $"{localPart} · {cloudPart}";
+    }
+
+    private void PersistConstraintsMemory(bool force = false)
+    {
+        if (!_constraintsMemory.IsPersistent || _restoring || _suspendUndo || _suppressRebuild || IsExamMode || _students.Count == 0)
+            return;
+
+        var models = GetModels();
+        var layout = CurrentLayout;
+        var built = Constraints.Build(layout);
+        var current = new ArrangeConstraints
+        {
+            Pins = built.Pins,
+            Mutex = built.Mutex,
+            Deskmates = built.Deskmates,
+            AvoidDeskmates = built.AvoidDeskmates,
+            Zones = built.Zones,
+            MentorEnabled = MentorEnabled,
+            MentorSeat = MentorSeatIndex == 1 ? MentorSeat.FrontRow : MentorSeat.Center,
+        };
+
+        var digest = ComputeConstraintsDigest(models, current);
+        if (!force && string.Equals(digest, _lastSavedConstraintsDigest, StringComparison.Ordinal))
+            return;
+
+        try
+        {
+            _constraintsMemory.Save(models, current, layout, Title);
+            _lastSavedConstraintsDigest = digest;
+        }
+        catch
+        {
+            // 本机记忆写入失败不影响正常排座与编辑。
+        }
+
+        UpdateConstraintsPersistenceHint();
+    }
+
+    private SeatConstraintsMemoryRestore? TryRestoreConstraintsMemory()
+    {
+        if (!_constraintsMemory.IsPersistent || _students.Count == 0)
+            return null;
+
+        var restore = _constraintsMemory.Load(GetModels(), CurrentLayout);
+        if (restore is null) return null;
+
+        _suppressRebuild = true;
+        try
+        {
+            MentorEnabled = restore.Constraints.MentorEnabled;
+            MentorSeatIndex = restore.Constraints.MentorSeat == MentorSeat.FrontRow ? 1 : 0;
+        }
+        finally
+        {
+            _suppressRebuild = false;
+        }
+
+        Constraints.LayoutHint = CurrentLayout;
+        Constraints.Apply(restore.Constraints);
+        _lastSavedConstraintsDigest = ComputeConstraintsDigest(GetModels(), restore.Constraints);
+        UpdateConstraintsPersistenceHint();
+        return restore;
+    }
+
+    private static string ComputeConstraintsDigest(IReadOnlyList<Student> students, ArrangeConstraints c)
+    {
+        var sb = new System.Text.StringBuilder();
+        sb.Append(FileSeatConstraintsMemoryStore.ComputeRosterKey(students)).Append('|')
+            .Append(c.MentorEnabled ? '1' : '0').Append('|')
+            .Append((int)c.MentorSeat).Append('|');
+        foreach (var (id, p) in c.Pins.OrderBy(kv => kv.Key))
+            sb.Append(id).Append(':').Append(p.Group).Append(',').Append(p.Row).Append(',').Append(p.Column).Append(';');
+        sb.Append('|');
+        foreach (var p in c.Mutex.OrderBy(x => x.A).ThenBy(x => x.B))
+            sb.Append(p.A).Append('-').Append(p.B).Append(';');
+        sb.Append('|');
+        foreach (var p in c.Deskmates.OrderBy(x => x.A).ThenBy(x => x.B))
+            sb.Append(p.A).Append('=').Append(p.B).Append(';');
+        sb.Append('|');
+        foreach (var p in c.AvoidDeskmates.OrderBy(x => x.A).ThenBy(x => x.B))
+            sb.Append(p.A).Append('!').Append(p.B).Append(';');
+        sb.Append('|');
+        foreach (var (id, z) in c.Zones.OrderBy(kv => kv.Key))
+        {
+            sb.Append(id).Append('[');
+            foreach (var r in z.Allowed)
+                sb.Append('+').Append(r.GroupFrom).Append(',').Append(r.GroupTo).Append(',').Append(r.RowFrom).Append(',').Append(r.RowTo).Append(',').Append(r.ColumnFrom).Append(',').Append(r.ColumnTo);
+            foreach (var r in z.Denied)
+                sb.Append('-').Append(r.GroupFrom).Append(',').Append(r.GroupTo).Append(',').Append(r.RowFrom).Append(',').Append(r.RowTo).Append(',').Append(r.ColumnFrom).Append(',').Append(r.ColumnTo);
+            sb.Append(']');
+        }
+        return sb.ToString();
+    }
+
     internal ISeatGridCloudBridge? CloudBridge => _cloud;
 
     public bool CanUseCloud => _cloud?.IsAvailable == true;
@@ -156,6 +289,7 @@ public partial class SeatGridViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowCloudAccountLink));
         OnPropertyChanged(nameof(CloudSummary));
         OnPropertyChanged(nameof(CloseWarning));
+        UpdateConstraintsPersistenceHint();
     }
 
     // ----------------------------- 撤销 / 重做 -----------------------------
@@ -216,6 +350,7 @@ public partial class SeatGridViewModel : ObservableObject
         _undo.Push(before, label);
         NotifyUndoState();
         ScheduleAutoSync();
+        PersistConstraintsMemory();
     }
 
     private void BeginStylePropertyChange<T>(T currentValue, T newValue, string label = "调整样式")
@@ -240,6 +375,7 @@ public partial class SeatGridViewModel : ObservableObject
             _undo.Push(before, before.Label);
             NotifyUndoState();
             ScheduleAutoSync();
+            PersistConstraintsMemory();
         }
     }
 
@@ -370,6 +506,7 @@ public partial class SeatGridViewModel : ObservableObject
         RestoreState(target);
         SetStatus($"已撤销：{target.Label}");
         NotifyUndoState();
+        PersistConstraintsMemory();
     }
 
     public void Redo()
@@ -382,6 +519,7 @@ public partial class SeatGridViewModel : ObservableObject
         RestoreState(target);
         SetStatus($"已重做：{target.Label}");
         NotifyUndoState();
+        PersistConstraintsMemory();
     }
 
     /// <summary>
@@ -462,7 +600,10 @@ public partial class SeatGridViewModel : ObservableObject
             }
 
             // 约束：整体替换。约束查看模型持的是学生列表的副本，名单变了要重建。
-            Constraints = new SeatConstraintsViewModel(_students);
+            Constraints = new SeatConstraintsViewModel(_students)
+            {
+                LayoutHint = CurrentLayout,
+            };
             Constraints.Apply(new ArrangeConstraints
             {
                 Pins = new Dictionary<Guid, SeatPosition>(snapshot.Pins),
@@ -471,6 +612,7 @@ public partial class SeatGridViewModel : ObservableObject
                 AvoidDeskmates = snapshot.AvoidDeskmates.Select(p => StudentPair.Create(p.A, p.B)).ToList(),
                 Zones = snapshot.Zones.ToDictionary(kv => kv.Key, kv => kv.Value.ToZone()),
             });
+            Constraints.UpdateSelectedStudent(SelectedStudent);
             OnPropertyChanged(nameof(Constraints));
 
             // 名单库引用跟着快照走：撤销「升级」之后，工程仍指向升级前的那一版。
@@ -508,6 +650,8 @@ public partial class SeatGridViewModel : ObservableObject
         SpaceTwoCharNames = SpaceTwoCharNames,
         ShowGroupRowHints = ShowGroupRowHints,
         PodiumGap = (int)Math.Round(PodiumGap),
+        MentorEnabled = MentorEnabled,
+        MentorSeatIndex = MentorSeatIndex,
     };
 
     /// <summary>把快照里的样式写回去。恢复期间不重建网格，由 RestoreState 末尾统一刷新。</summary>
@@ -532,6 +676,8 @@ public partial class SeatGridViewModel : ObservableObject
             SpaceTwoCharNames = style.SpaceTwoCharNames;
             ShowGroupRowHints = style.ShowGroupRowHints;
             PodiumGap = style.PodiumGap;
+            MentorEnabled = style.MentorEnabled;
+            MentorSeatIndex = style.MentorSeatIndex;
         }
         finally
         {
@@ -624,6 +770,23 @@ public partial class SeatGridViewModel : ObservableObject
     [ObservableProperty] private int _mentorSeatIndex;
 
     public string MentorSeatLabel => MentorSeatIndex == 1 ? "第一排" : "组中心";
+
+    partial void OnMentorEnabledChanging(bool value) => BeginStylePropertyChange(_mentorEnabled, value, "切换小组导师制");
+
+    partial void OnMentorEnabledChanged(bool value)
+    {
+        CommitStylePropertyChange();
+        PersistConstraintsMemory();
+    }
+
+    partial void OnMentorSeatIndexChanging(int value) => BeginStylePropertyChange(_mentorSeatIndex, value, "调整组长座位");
+
+    partial void OnMentorSeatIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(MentorSeatLabel));
+        CommitStylePropertyChange();
+        PersistConstraintsMemory();
+    }
 
     /// <summary>座位表内容宽度（含行首把手列），门窗定位用。</summary>
     public double ChartContentWidth    {
@@ -1177,6 +1340,7 @@ public partial class SeatGridViewModel : ObservableObject
         OnPropertyChanged(nameof(CanAssign));
         OnPropertyChanged(nameof(HasSelectedStudent));
         OnPropertyChanged(nameof(EditPanelTitle));
+        Constraints.UpdateSelectedStudent(value);
     }
 
     partial void OnSelectedSeatChanged(SeatCellViewModel? value)
@@ -1402,9 +1566,14 @@ public partial class SeatGridViewModel : ObservableObject
         foreach (var student in result.Students)
             _students.Add(new StudentViewModel(student));
 
-        // 名单整体换掉：旧约束指向的人已经不在了，一并清空。
-        Constraints = new SeatConstraintsViewModel(_students);
+        // 名单整体换掉：旧约束指向的人已经不在了，先重建再尝试从本机记忆恢复。
+        Constraints = new SeatConstraintsViewModel(_students)
+        {
+            LayoutHint = CurrentLayout,
+        };
         OnPropertyChanged(nameof(Constraints));
+        _lastSavedConstraintsDigest = string.Empty;
+        var restoredMemory = TryRestoreConstraintsMemory();
 
         ImportSource = result.SourceName;
         RosterHint = string.Join("；", result.Warnings);
@@ -1417,12 +1586,22 @@ public partial class SeatGridViewModel : ObservableObject
         RefreshStudents();
         NotifyCounts();
 
-        SetStatus(RosterHint.Length > 0
+        var baseStatus = RosterHint.Length > 0
             ? $"已识别 {_students.Count} 人 · {RosterHint}"
-            : $"已识别 {_students.Count} 人 · 男 {MaleCount} / 女 {FemaleCount}");
+            : $"已识别 {_students.Count} 人 · 男 {MaleCount} / 女 {FemaleCount}";
+        if (restoredMemory is not null)
+        {
+            var mentorText = restoredMemory.Constraints.MentorEnabled ? "含导师制" : string.Empty;
+            var parts = new List<string>();
+            if (restoredMemory.RestoredRuleCount > 0) parts.Add($"{restoredMemory.RestoredRuleCount} 条规则");
+            if (mentorText.Length > 0) parts.Add(mentorText);
+            baseStatus += $" · 已自动恢复上次排座约束（{string.Join("，", parts)}）";
+        }
+        SetStatus(baseStatus);
 
         _suspendUndo = false;
         ClearUndo();
+        UpdateConstraintsPersistenceHint();
 
         if (exitedExam) SetStatus($"{StatusText} · 已退出考场模式。");
     }
@@ -1853,12 +2032,50 @@ public partial class SeatGridViewModel : ObservableObject
         var student = SelectedStudent;
         RecordChange("区域限制", () =>
         {
+            Constraints.LayoutHint = layout;
             Constraints.SetZone(student, zone);
             RefreshSeatVisuals();
 
             SetStatus(zone.IsEmpty
                 ? $"已清除 {student.Name} 的区域限制。"
                 : $"已设置 {student.Name} 的区域限制。");
+        });
+    }
+
+    /// <summary>给当前选中的学生设置自定义区域矩形（允许或禁止）。</summary>
+    public void SetSelectedStudentZoneRect(SeatRect? allowRect, SeatRect? denyRect, string description)
+    {
+        if (SelectedStudent is null)
+        {
+            SetStatus("先在名单里选中一名学生。", true);
+            return;
+        }
+
+        var layout = CurrentLayout;
+        var allowed = allowRect is { } a ? new List<SeatRect> { a.Normalize(layout) } : new List<SeatRect>();
+        var denied = denyRect is { } d ? new List<SeatRect> { d.Normalize(layout) } : new List<SeatRect>();
+        var zone = new StudentZone(allowed, denied);
+        var student = SelectedStudent;
+        RecordChange("区域限制", () =>
+        {
+            Constraints.LayoutHint = layout;
+            Constraints.SetZone(student, zone);
+            RefreshSeatVisuals();
+            SetStatus(zone.IsEmpty
+                ? $"已清除 {student.Name} 的区域限制。"
+                : $"已设置 {student.Name} 的区域限制：{description}");
+        });
+    }
+
+    /// <summary>清空全部排座规则（含锁定、互斥、同桌、避开与区域）。</summary>
+    public void ClearAllConstraints()
+    {
+        if (Constraints.TotalRuleCount == 0) return;
+        RecordChange("清空全部规则", () =>
+        {
+            Constraints.ClearAllRules();
+            RefreshSeatVisuals();
+            SetStatus("已清空全部排座规则。");
         });
     }
 
@@ -2748,7 +2965,10 @@ public partial class SeatGridViewModel : ObservableObject
         foreach (var student in config.Students)
             _students.Add(new StudentViewModel(student));
 
-        Constraints = new SeatConstraintsViewModel(_students);
+        Constraints = new SeatConstraintsViewModel(_students)
+        {
+            LayoutHint = CurrentLayout,
+        };
         Constraints.Apply(config.Constraints);
         OnPropertyChanged(nameof(Constraints));
 
@@ -2778,6 +2998,9 @@ public partial class SeatGridViewModel : ObservableObject
 
         _suspendUndo = false;
         ClearUndo();
+        _lastSavedConstraintsDigest = string.Empty;
+        PersistConstraintsMemory(force: true);
+        UpdateConstraintsPersistenceHint();
 
         if (exitedExam) SetStatus($"{StatusText} · 已退出考场模式。");
     }

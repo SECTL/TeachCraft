@@ -103,6 +103,17 @@
                             </Grid>
                             <TextBlock Text="{Binding PageFilterDescription}" Classes="helper"
                                        FontSize="10.5" TextWrapping="Wrap" />
+                            <CheckBox IsVisible="{Binding IsFilterAllPages}"
+                                      IsChecked="{Binding PadMissingEssayBacks, Mode=TwoWay}"
+                                      Content="缺少作文评价时自动补空白背面占位（防双面错位）"
+                                      FontSize="11"
+                                      AutomationProperties.Name="自动补空白背面占位" />
+                            <Border IsVisible="{Binding ShowAutoAlignedInfo}"
+                                    Background="#EFF5F0" BorderBrush="#B6D1BD" BorderThickness="1"
+                                    CornerRadius="6" Padding="8,6">
+                                <TextBlock Text="{Binding AutoAlignedInfoText}" FontSize="10.5"
+                                           Foreground="#2E6540" TextWrapping="Wrap" />
+                            </Border>
                             <Border IsVisible="{Binding ShowOverlayParityWarning}"
                                     Background="#FDF2EC" BorderBrush="#D97757" BorderThickness="1"
                                     CornerRadius="6" Padding="8,6">

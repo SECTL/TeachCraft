@@ -1581,7 +1581,9 @@ public partial class MainWindow : Window
             ? new SeatGridCloudBridge(runtime.Account, runtime.Rosters, runtime.SeatDocuments, runtime.Settings)
             : new NullSeatGridCloudBridge();
 
-        var created = new SeatGridWindow(new SeatGridViewModel(), bridge);
+        var seatGridVm = new SeatGridViewModel();
+        seatGridVm.AttachConstraintsMemory(SeatGrid.Core.Seating.FileSeatConstraintsMemoryStore.Default);
+        var created = new SeatGridWindow(seatGridVm, bridge);
         created.Closed += (_, _) =>
         {
             if (ReferenceEquals(_seatGridWindow, created)) _seatGridWindow = null;

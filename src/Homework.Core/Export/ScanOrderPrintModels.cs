@@ -102,7 +102,31 @@ public sealed record ScanOrderPrintOptions(
     string? PageRangeText = null,
     double OffsetXMm = 0d,
     double OffsetYMm = 0d,
-    ScanOrderPageFilter PageFilter = ScanOrderPageFilter.AllPages);
+    ScanOrderPageFilter PageFilter = ScanOrderPageFilter.AllPages,
+    bool PadMissingEssayBacks = true);
+
+/// <summary>按扫描顺序打印/导出的单个输出页位（真实页面或自动补齐的空白背面占位页）。</summary>
+public sealed record ScanOrderPrintSlot(
+    Models.HomeworkPage? Page,
+    int ReferenceWidthPx,
+    int ReferenceHeightPx,
+    Guid? StudentId,
+    bool IsAutoBlankBackPlaceholder,
+    string? PlaceholderReason = null);
+
+/// <summary>按扫描顺序打印/导出的页位对齐规划与诊断摘要。</summary>
+public sealed record ScanOrderAlignmentPlan(
+    IReadOnlyList<ScanOrderPrintSlot> Slots,
+    int TotalPackets,
+    int PacketsWithEvaluation,
+    int MissingEvaluationPackets,
+    int AutoPaddedBlankCount,
+    int ExplicitPlaceholderCount,
+    int SkippedPlaceholderCount,
+    int OverflowPacketCount,
+    int EvenOriginalPacketCount,
+    bool HasStrayEvaluationPage,
+    int UnmatchedInMultiPageCount);
 
 /// <summary>按扫描顺序打印/导出的页位统计。</summary>
 public sealed record ScanOrderJobSummary(
@@ -112,7 +136,9 @@ public sealed record ScanOrderJobSummary(
     int UnmatchedPages,
     int GradedPages,
     int UngradedPages,
-    int EssayEvaluationPages = 0);
+    int EssayEvaluationPages = 0,
+    int AutoBlankBackPages = 0,
+    int SkippedPlaceholderPages = 0);
 
 /// <summary>严格解析打印页码范围（1 基，按扫描顺序升序去重）。空串或「全部」返回 1..totalPages。</summary>
 public static class ScanOrderPageRangeParser

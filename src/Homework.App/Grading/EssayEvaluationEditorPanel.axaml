@@ -209,6 +209,12 @@
                                        Foreground="#A34A36" TextWrapping="Wrap" />
                             <TextBlock Text="{Binding CurrentPaperLabel}" Classes="helper" FontSize="10.5"
                                        TextWrapping="Wrap" />
+                            <Border IsVisible="{Binding HasMissingEssayStudentsNotice}"
+                                    Background="#FFF6EE" BorderBrush="#E5AF97" BorderThickness="1"
+                                    CornerRadius="6" Padding="8,5" Margin="0,2,0,0">
+                                <TextBlock Text="{Binding MissingEssayNoticeText}" FontSize="10.5"
+                                           Foreground="#8F3F2E" TextWrapping="Wrap" />
+                            </Border>
                         </StackPanel>
                     </Border>
 

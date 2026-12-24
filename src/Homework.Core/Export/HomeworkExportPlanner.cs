@@ -38,7 +38,8 @@ public static class HomeworkExportPlanner
         var classes = BuildClassMap(batch.Classes, options.OutputDirectory, warnings);
 
         var pagesByStudent = batch.Pages
-            .Where(p => p.StudentId.HasValue)
+            .Where(p => p.StudentId.HasValue
+                        && !(p.Kind == HomeworkPageKind.EssayEvaluation && p.EssayEvaluationMeta?.IsBlankPlaceholder == true))
             .GroupBy(p => p.StudentId!.Value)
             .ToDictionary(g => g.Key, g => g.OrderBy(p => p.Index).ToList());
 
@@ -66,6 +67,12 @@ public static class HomeworkExportPlanner
                 warnings.Add(options.ScanOrderMarksOnly
                     ? $"有 {ungraded} 页未批改，套打模式将以空白页占位以保持纸序一致。"
                     : $"有 {ungraded} 页未批改，将保留原卷页面以保持纸序一致。");
+
+            var aligned = ScanOrderPrintRenderer.BuildAlignedPlan(batch, ScanOrderPageFilter.AllPages, padMissingEssayBacks: true);
+            if (aligned.AutoPaddedBlankCount > 0)
+                warnings.Add($"有 {aligned.AutoPaddedBlankCount} 份原卷缺少对应作文评价页，已自动补纯白背面占位页防止双面打印错位。");
+            if (aligned.OverflowPacketCount > 0)
+                warnings.Add($"有 {aligned.OverflowPacketCount} 位学生的作文评价超过 1 页，建议在「打印留痕…」分两次打印「仅原卷」与「仅作文评价」。");
         }
         else
         {

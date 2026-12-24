@@ -494,7 +494,10 @@ public static class HomeworkExporter
         if (!entry.StudentId.HasValue)
             throw new HomeworkException("合并条目缺少学生信息，无法导出。");
 
-        var pages = batch.PagesOf(entry.StudentId.Value).OrderBy(p => p.Index).ToList();
+        var pages = batch.PagesOf(entry.StudentId.Value)
+            .Where(p => !(p.Kind == HomeworkPageKind.EssayEvaluation && p.EssayEvaluationMeta?.IsBlankPlaceholder == true))
+            .OrderBy(p => p.Index)
+            .ToList();
         var student = batch.Students.FirstOrDefault(s => s.Id == entry.StudentId.Value);
         var studentInfo = student is null ? null : new GradingStudentStampInfo(student.Name, student.Number);
         using var doc = new PdfDocument();

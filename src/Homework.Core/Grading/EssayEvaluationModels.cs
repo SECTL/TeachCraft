@@ -211,7 +211,8 @@ public sealed record EssayEvaluationPageMeta(
     int SheetPageCount,
     EssayPrintMode PrintMode,
     bool IsOverflow,
-    string PaperSizeLabel);
+    string PaperSizeLabel,
+    bool IsBlankPlaceholder = false);
 
 /// <summary>批量插入或原地替换学生作文评价页时的单页规格。</summary>
 public sealed record EssayInsertedPageSpec(

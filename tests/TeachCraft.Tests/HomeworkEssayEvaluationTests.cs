@@ -866,4 +866,159 @@ public sealed class HomeworkEssayEvaluationTests
         Assert.Equal(14d, batch.OriginalPagesOf(stu1.Id)[0].Grading!["81"].Score);
         Assert.True(batch.OriginalPagesOf(stu1.Id)[0].Grading!["81"].IsManual);
     }
+
+    // ------------------------------------------------------------------
+    // 8. Duplex Back-Page Alignment (Mixed Presence, Blank Essays, Unmatched & Overflow)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task MixedEssayBatch_AutoPadsBlankBacks_InPrintPlan_And_InsertsBackPlaceholders_ThenCleansOnBlankPaperSwitch()
+    {
+        using var ws = new TempWorkspace();
+        var cls = new HomeworkClass(Guid.NewGuid(), "九(1)班");
+        var stuA = new HomeworkStudent(Guid.NewGuid(), cls.Id, "01", "苏晚晴");
+        var stuB = new HomeworkStudent(Guid.NewGuid(), cls.Id, "02", "陈屿");
+        var stuC = new HomeworkStudent(Guid.NewGuid(), cls.Id, "03", "许砚");
+
+        var batch = HomeworkBatch.Create("批次5");
+        batch.LoadRoster([cls], [stuA, stuB, stuC]);
+        batch.SetExpectedPages(1);
+
+        var pA = ws.CreateSyntheticImage("stuA.png", 1240, 1754);
+        var pB = ws.CreateSyntheticImage("stuB.png", 1240, 1754);
+        var pC = ws.CreateSyntheticImage("stuC.png", 1240, 1754);
+        var pU = ws.CreateSyntheticImage("unmatched.png", 1240, 1754);
+        Assert.True(batch.TryAddPage(pA, HomeworkPageKind.Image, 1, "ha", 1240, 1754, out var pageA, out _));
+        Assert.True(batch.TryAddPage(pB, HomeworkPageKind.Image, 1, "hb", 1240, 1754, out var pageB, out _));
+        Assert.True(batch.TryAddPage(pC, HomeworkPageKind.Image, 1, "hc", 1240, 1754, out var pageC, out _));
+        Assert.True(batch.TryAddPage(pU, HomeworkPageKind.Image, 1, "hu", 1240, 1754, out var pageU, out _));
+        batch.Match(pageA!.Id, stuA.Id);
+        batch.Match(pageB!.Id, stuB.Id);
+        batch.Match(pageC!.Id, stuC.Id);
+
+        var q81 = new GradingQuestion("81", "书面表达", new NormalizedRect(0.05, 0.50, 0.90, 0.45), null, 15d, IsEssay: true);
+        var tpl = new GradingTemplate(
+            Guid.NewGuid(), "九年级英语Unit7", 1240, 1754,
+            GradingAnswerSource.AiSolved, GradingAnswerSheetForm.SameLayoutAsPaper,
+            GradingScoreMode.Points, [q81], GradingWorkMode.Paper);
+
+        var reportResult = MakeResult(
+            GradingVerdict.Partial, q81.Rect, 12.5d,
+            studentAnswer: "My favourite musician", correctAnswer: null, reason: "不错",
+            maxScore: 15d, isEssay: true, essayReport: BuildSampleEnglishReport(verbose: false));
+        var blankEssayResult = MakeResult(
+            GradingVerdict.Blank, q81.Rect, 0d,
+            studentAnswer: null, correctAnswer: null, reason: "空白未作答",
+            maxScore: 15d, isEssay: true, essayReport: null);
+
+        // stuA 有作文报告；stuB 空白未作答（无报告）；stuC 未批改；pageU 未匹配
+        batch.SetGrading(pageA.Id, new Dictionary<string, GradingResult> { ["81"] = reportResult });
+        batch.SetGrading(pageB.Id, new Dictionary<string, GradingResult> { ["81"] = blankEssayResult });
+
+        // 先模拟旧版遗留批次：只有 stuA 有一张真实评价页
+        var evalPng = ws.CreateSyntheticImage("evalA.png", 1240, 1754);
+        batch.ReplaceStudentEssayEvaluationPages(stuA.Id,
+        [
+            new EssayInsertedPageSpec(evalPng, 1240, 1754, "he",
+                new EssayEvaluationPageMeta("81", 1, 1, EssayPrintMode.OriginalPaperBack, false, "A4 竖版", false)),
+        ]);
+
+        // 1) 不重插评价页，直接打开打印留痕：自动为 stuB / stuC / unmatched 各补 1 张空白背面占位 → 8 页严丝合缝对齐
+        var aligned = ScanOrderPrintRenderer.BuildAlignedPlan(batch, ScanOrderPageFilter.AllPages, padMissingEssayBacks: true);
+        Assert.Equal(8, aligned.Slots.Count);
+        Assert.Equal(3, aligned.AutoPaddedBlankCount);
+        Assert.Equal(pageA.Id, aligned.Slots[0].Page?.Id);
+        Assert.Equal(HomeworkPageKind.EssayEvaluation, aligned.Slots[1].Page?.Kind);
+        Assert.Equal(pageB.Id, aligned.Slots[2].Page?.Id);
+        Assert.True(aligned.Slots[3].IsAutoBlankBackPlaceholder);
+        Assert.Equal(stuB.Id, aligned.Slots[3].StudentId);
+        Assert.Equal(pageC.Id, aligned.Slots[4].Page?.Id);
+        Assert.True(aligned.Slots[5].IsAutoBlankBackPlaceholder);
+        Assert.Equal(stuC.Id, aligned.Slots[5].StudentId);
+        Assert.Equal(pageU!.Id, aligned.Slots[6].Page?.Id);
+        Assert.True(aligned.Slots[7].IsAutoBlankBackPlaceholder);
+        Assert.Null(aligned.Slots[7].StudentId);
+
+        using var printVm = new ScanOrderPrintViewModel(batch, renderPreviewBitmap: false);
+        Assert.True(printVm.ShowAutoAlignedInfo);
+        Assert.False(printVm.HasSevereAlignmentRisk);
+        Assert.Equal(8, printVm.TotalPages);
+
+        // 关闭占位时立即报严重错位警告（含原卷打印模式同样提醒！）
+        printVm.PadMissingEssayBacks = false;
+        Assert.True(printVm.HasSevereAlignmentRisk);
+        Assert.True(printVm.ShowOverlayParityWarning);
+        Assert.Equal(5, printVm.TotalPages);
+
+        // 导出 PDF（开启自动补齐）必须恰好 8 页
+        printVm.PadMissingEssayBacks = true;
+        var pdfPath = Path.Combine(ws.Root, "aligned-legacy.pdf");
+        printVm.ExportPdf(pdfPath, null, CancellationToken.None);
+        using (var pdf = PdfReader.Open(pdfPath, PdfDocumentOpenMode.Import))
+            Assert.Equal(8, pdf.PageCount);
+
+        // 2) 弹窗与工作区：原卷背面留痕模式下为 stuB / stuC 自动补插入「背面留白」占位页
+        using var editorVm = new EssayEvaluationEditorViewModel(batch, tpl, EssayEvaluationTraceSettings.DefaultForBack, renderPreviewBitmap: false);
+        Assert.Equal(2, editorVm.MissingEssayStudentCount);
+        Assert.True(editorVm.HasMissingEssayStudentsNotice);
+
+        var vm = new BatchWorkspaceViewModel(batch, essaySheetStore: ws.SheetStore);
+        vm.ConfigureGrading(HomeworkGradingSettings.Default, [tpl]);
+        var backOutcome = await vm.ApplyEssayEvaluationPagesAsync(EssayEvaluationTraceSettings.DefaultForBack);
+        Assert.Equal(1, backOutcome.StudentCount);
+        Assert.Equal(3, backOutcome.InsertedPageCount); // 1 张评价 + 2 张留白占位
+        Assert.True(Assert.Single(batch.EssayEvaluationPagesOf(stuB.Id)).EssayEvaluationMeta?.IsBlankPlaceholder);
+        Assert.True(Assert.Single(batch.EssayEvaluationPagesOf(stuC.Id)).EssayEvaluationMeta?.IsBlankPlaceholder);
+
+        // 此时「仅作文评价」自动跳过 2 张留白占位，只输出 1 张真实评价页
+        var evalOnly = ScanOrderPrintRenderer.BuildAlignedPlan(batch, ScanOrderPageFilter.EssayEvaluationOnly);
+        Assert.Single(evalOnly.Slots);
+        Assert.Equal(2, evalOnly.SkippedPlaceholderCount);
+
+        // 「合并 PDF」导出同样跳过 stuB / stuC 的留白占位（stuA 为 2 页，stuB/stuC 为 1 页）
+        var mergeOut = Path.Combine(ws.Root, "merge-out");
+        var mergeOpts = new HomeworkExportOptions(mergeOut, HomeworkExportMode.MergePdf, OverwriteExisting: true, MarkStyle: GradingMarkStyle.Default);
+        var mergePlan = HomeworkExportPlanner.Build(batch, mergeOpts, new RealFileProbe());
+        HomeworkExporter.Execute(batch, mergeOpts, mergePlan);
+        var pdfA = Directory.GetFiles(mergeOut, "*苏晚晴*.pdf", SearchOption.AllDirectories).Single();
+        var pdfB = Directory.GetFiles(mergeOut, "*陈屿*.pdf", SearchOption.AllDirectories).Single();
+        using (var pa = PdfReader.Open(pdfA, PdfDocumentOpenMode.Import)) Assert.Equal(2, pa.PageCount);
+        using (var pb = PdfReader.Open(pdfB, PdfDocumentOpenMode.Import)) Assert.Equal(1, pb.PageCount);
+
+        // 3) 切换为「空白纸打印评价」后，自动清理无评价学生的背面留白占位页
+        await vm.ApplyEssayEvaluationPagesAsync(EssayEvaluationTraceSettings.DefaultForBlankPaper);
+        Assert.NotEmpty(batch.EssayEvaluationPagesOf(stuA.Id));
+        Assert.Empty(batch.EssayEvaluationPagesOf(stuB.Id));
+        Assert.Empty(batch.EssayEvaluationPagesOf(stuC.Id));
+    }
+
+    [Fact]
+    public void ScanOrderPrint_OverflowEvaluation_PadsTrailingBlank_AndWarnsEvenInWithOriginalMode()
+    {
+        using var ws = new TempWorkspace();
+        var batch = BuildSyntheticBatch(ws, 1, out var stu1, out var stu2);
+        var eval1 = ws.CreateSyntheticImage("e1.png", 1240, 1754);
+        var eval2 = ws.CreateSyntheticImage("e2.png", 1240, 1754);
+        batch.ReplaceStudentEssayEvaluationPages(stu1.Id,
+        [
+            new EssayInsertedPageSpec(eval1, 1240, 1754, "e1",
+                new EssayEvaluationPageMeta("81", 1, 2, EssayPrintMode.OriginalPaperBack, true, "A4 竖版")),
+            new EssayInsertedPageSpec(eval2, 1240, 1754, "e2",
+                new EssayEvaluationPageMeta("81", 2, 2, EssayPrintMode.OriginalPaperBack, true, "A4 竖版")),
+        ]);
+
+        // stu1: 1原 + 2评 = 3面 → 自动补第 4 面空白翻页占位；stu2: 1原 → 自动补第 6 面空白背面占位
+        var plan = ScanOrderPrintRenderer.BuildAlignedPlan(batch, ScanOrderPageFilter.AllPages, padMissingEssayBacks: true);
+        Assert.Equal(6, plan.Slots.Count);
+        Assert.Equal(1, plan.OverflowPacketCount);
+        Assert.Equal(2, plan.AutoPaddedBlankCount);
+        Assert.True(plan.Slots[3].IsAutoBlankBackPlaceholder);
+        Assert.Equal(stu2.Id, plan.Slots[4].StudentId);
+        Assert.True(plan.Slots[5].IsAutoBlankBackPlaceholder);
+
+        using var printVm = new ScanOrderPrintViewModel(batch, renderPreviewBitmap: false);
+        Assert.True(printVm.IsWithOriginalPage);
+        Assert.True(printVm.HasSevereAlignmentRisk);
+        Assert.True(printVm.ShowOverlayParityWarning);
+    }
 }

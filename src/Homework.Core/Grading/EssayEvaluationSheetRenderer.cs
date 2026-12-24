@@ -155,6 +155,64 @@ public static class EssayEvaluationSheetRenderer
             SuggestedTrimHints: hints);
     }
 
+    /// <summary>
+    /// 渲染低墨量「背面留白占位页」（原卷背面留痕模式下，针对空白未作答/暂未批改/评阅失败的学生）：
+    /// 保持全班双面打印 1:1 页位严格对齐，避免后续所有学生正反面错位。
+    /// 若 <paramref name="headerText"/> 为空则返回纯白页。
+    /// </summary>
+    public static SKBitmap RenderBlankPlaceholder(
+        PaperPhysicalSize targetPaper,
+        string? headerText,
+        string? detailText = null,
+        int? maxEdgeOverride = null)
+    {
+        ArgumentNullException.ThrowIfNull(targetPaper);
+        var renderPaper = ApplyMaxEdgeOverride(targetPaper, maxEdgeOverride);
+        var bmp = new SKBitmap(new SKImageInfo(
+            Math.Max(1, renderPaper.RenderWidthPx),
+            Math.Max(1, renderPaper.RenderHeightPx),
+            SKColorType.Bgra8888,
+            SKAlphaType.Premul));
+
+        using var canvas = new SKCanvas(bmp);
+        canvas.Clear(SKColors.White);
+
+        if (string.IsNullOrWhiteSpace(headerText) && string.IsNullOrWhiteSpace(detailText))
+            return bmp;
+
+        using var typeface = GradingMarkRenderer.ResolveCjkTypeface() ?? SKTypeface.Default;
+        var pxPerMm = (float)(renderPaper.RenderWidthPx / Math.Max(1d, renderPaper.WidthMm));
+        var marginPx = (float)(MarginMm * pxPerMm);
+        var titlePx = Math.Clamp(10.5f * pxPerMm / (72f / 25.4f), 14f, 44f);
+        var subPx = titlePx * 0.85f;
+        var y = marginPx + titlePx;
+
+        if (!string.IsNullOrWhiteSpace(headerText))
+        {
+            using var titlePaint = new SKPaint
+            {
+                Color = InkSoftColor,
+                IsAntialias = true,
+            };
+            using var titleFont = new SKFont(typeface, titlePx);
+            canvas.DrawText(headerText.Trim(), marginPx, y, titleFont, titlePaint);
+            y += titlePx * 1.45f;
+        }
+
+        if (!string.IsNullOrWhiteSpace(detailText))
+        {
+            using var detailPaint = new SKPaint
+            {
+                Color = MutedColor,
+                IsAntialias = true,
+            };
+            using var detailFont = new SKFont(typeface, subPx);
+            canvas.DrawText(detailText.Trim(), marginPx, y, detailFont, detailPaint);
+        }
+
+        return bmp;
+    }
+
     private static PaperPhysicalSize ApplyMaxEdgeOverride(PaperPhysicalSize paper, int? maxEdgeOverride)
     {
         if (maxEdgeOverride is not int cap || cap < 400) return paper;

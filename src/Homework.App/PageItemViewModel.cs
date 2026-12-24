@@ -29,15 +29,18 @@ public sealed partial class PageItemViewModel : ObservableObject
     public string SourceFileName => Path.GetFileName(Page.SourcePath);
     public bool IsDuplicateHint => Page.IsDuplicateHint;
     public bool IsEssayEvaluationPage => Page.Kind == HomeworkPageKind.EssayEvaluation;
+    public bool IsEssayBlankPlaceholder => IsEssayEvaluationPage && EssayEvaluationMeta?.IsBlankPlaceholder == true;
     public EssayEvaluationPageMeta? EssayEvaluationMeta => Page.EssayEvaluationMeta;
     public bool HasEssayEvaluationMeta => IsEssayEvaluationPage && EssayEvaluationMeta is not null;
     public bool IsEssayOverflowPage => EssayEvaluationMeta?.IsOverflow == true;
 
     public string EssayPageBadgeText => !IsEssayEvaluationPage
         ? string.Empty
-        : EssayEvaluationMeta?.PrintMode == EssayPrintMode.OriginalPaperBack
-            ? "背面评价"
-            : "白纸评价";
+        : IsEssayBlankPlaceholder
+            ? "背面留白"
+            : EssayEvaluationMeta?.PrintMode == EssayPrintMode.OriginalPaperBack
+                ? "背面评价"
+                : "白纸评价";
 
     public string EssayOverflowTooltip => EssayEvaluationMeta is { IsOverflow: true } m
         ? $"该生作文评价共 {m.SheetPageCount} 页（超过 1 页）；可在「调整作文评价…」精简栏目或改用空白纸打印。"
@@ -183,8 +186,11 @@ public sealed partial class PageItemViewModel : ObservableObject
         ? (Student is { } es ? $"{es.Name} · 评价" : "作文评价")
         : (Student is { } s ? s.Name : Page.UnknownLabel);
 
+    private static readonly IBrush NeutralBadgeBg = new ImmutableSolidColorBrush(Color.Parse("#EFECE4"));
+    private static readonly IBrush NeutralBadgeFg = new ImmutableSolidColorBrush(Color.Parse("#6F6A5E"));
+
     public string ThumbnailBadgeText => IsEssayEvaluationPage
-        ? (IsEssayOverflowPage ? "超1页" : "评价")
+        ? (IsEssayBlankPlaceholder ? "留白" : IsEssayOverflowPage ? "超1页" : "评价")
         : IsExternalAgentActive
             ? "Agent"
             : HasAiMatchSuggestion
@@ -195,13 +201,17 @@ public sealed partial class PageItemViewModel : ObservableObject
 
     public bool HasThumbnailBadge => !string.IsNullOrEmpty(ThumbnailBadgeText);
 
-    public IBrush ThumbnailBadgeBg => IsEssayOverflowPage || IsExternalAgentActive || HasAiMatchSuggestion
-        ? ExternalAgentWorkerBadge.WarningBg
-        : ExternalAgentWorkerBadge.SuccessBg;
+    public IBrush ThumbnailBadgeBg => IsEssayBlankPlaceholder
+        ? NeutralBadgeBg
+        : IsEssayOverflowPage || IsExternalAgentActive || HasAiMatchSuggestion
+            ? ExternalAgentWorkerBadge.WarningBg
+            : ExternalAgentWorkerBadge.SuccessBg;
 
-    public IBrush ThumbnailBadgeFg => IsEssayOverflowPage || IsExternalAgentActive || HasAiMatchSuggestion
-        ? ExternalAgentWorkerBadge.WarningFg
-        : ExternalAgentWorkerBadge.SuccessFg;
+    public IBrush ThumbnailBadgeFg => IsEssayBlankPlaceholder
+        ? NeutralBadgeFg
+        : IsEssayOverflowPage || IsExternalAgentActive || HasAiMatchSuggestion
+            ? ExternalAgentWorkerBadge.WarningFg
+            : ExternalAgentWorkerBadge.SuccessFg;
 
     [ObservableProperty] private string _thumbnailPath = string.Empty;
     [ObservableProperty] private bool _isSelected;

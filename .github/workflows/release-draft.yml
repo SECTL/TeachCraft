@@ -15,12 +15,13 @@ on:
   workflow_dispatch:
     inputs:
       target_rid:
-        description: '构建目标架构（all = 全矩阵 14 包，或只打包指定架构如 win-x64）'
+        description: '构建目标架构（all = 全矩阵 14 包，或只打包指定架构如 win-x64 / win-x64,osx-arm64）'
         required: false
         default: 'all'
         type: choice
         options:
           - all
+          - win-x64,osx-arm64
           - win-x64
           - win-x86
           - win-arm64
@@ -48,7 +49,8 @@ jobs:
         run: |
           $req = "${{ inputs.target_rid }}"
           if ($env:GITHUB_EVENT_NAME -eq 'workflow_dispatch' -and -not [string]::IsNullOrWhiteSpace($req) -and $req -ne 'all') {
-            $json = ConvertTo-Json -Compress -InputObject @($req)
+            $selected = @($req -split ',' | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+            $json = ConvertTo-Json -Compress -InputObject $selected
           } else {
             # linux-arm (32 位) 不参与：QuestPDF 没有该架构的原生库
             $json = ConvertTo-Json -Compress -InputObject @('win-x86','win-x64','win-arm64','osx-x64','osx-arm64','linux-x64','linux-arm64')

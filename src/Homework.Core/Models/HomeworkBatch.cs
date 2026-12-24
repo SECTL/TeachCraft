@@ -154,9 +154,11 @@ public sealed class HomeworkBatch
                 throw new HomeworkException("生成的作文评价页文件不存在，无法插入。");
 
             var fullPath = Path.GetFullPath(spec.SourcePath);
-            var label = specs.Count > 1
-                ? $"作文评价({spec.Meta.SheetPageIndex}/{spec.Meta.SheetPageCount})"
-                : "作文评价";
+            var label = spec.Meta.IsBlankPlaceholder
+                ? "背面留白"
+                : specs.Count > 1
+                    ? $"作文评价({spec.Meta.SheetPageIndex}/{spec.Meta.SheetPageCount})"
+                    : "作文评价";
 
             var created = new HomeworkPage
             {

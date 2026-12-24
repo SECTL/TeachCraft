@@ -69,11 +69,11 @@ public sealed class SystemPrinterService : ISystemPrinterService
         ArgumentNullException.ThrowIfNull(batch);
         ArgumentNullException.ThrowIfNull(options);
 
-        var ordered = ScanOrderPrintRenderer.GetOrderedPages(batch, options.PageFilter);
-        if (ordered.Count == 0)
+        var plan = ScanOrderPrintRenderer.BuildAlignedPlan(batch, options.PageFilter, options.PadMissingEssayBacks);
+        if (plan.Slots.Count == 0)
             throw new HomeworkException("当前筛选范围内还没有任何页面，无法打印。");
 
-        var pageNumbers = ScanOrderPageRangeParser.Parse(options.PageRangeText, ordered.Count);
+        var pageNumbers = ScanOrderPageRangeParser.Parse(options.PageRangeText, plan.Slots.Count);
         var printerName = options.PrinterName?.Trim();
         if (string.IsNullOrEmpty(printerName))
         {
@@ -84,7 +84,7 @@ public sealed class SystemPrinterService : ISystemPrinterService
             throw new HomeworkException("未检测到可用打印机，请检查连接或改用「导出整份 PDF」。");
 
         if (OperatingSystem.IsWindows())
-            return WinSpoolPrinter.Print(batch, ordered, pageNumbers, markStyle, options with { PrinterName = printerName }, progress, cancellationToken);
+            return WinSpoolPrinter.Print(batch, plan.Slots, pageNumbers, markStyle, options with { PrinterName = printerName }, progress, cancellationToken);
         if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
             return UnixLpPrinter.Print(batch, pageNumbers, markStyle, options with { PrinterName = printerName }, progress, cancellationToken);
 
@@ -327,7 +327,7 @@ public sealed class SystemPrinterService : ISystemPrinterService
 
         public static int Print(
             HomeworkBatch batch,
-            IReadOnlyList<HomeworkPage> orderedPages,
+            IReadOnlyList<ScanOrderPrintSlot> orderedSlots,
             IReadOnlyList<int> pageNumbers,
             GradingMarkStyle? markStyle,
             ScanOrderPrintOptions options,
@@ -345,8 +345,8 @@ public sealed class SystemPrinterService : ISystemPrinterService
 
             try
             {
-                var firstPage = orderedPages[pageNumbers[0] - 1];
-                var currentLandscape = firstPage.PixelWidth > firstPage.PixelHeight;
+                var firstSlot = orderedSlots[pageNumbers[0] - 1];
+                var currentLandscape = firstSlot.ReferenceWidthPx > firstSlot.ReferenceHeightPx;
                 var driverPaperId = TryMatchDriverPaperId(printerName, options.PaperMode);
                 var devModeSize = DocumentPropertiesW(IntPtr.Zero, hPrinter, printerName, IntPtr.Zero, IntPtr.Zero, 0);
                 if (devModeSize >= DmDuplexOffset + 2)
@@ -387,8 +387,8 @@ public sealed class SystemPrinterService : ISystemPrinterService
                         cancellationToken.ThrowIfCancellationRequested();
                     }
 
-                    var page = orderedPages[pageNumbers[i] - 1];
-                    var pageLandscape = page.PixelWidth > page.PixelHeight;
+                    var slot = orderedSlots[pageNumbers[i] - 1];
+                    var pageLandscape = slot.ReferenceWidthPx > slot.ReferenceHeightPx;
 
                     // 单面打印时允许逐页切换横竖向；双面打印保持统一纸向，防止驱动中途强制翻出半张纸。
                     if (options.Duplex == ScanOrderDuplexMode.Simplex &&
@@ -406,14 +406,17 @@ public sealed class SystemPrinterService : ISystemPrinterService
 
                     try
                     {
-                        var hasMarks = page.Grading is { Count: > 0 };
-                        var isBlankOverlay = options.ContentMode == ScanOrderContentMode.MarksOnlyOverlay
-                                             && !hasMarks
-                                             && page.Kind != HomeworkPageKind.EssayEvaluation;
-                        if (!isBlankOverlay)
+                        var page = slot.Page;
+                        var hasMarks = page?.Grading is { Count: > 0 };
+                        var isBlankSlot = slot.IsAutoBlankBackPlaceholder
+                                          || page is null
+                                          || (options.ContentMode == ScanOrderContentMode.MarksOnlyOverlay
+                                              && !hasMarks
+                                              && page.Kind != HomeworkPageKind.EssayEvaluation);
+                        if (!isBlankSlot)
                         {
                             using var bmp = ScanOrderPrintRenderer.RenderPageToOpaqueBitmap(
-                                batch, page, markStyle, options.ContentMode, ScanOrderPrintRenderer.DefaultPrintMaxEdge, GradingOptions.PdfDpi);
+                                batch, page!, markStyle, options.ContentMode, ScanOrderPrintRenderer.DefaultPrintMaxEdge, GradingOptions.PdfDpi);
                             DrawBitmapToPrinterDc(hdc, bmp, options.OffsetXMm, options.OffsetYMm);
                         }
                     }
@@ -775,7 +778,8 @@ public sealed class SystemPrinterService : ISystemPrinterService
                     pageNumbers, options.OffsetXMm, options.OffsetYMm,
                     progress is null ? null : new Progress<int>(p => progress.Report(Math.Min(90, p * 90 / 100))),
                     cancellationToken,
-                    options.PageFilter);
+                    options.PageFilter,
+                    options.PadMissingEssayBacks);
 
                 cancellationToken.ThrowIfCancellationRequested();
 
